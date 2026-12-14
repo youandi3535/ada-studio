@@ -109,7 +109,7 @@
   function iconBox(g,cx,cy,col){var w=74,x=cx-w/2,y=cy-26;P(g,'path',{d:'M'+x+' '+y+' l'+(w/2)+' -13 l'+(w/2)+' 13 l-'+(w/2)+' 13 Z',fill:pal[col][0],filter:'url(#dsh)'});P(g,'path',{d:'M'+x+' '+y+' v52 l'+(w/2)+' 13 v-52 Z',fill:'url(#d_'+col+')'});P(g,'path',{d:'M'+(x+w)+' '+y+' v52 l-'+(w/2)+' 13 v-52 Z',fill:pal[col][1]});P(g,'circle',{cx:cx,cy:cy+8,r:11,fill:'#fff','fill-opacity':.9});P(g,'path',{d:'M'+(cx-5)+' '+(cy+8)+' h10 M'+cx+' '+(cy+3)+' v10',stroke:pal[col][1],'stroke-width':2.6});}
   function iconChart(g,cx,cy,col){var w=72,h=66,x=cx-w/2,y=cy-h/2;P(g,'rect',{x:x,y:y,width:w,height:h,rx:9,fill:'#1a2550',stroke:'#3a4a7a','stroke-width':2,filter:'url(#dsh)'});[18,34,26,44].forEach(function(hh,i){P(g,'rect',{x:x+10+i*14,y:y+h-10-hh,width:9,height:hh,rx:2,fill:'url(#d_'+col+')',filter:'url(#dglow)'});});}
   function iconRobot(g,cx,cy,col){var w=66,h=58,x=cx-w/2,y=cy-h/2+4;P(g,'line',{x1:cx,y1:y-14,x2:cx,y2:y,stroke:pal[col][1],'stroke-width':3});P(g,'circle',{cx:cx,cy:y-16,r:4,fill:pal[col][0],filter:'url(#dglow)'});P(g,'rect',{x:x,y:y,width:w,height:h,rx:14,fill:'url(#d_'+col+')',filter:'url(#dsh)'});hi(g,'M'+(x+6)+' '+(y+6)+' h'+(w-12)+' a8 8 0 0 1 0 14 q-'+(w/2-6)+' -8 -'+(w-12)+' 0 Z');P(g,'circle',{cx:cx-13,cy:cy+2,r:7,fill:'#0b1030'});P(g,'circle',{cx:cx+13,cy:cy+2,r:7,fill:'#0b1030'});P(g,'circle',{cx:cx-13,cy:cy+2,r:3.4,fill:'#7af0ff',filter:'url(#dglow)'});P(g,'circle',{cx:cx+13,cy:cy+2,r:3.4,fill:'#7af0ff',filter:'url(#dglow)'});P(g,'rect',{x:cx-12,y:cy+16,width:24,height:4,rx:2,fill:'#0b1030'});}
-  function iconDocFan(g,cx,cy){var specs=[['MD','#B07CF0',-30],['PY','#F2C14E',-15],['HTML','#3FB6D8',0],['PDF','#E5544B',15],['PPT','#E8884D',30]];specs.forEach(function(s){var gg=P(g,'g',{transform:'rotate('+s[2]+' '+cx+' '+(cy+30)+')'});P(gg,'rect',{x:cx-30,y:cy-46,width:60,height:78,rx:8,fill:'#f4f8ff',stroke:'#cdd9ec','stroke-width':1.6,filter:'url(#dsh)'});P(gg,'rect',{x:cx-30,y:cy-46,width:60,height:18,rx:8,fill:s[1]});var t=P(gg,'text',{x:cx,y:cy-33,'text-anchor':'middle',fill:'#fff','font-size':12,'font-weight':800});t.textContent=s[0];[0,1,2].forEach(function(j){P(gg,'rect',{x:cx-20,y:cy-18+j*11,width:40-(j===2?14:0),height:4,rx:2,fill:'#dde5f0'});});});}
+  function iconDocFan(g,cx,cy){var specs=[['PPT','#E8884D',0]];specs.forEach(function(s){var gg=P(g,'g',{transform:'rotate('+s[2]+' '+cx+' '+(cy+30)+')'});P(gg,'rect',{x:cx-30,y:cy-46,width:60,height:78,rx:8,fill:'#f4f8ff',stroke:'#cdd9ec','stroke-width':1.6,filter:'url(#dsh)'});P(gg,'rect',{x:cx-30,y:cy-46,width:60,height:18,rx:8,fill:s[1]});var t=P(gg,'text',{x:cx,y:cy-33,'text-anchor':'middle',fill:'#fff','font-size':12,'font-weight':800});t.textContent=s[0];[0,1,2].forEach(function(j){P(gg,'rect',{x:cx-20,y:cy-18+j*11,width:40-(j===2?14:0),height:4,rx:2,fill:'#dde5f0'});});});}
 
   var Y=300;
   var nodes={
@@ -117,13 +117,13 @@
     web:{cx:330,cy:Y,col:'teal',draw:function(g,n){iconCloud(g,n.cx,n.cy-4);label(g,n.cx,n.cy+74,'②','웹','Nginx·Streamlit','teal');}},
     api:{cx:540,cy:Y,col:'indigo',draw:function(g,n){iconServer(g,n.cx,n.cy-6);label(g,n.cx,n.cy+84,'③','API','FastAPI','indigo');}},
     queue:{cx:750,cy:Y,col:'amber',draw:function(g,n){iconQueue(g,n.cx,n.cy-4);label(g,n.cx,n.cy+74,'④','작업 큐','Redis·Celery','amber');}},
-    outputs:{cx:1310,cy:Y,col:'gold',draw:function(g,n){iconDocFan(g,n.cx,n.cy-6);label(g,n.cx,n.cy+84,'⑥','산출물','보고서 5종','gold');}},
+    outputs:{cx:1310,cy:Y,col:'gold',draw:function(g,n){iconDocFan(g,n.cx,n.cy-6);label(g,n.cx,n.cy+84,'⑥','산출물','PPT 보고서','gold');}},
     user_out:{cx:1520,cy:Y,col:'orange',draw:function(g,n){personHappy(g,n.cx,n.cy-6);label(g,n.cx,n.cy+92,'🎉','사용자','결과 받고 기뻐함','orange');}}
   };
   var engine={x:855,y:150,w:330,h:250,cx:1020,cy:Y};
   var data={
     db:{cx:920,cy:560,col:'purple',t:'DB',s:'상태·KB',draw:function(g,n){iconDB(g,n.cx,n.cy,'purple');dlabel(g,n.cx,n.cy+52,n.t,n.s);}},
-    minio:{cx:1020,cy:560,col:'orange',t:'MinIO',s:'저장소',draw:function(g,n){iconBox(g,n.cx,n.cy,'orange');dlabel(g,n.cx,n.cy+52,n.t,n.s);}},
+    minio:{cx:1020,cy:560,col:'orange',t:'파일 저장소',s:'로컬 폴더',draw:function(g,n){iconBox(g,n.cx,n.cy,'orange');dlabel(g,n.cx,n.cy+52,n.t,n.s);}},
     mlflow:{cx:1120,cy:560,col:'cyan',t:'MLflow',s:'학습기록',draw:function(g,n){iconChart(g,n.cx,n.cy,'cyan');dlabel(g,n.cx,n.cy+52,n.t,n.s);}}
   };
   function dlabel(g,cx,y,t,s){var a=P(g,'text',{'class':'lbl',x:cx,y:y,'text-anchor':'middle','font-size':24});a.textContent=t;var b=P(g,'text',{'class':'subl',x:cx,y:y+22,'text-anchor':'middle','font-size':17});b.textContent=s;}
@@ -156,7 +156,7 @@
   var cap=document.getElementById('dcap');
   function setOn(k,on){if(nodeEl[k])nodeEl[k].classList.toggle('on',on);}
   function edgeOn(k,on){if(edges[k])edges[k].classList.toggle('on',on);}
-  var caps={user_in:'① 사용자가 데이터 파일을 시스템에 투입(업로드)',web:'② 웹 계층(Nginx·Streamlit)이 요청 수신',api:'③ API(FastAPI)가 분석 작업 생성',queue:'④ 작업 큐(Redis·Celery) 등록 → 워커 배정',engine:'⑤ 분석 엔진 가동 — 28개 에이전트 협력',outputs:'⑥ 산출물 5종 생성',user_out:'🎉 완료 — 사용자가 보고서를 받고 기뻐함!'};
+  var caps={user_in:'① 사용자가 데이터 파일을 시스템에 투입(업로드)',web:'② 웹 계층(Nginx·Streamlit)이 요청 수신',api:'③ API(FastAPI)가 분석 작업 생성',queue:'④ 작업 큐(Redis·Celery) 등록 → 워커 배정',engine:'⑤ 분석 엔진 가동 — 28개 에이전트 협력',outputs:'⑥ PPT 보고서 생성',user_out:'🎉 완료 — 사용자가 보고서를 받고 기뻐함!'};
   var ecx={user_in:180,web:330,api:540,queue:750,engine:1020,outputs:1310,user_out:1520};
   var reqSeq=['user_in','web','api','queue','engine'],delSeq=['engine','outputs','user_out'];
   var seq,si,prog,phase='move',moveEnd=null,SP=5.2;

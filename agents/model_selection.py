@@ -1,7 +1,6 @@
 """agents.model_selection — Day 0 dispatcher 패턴.
 
 LLM top3 선정 → 실패 시 ``handlers/{cat}/selector.score(state, recipes)`` fallback.
-수정 권한: **HJ 단독** (dispatcher).
 """
 
 from __future__ import annotations
@@ -12,26 +11,12 @@ from typing import Any
 
 from sqlalchemy import select
 
-import agents.handlers.anomaly  # noqa: F401
 import agents.handlers.tabular  # noqa: F401
-import agents.handlers.timeseries  # noqa: F401
 from ada.core.state import PipelineState
 from ada.db.models import SelfLearningKB
+from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
 from agents.handlers import get_handler
-
-
-# HJ 2026-06-11 — G4 모달 라이브 피드용. eda_agent.py 패턴 동일.
-def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
-    if not job_id or not isinstance(partial, dict) or not partial:
-        return
-    try:
-        from orchestrator.runner import publish_stage_partial as _psp
-
-        _psp(job_id, partial)
-    except Exception:  # noqa: BLE001
-        pass
-
 
 _MODEL_FAMILY_MAP: dict[str, str] = {
     # tabular_ml
@@ -39,24 +24,6 @@ _MODEL_FAMILY_MAP: dict[str, str] = {
     "XGBoost": "GBM",
     "LightGBM": "GBM",
     "CatBoost": "GBM",
-    # tabular_dl
-    "TabTransformer": "DL",
-    "FTTransformer": "DL",
-    "TabPFN": "DL",
-    # timeseries
-    "ARIMA": "Statistical",
-    "SARIMA": "Statistical",
-    "Prophet": "Statistical",
-    "Informer": "DL",
-    "TFT": "DL",
-    "PatchTST": "DL",
-    # anomaly
-    "IsolationForest": "Tree",
-    "LOF": "Density",
-    "OneClassSVM": "SVM",
-    "AutoEncoder": "DL",
-    "TranAD": "DL",
-    "AnomalyTransformer": "DL",
 }
 
 
@@ -71,9 +38,6 @@ data_profile, category, recipes 를 종합해 상위 3개 모델 후보를 JSON 
 
 후보 풀(권위):
   tabular_ml : ["RandomForest","XGBoost","LightGBM","CatBoost"]
-  tabular_dl : ["TabTransformer","FTTransformer","TabPFN"]
-  timeseries : ["ARIMA","SARIMA","Prophet","Informer","TFT","PatchTST"]
-  anomaly_detection : ["IsolationForest","LOF","OneClassSVM","AutoEncoder","TranAD","AnomalyTransformer"]
 
 응답:
 {"top3":["..."], "rationale":"한국어", "citations":[]}
@@ -84,13 +48,13 @@ class ModelSelectionAgent(BaseAgent):
     uses_llm = True
     model_name = "claude-sonnet-4-6"
     use_anthropic_api = True
-    # HJ 2026-06-16 — KB recipes 를 LLM 모델추천에 반영. rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.
+    # KB recipes 를 LLM 모델추천에 반영. rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.
     uses_db_session = True
     rag_reader = True
 
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
-            # HJ 2026-06-11 — G4 모달 라이브 피드: model_selection 진입 즉시 status publish.
+            # G4 모달 라이브 피드: model_selection 진입 즉시 status publish.
             _safe_publish_stage_partial(
                 state.job_id,
                 {
@@ -107,7 +71,7 @@ class ModelSelectionAgent(BaseAgent):
             rationale = ""
             citations: list[str] = []
 
-            # HJ 2026-06-13 — LLM top3 선정과 핸들러 score(baselines)를 병렬 실행.
+            # LLM top3 선정과 핸들러 score(baselines)를 병렬 실행.
             #   기존: LLM await 후, 성공해도 baselines 위해 handler 를 또 호출(직렬 2회).
             #   두 호출은 서로 독립(LLM=추천 top3, handler=후보 풀 점수+baselines)이라
             #   동시에 돌려도 사용 로직·결과 동일 — 분석 품질 무손실.
@@ -145,7 +109,7 @@ class ModelSelectionAgent(BaseAgent):
             if isinstance(_handler_res, Exception):
                 self.logger.warning("selector_handler_failed", category=state.category, error=str(_handler_res))
 
-            # Day 11 (jh 위임) — selector.score 결과의 baselines 키 추출.
+            # selector.score 결과의 baselines 키 추출.
             if not top3:
                 # LLM 실패 → 핸들러 결과를 메인 경로로 사용(top3 + baselines).
                 if _handler_out is not None:
@@ -155,18 +119,17 @@ class ModelSelectionAgent(BaseAgent):
                     citations = _handler_out.get("citations") or citations
             else:
                 # LLM 성공 → top3 는 LLM 결과 유지, baselines 만 핸들러에서 보조 획득.
-                if _handler_out is not None and state.category in ("tabular_ml", "tabular_dl"):
+                if _handler_out is not None and state.category == "tabular_ml":
                     baselines = _handler_out.get("baselines") or []
 
             if not top3:
                 top3 = ["XGBoost"]
                 rationale = "최후 fallback"
 
-            # HJ 2026-06-22 — 사용자 지시: tabular_ml 후보 4종(RF/XGBoost/LightGBM/CatBoost)을 항상 전부
+            # 사용자 지시: tabular_ml 후보 4종(RF/XGBoost/LightGBM/CatBoost)을 항상 전부
             #   후보·학습한다. 기존엔 큐레이터가 top3-of-4 로 1개를 누락해 "넣어둔 모델(예: XGBoost)이
             #   조용히 빠지는" 문제가 있었다. LLM 의 top3 는 '추천 순위'로 앞에 두고, 풀의 나머지를 뒤에
-            #   합쳐 전 종을 추천순으로 정렬 → UI 표시·학습 모두 4종 보장. (tabular_dl 등 무거운 카테고리는
-            #   기존 top-N 유지 — 여기 풀에 없으면 미적용.)
+            #   합쳐 전 종을 추천순으로 정렬 → UI 표시·학습 모두 4종 보장.
             _FULL_POOL = {"tabular_ml": ["RandomForest", "XGBoost", "LightGBM", "CatBoost"]}
             _pool = _FULL_POOL.get(state.category)
             if _pool:
@@ -174,7 +137,7 @@ class ModelSelectionAgent(BaseAgent):
                 _ranked = [m for m in top3 if m in _pool_set]
                 top3 = _ranked + [m for m in _pool if m not in _ranked]
 
-            # HJ 2026-06-11 — G4 모달 라이브 피드: top3 모델 + LLM rationale 자연어 인사이트 publish.
+            # G4 모달 라이브 피드: top3 모델 + LLM rationale 자연어 인사이트 publish.
             # G2 의 methodology_candidates 와 동일 패턴 — 사용자가 어떤 모델이 왜 선정됐는지 즉시 확인.
             try:
                 _g4_model_insights: list[str] = []
@@ -185,7 +148,7 @@ class ModelSelectionAgent(BaseAgent):
                     _g4_model_insights.append(f"선정 근거: {str(rationale)[:200]}")
                 if baselines:
                     _g4_model_insights.append(f"베이스라인: {', '.join(str(b) for b in baselines[:3])} (비교군)")
-                # HJ 2026-06-13 — Claude 윤색은 백그라운드로(critical path 제거) → 튜닝 즉시 전진.
+                # Claude 윤색은 백그라운드로(critical path 제거) → 튜닝 즉시 전진.
                 self._spawn_insight_polish(
                     list(_g4_model_insights),
                     backend="ollama",
@@ -215,13 +178,13 @@ class ModelSelectionAgent(BaseAgent):
                 except Exception:
                     pass
 
-            # Day 11 (jh 위임) — baselines + top3 합쳐 model_candidates 에 저장.
+            # baselines + top3 합쳐 model_candidates 에 저장.
             # G4 UI 는 top3 만 노출하나 training_executor 는 5개 전부 학습 →
             # evaluator/insight 가 "Dummy 대비 +N 향상" 격차 보고 가능.
             # baseline 이름은 category_extras 메타로도 기록 (evaluator 조회용).
             combined_candidates = (baselines or []) + top3
 
-            # 카테고리별 extras 키 결정 (tabular_ml/tabular_dl → "tabular")
+            # 카테고리별 extras 키 결정 (tabular_ml → "tabular")
             cat_key = "tabular" if state.category.startswith("tabular") else state.category
             new_extras = dict(state.category_extras or {})
             cat_extras = dict(new_extras.get(cat_key, {}))

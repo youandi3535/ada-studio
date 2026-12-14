@@ -1,15 +1,9 @@
 """agents.training_executor — TrainingExecutorAgent (Day08 + Day 6 best_params 연결).
 
-4 카테고리에 따라 PipelineFactory 로 파이프라인을 선택하고,
-ModelSelectionAgent 가 선정한 후보 3종을 학습한다.
+PipelineFactory 로 tabular_ml 파이프라인을 만들고,
+ModelSelectionAgent 가 선정한 후보 3종을 이 워커에서 모델별 스레드로 병렬 학습한다.
 
 Day 6 계약: state.best_params[model] 가 있으면 그 값을 params 로 흘려준다.
-
-2026-06-04 (HJ) — heavy/light 분기 추가:
-    HEAVY 모델 (DL 카테고리 + 무거운 시계열·이상탐지 Transformer 계열) 은
-    별도 ``ada.training.run`` Celery 태스크로 위임 → 학원 worker-training (GPU) 처리.
-    Light 모델 (전통 ML/통계/IsolationForest 등) 은 기존대로 인라인 학습.
-    위임 타임아웃 시 CPU 인라인으로 자동 폴백.
 """
 
 from __future__ import annotations
@@ -20,29 +14,14 @@ from typing import Any
 
 import numpy as np
 
-from ada.core.config import settings
 from ada.core.state import PipelineState
+from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent, reloop_seed
-
-
-# HJ 2026-06-11 — G4 모달 라이브 피드용 (모델별 학습 진행 상황 publish).
-def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
-    if not job_id or not isinstance(partial, dict) or not partial:
-        return
-    try:
-        from orchestrator.runner import publish_stage_partial as _psp
-
-        _psp(job_id, partial)
-    except Exception:  # noqa: BLE001
-        pass
-
-
-from orchestrator.training_tasks import HEAVY_MODELS, is_heavy_model
 from pipelines.factory import PipelineFactory
 
 
 def _split_xy(df: Any, target: str | None, state: Any = None) -> tuple[Any, Any]:
-    # 등급 2 #8 (2026-06-14, 본인 허락) — target=None 시 CS profiler target_candidates top1 자동 채택
+    # 등급 2 #8  — target=None 시 profiler target_candidates top1 자동 채택
     # 본인 정책: 최소 침습 + 회귀 0. 기존 분기 보존, 새 분기 1 개 추가.
     if not (target and target in df.columns) and state is not None:
         try:
@@ -59,7 +38,7 @@ def _split_xy(df: Any, target: str | None, state: Any = None) -> tuple[Any, Any]
     if target and target in df.columns:
         X = df.drop(columns=[target])
         y = df[target]
-        # HJ 2026-06-22 — .values(numpy) 제거 → DataFrame 유지로 컬럼명 보존. 기존엔 여기서 이름이
+        # .values(numpy) 제거 → DataFrame 유지로 컬럼명 보존. 기존엔 여기서 이름이
         #   소실돼 모델이 nameless 학습(feature_names_in_ 미설정)되고 X_val 도 numpy → SHAP/진단이
         #   'feature_9' 폴백을 써 사용자가 실제 컬럼명을 못 봤다. DataFrame 으로 두면 학습 시
         #   feature_names_in_ 설정 + X_val.columns 로 SHAP·인사이트·리포트·프론트 전부 실제/파생
@@ -69,39 +48,13 @@ def _split_xy(df: Any, target: str | None, state: Any = None) -> tuple[Any, Any]
     return df.select_dtypes(include=[np.number]).fillna(0), np.zeros(len(df))
 
 
-def _resolve_timeseries_target(df: Any, date_col: str | None) -> str | None:
-    """HJ 2026-06-14 — timeseries forecasting 타깃 자동 결정.
-
-    target_column 미지정(단변량 시계열 등)일 때 _split_xy 가 y=np.zeros 로 폴백해
-    모든 평가지표가 0.000/None 으로 무너지던 버그(4단계 학습 결과 전부 0) 방어.
-    시간축(date_col)을 제외한 수치 컬럼 중 분산이 가장 큰 컬럼을 예측 대상으로 선택한다.
-    상수(분산 0) 컬럼만 있으면 그중 첫 컬럼, 수치 컬럼이 없으면 None.
-    """
-    numeric_cols = list(df.select_dtypes(include=[np.number]).columns)
-    candidates = [c for c in numeric_cols if c != date_col]
-    if not candidates:
-        return None
-    best, best_var = candidates[0], -1.0
-    for c in candidates:
-        try:
-            v = float(df[c].var())
-        except Exception:  # noqa: BLE001
-            v = 0.0
-        if v > best_var:
-            best, best_var = c, v
-    return best
-
-
 def _leakage_split_bounds(state: Any) -> tuple[int, int] | None:
     """leakage_safe_split 메타에서 (n_train, n_val) 경계. parquet 순서 [train|val|test].
 
-    HJ 2026-06-15 — Fix 1(키 정합): 카테고리별로 경계 키 이름이 달랐다.
+    Fix 1(키 정합): 카테고리별로 경계 키 이름이 달랐다.
       - tabular(feature_engineer): train_row_count_for_reorder / val_row_count
-      - anomaly(apply_split):       n_train / n_val
-    소비측이 tabular 키만 보던 탓에 anomaly 는 항상 None → training 단계에서 무작위
-    train_test_split 폴백 → 전처리(train-fit) 후 데이터를 다시 셔플 분할하며 스케일 누수
-    재유입(스케일 민감 모델만 부풀던 버그)이 일어났다. 두 키 네이밍을 모두 인정해
-    카테고리 무관하게 경계를 소비한다(하위호환: 기존 tabular 키를 1순위로 유지).
+      - 그 외(apply_split):        n_train / n_val
+    두 키 네이밍을 모두 인정해 경계를 소비한다(tabular 키 1순위).
     메타 불완전이면 None → caller 가 fail-closed 위치분할 폴백."""
     cat = getattr(state, "category", "") or ""
     cat_key = "tabular" if cat.startswith("tabular") else cat
@@ -120,7 +73,7 @@ def _leakage_split_bounds(state: Any) -> tuple[int, int] | None:
 def _has_leakage_split_marker(state: Any) -> bool:
     """leakage_safe_split 메타(=split-first 전처리로 train-fit 된 흔적)가 있는지.
 
-    HJ 2026-06-15 — Fix 3(fail-closed) 판단용. 마커가 있으면 데이터는 이미
+    Fix 3(fail-closed) 판단용. 마커가 있으면 데이터는 이미
     [train|val(|test)] 순서로 train-fit 전처리된 것이라, 무작위 셔플 재분할은
     train 통계를 val 에 재유입(누수)시킨다 → 위치 기반 holdout 으로 안전 분할해야 한다.
     마커가 없으면(split 기반 전처리가 아니었던 레거시 경로) 기존 무작위 분할 유지(무회귀)."""
@@ -135,7 +88,7 @@ class TrainingExecutorAgent(BaseAgent):
 
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
-            # HJ — 학습 시작 시각 기록 (TrainingMonitor 의 timeout 기준).
+            # 학습 시작 시각 기록 (TrainingMonitor 의 timeout 기준).
             # 매 retry 마다 새 시점으로 리셋돼 retry-after-timeout 무한루프 방지.
             # 데이터 로딩 시간도 학습 walltime 에 포함 (사용자 관점에서 "학습 단계" 전체).
             training_started = datetime.utcnow()
@@ -147,26 +100,7 @@ class TrainingExecutorAgent(BaseAgent):
             except Exception as e:
                 return state.with_update(error=f"학습 데이터 로딩 실패: {e}", next_agent="error_recovery")
 
-            # HJ 2026-06-14 — timeseries 타깃 미지정 방어: y=np.zeros 폴백(전 메트릭 0.000) 차단.
-            # CS 2026-06-14 — profiler.target_candidates(도메인/Granger 점수화) 우선, 실패 시 분산기반 폴백.
             target_col = state.target_column
-            if state.category == "timeseries" and not (target_col and target_col in df.columns):
-                date_col = (state.data_profile or {}).get("date_col")
-                auto_t = None
-                cands = (state.data_profile or {}).get("target_candidates")
-                if isinstance(cands, list) and cands:
-                    cand_top = cands[0]
-                    if isinstance(cand_top, dict):
-                        c = cand_top.get("column")
-                        if c and c in df.columns:
-                            auto_t = str(c)
-                if not auto_t:
-                    auto_t = _resolve_timeseries_target(df, date_col)
-                if auto_t:
-                    target_col = auto_t
-                    self.logger.info("ts_target_autoselected", target=target_col, date_col=date_col)
-                else:
-                    self.logger.warning("ts_target_autoselect_failed", n_cols=len(getattr(df, "columns", [])))
             X, y = _split_xy(df, target_col, state)  # 등급 2 #8 — state 유지(자동승격 이중 안전망)
             # 누수 차단: preprocessor 가 기록한 [train|val|test] 경계 재사용. test 는 슬라이스
             # 하지도 않아 학습·early-stop 에 안 샌다. 메타 없으면 기존 split 폴백.
@@ -175,12 +109,8 @@ class TrainingExecutorAgent(BaseAgent):
                 n_tr, n_val = _bounds
                 X_tr, y_tr = X[:n_tr], y[:n_tr]
                 X_val, y_val = X[n_tr : n_tr + n_val], y[n_tr : n_tr + n_val]
-            elif state.category == "timeseries":
-                split = int(len(X) * 0.8)
-                X_tr, X_val = X[:split], X[split:]
-                y_tr, y_val = y[:split], y[split:]
             elif _has_leakage_split_marker(state):
-                # HJ 2026-06-15 — Fix 3(fail-closed): split 기반 전처리(train-fit) 흔적은 있는데
+                # Fix 3(fail-closed): split 기반 전처리(train-fit) 흔적은 있는데
                 #   경계 메타가 불완전한 경우. 무작위 셔플 분할은 train-fit 통계를 val 에 재유입시켜
                 #   스케일 민감 모델만 부풀리는 누수를 만든다. parquet 행 순서가 [train|val(|test)]
                 #   이므로 위치 기반 holdout(끝 20%)으로 안전 분할한다(전처리된 val 영역=transform-only).
@@ -190,9 +120,9 @@ class TrainingExecutorAgent(BaseAgent):
             else:
                 from sklearn.model_selection import train_test_split
 
-                # HJ 2026-06-14 — 재시도 회차별 분할 시드. 고정 42 면 재시도해도 train/val 이
+                # 재시도 회차별 분할 시드. 고정 42 면 재시도해도 train/val 이
                 #   동일해 metric 이 안 변한다 → 회차마다 다른 holdout 분할로 수치 변동(첫 실행 42).
-                #   (누수-safe bounds·시계열 시간분할·fail-closed 경로는 위에서 별도 처리 — 여기 미해당.
+                #   (누수-safe bounds·fail-closed 경로는 위에서 별도 처리 — 여기 미해당.
                 #    이 경로는 split 기반 전처리가 아니었던 레거시 케이스 = 무회귀.)
                 X_tr, X_val, y_tr, y_val = train_test_split(
                     X,
@@ -200,29 +130,24 @@ class TrainingExecutorAgent(BaseAgent):
                     test_size=0.2,
                     random_state=reloop_seed(state),
                     stratify=y
-                    if state.category in ("tabular_ml", "tabular_dl") and len(set(y.tolist())) <= 20
+                    if state.category == "tabular_ml" and len(set(y.tolist())) <= 20
                     else None,
                 )
 
-            # HJ 2026-06-13 — pipeline 은 모델별 학습 함수 안에서 개별 생성한다.
+            # pipeline 은 모델별 학습 함수 안에서 개별 생성한다.
             #   PipelineFactory.create() 인스턴스는 mlflow_run_id 등 호출별 상태를 보유하므로
             #   병렬 학습에서 공유하면 run_id race 가 난다 → 모델당 1개 인스턴스로 격리.
             task = (
                 "classification"
-                if state.category in ("tabular_ml", "tabular_dl") and len(set(y.tolist())) <= 20
+                if state.category == "tabular_ml" and len(set(y.tolist())) <= 20
                 else "regression"
             )
-            if state.category == "timeseries":
-                task = "forecasting"
-            if state.category == "anomaly_detection":
-                task = "anomaly_detection"
 
             trained: list[dict[str, Any]] = []
-            heavy_used: list[str] = []
             _g4_train_insights: list[str] = []
             n_models = len(state.model_candidates)
             loop = asyncio.get_event_loop()
-            # HJ 2026-06-11 — 학습 시작 publish.
+            # 학습 시작 publish.
             _safe_publish_stage_partial(
                 state.job_id,
                 {
@@ -233,7 +158,7 @@ class TrainingExecutorAgent(BaseAgent):
             )
 
             def _emit_trained(info: dict[str, Any]) -> None:
-                """HJ 2026-06-13 — 한 모델 학습이 끝나는 즉시 메트릭 인사이트 누적 publish.
+                """한 모델 학습이 끝나는 즉시 메트릭 인사이트 누적 publish.
                 사용자가 "모아서 한 번에"가 아니라 완료되는 순서대로 실시간 확인."""
                 mn = info.get("model_name", "?")
                 metrics = info.get("metrics") or {}
@@ -277,18 +202,7 @@ class TrainingExecutorAgent(BaseAgent):
             async def _train_one(model_name: str) -> None:
                 # Day 6 계약: HyperparameterTuner 가 채운 best_params 우선 사용.
                 params = (state.best_params or {}).get(model_name, {}) or {}
-                if is_heavy_model(model_name):
-                    # ── 학원 worker-training 위임 (heavy: DL 계열) ────────────
-                    #   여러 heavy 모델이 gather 로 동시에 apply_async 발사 → GPU 워커 병렬 처리.
-                    info = await self._train_remote(state=state, model_name=model_name, params=params)
-                    if info is not None:
-                        heavy_used.append(model_name)
-                        trained.append(info)  # asyncio 단일 스레드 — append 는 원자적
-                        _emit_trained(info)
-                        return
-                    self.logger.warning("heavy_model_remote_failed_fallback_cpu", model=model_name)
-
-                # ── CPU 인라인 학습 (light + heavy 폴백) — 모델별 스레드 병렬 ─────────────
+                # ── CPU 인라인 학습 — 모델별 스레드 병렬 ─────────────
                 try:
                     info = await loop.run_in_executor(None, _train_light_sync, model_name, params)
                     trained.append(info)
@@ -296,7 +210,7 @@ class TrainingExecutorAgent(BaseAgent):
                 except Exception as e:  # noqa: BLE001
                     self.logger.warning("train_failed", model=model_name, error=str(e))
 
-            # HJ 2026-06-13 — 모델별 학습 병렬. seed=42·random_state=42 고정이라 결과는 직렬과
+            # 모델별 학습 병렬. seed=42·random_state=42 고정이라 결과는 직렬과
             #   비트 동일(무손실). 완료 순서는 가변이라 trained 를 model_candidates 순서로
             #   재정렬 → metrics_aggregator 의 동점 선택까지 완전 결정론적 유지.
             await asyncio.gather(
@@ -306,14 +220,9 @@ class TrainingExecutorAgent(BaseAgent):
             _order = {m: i for i, m in enumerate(state.model_candidates)}
             trained.sort(key=lambda inf: _order.get(inf.get("model_name"), 10_000))
 
-            self.logger.info(
-                "training_done",
-                trained=len(trained),
-                heavy_dispatched=heavy_used,
-                heavy_known=sorted(HEAVY_MODELS),
-            )
+            self.logger.info("training_done", trained=len(trained))
 
-            # HJ 2026-06-13 — Claude 윤색은 백그라운드로(critical path 제거) → 메트릭 집계 즉시 전진.
+            # Claude 윤색은 백그라운드로(critical path 제거) → 메트릭 집계 즉시 전진.
             try:
                 self._spawn_insight_polish(
                     list(_g4_train_insights),
@@ -337,59 +246,3 @@ class TrainingExecutorAgent(BaseAgent):
                 training_started_at=training_started,
                 next_agent="training_monitor",
             )
-
-    # ------------------------------------------------------------------
-    async def _train_remote(
-        self,
-        *,
-        state: PipelineState,
-        model_name: str,
-        params: dict[str, Any],
-    ) -> dict[str, Any] | None:
-        """heavy 모델을 ``ada.training.run`` 태스크로 위임 후 sync wait.
-
-        반환:
-            성공 시 train_model_task 의 dict 결과 (단, "error" 키 있으면 None 반환).
-            타임아웃·통신 실패·기타 예외 시 None 반환 → caller 가 CPU 인라인 폴백.
-        """
-        from orchestrator.training_tasks import train_model_task
-
-        timeout = settings.training_task_timeout_sec
-        try:
-            async_result = train_model_task.apply_async(
-                args=[
-                    state.job_id,
-                    state.file_id,
-                    state.category,
-                    state.target_column,
-                    model_name,
-                    params,
-                ],
-                queue="training",
-            )
-        except Exception as e:  # noqa: BLE001
-            self.logger.warning("remote_dispatch_failed", model=model_name, error=str(e))
-            return None
-
-        try:
-            # AsyncResult.get 은 동기 블로킹 → asyncio.to_thread 로 이벤트 루프 해방.
-            info = await asyncio.to_thread(async_result.get, timeout=timeout)
-        except Exception:  # noqa: BLE001  (celery                self.logger.warning("remote_train_timeout", model=model_name, timeout=timeout, error=str(e))
-            # 큐에 남은 태스크 revoke (워커가 늦게 받더라도 결과는 폐기)
-            try:
-                async_result.revoke(terminate=False)
-            except Exception:  # noqa: BLE001
-                pass
-            return None
-
-        if not isinstance(info, dict):
-            self.logger.warning("remote_train_bad_payload", model=model_name, payload_type=type(info).__name__)
-            return None
-        if info.get("error"):
-            self.logger.warning(
-                "remote_train_returned_error",
-                model=model_name,
-                error=info["error"],
-            )
-            return None
-        return info

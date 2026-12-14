@@ -1,6 +1,6 @@
 """outputs.carriers.llm_copywriter — 슬라이드 문장 LLM 채움 (Phase 3 — 카피라이팅 레이어).
 
-흐름 (jh 2026-06-11, HJ 구두 협의):
+흐름:
     템플릿 소환 (state.report_plan → SlideSpec 20장)
     → 템플릿 구성 파악 (슬라이드별 제목/so_what/bullet 슬롯 + 글자 예산)
     → 데이터 수집 (ReportContext ①~⑪ — profile/eda meta/model/evaluation)
@@ -248,11 +248,11 @@ class LLMCopywriter(BaseAgent):
                 ],
                 [],
             ),
-            # jh 2026-06-12 — S14 개별 사례 재료
+            # S14 개별 사례 재료
             "local_examples": _safe(
                 lambda: list(ctx.interpretation.local_examples or [])[:3], []
             ),
-            # jh 2026-06-12 — '어디까지 볼 수 있나' (사정거리) 재료: 한계·데이터 공백
+            # '어디까지 볼 수 있나' (사정거리) 재료: 한계·데이터 공백
             "limitations": {
                 "model_caveats": _safe(lambda: list(ctx.limitations.model_caveats or [])[:5], []),
                 "data_gaps": _safe(lambda: list(ctx.limitations.data_gaps or [])[:5], []),
@@ -276,10 +276,10 @@ class LLMCopywriter(BaseAgent):
             draft = draft_by_id.get(sid, {})
             out: dict[str, Any] = {}
 
-            # jh 2026-06-12 — 초과 제목은 기각 대신 절단 수용.
+            # 초과 제목은 기각 대신 절단 수용.
             # (기각 시 구식 초안 제목이 남아 새 so_what 과 불일치 — 운영 S10 실측)
             title = str(fill.get("title_ko", "") or "").strip()
-            # jh 2026-06-13 — error_analysis(S14)는 정분류(TN)+오류(FN/FP) 혼합 사례라
+            # error_analysis(S14)는 정분류(TN)+오류(FN/FP) 혼합 사례라
             # LLM 이 "오예측 3건 / 왜 틀렸는가"로 단정하면 TN 사례와 모순된다. 이 슬라이드는
             # skeleton 의 정확한 중립 제목("개별 예측 사례·3건")을 유지하도록 LLM 제목을 미채택.
             if sid == "error_analysis":
@@ -316,7 +316,7 @@ class LLMCopywriter(BaseAgent):
             joined = " ".join([out.get("title_ko", ""), out.get("so_what", "")] + out.get("body_outline", []))
             draft_blob = json.dumps(draft, ensure_ascii=False)
 
-            def _known(n: str) -> bool:
+            def _known(n: str, draft_blob: str = draft_blob) -> bool:  # 이번 반복의 값으로 묶는다
                 if n in data_blob or n in draft_blob:
                     return True
                 try:

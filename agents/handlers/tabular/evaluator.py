@@ -1,13 +1,13 @@
-"""agents.handlers.tabular.evaluator — 정형 평가 (jh 담당).
+"""agents.handlers.tabular.evaluator — 정형 평가.
 
-기본 임계: tabular_ml val_f1>=0.65, val_accuracy>=0.70. tabular_dl val_f1>=0.70.
+기본 임계: tabular_ml val_f1>=0.65, val_accuracy>=0.70.
 
-Day 11 (jh) — 다음 3가지 보강:
+Day 11 — 다음 3가지 보강:
   1. 베이스라인 격차 (improvement_over_baseline) — "강모델이 더미보다 얼마나 나은가"
   2. CV 통계 (cv_stats) — best_model 의 fold 평균·표준편차 노출 (신뢰구간)
   3. 격차의 통계적 유의성 (lift_significant) — lift > 2 * baseline_cv_std 면 의미있음
 
-Day 12 (jh) — 봉인된 test holdout 으로 최종 판정 (누수 완전 차단):
+Day 12 — 봉인된 test holdout 으로 최종 판정 (누수 완전 차단):
   - 기존: best_model.metrics(=val 점수)로 passed 판정 → 재시도(튜닝) 과정에서
     val 을 거듭 들여다보며 사실상 val 에 과적합될 수 있었음.
   - 변경: val 통과했거나 마지막 재시도일 때만, best_model 을 train+val 에 재적합한
@@ -19,7 +19,6 @@ Day 12 (jh) — 봉인된 test holdout 으로 최종 판정 (누수 완전 차�
 
 CV 평가는 비용을 고려해 다음 가드:
   - n_rows > 50000 → skip (대용량은 hold-out 으로 충분)
-  - tabular_dl → skip (GPU 비용 큼)
   - pipeline.evaluate_with_cv 미존재 (다른 카테고리) → skip
   - CV 데이터도 train+val(=[:n_tr+n_val]) 로 제한 (test 제외 — 봉인 유지).
 """
@@ -28,19 +27,18 @@ from __future__ import annotations
 
 from typing import Any
 
-# Day 11 (jh) — val_r2 임계 추가 (C4 해소). 회귀 task 에서 evaluator 게이트가
+# Day 11 — val_r2 임계 추가 (C4 해소). 회귀 task 에서 evaluator 게이트가
 # 공허 통과하던 문제를 해결. Day10 test_e2e.py 가 직접 assert 하던 보호 장치를
 # evaluator 본체로 흡수.
 THRESHOLDS_BY_CAT = {
     "tabular_ml": {"val_f1": 0.55, "val_r2": 0.30},
-    "tabular_dl": {"val_f1": 0.60},
 }
 
-# Day 11 (jh) — improvement_over_baseline 계산에 사용할 metric 우선순위.
+# Day 11 — improvement_over_baseline 계산에 사용할 metric 우선순위.
 # 분류는 val_f1 우선, 회귀는 val_r2 우선.
 _BASELINE_COMPARE_METRICS = ("val_f1", "val_accuracy", "val_r2")
 
-# Day 11 (jh) — CV 평가 가드. 큰 데이터는 hold-out 으로 충분, CV 비용 폭주 방지.
+# Day 11 — CV 평가 가드. 큰 데이터는 hold-out 으로 충분, CV 비용 폭주 방지.
 _CV_MAX_ROWS = 50_000
 _CV_N_SPLITS = 5
 # 격차가 baseline_std 의 몇 배 이상이면 통계적으로 유의로 표시 (rule-of-thumb)
@@ -50,7 +48,7 @@ _SIGNIFICANCE_THRESHOLD_K = 2.0
 def _find_baseline_metrics(state: Any) -> dict[str, Any]:
     """trained_models 에서 '기준(baseline)' = Dummy(naive) 1개 선택.
 
-    HJ 2026-06-14 — 사용자 지시: 기준은 Dummy 다. 경쟁 모델(LogisticRegression/Ridge)을
+    사용자 지시: 기준은 Dummy 다. 경쟁 모델(LogisticRegression/Ridge)을
     기준으로 삼으면 그건 '기준'이 아니다(다른 모델의 임계치를 기준 삼는 셈). 따라서 4단계
     (metrics_aggregator)와 동일하게 5단계 격차(improvement_over_baseline)·통계적 유의성
     (lift_significant)도 **Dummy 대비**로 판정한다. LR/Ridge 는 비교군에서 제외.
@@ -150,7 +148,7 @@ def _read_leakage_bounds(state: Any) -> tuple[int, int] | None:
 def _should_run_cv(state: Any) -> bool:
     """CV 가드 — 데이터 크면/DL/지원 안되면 skip.
 
-    Day 11 (jh) 추가: state.trained_models 비어있으면 운영 흐름이 아닌
+    Day 11 추가: state.trained_models 비어있으면 운영 흐름이 아닌
     단위/단발 테스트 시나리오로 간주 → skip (CV 비용 0). 운영에선
     training_executor 가 항상 trained_models 채우므로 영향 없음.
     """
@@ -167,7 +165,7 @@ def _should_run_cv(state: Any) -> bool:
 
 
 def _compute_cv_stats_leakage_safe(state: Any, model_name: str, params: dict) -> dict[str, Any]:
-    """Fix 5 (jh/HJ 2026-06-15) — 폴드마다 raw 에서 전처리 재적합한 누수 없는 CV.
+    """Fix 5 — 폴드마다 raw 에서 전처리 재적합한 누수 없는 CV.
 
     기존 _compute_cv_stats 는 '이미 전처리된(스케일된) 행렬'을 받아 KFold 재분할만 했다.
     그러면 스케일/인코딩 통계가 train 전체로 한 번 fit 된 값이라 fold 간에 새어, 스케일
@@ -256,7 +254,7 @@ def _compute_cv_stats_leakage_safe(state: Any, model_name: str, params: dict) ->
 def _compute_cv_stats(state: Any, model_name: str, params: dict) -> dict[str, Any]:
     """주어진 모델을 CV 로 재평가 → fold 통계 반환.
 
-    Day 12 (jh): CV 데이터를 train+val(=[:n_tr+n_val]) 로 제한해 봉인된 test 가
+    Day 12: CV 데이터를 train+val(=[:n_tr+n_val]) 로 제한해 봉인된 test 가
     CV 에도 새지 않도록 한다. 경계 메타가 없으면(폴백) 기존처럼 전체 사용.
 
     Fix 5 (2026-06-15): 누수 없는 폴드별 재전처리 CV 를 우선 시도하고, 실패/미지원 시
@@ -395,7 +393,7 @@ def _check_violations(metrics: dict, thr: dict) -> list[str]:
     return violations
 
 
-# HJ 2026-06-13 — 데이터 인지형(adaptive) 임계. 단일 고정값(THRESHOLDS_BY_CAT)의 한계
+# 데이터 인지형(adaptive) 임계. 단일 고정값(THRESHOLDS_BY_CAT)의 한계
 #   (균형 이진엔 0.55≈랜덤, 불균형엔 weighted-F1 이 다수 클래스로 부풀려 무의미)를 보완.
 _RANDOM_MARGIN = 0.15  # 무작위/기준선 위로 요구하는 절대 마진
 _IMBALANCE_SWITCH = 1.5  # class_imbalance_ratio 이상이면 weighted-F1 → ROC-AUC 로 전환
@@ -460,7 +458,7 @@ def resolve_thresholds(state: Any) -> tuple[dict[str, float], str]:
 def evaluate(state: Any) -> dict[str, Any]:
     best = state.best_model or {}
     metrics = best.get("metrics") or {}
-    thr, thr_desc = resolve_thresholds(state)  # HJ — 데이터 인지형 적응 임계
+    thr, thr_desc = resolve_thresholds(state)  # 데이터 인지형 적응 임계
 
     # 1) val 기반 1차 판정 (best_model.metrics = val 점수).
     val_violations = _check_violations(metrics, thr)
@@ -504,15 +502,15 @@ def evaluate(state: Any) -> dict[str, Any]:
         else:
             rationale = "; ".join(val_violations)
 
-    # HJ 2026-06-13 — 적응형 임계 근거를 rationale 에 노출 (사용자에게 "왜 이 기준" 설명).
+    # 적응형 임계 근거를 rationale 에 노출 (사용자에게 "왜 이 기준" 설명).
     rationale = f"{rationale} · 기준: {thr_desc}"
 
-    # Day 11 (jh) — baseline 대비 격차 계산. baseline 미학습/누락 시 빈 dict.
+    # Day 11 — baseline 대비 격차 계산. baseline 미학습/누락 시 빈 dict.
     # (격차는 학습 시 산출된 val 점수 기준으로 일관되게 계산 — baseline 도 val.)
     baseline = _find_baseline_metrics(state)
     improvement = _compute_improvement(metrics, baseline.get("metrics") or {})
 
-    # Day 11 (jh) — CV 통계 + 통계적 유의성.
+    # Day 11 — CV 통계 + 통계적 유의성.
     # best_model 과 baseline 둘 다 CV 재평가 (가드 통과 시). CV 는 train+val 한정.
     cv_stats: dict[str, Any] = {}
     baseline_cv_stats: dict[str, Any] = {}
@@ -527,7 +525,7 @@ def evaluate(state: Any) -> dict[str, Any]:
     baseline_primary_std = baseline_cv_stats.get("primary_std") if baseline_cv_stats else None
     improvement = _add_significance(improvement, baseline_primary_std)
 
-    # HJ 2026-06-13 — 상대·유의성 게이트(common.gates 표준): 데이터 자신의 Dummy
+    # 상대·유의성 게이트(common.gates 표준): 데이터 자신의 Dummy
     #   baseline 을 통계적으로 유의하게(lift ≥ 2σ) 이겼는지. 고정 임계(절대)와 병행.
     #   lift_significant 가 '명시적 False' 일 때만 패널티 — None(판단불가; CV 미실행/
     #   baseline 없음)은 미패널티 → 회귀 0·하위호환. 절대 임계는 통과했어도 Dummy
@@ -545,13 +543,13 @@ def evaluate(state: Any) -> dict[str, Any]:
         "rationale": rationale,
         "threshold_violations": violations,
         "metrics": metrics,
-        # HJ 2026-06-14 — 적응형 임계값을 구조화 dict 로 노출(프런트 G5 모달이 "지표 vs 임계" 비교 표시).
+        # 적응형 임계값을 구조화 dict 로 노출(프런트 G5 모달이 "지표 vs 임계" 비교 표시).
         #   resolve_thresholds() 가 데이터 종류(회귀/분류)·클래스 수·불균형비 등에 따라 동적으로 산출 →
         #   고정값이 아니라 데이터·카테고리 적응형. {"val_f1": 0.55} / {"val_roc_auc": 0.55} / {"val_r2": 0.30} 등.
         "thresholds": thr,
-        # Day 12 (jh) — 평가 근거·test 봉인 상태 노출.
+        # Day 12 — 평가 근거·test 봉인 상태 노출.
         "eval_basis": eval_basis,  # "test" | "val"
-        "threshold_basis": thr_desc,  # HJ — 적응형 임계 근거(한국어)
+        "threshold_basis": thr_desc,  # 적응형 임계 근거(한국어)
         "test_held_out": test_held_out,  # True 면 이번 평가에서 test 미사용(봉인)
         "test_metrics": test_metrics,  # test 1회 측정값 (미측정 시 빈 dict)
         "val_passed": val_passed,

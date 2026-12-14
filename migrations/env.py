@@ -27,7 +27,7 @@ config.set_main_option("sqlalchemy.url", DATABASE_URL)
 
 # 모델 메타데이터 — Day02 에서 ada.db.models 가 만들어지면 import
 try:
-    from ada.db.models import Base  # noqa: WPS433
+    from ada.db.models import Base
 
     target_metadata = Base.metadata
 except Exception:  # pragma: no cover - Day01 시점에는 ada.db 가 비어있을 수 있음

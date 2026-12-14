@@ -16,11 +16,11 @@ from ada.core.state import PipelineState
 from ada.observability.metrics import record_kb_citation
 from agents.base import BaseAgent
 
-VALID_CATEGORIES = ("tabular_ml", "tabular_dl", "timeseries", "anomaly_detection")
+VALID_CATEGORIES = ("tabular_ml",)
 
 SYSTEM_PROMPT = """당신은 데이터 분석 파이프라인 입력 검증 전문가입니다.
 사용자가 제공한 데이터 카테고리, 타겟 컬럼, 자유 질문을 분석하여
-task 유형(classification/regression/forecasting/anomaly_detection)을
+task 유형(classification/regression)을
 JSON 만 응답하세요.
 
 응답 형식 (반드시 이 키만 포함):
@@ -35,7 +35,7 @@ JSON 만 응답하세요.
 class SupervisorAgent(BaseAgent):
     uses_llm = True
     model_name = "claude-sonnet-4-6"
-    # HJ 2026-06-16 — ErrorKB 조회로 과거 오류 패턴 인지. rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.
+    # ErrorKB 조회로 과거 오류 패턴 인지. rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.
     uses_db_session = True
     rag_reader = True
 
@@ -63,7 +63,7 @@ class SupervisorAgent(BaseAgent):
             # 3) HITL — 자동 재시도 한도 초과 시 인간 개입
             if state.retry_count >= 2:
                 try:
-                    import redis.asyncio as aioredis  # noqa: WPS433
+                    import redis.asyncio as aioredis
 
                     r = await aioredis.from_url(settings.redis_url)
                     await r.set(f"ada:hitl:{state.job_id}", "1", ex=86400)
@@ -75,18 +75,16 @@ class SupervisorAgent(BaseAgent):
                     next_agent="error_recovery",
                 )
 
-            # 4) Task 분류 — 100% 룰 기반 (HJ 2026-06-09 G1 단축 I)
+            # 4) Task 분류 — 100% 룰 기반
             #    a. state.task 가 이미 명시되면 그대로 사용
-            #    b. category=anomaly_detection → task=anomaly_detection (1:1)
-            #    c. category=timeseries → task=forecasting (1:1)
-            #    d. tabular: 'auto' 그대로 두고 data_profiler 가 dtype·nunique 룰로 확정
+            #    b. tabular: 'auto' 그대로 두고 data_profiler 가 dtype·nunique 룰로 확정
             #       (그 시점에 target dtype 이 명확해 룰 정확도 100%)
             # → supervisor 의 LLM 호출 완전 제거. 단축 ~15s (tabular 케이스).
             task = self._classify_task_rule(state)
 
             return state.with_update(
                 task=task,  # "auto" 가능 — data_profiler 가 최종 결정
-                # HJ 2026-06-13 — 파이프라인 진입(첫 시작·재시작 공통) 시 게이트 자동통과 카운터 리셋.
+                # 파이프라인 진입(첫 시작·재시작 공통) 시 게이트 자동통과 카운터 리셋.
                 #   auto_error_handler 가 오류를 auto-resolve 하고 supervisor 로 재시작할 때
                 #   re_loop/baseline_re_loop 잔여가 남으면 G2~G4 게이트가 자동통과(사용자 선택 스킵)된다.
                 #   error_recovery 경로는 이미 리셋하지만 auto_error_handler→supervisor 경로는 미차단이라
@@ -101,20 +99,14 @@ class SupervisorAgent(BaseAgent):
         """G1 단축 I — category 기반 룰 분류. 'auto' 반환 시 data_profiler 가 dtype 으로 확정.
 
         반환값:
-          - 'classification' | 'regression' | 'forecasting' | 'anomaly_detection'
+          - 'classification' | 'regression'
           - 'auto' : tabular 케이스 — data_profiler 의 `_resolve_task_from_profile` 가
                      target dtype·nunique 로 최종 결정 (LLM 호출 없음).
         """
         # a. 사용자가 명시한 task 그대로
         if state.task and state.task not in ("auto", "", "unknown"):
             return state.task
-        # b. anomaly_detection 카테고리 → task 1:1
-        if state.category == "anomaly_detection":
-            return "anomaly_detection"
-        # c. timeseries 카테고리 → forecasting 1:1
-        if state.category == "timeseries":
-            return "forecasting"
-        # d. tabular: target dtype 없으면 LLM 폴백
+        # b. tabular: target dtype 없으면 LLM 폴백
         return "auto"
 
     # ------------------------------------------------------------------
@@ -152,11 +144,7 @@ class SupervisorAgent(BaseAgent):
         # pending/auto 는 data_profiler 가 자동 감지하는 플레이스홀더 → 여기서 거부 금지
         if state.category not in VALID_CATEGORIES and state.category not in ("pending", "auto"):
             errs.append(f"유효하지 않은 카테고리: {state.category}")
-        # CS 2026-06-11 — wide-format(시점 컬럼이 헤더인) 시계열 데이터는 단일
-        # target_column 이 없을 수 있음. timeseries handler 가 target_column=None
-        # 을 graceful 하게 처리(타겟 자동 추천 + timeseries_warning)하므로,
-        # 여기서 하드 차단하면 정상 분류된 wide-format 데이터가 pipeline_ended_with_error
-        # 로 떨어짐. schema_validator 도 동일 사유로 강제 변경 대신 warning 으로 완화함.
+        # target_column 미지정은 여기서 차단하지 않는다 (data_profiler 가 자동 식별).
         if not state.file_id:
             errs.append("file_id 누락")
         return len(errs) == 0, errs

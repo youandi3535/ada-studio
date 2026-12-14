@@ -264,8 +264,8 @@ def _schedule_validate_and_record(
         try:
             import asyncio as _aio
 
-            from ada.db.models import FailureLog  # noqa: WPS433
-            from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+            from ada.db.models import FailureLog
+            from ada.db.session import AsyncSessionLocal
 
             # Python 은 except 절 종료 시 e 를 삭제하므로 클로저 캡처 전에 보존.
             _err_msg = f"validate_and_record import failed: {e}"[:2000]
@@ -389,7 +389,7 @@ class AutoErrorHandler:
             reason=reason,
             fingerprint=fp["hash"][:16],
         )
-        # ★ 무한 재처리 방지(HJ 2026-06-19): 분류 즉시 classified_as 를 세운다.
+        # ★ 무한 재처리 방지: 분류 즉시 classified_as 를 세운다.
         #   데몬 쿼리가 classified_as IS NULL 인 row 만 잡으므로, 한 번 시도(Tier 0~3)한 오류는
         #   다음 폴에서 다시 안 잡힌다. (기존엔 마킹이 없어 같은 오류를 5초마다 영원히 재시도했다.)
         log_row.classified_as = cls.value
@@ -816,7 +816,7 @@ async def capture_and_handle(
 
             # R-103: 원본(미마스킹) 에러는 raw_error_encrypted 에 암호화 저장.
             # 평문 컬럼은 redactor 통과한 clean_msg/clean_stack 만 들어간다.
-            from ada.security.raw_error_crypto import encrypt_raw_error  # noqa: WPS433
+            from ada.security.raw_error_crypto import encrypt_raw_error
 
             raw_blob = encrypt_raw_error(f"{error_message}\n---STACK---\n{stack_trace or ''}")
 

@@ -1,4 +1,4 @@
-"""agents.handlers.tabular.archetype — 정형 데이터 archetype 분류 + 적합 결정 규칙 (jh 담당).
+"""agents.handlers.tabular.archetype — 정형 데이터 archetype 분류 + 적합 결정 규칙.
 
 설계 의도
 =========
@@ -20,8 +20,8 @@ output_extras 는 archetype 결과 1개만 읽으면 데이터 맞춤 결정을 
 priority 0 (긴급 — 다른 결정 우선) :
   - target_leakage_suspected : profile.target_leakage_suspects 존재. 모델 학습보다
     누수 컬럼 제거 권고가 우선.
-  - extreme_imbalance         : class_imbalance_ratio ≥ 1000. tabular_ml 부적합 →
-    anomaly_detection 카테고리 권고. 일반 SMOTE 도 메모리 폭주.
+  - extreme_imbalance         : class_imbalance_ratio ≥ 1000. 클래스 가중치 + 비용 기반
+    임계값 필수, 결과 신뢰도 낮음 경고. 일반 SMOTE 는 메모리 폭주.
 
 priority 1 (데이터 형태에 따른 모델 가이드) :
   - p_gg_n                   : n_features ≥ n_rows / 2. RF/XGB 과적합 위험,
@@ -50,7 +50,6 @@ expected_decisions
   preprocessing_must : preprocessing_plan 에 반드시 포함돼야 할 transform 명
   preprocessing_should_not : 포함되면 안 되는 transform 명
   insight_must_mention : insight 텍스트가 반드시 인용해야 할 키워드
-  proposer_recommends_category : G1/G2 에서 권고해야 할 카테고리 (anomaly_detection 등)
   threshold_strategy : "f1_max" / "cost_min" / "recall_min" 등 분류 임계치 전략
   warnings : 사용자에게 노출해야 할 경고 텍스트
 
@@ -98,9 +97,8 @@ EXPECTED_DECISIONS: dict[str, dict[str, Any]] = {
         # 누수 의심 시엔 보수적 모델 권고 (강력한 GBDT 가 누수 그대로 학습할 위험)
     },
     "extreme_imbalance": {
-        "proposer_recommends_category": "anomaly_detection",
-        "insight_must_mention": ["극단 불균형", "이상탐지"],
-        "warnings": ["클래스 비율 1:1000 이상 — 정형 분류보다 이상탐지 카테고리 권고"],
+        "insight_must_mention": ["극단 불균형"],
+        "warnings": ["클래스 비율 1:1000 이상 — 소수 클래스 표본이 적어 결과 신뢰도 낮음 (가중치·비용 기반 임계값 적용)"],
         "preprocessing_should_not": ["smote_resample"],  # 메모리 폭주
         "threshold_strategy": "cost_min",
     },

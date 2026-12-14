@@ -1,11 +1,7 @@
 # =============================================================
-# handlers-tabular.txt  -  정형 ML/DL 카테고리 (jh 단독)
+# handlers-tabular.txt  -  정형 ML 모델 라이브러리
 # =============================================================
-# 본 파일은 jh (tabular_ml + tabular_dl 종주) 가 단독 수정.
-# .github/CODEOWNERS 에 @jh 로 강제.
-#
-# scikit-learn, optuna, shap, torch, transformers 는
-# worker.txt 에서 공통으로 제공 (모든 카테고리가 의존).
+# scikit-learn, optuna, shap 은 worker.txt 에서 제공.
 # =============================================================
 
 # Gradient Boosting (정형 ML)
@@ -13,12 +9,5 @@ xgboost==2.0.3
 lightgbm==4.3.0
 catboost==1.2.5
 
-# 클래스 불균형 (Day 2 jh — SMOTE)
+# 클래스 불균형 (SMOTE)
 imbalanced-learn==0.12.4   # 0.12.2 는 scikit-learn==1.5.0(worker.txt)에서 import 자체가 깨짐(_get_column_indices 이동). 0.12.4 가 sklearn 1.5 호환 — 사용자 승인.
-
-# 정형 DL (Day 6 jh 본구현 시 활성화)
-# pytorch-tabular==1.1.0     # TabTransformer / FT-Transformer / NODE / TabNet 통합
-# pytorch-frame==0.2.4       # (선택) tabular DL 추가 백본
-
-# HPO warm-start (Day 6 jh — R-1006)
-# flaml==2.1.2               # warm-start 자동 시드

@@ -76,7 +76,7 @@ class CompatMemorySaver:
 # Redis 직렬화 헬퍼 (cross-task HITL)
 # ---------------------------------------------------------------------------
 def _get_redis():
-    import redis  # noqa: WPS433
+    import redis
 
     return redis.Redis.from_url(settings.redis_url)
 

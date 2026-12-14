@@ -14,7 +14,7 @@ from outputs.carriers.templates_init import _split_label, init_registry
 from outputs.context.schema import ReportContext
 
 # CI 등 python-pptx 미설치 환경에서는 이 모듈 전체 skip (collection 차단 방지).
-# 런타임 carrier 코드는 pptx 를 함수 내부에서 lazy import 하므로 무관. jh 2026-06-12.
+# 런타임 carrier 코드는 pptx 를 함수 내부에서 lazy import 하므로 무관. .
 _pptx = pytest.importorskip("pptx")
 Presentation = _pptx.Presentation
 Cm = pytest.importorskip("pptx.util").Cm
@@ -110,7 +110,9 @@ class TestSmokeRender:
     def test_icon_columns(self):
         init_registry()
         slide, _ = _blank_slide()
-        sl = _slide_spec(body_outline=["데이터 · 891명 학습", "패턴 · 성별 55%p", "모델 · 0.788 달성", "액션 · 정책 제언"])
+        sl = _slide_spec(
+            body_outline=["데이터 · 891명 학습", "패턴 · 성별 55%p", "모델 · 0.788 달성", "액션 · 정책 제언"]
+        )
         REGISTRY.get("icon_columns").draw(slide, sl, self._ctx(), *PALETTE)
         assert len(slide.shapes) >= 12
 
@@ -165,14 +167,17 @@ class TestVisualFixes20260612:
     def test_cover_title_size_shrinks(self):
         from outputs.carriers.pptx_designer import _cover_title_size
 
-        # jh 2026-06-12 — 사이즈 사다리 재보정(48→40) 동기화: 짧은 제목 40, 34자 초과 24
+        # 사이즈 사다리 재보정(48→40) 동기화: 짧은 제목 40, 34자 초과 24
         assert _cover_title_size("짧은 제목") == 40
         assert _cover_title_size("가" * 44) == 24
 
     def test_clip_sentence_no_midword_cut(self):
         from outputs.carriers.templates_init import _clip_sentence
 
-        s = "데이터 특성 기반 점수 매트릭스로 상위 3종 자동 선정, 고카디널리티 변수 처리 강점이 결정적이었으며 추가 검증 예정"
+        s = (
+            "데이터 특성 기반 점수 매트릭스로 상위 3종 자동 선정, 고카디널리티 변수 처리 강점이 결정적이었으며 추가 "
+            "검증 예정"
+        )
         out = _clip_sentence(s, 40)
         assert len(out) <= 41
         assert out.endswith("…")

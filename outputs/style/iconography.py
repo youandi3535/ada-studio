@@ -7,9 +7,6 @@ from __future__ import annotations
 
 _CATEGORY_ICONS: dict[str, list[str]] = {
     "tabular_ml": ["table", "cpu", "bar-chart-3", "git-branch", "target", "shield-check"],
-    "tabular_dl": ["layers", "cpu", "network", "git-branch", "target", "shield-check"],
-    "timeseries": ["trending-up", "calendar", "activity", "clock", "target", "shield-check"],
-    "anomaly_detection": ["alert-triangle", "search", "shield-alert", "filter", "target", "shield-check"],
 }
 
 # 일반 아이콘 — 모든 보고서 공통
@@ -39,6 +36,3 @@ def lucide_icon_name(concept: str) -> str | None:
     return _COMMON_ICONS.get(concept.lower())
 
 
-def icon_url(name: str) -> str:
-    """lucide 아이콘 CDN URL (HTML carrier 가 사용)."""
-    return f"https://unpkg.com/lucide-static@latest/icons/{name}.svg"

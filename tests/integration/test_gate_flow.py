@@ -116,23 +116,6 @@ def test_all_gates_have_apply_choice():
 
 
 @pytest.mark.integration
-def test_g3_apply_choice_changes_category():
-    """G3 사용자가 시계열 방법론 고르면 state.category 가 timeseries 로 변경된다."""
-    from ada.core.state import PipelineState
-    from agents.gates.methodology_proposer import MethodologyProposerAgent
-
-    state = PipelineState(job_id="t1", file_id="x.csv", category="tabular_ml", user_intent="원본")
-    agent = MethodologyProposerAgent()
-    proposals = [
-        {"id": 1, "title": "단기 시계열 예측 (LSTM/Prophet)", "rationale": "시계열 예측", "score": 0.9},
-        {"id": 2, "title": "정형 ML 분류", "rationale": "분류", "score": 0.7},
-    ]
-    new_state = agent._apply_choice(state, {"adopted_rank": 1}, proposals)
-    assert new_state.category == "timeseries"
-    assert "방법론:" in (new_state.user_intent or "")
-
-
-@pytest.mark.integration
 def test_g4_apply_choice_seeds_model_candidates():
     """G4 사용자가 'Gradient Boosting 앙상블' 고르면 model_candidates 가 미리 채워진다."""
     from ada.core.state import PipelineState
@@ -208,45 +191,18 @@ def test_resume_loop_does_not_exit_on_best_model():
 
 
 # =============================================================================
-# 4) training_tasks — ada.training.run 라우팅 + HEAVY_MODELS
+# 4) Celery include — 워커 시작 시 task 모듈 자동 import
 # =============================================================================
 
 
 @pytest.mark.integration
-def test_training_task_registered_and_routed():
-    """training_tasks 모듈이 임포트 가능하고, ada.training.run 이 training 큐로 라우팅."""
-    from orchestrator.runner import celery_app
-    from orchestrator.training_tasks import HEAVY_MODELS, is_heavy_model, train_model_task
-
-    # task name
-    assert train_model_task.name == "ada.training.run"
-    # 라우팅 패턴
-    assert celery_app.conf.task_routes["ada.training.*"]["queue"] == "training"
-    # HEAVY_MODELS 셋
-    expected_heavy = {
-        "TabTransformer",
-        "FTTransformer",
-        "TabPFN",
-        "Informer",
-        "TFT",
-        "PatchTST",
-        "AutoEncoder",
-        "TranAD",
-        "AnomalyTransformer",
-    }
-    assert HEAVY_MODELS == frozenset(expected_heavy)
-    assert is_heavy_model("TabTransformer") is True
-    assert is_heavy_model("XGBoost") is False
-
-
-@pytest.mark.integration
 def test_celery_app_includes_task_modules():
-    """worker 시작 시 harness_tasks / training_tasks 가 자동 import 되도록 include 설정."""
+    """worker 시작 시 harness_tasks / backup_tasks 가 자동 import 되도록 include 설정."""
     from orchestrator.runner import celery_app
 
     include = list(celery_app.conf.include or [])
     assert "orchestrator.harness_tasks" in include
-    assert "orchestrator.training_tasks" in include
+    assert "orchestrator.backup_tasks" in include
 
 
 # =============================================================================

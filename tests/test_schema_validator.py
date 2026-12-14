@@ -23,9 +23,3 @@ def test_tabular_ml_ok():
     v = SchemaValidatorAgent._validate(profile, CATEGORY_RULES["tabular_ml"])
     assert v["is_valid"]
 
-
-def test_timeseries_requires_date():
-    profile = {"rows": 200, "cols": 3, "has_target": True}
-    v = SchemaValidatorAgent._validate(profile, CATEGORY_RULES["timeseries"])
-    assert not v["is_valid"]
-    assert any("날짜" in e for e in v["errors"])

@@ -1,4 +1,4 @@
-"""agents.handlers.tabular.eda — 정형 EDA (jh 담당).
+"""agents.handlers.tabular.eda — 정형 EDA.
 
 2026-06-11 — charts() 가 (paths, meta) 튜플 반환으로 확장.
 meta 는 EDAChart 필드 (x/finding/numbers/title_ko/chart_type) 로,
@@ -18,7 +18,7 @@ def charts(df: Any, state: Any) -> tuple[list[str], list[dict]]:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt  # noqa: WPS433
 
-    from agents.handlers.common.shared import save_chart_to_minio
+    from agents.handlers.common.shared import save_chart
 
     paths: list[str] = []
     meta: list[dict] = []
@@ -31,7 +31,7 @@ def charts(df: Any, state: Any) -> tuple[list[str], list[dict]]:
             fig, ax = plt.subplots(figsize=(8, 4))
             miss.plot(kind="barh", ax=ax)
             ax.set_title("Missing rate (top 20) — tabular")
-            p = save_chart_to_minio(fig, kind="tabular/missing", job_id=state.job_id)
+            p = save_chart(fig, kind="tabular/missing", job_id=state.job_id)
             if p:
                 paths.append(p)
                 top = miss_all[miss_all > 0].head(3)
@@ -64,7 +64,7 @@ def charts(df: Any, state: Any) -> tuple[list[str], list[dict]]:
                 df[c].plot(kind="hist", ax=ax, bins=30)
                 ax.set_title(str(c))
             fig.tight_layout()
-            p = save_chart_to_minio(fig, kind="tabular/hist", job_id=state.job_id)
+            p = save_chart(fig, kind="tabular/hist", job_id=state.job_id)
             if p:
                 paths.append(p)
                 meta.append(_hist_meta(df, num_cols, p))
@@ -83,14 +83,14 @@ def charts(df: Any, state: Any) -> tuple[list[str], list[dict]]:
             ax.set_yticklabels(corr.columns)
             fig.colorbar(im, ax=ax)
             ax.set_title("Correlation")
-            p = save_chart_to_minio(fig, kind="tabular/corr", job_id=state.job_id)
+            p = save_chart(fig, kind="tabular/corr", job_id=state.job_id)
             if p:
                 paths.append(p)
                 meta.append(_corr_meta(corr, p))
         except Exception:
             pass
 
-    # 4) Day 11 (jh) — target ↔ feature 관계 차트
+    # 4) Day 11 — target ↔ feature 관계 차트
     target = getattr(state, "target_column", None)
     if target and target in df.columns and len(num_cols):
         try:
@@ -116,7 +116,7 @@ def charts(df: Any, state: Any) -> tuple[list[str], list[dict]]:
 
 
 # ==============================================================
-# meta 계산 — 차트별 실수치 finding (2026-06-11 jh)
+# meta 계산 — 차트별 실수치 finding
 # ==============================================================
 
 
@@ -248,7 +248,7 @@ def _build_target_feature_chart(df: Any, target: str, num_cols: Any, state: Any)
     import matplotlib.pyplot as plt
     import numpy as np
 
-    from agents.handlers.common.shared import save_chart_to_minio
+    from agents.handlers.common.shared import save_chart
 
     # target 이 num_cols 에 들어가있을 수 있음 → 제외
     feature_cols = [c for c in num_cols if c != target][:6]
@@ -312,7 +312,7 @@ def _build_target_feature_chart(df: Any, target: str, num_cols: Any, state: Any)
 
     fig.suptitle(f"Target ↔ Feature 관계 ({'분류' if is_classification else '회귀'})", fontsize=12)
     fig.tight_layout()
-    return save_chart_to_minio(fig, kind="tabular/target_feature", job_id=state.job_id)
+    return save_chart(fig, kind="tabular/target_feature", job_id=state.job_id)
 
 
 # ==============================================================
@@ -345,7 +345,7 @@ def _build_outlier_chart(df: Any, state: Any) -> str | None:
     import matplotlib.pyplot as plt  # noqa: WPS433
     import pandas as pd  # noqa: WPS433
 
-    from agents.handlers.common.shared import save_chart_to_minio
+    from agents.handlers.common.shared import save_chart
 
     ratios = _outlier_ratios(df)
     if not ratios:
@@ -358,7 +358,7 @@ def _build_outlier_chart(df: Any, state: Any) -> str | None:
     ax.set_title("Outlier rate by feature (IQR 1.5) — tabular")
     ax.set_xlabel("outlier ratio")
     fig.tight_layout()
-    return save_chart_to_minio(fig, kind="tabular/outlier", job_id=state.job_id)
+    return save_chart(fig, kind="tabular/outlier", job_id=state.job_id)
 
 
 def _outlier_meta(df: Any, path: str) -> dict:

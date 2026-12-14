@@ -1,9 +1,8 @@
-"""tests.handlers.tabular.test_selector — Day 11 (jh) baseline 도입 검증.
+"""tests.handlers.tabular.test_selector — Day 11 baseline 도입 검증.
 
 검증 범위:
   - selector.score() 가 baselines 키 반환
   - 분류/회귀별 baseline 모델 차별화
-  - tabular_dl 은 baseline 비활성
   - pipeline._build_model 이 Dummy/LogisticRegression/Ridge 학습 가능
   - SUPPORTED_MODELS 에 baseline 포함
   - evaluator.improvement_over_baseline 계산 정확성
@@ -60,12 +59,6 @@ class TestSelectorBaselines:
         state = state.with_update(data_profile={**state.data_profile, "class_distribution": {}})
         result = score(state, recipes=[])
         assert result["baselines"] == ["Dummy", "Ridge"]
-
-    def test_tabular_dl_has_no_baselines(self):
-        from agents.handlers.tabular.selector import score
-
-        result = score(self._state(category="tabular_dl"), recipes=[])
-        assert result["baselines"] == [], "tabular_dl 은 baseline 비활성"
 
     def test_top3_unchanged_when_baselines_added(self):
         """top3 길이는 기존대로 3 유지 — G4 UI 호환."""
@@ -262,7 +255,7 @@ class TestEvaluatorImprovementOverBaseline:
         assert result["baseline_used"] == {}
 
     def test_baseline_fixed_to_dummy_even_with_multiple_names(self):
-        """기준은 항상 Dummy (HJ 2026-06-14 지시). baseline_model_names 에 경쟁 모델
+        """기준은 항상 Dummy. baseline_model_names 에 경쟁 모델
         (LogisticRegression)이 끼어 있어도 Dummy 를 기준으로 격차를 판정한다 —
         경쟁 모델을 '기준' 으로 삼으면 다른 모델의 임계치를 기준 삼는 셈이라 제외."""
         from ada.core.state import PipelineState
@@ -332,7 +325,7 @@ class TestInsightBaselineCitation:
 
 
 # ---------------------------------------------------------------------------
-# Day 11 (jh) — CV stats + 통계적 유의성
+# Day 11 — CV stats + 통계적 유의성
 # ---------------------------------------------------------------------------
 
 
@@ -340,7 +333,7 @@ class TestCvStats:
     """pipeline.evaluate_with_cv + evaluator 가 cv_stats 를 노출하는지 검증.
 
     실데이터 로딩 없는 단위 테스트만. 운영 경로(evaluator.evaluate 의
-    _compute_cv_stats)는 load_dataframe_from_state 가 MinIO 의존이라
+    _compute_cv_stats)는 load_dataframe_from_state 가 파일 저장소 의존이라
     별도 통합 테스트로 (E2E 에서 자연스럽게 검증됨).
     """
 
@@ -480,16 +473,6 @@ class TestCvStats:
         )
         assert _should_run_cv(state_big) is False
 
-        # DL → skip
-        state_dl = PipelineState(
-            job_id="t",
-            file_id="m",
-            category="tabular_dl",
-            data_profile={"rows": 1000},
-            trained_models=[{"model_name": "FTTransformer", "metrics": {"val_f1": 0.8}}],
-        )
-        assert _should_run_cv(state_dl) is False
-
         # trained_models 비어있음 (단발 테스트 시나리오) → skip
         state_no_trained = PipelineState(
             job_id="t",
@@ -577,14 +560,14 @@ class TestCvStats:
 
 
 # ---------------------------------------------------------------------------
-# Day 11 (jh) — Learning Curve (overfit/underfit 진단)
+# Day 11 — Learning Curve (overfit/underfit 진단)
 # ---------------------------------------------------------------------------
 
 
 class TestLearningCurve:
     """output_extras._build_learning_curve_chart 검증.
 
-    실제 MinIO/모델 재로드는 운영 환경 필수. 단위 테스트는 가드 로직과
+    실제 파일 저장소/모델 재로드는 운영 환경 필수. 단위 테스트는 가드 로직과
     skip 조건만 검증 — 차트 자체는 helper 가 None 반환하는지로 간접 확인.
     """
 
@@ -608,13 +591,6 @@ class TestLearningCurve:
             state = self._state(model_name=name)
             assert _build_learning_curve_chart(state) is None, f"{name} 은 skip 해야 함"
 
-    def test_skips_when_dl_category(self):
-        """tabular_dl 카테고리 → skip (DL 비용)."""
-        from agents.handlers.tabular.output_extras import _build_learning_curve_chart
-
-        state = self._state(category="tabular_dl", model_name="FTTransformer")
-        assert _build_learning_curve_chart(state) is None
-
     def test_skips_when_large_data(self):
         """n_rows > 5000 → skip (비용 폭주)."""
         from agents.handlers.tabular.output_extras import _build_learning_curve_chart
@@ -637,7 +613,7 @@ class TestLearningCurve:
         assert _build_learning_curve_chart(state) is None
 
     def test_skips_gracefully_when_model_reload_fails(self):
-        """MinIO 없는 환경에서 모델 재로드 실패 → None 반환 (예외 없음)."""
+        """파일 저장소 없는 환경에서 모델 재로드 실패 → None 반환 (예외 없음)."""
         from agents.handlers.tabular.output_extras import _build_learning_curve_chart
 
         # 실 데이터 없는 단위 테스트 환경 → _try_reload_model_and_data 가 실패 → None
@@ -658,7 +634,7 @@ class TestLearningCurve:
 
 
 # ---------------------------------------------------------------------------
-# Day 11 (jh) — selector 점수 매트릭스 (신호 기반 top3 자동 선정)
+# Day 11 — selector 점수 매트릭스 (신호 기반 top3 자동 선정)
 # ---------------------------------------------------------------------------
 
 
@@ -774,15 +750,6 @@ class TestSelectorScoreMatrix:
         for name, sc in ms.items():
             assert 0 <= sc <= 1.0, f"{name} 점수 {sc} 가 [0,1] 밖"
 
-    def test_dl_category_unchanged(self):
-        """tabular_dl 카테고리는 기존대로 트랜스포머 3종 (점수 매트릭스 무관)."""
-        from agents.handlers.tabular.selector import score
-
-        state = self._state()
-        state = state.with_update(category="tabular_dl")
-        result = score(state, recipes=[])
-        assert result["top3"] == ["FTTransformer", "TabTransformer", "TabPFN"]
-
     def test_deterministic_with_same_signals(self):
         """같은 signals → 같은 top3 (결정적)."""
         from agents.handlers.tabular.selector import score
@@ -804,7 +771,7 @@ class TestSelectorScoreMatrix:
 
 
 # ---------------------------------------------------------------------------
-# Day 11 (jh) — 다중 지표 보강 (PR AUC / MCC / log_loss / Brier / 잔차 / val_r2 임계)
+# Day 11 — 다중 지표 보강 (PR AUC / MCC / log_loss / Brier / 잔차 / val_r2 임계)
 # ---------------------------------------------------------------------------
 
 
@@ -938,7 +905,7 @@ class TestExtendedMetrics:
 
 
 # ---------------------------------------------------------------------------
-# Day 11 (jh) — 잔차 차트 (회귀 진단)
+# Day 11 — 잔차 차트 (회귀 진단)
 # ---------------------------------------------------------------------------
 
 
@@ -981,7 +948,7 @@ class TestResidualChart:
             assert _build_residual_chart(state) is None, f"{name} 은 skip"
 
     def test_skips_gracefully_when_model_reload_fails(self):
-        """MinIO 없는 환경에서 모델 재로드 실패 → None 반환."""
+        """파일 저장소 없는 환경에서 모델 재로드 실패 → None 반환."""
         from agents.handlers.tabular.output_extras import _build_residual_chart
 
         state = self._state(model_name="RandomForest")
@@ -991,14 +958,14 @@ class TestResidualChart:
 
 
 # ---------------------------------------------------------------------------
-# Day 11 (jh) — diagnostics 모듈 (Permutation / PDP / QQ Plot)
+# Day 11 — diagnostics 모듈 (Permutation / PDP / QQ Plot)
 # ---------------------------------------------------------------------------
 
 
 class TestDiagnostics:
     """diagnostics 차트 3종의 가드 + 안전 동작 검증.
 
-    실제 차트 생성은 MinIO + 모델 재로드 필요 → 운영 환경에서만.
+    실제 차트 생성은 파일 저장소 + 모델 재로드 필요 → 운영 환경에서만.
     단위 테스트는 가드 로직과 graceful skip 만.
     """
 
@@ -1032,12 +999,6 @@ class TestDiagnostics:
             state = self._state(model_name=name)
             assert permutation_importance_chart(state) is None
 
-    def test_permutation_skips_when_dl(self):
-        from agents.handlers.tabular.diagnostics import permutation_importance_chart
-
-        state = self._state(category="tabular_dl", model_name="FTTransformer")
-        assert permutation_importance_chart(state) is None
-
     def test_permutation_skips_when_large_data(self):
         from agents.handlers.tabular.diagnostics import permutation_importance_chart
 
@@ -1048,7 +1009,7 @@ class TestDiagnostics:
         from agents.handlers.tabular.diagnostics import permutation_importance_chart
 
         state = self._state(model_name="RandomForest")
-        # MinIO 없는 단위 환경 → 재로드 실패 → None
+        # 파일 저장소 없는 단위 환경 → 재로드 실패 → None
         assert permutation_importance_chart(state) is None
 
     # ───── pdp_chart ─────
@@ -1057,12 +1018,6 @@ class TestDiagnostics:
         from agents.handlers.tabular.diagnostics import pdp_chart
 
         state = self._state(model_name="Dummy")
-        assert pdp_chart(state) is None
-
-    def test_pdp_skips_when_dl(self):
-        from agents.handlers.tabular.diagnostics import pdp_chart
-
-        state = self._state(category="tabular_dl", model_name="FTTransformer")
         assert pdp_chart(state) is None
 
     def test_pdp_skips_gracefully_when_reload_fails(self):
@@ -1105,7 +1060,7 @@ class TestDiagnostics:
 
 
 # ---------------------------------------------------------------------------
-# Day 11 (jh) — EDA 보강 (id-like / target leakage / mutual_info / target↔feature)
+# Day 11 — EDA 보강 (id-like / target leakage / mutual_info / target↔feature)
 # ---------------------------------------------------------------------------
 
 
@@ -1231,7 +1186,7 @@ class TestEdaEnhancement:
         assert isinstance(result.get("mutual_info_top", {}), dict)
 
     def test_eda_charts_include_target_feature_chart(self):
-        """eda.charts() 가 4번째 차트(target↔feature) 시도 — MinIO 환경에선 실제 path 생성."""
+        """eda.charts() 가 4번째 차트(target↔feature) 시도 — 파일 저장소 환경에선 실제 path 생성."""
         from agents.handlers.tabular.eda import charts
 
         rng = np.random.RandomState(42)
@@ -1242,7 +1197,7 @@ class TestEdaEnhancement:
                 "y": rng.randint(0, 2, size=100),
             }
         )
-        # MinIO 없는 단위 환경 → save 가 실패하면 None 이 paths 에 안 들어감.
+        # 파일 저장소 없는 단위 환경 → save 가 실패하면 None 이 paths 에 안 들어감.
         # 2026-06-11 — charts() 는 (paths, meta) 튜플 반환 (EDAChart 메타 채널).
         result = charts(df, self._state())
         assert isinstance(result, tuple) and len(result) == 2
@@ -1254,7 +1209,7 @@ class TestEdaEnhancement:
 
 
 # ---------------------------------------------------------------------------
-# Day 11 (jh) — insight 풀 보강 (모든 신규 메타데이터 노출 + fallback 인용)
+# Day 11 — insight 풀 보강 (모든 신규 메타데이터 노출 + fallback 인용)
 # ---------------------------------------------------------------------------
 
 

@@ -1,4 +1,4 @@
-"""agents.handlers.tabular.diagnostics — 정형 진단 차트 (jh 담당, Day 11).
+"""agents.handlers.tabular.diagnostics — 정형 진단 차트.
 
 해석성·설명가능성 보강을 위한 진단 차트 3종을 한 모듈에 모음.
 output_extras 가 점점 비대해지는 걸 막고, 진단 코드만 분리 테스트 가능하게 함.
@@ -12,7 +12,7 @@ output_extras 가 점점 비대해지는 걸 막고, 진단 코드만 분리 테
   3. qq_plot_chart                : 회귀 한정. 잔차의 정규성을 QQ plot 으로
      검증. 직선이면 정규분포(모델 가정 OK), 휘면 비정규(비선형 모델 필요).
 
-전부 jh 영역. output_extras 가 직접 import 해서 assets() 진입점에서 호출.
+전부 tabular 영역. output_extras 가 직접 import 해서 assets() 진입점에서 호출.
 """
 
 from __future__ import annotations
@@ -57,13 +57,11 @@ def _common_guards(state: Any) -> bool:
     model_name = bm.get("model_name")
     if not model_name or is_baseline_model(model_name):
         return False
-    if getattr(state, "category", "") == "tabular_dl":
-        return False
     return True
 
 
 def permutation_importance_chart(state: Any) -> str | None:
-    """Permutation Importance 차트 → MinIO path.
+    """Permutation Importance 차트 → 저장소 키.
 
     가드:
       - 공통 가드 (baseline/DL/no_model) 실패 → skip
@@ -87,7 +85,7 @@ def permutation_importance_chart(state: Any) -> str | None:
         import numpy as np
         from sklearn.inspection import permutation_importance
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         model_obj, X_val, y_val = reload
         is_clf = _is_classification_from_state(state)
@@ -133,7 +131,7 @@ def permutation_importance_chart(state: Any) -> str | None:
         ax.grid(True, axis="x", alpha=0.3)
         fig.tight_layout()
 
-        return save_chart_to_minio(
+        return save_chart(
             fig, kind="tabular/permutation_importance", job_id=getattr(state, "job_id", "")
         )
 
@@ -143,7 +141,7 @@ def permutation_importance_chart(state: Any) -> str | None:
 
 
 def pdp_chart(state: Any) -> str | None:
-    """Partial Dependence Plot → MinIO path.
+    """Partial Dependence Plot → 저장소 키.
 
     top 4 피처에 대해 PDP 를 grid 로 그림. 각 피처값 변화가 예측에 미치는
     평균적 효과를 시각화.
@@ -167,7 +165,7 @@ def pdp_chart(state: Any) -> str | None:
         import numpy as np
         from sklearn.inspection import PartialDependenceDisplay
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         model_obj, X_val, y_val = reload
 
@@ -234,7 +232,7 @@ def pdp_chart(state: Any) -> str | None:
         fig.suptitle(f"Partial Dependence Plot — {model_name} (top {top_k})", fontsize=12)
         fig.tight_layout()
 
-        return save_chart_to_minio(fig, kind="tabular/pdp", job_id=getattr(state, "job_id", ""))
+        return save_chart(fig, kind="tabular/pdp", job_id=getattr(state, "job_id", ""))
 
     except Exception as exc:
         logger.warning("pdp_chart_failed: %s", exc)
@@ -242,7 +240,7 @@ def pdp_chart(state: Any) -> str | None:
 
 
 def qq_plot_chart(state: Any) -> str | None:
-    """QQ Plot 차트 (회귀 한정) → MinIO path.
+    """QQ Plot 차트 (회귀 한정) → 저장소 키.
 
     잔차를 정규분포 quantile 과 비교. 직선에 가까우면 잔차가 정규분포 →
     선형 회귀 모델 가정 OK. 휘면 비정규 → 비선형 변환 또는 다른 모델 필요.
@@ -267,7 +265,7 @@ def qq_plot_chart(state: Any) -> str | None:
         import matplotlib.pyplot as plt
         import numpy as np
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         model_obj, X_val, y_val = reload
         y_pred = model_obj.predict(X_val)
@@ -308,7 +306,7 @@ def qq_plot_chart(state: Any) -> str | None:
         ax.grid(True, alpha=0.3)
         fig.tight_layout()
 
-        return save_chart_to_minio(fig, kind="tabular/qq_plot", job_id=getattr(state, "job_id", ""))
+        return save_chart(fig, kind="tabular/qq_plot", job_id=getattr(state, "job_id", ""))
 
     except Exception as exc:
         logger.warning("qq_plot_chart_failed: %s", exc)

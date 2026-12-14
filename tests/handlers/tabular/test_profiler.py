@@ -1,4 +1,4 @@
-"""jh 단독 — tabular profiler 단위 테스트."""
+"""tabular profiler 단위 테스트."""
 
 from __future__ import annotations
 

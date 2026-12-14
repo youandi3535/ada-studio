@@ -1,4 +1,4 @@
-"""Day 11 — AgentRun.payload['kb_citations'] 자동 기록 검증 (HJ).
+"""Day 11 — AgentRun.payload['kb_citations'] 자동 기록 검증.
 
 설계:
     record_kb_citation() 호출 시 ContextVar 증가 → BaseAgent.log_agent_run finally

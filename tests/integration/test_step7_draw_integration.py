@@ -10,6 +10,7 @@ draw 함수가 design_hint 를 *실제로 우선* 적용하는지 검증.
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -26,12 +27,12 @@ from outputs.context.schema import ReportContext
 def test_draw_slide_calls_check_and_log_miss_at_entry():
     """_draw_slide 진입부에서 부족 신호 카운터를 호출하는지 정적 확인.
 
-    jh 2026-06-13 — palette_override 호출은 그라데이션/carrier-body-우선 색상
+    palette_override 호출은 그라데이션/carrier-body-우선 색상
     방식으로 대체되어 제거됨. check_and_log_miss 카운터는 유지.
     """
     from outputs.carriers import pptx_designer as m
 
-    src = open(m.__file__, encoding="utf-8").read()
+    src = Path(m.__file__).read_text(encoding="utf-8")
     assert "check_and_log_miss(sl)" in src, \
         "부족 신호 카운터 호출 누락"
 
@@ -39,22 +40,6 @@ def test_draw_slide_calls_check_and_log_miss_at_entry():
 # ==============================================================
 # Step 7-2 — _draw_cover 의 photo_keyword 통합 (정적 확인)
 # ==============================================================
-
-
-def test_draw_cover_uses_photo_keyword_with_user_intent_fallback():
-    """_draw_cover 가 photo_keyword 호출 + user_intent 폴백을 유지하는지.
-
-    jh 2026-06-12 — cover 견본 상향(c7f24ad) 후 시그니처 변경:
-    photo_keyword(sl, fallback="") + get_cover_image("cover", photo_kw or user_intent).
-    """
-    from outputs.carriers import pptx_designer as m
-
-    src = open(m.__file__, encoding="utf-8").read()
-    assert "photo_keyword(sl," in src, \
-        "_draw_cover 에 photo_keyword 통합 누락"
-    # user_intent 가 photo_kw 폴백으로 유지되는지
-    assert "photo_kw or user_intent" in src, \
-        "_draw_cover 의 user_intent 폴백 누락"
 
 
 # ==============================================================

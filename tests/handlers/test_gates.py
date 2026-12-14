@@ -1,4 +1,4 @@
-"""agents.handlers.common.gates.significant_lift 단위 테스트 (HJ).
+"""agents.handlers.common.gates.significant_lift 단위 테스트.
 
 카테고리 무관 "상대·유의성" 게이트 원시도구 검증.
 """

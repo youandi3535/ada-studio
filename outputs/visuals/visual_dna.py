@@ -23,21 +23,6 @@ _CATEGORY_PALETTE: dict[str, dict[str, str]] = {
         "accent": "#93c5fd",
         "secondary": "#1e40af",
     },
-    "tabular_dl": {
-        "primary": "#0891b2",
-        "accent": "#67e8f9",
-        "secondary": "#155e75",
-    },
-    "timeseries": {
-        "primary": "#16a34a",
-        "accent": "#86efac",
-        "secondary": "#15803d",
-    },
-    "anomaly_detection": {
-        "primary": "#dc2626",
-        "accent": "#fca5a5",
-        "secondary": "#991b1b",
-    },
 }
 
 # 의미 컬러 (전 카테고리 공통)
@@ -113,22 +98,6 @@ class VisualDNA:
     # 보고서 단위 고정 매핑 — 같은 메트릭이 다른 슬라이드에서도 같은 색·축범위
     metric_color_map: dict[str, str] = field(default_factory=dict)
     metric_axis_range: dict[str, list[float]] = field(default_factory=dict)
-
-    def color_for_data(self, label: str) -> str:
-        """라벨 → 색 HEX. 의미 매핑 우선, 없으면 primary."""
-        key = (label or "").strip().lower()
-        # 이미 보고서 단위 매핑이 있으면 우선
-        if key in self.metric_color_map:
-            return self.metric_color_map[key]
-        # 의미 매핑
-        for token, semantic_key in self.data_semantic_map.items():
-            if token in key:
-                return self.semantic.get(semantic_key, self.palette.get("primary", "#2563eb"))
-        return self.palette.get("primary", "#2563eb")
-
-    def get_axis_range(self, metric_name: str) -> list[float] | None:
-        """같은 메트릭은 모든 차트에서 동일 y 범위 (Part 11-3)."""
-        return self.metric_axis_range.get(metric_name)
 
 
 # ==============================================================

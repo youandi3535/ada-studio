@@ -1,4 +1,4 @@
-"""agents.gates.methodology_proposer — G3 방법론 제안 (정형ML/정형DL/시계열/이상탐지)."""
+"""agents.gates.methodology_proposer — G3 방법론 제안 (정형 머신러닝)."""
 
 from __future__ import annotations
 
@@ -8,57 +8,6 @@ from typing import Any
 from ada.core.lang_guard import looks_non_korean
 from ada.core.state import CATEGORIES, PipelineState
 from agents.gates._base_gate import BaseGate
-
-_UNSUPERVISED_CATEGORIES: frozenset[str] = frozenset({"anomaly_detection"})
-
-# 방법론 제목/근거 텍스트에서 카테고리를 키워드로 추론하기 위한 사전.
-# 우선순위 높음 → 낮음 순서 (anomaly_detection 먼저 검사하지 않으면 timeseries 가 흡수).
-_CATEGORY_KEYWORDS_KO: list[tuple[str, list[str]]] = [
-    (
-        "anomaly_detection",
-        ["이상탐지", "anomaly", "outlier", "이상치", "OneClass", "Isolation"],
-    ),  # "이상" 제거 — "0.85 이상의" 등 일반 용어와 충돌
-    (
-        "timeseries",
-        ["시계열", "forecast", "time series", "temporal", "SARIMA", "Prophet", "LSTM"],
-    ),  # "예측" 제거 — 분류 타이틀에도 흔히 등장
-    ("tabular_dl", ["딥러닝", "deep learning", "transformer", "FTTransformer", "TabTransformer"]),
-    ("tabular_ml", ["정형 ML", "XGBoost", "LightGBM", "RandomForest", "tree", "boosting"]),
-]
-
-
-def _infer_category_from_text(text: str, fallback: str) -> str:
-    """proposal title/rationale 키워드로 category 를 추론."""
-    t = (text or "").lower()
-    for cat, kws in _CATEGORY_KEYWORDS_KO:
-        if any(k.lower() in t for k in kws):
-            return cat
-    return fallback
-
-
-_CATEGORY_MIN_ROWS: dict[str, int] = {
-    "tabular_ml": 100,
-    "tabular_dl": 1000,
-    "timeseries": 50,
-    "anomaly_detection": 500,
-}
-
-
-def _category_feasible(category: str, data_profile: dict | None) -> bool:
-    """데이터셋이 category 의 최소 요건(행 수·필수 컬럼)을 충족하는지 확인."""
-    if not data_profile:
-        return True
-    rows = int(data_profile.get("rows", 0) or 0)
-    if rows == 0:
-        return True
-    if rows < _CATEGORY_MIN_ROWS.get(category, 0):
-        return False
-    if category == "timeseries":
-        dtypes = data_profile.get("dtypes") or {}
-        has_datetime = any("datetime" in str(v).lower() for v in dtypes.values())
-        if not has_datetime:
-            return False
-    return True
 
 
 def _has_non_korean_options(options: list[dict[str, Any]]) -> bool:
@@ -80,21 +29,11 @@ SYSTEM_PROMPT = (
     "rows·cols·dtypes·target 등 데이터 프로파일, user_intent(사용자 목표).\n\n"
     "## 절대 강제 사항\n"
     "1. 두 옵션 모두 locked_category 안에 머무를 것. 카테고리 점프 금지.\n"
-    "   locked_category=tabular_ml 이면 anomaly_detection / timeseries / tabular_dl 안을 절대 제안하지 말 것.\n\n"
-    "2. 같은 카테고리 안에서 알고리즘 계열이 명확히 다른 두 안을 낼 것. 카테고리별 허용 분기 축:\n"
-    "   - tabular_ml:\n"
+    "   locked_category 는 tabular_ml(정형 머신러닝) 뿐이다. 딥러닝·시계열·이상탐지 안은 제안하지 말 것.\n\n"
+    "2. 알고리즘 계열이 명확히 다른 두 안을 낼 것. 허용 분기 축:\n"
     "       Option 1 = 트리 앙상블 (XGBoost / LightGBM / CatBoost / RandomForest 스태킹)\n"
-    "       Option 2 = 선형·커널 (Logistic Regression / SVM / Elastic Net) — 해석성 강조\n"
-    "   - tabular_dl:\n"
-    "       Option 1 = Transformer (TabTransformer / FT-Transformer)\n"
-    "       Option 2 = 경량 MLP / TabPFN — 학습 시간·소형 데이터 강점\n"
-    "   - timeseries:\n"
-    "       Option 1 = 통계 모델 (SARIMA / Prophet) — 해석성·계절성\n"
-    "       Option 2 = 딥러닝 (TFT / PatchTST / Informer) — 장기 의존성\n"
-    "   - anomaly_detection:\n"
-    "       Option 1 = 고전 앙상블 (IsolationForest / LOF / OneClassSVM)\n"
-    "       Option 2 = 딥러닝 재구성 (AutoEncoder / TranAD / AnomalyTransformer)\n\n"
-    "3. 위 분기 축 외 조합 금지 (예: tabular_ml 인데 한쪽에 이상탐지 끼우기).\n"
+    "       Option 2 = 선형·커널 (Logistic Regression / SVM / Elastic Net) — 해석성 강조\n\n"
+    "3. 위 분기 축 외 조합 금지.\n"
     "4. Option 1 score 는 0.80~0.95, Option 2 는 0.60~0.78.\n"
     "5. title 은 완결된 한국어(계열명 포함, 12~30자). 단어·음절 생략·중간 끊김 금지.\n\n"
     "## rationale 작성 규칙 (6줄 글머리)\n"
@@ -158,94 +97,10 @@ _FALLBACK_DEFAULTS: dict[str, list[dict[str, Any]]] = {
             "score": 0.6,
         },
     ],
-    "tabular_dl": [
-        {
-            "id": 1,
-            "title": "TabTransformer 딥러닝 학습",
-            "rationale": (
-                "• 목표: 복잡한 비선형 패턴 학습\n"
-                "• 방법: TabTransformer 어텐션 모델\n"
-                "• 결과: 피처 상호작용 반영 예측\n"
-                "• 장점: 트리 모델 대비 표현력 우위\n"
-                "• 단점: 학습 시간·데이터량 요구\n"
-                "• 기대: 대규모 정형 데이터 고성능"
-            ),
-            "score": 0.8,
-        },
-        {
-            "id": 2,
-            "title": "FTTransformer 수치 임베딩 비교",
-            "rationale": (
-                "• 목표: 최적 딥러닝 구조 선정\n"
-                "• 방법: FTTransformer 수치 임베딩\n"
-                "• 결과: 모델 비교·자동 아키텍처 선정\n"
-                "• 장점: 수치형 표현력·기여도 제공\n"
-                "• 단점: 튜닝 복잡·자원 소모\n"
-                "• 기대: 검증된 최적 모델·신뢰도"
-            ),
-            "score": 0.7,
-        },
-    ],
-    "timeseries": [
-        {
-            "id": 1,
-            "title": "단기 시계열 예측 (LSTM/Prophet)",
-            "rationale": (
-                "• 목표: 단기 미래 값 예측\n"
-                "• 방법: Prophet·LSTM 예측 모델\n"
-                "• 결과: 1~30일 예측값·신뢰구간\n"
-                "• 장점: 추세·계절성 자동 반영\n"
-                "• 단점: 장기 예측 정확도 한계\n"
-                "• 기대: 수요·지표 사전 대응력"
-            ),
-            "score": 0.8,
-        },
-        {
-            "id": 2,
-            "title": "이상 시점 탐지 (변동성 분석)",
-            "rationale": (
-                "• 목표: 비정상 변동 시점 탐지\n"
-                "• 방법: IsolationForest·통계 기법\n"
-                "• 결과: 이상 시점·구간 자동 표시\n"
-                "• 장점: 정상 패턴 학습 후 이탈 포착\n"
-                "• 단점: 임계값 설정 민감성\n"
-                "• 기대: 원인 피처·이상 패턴 해석"
-            ),
-            "score": 0.6,
-        },
-    ],
-    "anomaly_detection": [
-        {
-            "id": 1,
-            "title": "Isolation Forest 이상치 점수화",
-            "rationale": (
-                "• 목표: 샘플별 이상 점수화\n"
-                "• 방법: IsolationForest·AutoEncoder\n"
-                "• 결과: 임계값 자동·이상 비율 시각화\n"
-                "• 장점: 경량·실시간 모니터링 적합\n"
-                "• 단점: 고차원서 성능 저하 가능\n"
-                "• 기대: 즉시 적용 가능한 탐지 모델"
-            ),
-            "score": 0.85,
-        },
-        {
-            "id": 2,
-            "title": "정상 분포 학습 기반 탐지",
-            "rationale": (
-                "• 목표: 정상 분포 이탈 판별\n"
-                "• 방법: One-Class SVM·GMM 학습\n"
-                "• 결과: 최적 탐지 모델 자동 선정\n"
-                "• 장점: 데이터 특성 맞춤 탐지\n"
-                "• 단점: 정상 정의·분포 가정 의존\n"
-                "• 기대: 이상 강도·원인 피처 리포트"
-            ),
-            "score": 0.7,
-        },
-    ],
 }
 
 
-# HJ 2026-06-12 — C′-2: 방법론 후보 선계산 캐시 (prefetch ↔ 노드 공유).
+# C′-2: 방법론 후보 선계산 캐시 (prefetch ↔ 노드 공유).
 #   Redis Hash ada:g2_method:{job_id}, field = G2 선택 방향 제목, value = {status, category, proposals}.
 def _g2_method_cache_key(job_id: str) -> str:
     return f"ada:g2_method:{job_id}"
@@ -305,7 +160,7 @@ class MethodologyProposerAgent(BaseGate):
     n_proposals = 2  # LLM generates 2; option 3 is always _CUSTOM_OPTION
 
     async def _propose(self, state: PipelineState) -> list[dict[str, Any]]:
-        # HJ 2026-06-10 — stage_partial publish (단계 2 long-phase 라이브 피드백)
+        # stage_partial publish (단계 2 long-phase 라이브 피드백)
         def _emit(partial: dict) -> None:
             try:
                 from orchestrator.runner import publish_stage_partial as _psp
@@ -337,10 +192,10 @@ class MethodologyProposerAgent(BaseGate):
                 "methodology_phase": "llm",
             }
         )
-        # HJ 2026-06-12 — C′-2: prefetch 가 주제 선택 중 미리 만든 방법론 후보가 있으면 LLM 스킵(63~87초 절감).
+        # C′-2: prefetch 가 주제 선택 중 미리 만든 방법론 후보가 있으면 LLM 스킵(63~87초 절감).
         #   캐시 key = (job_id, 선택 방향 제목, category). 추천 방향+동일 카테고리면 적중,
         #   사용자가 다른 방향/카테고리 선택 시 miss → 그 자리에서 생성(폴백).
-        # HJ 2026-06-12 — 병목 진단용 구간 타이밍 로깅 (cache 조회 / LLM 생성 / 전체).
+        # 병목 진단용 구간 타이밍 로깅 (cache 조회 / LLM 생성 / 전체).
         #   cache_hit  → G3 시점 LLM 미호출(선이동 적중). 병목은 G2 prefetch 쪽.
         #   cache_miss → llm_ms 가 실제 생성 시간. 내부 분해는 base.py 의 ollama_timing 로그 참조.
         import time as _time
@@ -414,9 +269,9 @@ class MethodologyProposerAgent(BaseGate):
     async def _generate_for_title(self, state: PipelineState, g2_title: str) -> list[dict[str, Any]] | None:
         """방법론 후보 LLM 생성 (g2_title 입력). 성공 시 llm_opts(list), 실패/한자 고착 시 None.
 
-        _emit(status publish) 없음 → 노드(_propose)와 prefetch 선계산이 공유. HJ 2026-06-12 C′-2.
+        _emit(status publish) 없음 → 노드(_propose)와 prefetch 선계산이 공유. C′-2.
         """
-        # HJ 2026-06-12 — 입력 토큰 축소(생성 실패 방지). data_profile 통째(≈3200t)는 LLM JSON 생성을
+        # 입력 토큰 축소(생성 실패 방지). data_profile 통째(≈3200t)는 LLM JSON 생성을
         #   실패시켜 76초 헛돌이를 유발 → gate 결정에 필요한 핵심 필드만 추출(G2 _propose 동일 패턴).
         #   sample_rows·numeric_stats·domain_analysis 전체 등 무거운 필드 제외.
         dp = state.data_profile or {}
@@ -492,8 +347,7 @@ class MethodologyProposerAgent(BaseGate):
         반영 필드:
             - user_intent  : 사용자가 본 방법론 선택을 user_intent 에 누적 표기
                             (다음 게이트 LLM 프롬프트가 컨텍스트로 활용)
-            - category     : proposal 또는 custom_intent 텍스트에서 키워드 추론
-            - target_column: 비지도(anomaly_detection) 로 바뀌면 None
+            - chosen_recipe: 선택한 방법론
         """
         uc = user_choice if isinstance(user_choice, dict) else {}
         updates: dict[str, Any] = {}
@@ -507,14 +361,10 @@ class MethodologyProposerAgent(BaseGate):
         custom = uc.get("custom_intent")
         _DEFAULT_META = {"variate": None, "forecast_kind": None, "task_kind": None, "horizon_hint": None}
         if isinstance(custom, str) and custom.strip():
-            # HJ 2026-06-11 (jh 대행) — 멱등 부착 (resume 누적 오염 수정)
+            # 멱등 부착 (resume 누적 오염 수정)
             from agents.gates._intent import append_intent_tag
 
             updates["user_intent"] = append_intent_tag(state.user_intent, "방법론", custom)
-            if "category" not in updates:
-                inferred = _infer_category_from_text(custom, state.category)
-                if inferred != state.category and _category_feasible(inferred, state.data_profile):
-                    updates["category"] = inferred
             updates["chosen_recipe"] = {
                 "id": 0,
                 "title": custom.strip(),
@@ -541,14 +391,6 @@ class MethodologyProposerAgent(BaseGate):
                     new_cat = chosen.get("category")
                     if isinstance(new_cat, str) and new_cat in CATEGORIES and new_cat != state.category:
                         updates["category"] = new_cat
-                # 키워드 폴백
-                if "category" not in updates:
-                    inferred = _infer_category_from_text(method, state.category)
-                    if inferred != state.category:
-                        updates["category"] = inferred
-                # 비지도 카테고리면 target_column 무효화
-                if updates.get("category", state.category) in _UNSUPERVISED_CATEGORIES:
-                    updates["target_column"] = None
                 chosen_meta = chosen.get("meta")
                 updates["chosen_recipe"] = {
                     "id": chosen.get("id"),

@@ -1,8 +1,8 @@
-# agents/handlers/tabular — jh 영역 reference
+# agents/handlers/tabular — 정형 ML 핸들러
 
-> **영역 소유자**: jh (tabular_ml + tabular_dl 종주)
+> **영역 소유자**: HJ, NY (`.github/CODEOWNERS`)
 > **목적**: 정형 데이터(분류·회귀)의 archetype 인식·모델 선택·해석·확률 보정·임계치 결정을 한 흐름으로 자동화.
-> **계약**: `CLAUDE.md` §1 — `agents/handlers/tabular/`, `pipelines/tabular_{ml,dl}/`, `tests/handlers/tabular/`, `requirements/handlers-tabular.txt` 만 수정. 외부 영역 (`ada/`, dispatcher, `outputs/` 등)은 HJ 협의 필수.
+> **계약**: `CLAUDE.md` §2 — `agents/handlers/tabular/`, `pipelines/tabular_ml/`, `tests/handlers/tabular/`, `requirements/handlers-tabular.txt` 만 수정. 외부 영역 (`ada/`, dispatcher, `outputs/` 등)은 HJ 협의 필수.
 
 ---
 
@@ -18,7 +18,7 @@ ADA 의 tabular 핸들러는 다음 honest 분석 체인을 제공합니다:
 [2] archetype       → 데이터 종류 1 개 분류 + confidence
     ↓
 [3] selector        → archetype 보정 점수 → top-3 모델 (G4)
-[3] proposer        → 극단 imbalance 시 anomaly_detection 권고 (G2)
+[3] proposer        → 극단 imbalance 시 클래스 가중치·비용 기반 임계값 권고 (G2)
     ↓
 [4] preprocessor    → archetype 의 preprocessing_must/should_not 룰 반영
     ↓
@@ -55,7 +55,7 @@ ADA 의 tabular 핸들러는 다음 honest 분석 체인을 제공합니다:
 | `insight.py` | (dispatcher 호출) | `prompt_payload(state)` / `fallback(state)` | LLM 페이로드 + 결정적 fallback 텍스트 |
 | `output_extras.py` | `assets` | `assets(state, ctx=None)` | 차트·표 + SHAP/calibration/threshold 통합 |
 
-### 분석 모듈 (Day 11++ 신설)
+### 분석 모듈
 
 | 모듈 | 진입 함수 | 역할 |
 |---|---|---|
@@ -90,7 +90,7 @@ _cache_in_state(state, "threshold_strategies",  ts_result)
 ```
 
 **왜 이 패턴인가**:
-- dispatcher 미연결 환경에서도 결과가 산출물에 노출 (HJ 가 정식 dispatcher wiring 하기 전 임시 캐시)
+- dispatcher 미연결 환경에서도 결과가 산출물에 노출
 - 동일 호출 사이클 내에서 중복 계산 방지
 - 표준 키 구조 → 어떤 모듈 추가해도 동일 패턴
 
@@ -121,8 +121,8 @@ _cache_in_state(state, "threshold_strategies",  ts_result)
 | Priority | Archetype | 매칭 조건 | 핵심 결정 |
 |---|---|---|---|
 | 0 (긴급) | `target_leakage_suspected` | `target_leakage_suspects` 비어있지 않음 | selector top1 ∈ {RF/LR/Ridge/Dummy}, insight 누수 경고 |
-| 0 (긴급) | `extreme_imbalance` | `class_imbalance_ratio ≥ 1000` | proposer → anomaly_detection, smote_resample 차단 |
-| 1 (구조) | `p_gg_n` | `n_features / n_rows ≥ 0.5` | selector top1 ∈ {LR/Ridge/Lasso}, 트리/DL 배제 |
+| 0 (긴급) | `extreme_imbalance` | `class_imbalance_ratio ≥ 1000` | proposer → 클래스 가중치·비용 기반 임계값, smote_resample 차단 |
+| 1 (구조) | `p_gg_n` | `n_features / n_rows ≥ 0.5` | selector top1 ∈ {LR/Ridge/Lasso}, 트리 배제 |
 | 1 (구조) | `id_overload` | `id_like_columns / n_cols ≥ 0.30` | id 컬럼 학습 제외 권고 |
 | 1 (구조) | `multicollinear_heavy` | `corr_clusters ≥ 2` OR `cond ≥ 100` | VIF drop, LR 배제 |
 | 1 (구조) | `high_cardinality_heavy` | non-numeric `high` cardinality ≥ 3 | CatBoost/LightGBM 우선 |
@@ -150,7 +150,7 @@ insight 가 톤 조절 (`< 0.5` 인용 생략, `0.5~0.8` 추정 톤, `≥ 0.8` �
 
 **outcome 메트릭(F1·AUC)이 아니라 decision match rate 가 핵심 KPI**.
 
-### KP_tab 시리즈 (jh 단독 KPI)
+### KP_tab 시리즈 (핸들러 KPI)
 
 | KPI | 기준 | 측정 위치 |
 |---|---|---|
@@ -163,7 +163,7 @@ insight 가 톤 조절 (`< 0.5` 인용 생략, `0.5~0.8` 추정 톤, `≥ 0.8` �
 
 `test_decision_quality.py::SCENARIOS`:
 - `clean_balanced` — false positive 검증
-- `extreme_imbalance` — anomaly 라우팅 검증
+- `extreme_imbalance` — SMOTE 차단·가중치 권고 검증
 - `target_leakage` — 보수적 모델 강제 검증
 - `p_gg_n` — 선형 모델 강제 검증
 - `high_cardinality` — Cat/LGB 우선 검증
@@ -187,10 +187,10 @@ insight 가 톤 조절 (`< 0.5` 인용 생략, `0.5~0.8` 추정 톤, `≥ 0.8` �
 | 결과 | 노출 위치 | 모듈 |
 |---|---|---|
 | archetype primary + confidence | insight 텍스트 첫 문장, 배포 체크리스트 표 | archetype.py |
-| SHAP top-3 + summary chart | PPT 슬라이드 13/14, OUT-07 MD, OUT-04 HTML | explainability.py |
+| SHAP top-3 + summary chart | PPT 슬라이드 13/14 | explainability.py |
 | ECE before/after + reliability diagram | PPT 슬라이드 14·17, 배포 체크리스트, 모니터링 KPI 표 | calibration.py |
 | 4 임계치 전략 + expected_cost + PR curve | PPT 슬라이드 14, 임계치 전략 비교 표 | threshold_optimizer.py |
-| 운영 권고 표 4 종 (배포/모니터링/임계치/재학습) | PPT 슬라이드 18·19, OUT-02 PDF 부록 | output_extras.py |
+| 운영 권고 표 4 종 (배포/모니터링/임계치/재학습) | PPT 슬라이드 18·19 | output_extras.py |
 
 ### 사용자 입력 채널
 
@@ -246,7 +246,7 @@ pytest tests/handlers/tabular/test_robustness.py -v         # 방어 테스트
 2. `explain()` 본체에 explainer 인스턴스화 분기
 3. `test_shap_explainability.py::TestExplainerSelection` 에 케이스 추가
 
-### 새 calibration 방법 (예: Temperature scaling for DL)
+### 새 calibration 방법 (예: Temperature scaling)
 
 1. `calibration.py::fit_temperature()` 신설 (이미 docstring 자리만 있음)
 2. `calibrate()` 의 methods_tried 에 시도 추가
@@ -279,42 +279,20 @@ A. `calibration.compute_ece` 가 빈 입력에서 0.0 반환. NaN 나오면 y_pr
 **Q. cost-min 임계치가 0.01 이나 0.99 끝점에 박힘.**
 A. cost_matrix 가 극단 비대칭 (FN/FP > 100×) 이거나 데이터에 양성/음성 한쪽 신호 매우 약함. 정상 동작이지만 사용자에게 알릴 가치 있음.
 
-**Q. proposer.g2 가 anomaly_detection 권고했는데 무시하고 tabular_ml 가고 싶다.**
-A. G2 에서 두번째 옵션 (state.category 유지) 선택. archetype 룰은 권고일 뿐 — 사용자 의도 우선.
-
 ---
 
-## 변경 이력
+## 다음 작업
 
-### Day 11 ~ Day 11++ 세션 (5 단위)
-
-| 단위 | 변경 | 신규 모듈 | 신규 테스트 | 누적 |
-|---|---|---|---|---|
-| 1. Archetype + confidence | profiler/selector/proposer/insight/output_extras 통합 | `archetype.py` | 13 | 191 |
-| 2. SHAP | TreeExplainer/LinearExplainer/KernelExplainer 자동 | `explainability.py` | 24 | 215 |
-| 3. Calibration | ECE + Platt/Isotonic + K-fold CV honest | `calibration.py` | 23 | 238 |
-| 4. Cost-sensitive threshold | 4 전략 + expected_cost + 보정 확률 사용 | `threshold_optimizer.py` | 24 | 262 |
-| 5. Robustness | 4 모듈 방어 테스트 | — | 12 | 274 |
-
-**누적: 신규 모듈 4 + 테스트 +97 (177 → 274) + 회귀 0건**
-
-### 다음 작업 우선순위
 
 | 우선 | 항목 | 비고 |
 |---|---|---|
-| 🟡 | `tabular_dl` 본구현 | pytorch-tabular wired + MC Dropout + DL E2E |
 | 🟡 | SMOTE import 에러 해결 | imbalanced-learn ↔ sklearn ABI 핀 |
-| 🟢 | Temperature scaling (DL용 캘리브레이션) | `calibration.py::fit_temperature` 자리 비어있음 |
+| 🟢 | Temperature scaling | `calibration.py::fit_temperature` 자리 비어있음 |
 | 🟢 | archetype_override 채널 | 전문가 모드 |
 
 ---
 
 ## 관련 문서
 
-- `CLAUDE.md` — 팀 룰, 영역 매트릭스
-- `AGENTS.md` — 룰 카탈로그 (R-001~R-1008)
-- `작업설계/Day10_jh_tabular_E2E_design.md` — Day 10 E2E 설계
-- `작업설계/Day10_jh_tabular_E2E_detailed_design.md` — 상세 구현 명세
-- `docs/PARALLEL_WORK_GUARDS.md` — 병렬 작업 가드 구조
-- `agents/handlers/timeseries/` — CS 영역 (참고용)
-- `agents/handlers/anomaly/` — NY 영역 (참고용)
+- `CLAUDE.md` — 작업 규칙, 영역
+- `AGENTS.md` — 규칙 목록

@@ -1,4 +1,4 @@
-"""jh 단독 — tabular 테스트 fixture."""
+"""tabular 테스트 fixture."""
 
 from __future__ import annotations
 
@@ -36,11 +36,6 @@ def tab_df():
 # ---------------------------------------------------------------------------
 # Day 2 — 신규 fixture (tab_df 변형, 외부 fetch 0건)
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def tab_dl_state(tab_state):
-    return tab_state.with_update(category="tabular_dl")
 
 
 @pytest.fixture

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import abc
 from functools import cached_property
-from typing import Any, Optional
+from typing import Any
 
 try:
-    import mlflow  # noqa: WPS433
+    import mlflow
 except Exception:  # pragma: no cover
     mlflow = None  # type: ignore
 
@@ -15,7 +15,7 @@ from ada.core.config import settings
 
 
 class BasePipeline(abc.ABC):
-    mlflow_run_id: Optional[str] = None
+    mlflow_run_id: str | None = None
 
     #: MLflow 실험명 — 서브클래스에서 ada-{category}
     experiment_name: str = "ada-default"
@@ -53,8 +53,8 @@ class BasePipeline(abc.ABC):
     def _start_mlflow_run(
         self,
         *,
-        experiment_name: Optional[str] = None,
-        tags: Optional[dict[str, str]] = None,
+        experiment_name: str | None = None,
+        tags: dict[str, str] | None = None,
     ) -> Any:
         if mlflow is None:
 

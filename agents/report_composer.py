@@ -7,33 +7,15 @@ import inspect
 import uuid as _uuid
 from typing import Any
 
-import agents.handlers.anomaly  # noqa: F401
 import agents.handlers.tabular  # noqa: F401
-import agents.handlers.timeseries  # noqa: F401
 from ada.core.state import PipelineState
+from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
 from agents.handlers import get_handler
 from outputs import GENERATORS
 
-
-# HJ 2026-06-11 — G6 모달 라이브 피드용.
-def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
-    if not job_id or not isinstance(partial, dict) or not partial:
-        return
-    try:
-        from orchestrator.runner import publish_stage_partial as _psp
-
-        _psp(job_id, partial)
-    except Exception:  # noqa: BLE001
-        pass
-
-
 _OUTPUT_KO: dict[str, str] = {
     "OUT-01": "PPT",
-    "OUT-02": "PDF 보고서",
-    "OUT-03": "발표 대본",
-    "OUT-04": "HTML 대시보드",
-    "OUT-07": "인사이트 요약",
 }
 
 
@@ -44,7 +26,7 @@ class ReportComposerAgent(BaseAgent):
         async with self.log_agent_run(state):
             requested = state.requested_outputs or list(GENERATORS.keys())
 
-            # HJ 2026-06-11 — G6 모달 라이브 피드: 리포트 합성 시작 status.
+            # G6 모달 라이브 피드: 리포트 합성 시작 status.
             try:
                 _req_ko = [_OUTPUT_KO.get(c, c) for c in requested]
                 _safe_publish_stage_partial(
@@ -70,7 +52,7 @@ class ReportComposerAgent(BaseAgent):
             cat_extras = {**state.category_extras}
             cat_extras.setdefault(state.category, {}).update(extras)
 
-            # HJ 2026-06-12 (jh 대행) — assets 차트 (CM·SHAP·calibration) 가 carrier 에
+            # assets 차트 (CM·SHAP·calibration) 가 carrier 에
             # 배달되도록 병합본 state 를 generator 에 전달. 기존엔 원본 state 가 넘어가
             # output_extras 산출물이 PPT 에 도달하지 못했음 (S15 빈 화면 원인).
             state_for_gen = state.with_update(category_extras=cat_extras)
@@ -113,7 +95,7 @@ class ReportComposerAgent(BaseAgent):
                     if self.session is not None:
                         await self._save_output_row(state.job_id, code, path)
 
-            # HJ 2026-06-11 — G6 모달 라이브 피드: 완료 status + 산출물별 자연어 인사이트.
+            # G6 모달 라이브 피드: 완료 status + 산출물별 자연어 인사이트.
             # G2 의 eda_insights 패턴 — 산출물별 결과를 한 줄씩 publish.
             try:
                 _done_ko = [_OUTPUT_KO.get(c, c) for c in results.keys()]
@@ -130,7 +112,7 @@ class ReportComposerAgent(BaseAgent):
                     f"종합: 요청 {len(requested)}종 중 {len(results)}종 생성 완료 "
                     f"({(len(results) / max(len(requested), 1) * 100):.0f}%)"
                 )
-                # HJ 2026-06-13 — 산출물 결과 윤색은 단순 작업이라 Ollama+백그라운드로 (토큰 절약 + 즉시 전진).
+                # 산출물 결과 윤색은 단순 작업이라 Ollama+백그라운드로 (토큰 절약 + 즉시 전진).
                 #   산출물 생성 자체는 _gen()이 수행, 윤색은 성공/실패 목록에 해석 붙이는 보조라 품질 무영향.
                 self._spawn_insight_polish(
                     list(_g6_insights),

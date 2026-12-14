@@ -1,4 +1,4 @@
-"""tabular E2E — Titanic(분류) · Iris(다중분류) · Adult(회귀) 3 시나리오 (Day 10 jh).
+"""tabular E2E — Titanic(분류) · Iris(다중분류) · Adult(회귀) 3 시나리오.
 
 DoD: 3 데이터 모두 val_f1 / val_r2 임계 통과.
 

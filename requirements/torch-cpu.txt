@@ -1,13 +1,7 @@
-# Python: 3.10  (Dockerfile FROM python:3.10-slim 과 동일)
 # =============================================================
-# torch-cpu.txt  -  CPU 전용 torch (api 이미지용)
+# torch-cpu.txt  -  CPU 전용 torch (api·worker 이미지 공용, Dockerfile 이 먼저 설치)
+# 정형 ML 과 하네스 임베딩만 쓰므로 GPU(CUDA) 빌드는 두지 않는다.
+# 버전 꼬리표(+cpu) 없이 적어야 x86_64(+cpu 휠)와 arm64(꼬리표 없는 휠) 모두 설치된다 (PEP 440).
 # =============================================================
-# pytorch 인덱스(download.pytorch.org, 느림)를 "이 파일에만" 격리한다.
-# api.txt 본체는 순수 PyPI 로 설치되므로, 수백 개 패키지가 매번
-# pytorch 인덱스를 조회하던 낭비가 사라진다 (빌드 시간 대폭 단축).
-#
-# Dockerfile.api 가 본 파일을 먼저 별도 스텝으로 설치한다.
-# --index-url 는 pytorch 공식 설치 커맨드와 동일한 방식 (deps 도 동일 인덱스에서 해결).
-# =============================================================
---index-url https://download.pytorch.org/whl/cpu
-torch==2.3.1+cpu
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.3.1

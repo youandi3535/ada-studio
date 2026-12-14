@@ -1,4 +1,4 @@
-"""tests.handlers.tabular.test_calibration — 확률 보정 검증 (jh, Day 11++).
+"""tests.handlers.tabular.test_calibration — 확률 보정 검증.
 
 검증 범위:
   1. ECE 계산 정확성 (완벽 보정 / 최악 / 중간)

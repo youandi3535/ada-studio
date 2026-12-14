@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid as _uuid
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -191,7 +191,7 @@ def _calc_severity(row: Any) -> str:
 
 @router.get("/patches")
 async def get_patches(
-    status: Optional[str] = Query(None, description="pending | approved | rejected"),
+    status: str | None = Query(None, description="pending | approved | rejected"),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     _user: dict = Depends(_admin_only),
@@ -247,7 +247,7 @@ async def update_patch_status(
     try:
         pid = _uuid.UUID(patch_id)
     except ValueError:
-        raise HTTPException(status_code=400, detail="invalid patch_id format")
+        raise HTTPException(status_code=400, detail="invalid patch_id format") from None
 
     row = await db.scalar(select(PendingPatch).where(PendingPatch.id == pid))
     if not row:

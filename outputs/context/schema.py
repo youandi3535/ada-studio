@@ -8,7 +8,7 @@ Visual Generator / Carrier / QA 모두 이 dataclass 만 참조한다 — **단�
     2. ``to_dict() / from_dict()`` 로 PipelineState.report_context (dict) 와 양방향 변환.
     3. Pydantic 대신 dataclass — Pipeline 직렬화 오버헤드 최소화·import 비용 감소.
     4. ref_id 는 ``CitationManager`` (Phase 1.6) 가 사후 발급 — 여기서는 ``str | None``.
-    5. 카테고리 4종 (tabular_ml/tabular_dl/timeseries/anomaly_detection) 모두 동일 스키마.
+    5. 카테고리는 tabular_ml 1종.
 
 13묶음 (state.REPORT_CONTEXT_STAGES 와 1:1 매핑):
     ① dataset        DatasetProfile
@@ -29,7 +29,7 @@ Visual Generator / Carrier / QA 모두 이 dataclass 만 참조한다 — **단�
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
-from typing import Any, Optional
+from typing import Any, get_args, get_origin
 
 # 스키마 버전 — builder/citation_manager 가 호환성 체크용
 REPORT_CONTEXT_VERSION: str = "1.0.0"
@@ -49,10 +49,10 @@ class Citation:
 
     source_kind: str = "kb"  # "kb" | "web" | "paper" | "benchmark"
     title: str = ""
-    url: Optional[str] = None
+    url: str | None = None
     snippet: str = ""
-    accessed_at: Optional[str] = None  # ISO8601
-    ref_id: Optional[str] = None  # CitationManager 가 발급
+    accessed_at: str | None = None  # ISO8601
+    ref_id: str | None = None  # CitationManager 가 발급
 
 
 @dataclass
@@ -75,7 +75,7 @@ class PreprocessingStep:
     rationale: str = ""  # 한국어 1~2문장
     before_stats: dict[str, Any] = field(default_factory=dict)
     after_stats: dict[str, Any] = field(default_factory=dict)
-    ref_id: Optional[str] = None
+    ref_id: str | None = None
 
 
 @dataclass
@@ -85,25 +85,25 @@ class FeatureSpec:
     name: str = ""
     formula: str = ""  # 표현식 또는 step 이름
     rationale: str = ""
-    importance: Optional[float] = None
-    ref_id: Optional[str] = None
+    importance: float | None = None
+    ref_id: str | None = None
 
 
 @dataclass
 class EDAChart:
     """EDA 차트 1점 — EDAFindings.charts. 보고서 재가공 입력."""
 
-    path: str = ""  # MinIO 원본 PNG 경로
+    path: str = ""  # 저장소 원본 PNG 경로
     chart_type: str = ""  # "hist"/"box"/"scatter"/"corr_heatmap"/"ts_decompose"/...
-    x: Optional[str] = None
-    y: Optional[str] = None
+    x: str | None = None
+    y: str | None = None
     title_ko: str = ""
     title_en: str = ""  # ko-only 모드에선 ""
     finding: str = ""  # "X 가 Y 와 강한 양의 상관 (r=0.82)"
     callouts: list[dict[str, Any]] = field(default_factory=list)  # [{position, text}]
     severity: str = "info"  # "info" | "important" | "critical"
     numbers: list[dict[str, Any]] = field(default_factory=list)  # [{name, value}]
-    ref_id: Optional[str] = None
+    ref_id: str | None = None
 
 
 @dataclass
@@ -113,18 +113,18 @@ class ModelCandidate:
     name: str = ""
     family: str = ""  # "GBM" | "DL" | "LinearReg" | ...
     why_tried: str = ""
-    why_dropped: Optional[str] = None
-    score: Optional[float] = None
-    ref_id: Optional[str] = None
+    why_dropped: str | None = None
+    score: float | None = None
+    ref_id: str | None = None
 
 
 @dataclass
 class BaselineSet:
     """비교 기준 묶음 — ModelSelection.baselines."""
 
-    naive: Optional[dict[str, Any]] = None  # {name, score, ref_id}
-    domain_rule: Optional[dict[str, Any]] = None  # 도메인 규칙
-    previous_best: Optional[dict[str, Any]] = None  # 이전 Job 비교
+    naive: dict[str, Any] | None = None  # {name, score, ref_id}
+    domain_rule: dict[str, Any] | None = None  # 도메인 규칙
+    previous_best: dict[str, Any] | None = None  # 이전 Job 비교
 
 
 @dataclass
@@ -134,11 +134,11 @@ class TrainingRun:
     run_id: str = ""
     model_name: str = ""
     hyperparameters: dict[str, Any] = field(default_factory=dict)
-    train_curves: Optional[dict[str, Any]] = None  # {epoch_or_iter, train_loss, val_loss}
-    best_iteration: Optional[int] = None
+    train_curves: dict[str, Any] | None = None  # {epoch_or_iter, train_loss, val_loss}
+    best_iteration: int | None = None
     duration_sec: float = 0.0
     resource: dict[str, Any] = field(default_factory=dict)  # {device, memory_peak_mb, worker}
-    ref_id: Optional[str] = None
+    ref_id: str | None = None
 
 
 @dataclass
@@ -150,7 +150,7 @@ class BusinessKPI:
     estimated_value: float = 0.0
     assumptions: list[str] = field(default_factory=list)
     confidence: str = "medium"  # "low" | "medium" | "high"
-    ref_id: Optional[str] = None
+    ref_id: str | None = None
 
 
 @dataclass
@@ -160,7 +160,7 @@ class GlobalImportance:
     feature: str = ""
     importance: float = 0.0
     method: str = "shap"  # "shap" | "permutation" | "coef"
-    ref_id: Optional[str] = None
+    ref_id: str | None = None
 
 
 @dataclass
@@ -169,8 +169,8 @@ class LimitationItem:
 
     description: str = ""
     impact: str = "medium"  # "low" | "medium" | "high"
-    mitigation: Optional[str] = None
-    scenario: Optional[str] = None  # generalization_risk 전용
+    mitigation: str | None = None
+    scenario: str | None = None  # generalization_risk 전용
 
 
 @dataclass
@@ -182,7 +182,7 @@ class CodeFile:
     content: str = ""  # redactor 통과본
     description_ko: str = ""
     description_en: str = ""
-    ref_id: Optional[str] = None
+    ref_id: str | None = None
 
 
 @dataclass
@@ -191,8 +191,8 @@ class NotebookCell:
 
     cell_type: str = "code"  # "markdown" | "code"
     source: str = ""
-    outputs: Optional[list[Any]] = None
-    ref_id: Optional[str] = None
+    outputs: list[Any] | None = None
+    ref_id: str | None = None
 
 
 # ==============================================================
@@ -211,11 +211,11 @@ class DatasetProfile:
     missing_rate: dict[str, float] = field(default_factory=dict)
     cardinality: dict[str, int] = field(default_factory=dict)
     sample_head: list[dict[str, Any]] = field(default_factory=list)
-    sample_tail: Optional[list[dict[str, Any]]] = None
+    sample_tail: list[dict[str, Any]] | None = None
     numeric_stats: dict[str, dict[str, float]] = field(default_factory=dict)
     categorical_top: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    detected_target: Optional[str] = None
-    detected_time_col: Optional[str] = None
+    detected_target: str | None = None
+    detected_time_col: str | None = None
     detected_id_cols: list[str] = field(default_factory=list)
     file_meta: dict[str, Any] = field(default_factory=dict)
 
@@ -224,8 +224,8 @@ class DatasetProfile:
 class DomainContext:
     """② 도메인 컨텍스트 — DomainEnricher + AudienceAdapter 적립."""
 
-    inferred_industry: Optional[str] = None
-    inferred_use_case: Optional[str] = None
+    inferred_industry: str | None = None
+    inferred_use_case: str | None = None
     kb_citations: list[Citation] = field(default_factory=list)
     web_citations: list[Citation] = field(default_factory=list)
     regulatory_hints: list[str] = field(default_factory=list)
@@ -236,7 +236,7 @@ class DomainContext:
     # auto 의 경우 산출 PPT 에서 [auto-inferred] 라벨 부착 + 인용 면제.
     domain_source: str = "auto"
     # 자동 추론된 도메인 해석 텍스트 — 슬라이드 14·17 등에서 사용.
-    inferred_interpretation: Optional[str] = None
+    inferred_interpretation: str | None = None
 
 
 @dataclass
@@ -255,7 +255,7 @@ class FeatureEngineering:
 
     created: list[FeatureSpec] = field(default_factory=list)
     dropped: list[dict[str, str]] = field(default_factory=list)  # [{name, reason}]
-    selection_method: Optional[str] = None
+    selection_method: str | None = None
     final_feature_count: int = 0
     correlation_changes: list[dict[str, Any]] = field(default_factory=list)
 
@@ -287,7 +287,7 @@ class Training:
     runs: list[TrainingRun] = field(default_factory=list)
     chosen_run_id: str = ""
     tuning_summary: dict[str, Any] = field(default_factory=dict)
-    mlflow_experiment: Optional[str] = None
+    mlflow_experiment: str | None = None
 
 
 @dataclass
@@ -300,8 +300,8 @@ class Evaluation:
     primary_metric: dict[str, Any] = field(default_factory=dict)  # {name, value, direction, ref_id}
     metrics: dict[str, dict[str, Any]] = field(default_factory=dict)  # name → {value, ref_id, ci?, ...}
     per_segment: list[dict[str, Any]] = field(default_factory=list)
-    confusion_matrix: Optional[dict[str, Any]] = None
-    calibration: Optional[dict[str, Any]] = None
+    confusion_matrix: dict[str, Any] | None = None
+    calibration: dict[str, Any] | None = None
     business_kpi: list[BusinessKPI] = field(default_factory=list)
     gate_passed: bool = False
     gate_rationale: str = ""
@@ -316,11 +316,11 @@ class Interpretation:
     """⑨ 해석 — Explainability 적립."""
 
     global_importance: list[GlobalImportance] = field(default_factory=list)
-    local_examples: Optional[list[dict[str, Any]]] = None
-    partial_dependence: Optional[list[dict[str, Any]]] = None
-    counterfactuals: Optional[list[dict[str, Any]]] = None
+    local_examples: list[dict[str, Any]] | None = None
+    partial_dependence: list[dict[str, Any]] | None = None
+    counterfactuals: list[dict[str, Any]] | None = None
     per_feature_story: dict[str, str] = field(default_factory=dict)
-    segment_drivers: Optional[list[dict[str, Any]]] = None
+    segment_drivers: list[dict[str, Any]] | None = None
 
 
 @dataclass
@@ -356,14 +356,14 @@ class Meta:
     category: str = ""
     audience: str = "analyst"  # ②의 추정값을 final 로 이동 (재정의 없으면 동일)
     languages: list[str] = field(default_factory=lambda: ["ko"])  # 한국어 기본
-    output_forms: list[str] = field(default_factory=lambda: ["pptx", "pdf", "html", "md"])
+    output_forms: list[str] = field(default_factory=lambda: ["pptx"])
     length_hint: dict[str, list[int]] = field(default_factory=lambda: {"pptx": [10, 20]})
-    business_context: Optional[str] = None
-    deadline: Optional[str] = None
+    business_context: str | None = None
+    deadline: str | None = None
     generated_at: str = ""
-    generation_ms_budget: Optional[int] = None
+    generation_ms_budget: int | None = None
     classification: str = "Internal"  # "Public" | "Internal" | "Confidential" | "Strictly Confidential"
-    skeleton_override: Optional[str] = None  # G7 에서 사용자가 강제 선택 시
+    skeleton_override: str | None = None  # G7 에서 사용자가 강제 선택 시
 
 
 @dataclass
@@ -413,7 +413,7 @@ class ReportContext:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "ReportContext":
+    def from_dict(cls, data: dict[str, Any] | None) -> ReportContext:
         """state.report_context (dict) → ReportContext.
 
         누락 필드는 기본값 사용. 알 수 없는 키는 무시 (forward compatibility).
@@ -431,10 +431,6 @@ class ReportContext:
         if stage_name == "version":
             return self.version
         return getattr(self, stage_name, None)
-
-    def is_empty(self) -> bool:
-        """모든 묶음이 기본값인지 판단 (builder 가 초기 상태 감지용)."""
-        return all(_is_default(getattr(self, f.name)) for f in fields(self) if f.name != "version")
 
 
 # ==============================================================
@@ -472,8 +468,9 @@ def _hydrate_value(target_type: Any, value: Any) -> Any:
         return None
 
     # list[Dataclass] 처리
-    origin = getattr(target_type, "__origin__", None)
-    args = getattr(target_type, "__args__", ())
+    # typing.get_origin/get_args 는 Optional[X] 와 X | None(types.UnionType, __origin__ 없음)을 모두 다룬다.
+    origin = get_origin(target_type)
+    args = get_args(target_type)
     if origin is list and args and isinstance(value, list):
         item_type = args[0]
         if is_dataclass(item_type):

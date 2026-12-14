@@ -14,7 +14,7 @@ LLM 이 생성한 diff 를 본 시스템에 직접 적용하는 건 자살 행�
     git worktree add → 별도 디렉토리 + 별도 브랜치
     → 패치 적용 → 테스트 → 결과 수집 → worktree 제거
 
-운영 환경 (VPS) 안전 추가 고려:
+운영 환경 안전 추가 고려:
     - sandbox 컨테이너 안에서 실행 (별도 Docker 네트워크, --cpus, --memory)
     - sandbox 내부 sqlite 사용 (운영 Postgres 접근 금지)
     - DRY_RUN 환경 변수 지원 (실제 적용 안 함, 검증 결과만)
@@ -33,7 +33,6 @@ import tempfile
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
 
 from ada.core.logger import get_logger
 
@@ -246,11 +245,11 @@ class PatchValidator:
 
     def __init__(
         self,
-        repo_root: Optional[str] = None,
+        repo_root: str | None = None,
         *,
-        python_exe: Optional[str] = None,
-        ruff_cmd: Optional[list[str]] = None,
-        pytest_cmd: Optional[list[str]] = None,
+        python_exe: str | None = None,
+        ruff_cmd: list[str] | None = None,
+        pytest_cmd: list[str] | None = None,
         skip_tests: bool = False,
         skip_ruff: bool = False,
     ) -> None:
@@ -341,7 +340,7 @@ class PatchValidator:
             return result
 
         # 검증 실패 시 worktree 정리하므로 try/finally
-        worktree_dir: Optional[Path] = None
+        worktree_dir: Path | None = None
         branch = f"autofix/sandbox-{uuid.uuid4().hex[:8]}"
         try:
             # 2) worktree 생성
@@ -437,7 +436,7 @@ class PatchValidator:
             # worktree + branch 정리
             await self._cleanup_worktree(worktree_dir, branch)
 
-    async def _cleanup_worktree(self, worktree_dir: Optional[Path], branch: str) -> None:
+    async def _cleanup_worktree(self, worktree_dir: Path | None, branch: str) -> None:
         try:
             if worktree_dir and worktree_dir.exists():
                 await self._run(
@@ -467,7 +466,7 @@ class PatchValidator:
         cmd: list[str],
         *,
         cwd: Path,
-        stdin: Optional[str] = None,
+        stdin: str | None = None,
         timeout: int = 60,
     ) -> subprocess.CompletedProcess:
         """subprocess 비동기 wrapper (to_thread)."""

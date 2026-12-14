@@ -5,7 +5,7 @@ DoD:
     - state.best_params 에 model_candidates 의 모든 키가 채워짐 (실패 시 {})
     - TrainingExecutor 가 best_params 를 params 로 흘려주는지 검증
 
-본 테스트는 인프라(MinIO/DB) 의존 없이 monkeypatch 로 동작.
+본 테스트는 인프라(파일 저장소/DB) 의존 없이 monkeypatch 로 동작.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ def test_tuner_fills_best_params(monkeypatch, base_state, titanic_df):
 
     from agents.hyperparameter_tuner import HyperparameterTunerAgent
 
-    # _load_xy 가 MinIO 를 우회하도록 monkeypatch
+    # _load_xy 가 파일 저장소 를 우회하도록 monkeypatch
     async def _fake_load_xy(self, state):
         df = titanic_df
         from agents.training_executor import _split_xy
@@ -129,7 +129,7 @@ def test_executor_uses_best_params(monkeypatch, base_state, titanic_df):
         }
     )
 
-    # load_dataframe_from_state 직접 monkeypatch (MinIO 우회)
+    # load_dataframe_from_state 직접 monkeypatch (파일 저장소 우회)
     import agents.handlers.common.shared as shared_mod
 
     monkeypatch.setattr(shared_mod, "load_dataframe_from_state", lambda state: titanic_df)

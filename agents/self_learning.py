@@ -15,10 +15,9 @@ job 종료 시:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -33,7 +32,7 @@ _log = get_logger("self_learning")
 class SelfLearningAgent(BaseAgent):
     uses_llm = False
     uses_db_session = (
-        True  # HJ 2026-06-16 — distillation·KB 성장 활성(end-of-pipeline, distill/index 모두 try/except 보호).
+        True  # distillation·KB 성장 활성(end-of-pipeline, distill/index 모두 try/except 보호).
     )
 
     async def __call__(self, state: PipelineState) -> PipelineState:
@@ -113,7 +112,7 @@ _VALID_SOURCES = frozenset(
         "ollama",  # Tier 2 로컬 LLM 성공
         "claude_cli",  # Tier 3 외부 Claude 성공
         "static",  # Tier 0 정적 Fixer 성공
-        "team_manual",  # 팀원이 VPS /kb/conversation/error_fix 로 제출
+        "team_manual",  # 팀원이 수동 제출
         "approved_patch",  # 사람이 PendingPatch 를 승인한 사례
     }
 )
@@ -144,10 +143,10 @@ async def record_error_fix(
     source: str,
     confidence: float,
     explanation: str = "",
-    team_member: Optional[str] = None,
-    project: Optional[str] = None,
-    extra: Optional[dict[str, Any]] = None,
-) -> Optional[str]:
+    team_member: str | None = None,
+    project: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> str | None:
     """SelfLearningKB.failure_lesson 에 수정 사례 적재 + RAG 색인.
 
     동작:
@@ -313,7 +312,7 @@ async def validate_and_record(
     source: str,
     confidence: float,
     explanation: str = "",
-    session_factory: Optional[async_sessionmaker[AsyncSession]] = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
     skip_tests: bool = False,
 ) -> dict[str, Any]:
     """패치 diff 를 sandbox 검증(test_plan) → green 이면 record_error_fix.
@@ -417,14 +416,3 @@ async def validate_and_record(
         return {"recorded": False, "kb_id": None, "reason": f"db_error: {e}"}
 
 
-# hash 헬퍼 — auto_handler.fingerprint() 와 동일 알고리즘이 필요한 외부 호출자용
-def stable_hash_for_signature(signature: str, stack_top: str = "") -> str:
-    """error_signature + stack_top 으로 SHA256 hash 생성.
-
-    자동수정 fingerprint() 와 정확히 동일한 입력 포맷 (clean\n---\nstack_top)
-    을 사용해, 호출자가 동일 에러로 처리될 hash 를 손쉽게 만들 수 있게 함.
-    팀원이 수동 제출하는 error_fix 가 자동수정 KB 와 매칭되려면 같은 hash 가
-    필요하기 때문에 helper 로 노출.
-    """
-    composite = f"{(signature or '')[:2000]}\n---\n{(stack_top or '')[:1000]}"
-    return hashlib.sha256(composite.encode("utf-8")).hexdigest()

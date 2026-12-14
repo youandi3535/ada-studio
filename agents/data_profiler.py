@@ -5,7 +5,6 @@
 - Category / target detection        : LLM
 - Domain analysis                    : LLM  (컬럼 의미·도메인·데이터셋 요약)
 
-수정 권한: HJ 단독 (dispatcher).
 """
 
 from __future__ import annotations
@@ -13,9 +12,7 @@ from __future__ import annotations
 import json as _json
 from typing import Any
 
-import agents.handlers.anomaly  # noqa: F401
 import agents.handlers.tabular  # noqa: F401
-import agents.handlers.timeseries  # noqa: F401
 from ada.core.state import CATEGORIES, PipelineState
 from agents.base import BaseAgent
 from agents.handlers import get_handler
@@ -24,19 +21,15 @@ from agents.handlers.common.shared import (
     load_dataframe_from_state,
 )
 
-# HJ 2026-06-09 G1 단축 U — system_prompt 압축 (반복 강조 제거).
+# G1 단축 U — system_prompt 압축 (반복 강조 제거).
 _PII_SYSTEM_PROMPT = (
     "PII(개인식별정보) 가능성 컬럼 식별. 이름·이메일·전화·주소·주민·여권 등.\n"
     'JSON 배열만 반환. 예: ["full_name","email"]. 없으면 [].'
 )
 
 _CATEGORY_SYSTEM_PROMPT = (
-    "데이터셋을 한 카테고리로 분류:\n"
-    "- tabular_ml: 분류·회귀 정형\n"
-    "- tabular_dl: 딥러닝 필요 정형\n"
-    "- timeseries: 시간 차원 예측\n"
-    "- anomaly_detection: 이상치·이탈 탐지\n"
-    "예측 타겟 컬럼도 식별 (anomaly_detection 이면 null).\n"
+    "정형 데이터(분류·회귀) 분석. category 는 항상 tabular_ml.\n"
+    "예측 타겟 컬럼을 식별 (없으면 null).\n"
     "한자·중국어 금지. reason 한국어 1문장.\n"
     'JSON 만: {"category":"tabular_ml","target_column":"price","reason":"한국어 1문장"}'
 )
@@ -48,7 +41,8 @@ _DOMAIN_SYSTEM_PROMPT = (
     "3) dataset_summary (1~2문장)\n"
     "4) target_insight (예측 타겟 적합성·근거)\n"
     "모든 텍스트 한국어, 한자 금지. 영문 컬럼명은 키로 유지.\n"
-    'JSON 만: {"domain":"이커머스","dataset_summary":"...","column_meanings":{"price":"상품 가격(원)",...},"target_insight":"..."}'
+    'JSON 만: {"domain":"이커머스","dataset_summary":"...","column_meanings":{"price":"상품 '
+    '가격(원)",...},"target_insight":"..."}'
 )
 
 
@@ -57,7 +51,7 @@ class DataProfilerAgent(BaseAgent):
 
     uses_llm = True
     model_name = "claude-sonnet-4-6"
-    uses_db_session = True  # HJ 2026-06-16 — Job 카테고리/타깃 DB 영속(_persist_detection). additive·분석 무변경.
+    uses_db_session = True  # Job 카테고리/타깃 DB 영속(_persist_detection). additive·분석 무변경.
 
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
@@ -71,7 +65,7 @@ class DataProfilerAgent(BaseAgent):
                     next_agent="error_recovery",
                 )
 
-            # ②③④ PII(휴리스틱) + 카테고리(LLM) + 도메인(LLM) + CPU profile (HJ 2026-06-09 G1 단축)
+            # ②③④ PII(휴리스틱) + 카테고리(LLM) + 도메인(LLM) + CPU profile
             # 변경 요약:
             #   - B2: PII 는 정규식 휴리스틱 1차, 잔여 컬럼 ≤ 50 일 때만 짧은 LLM 검증 (max_tokens=100)
             #   - E:  카테고리 확정 직후 handler.profile + data_card 빌드를 to_thread 백그라운드 시작
@@ -88,7 +82,7 @@ class DataProfilerAgent(BaseAgent):
             async def _detect_category_safe():
                 if not need_category:
                     return state.category, state.target_column, {}
-                # HJ 2026-06-09 G1 단축 Phase 4 — θ-B prefetch 결과 회수.
+                # G1 단축 Phase 4 — θ-B prefetch 결과 회수.
                 # 파일 선택 시점에 frontend 가 /upload/prefetch 호출했으면
                 # 동일 컬럼 signature 의 결과가 Redis 에 있음 → LLM 스킵.
                 _cached = _try_prefetch_cache(df)
@@ -106,7 +100,7 @@ class DataProfilerAgent(BaseAgent):
                     return "tabular_ml", None, {}
 
             async def _domain_safe(cat, tgt):
-                # HJ 2026-06-12 — A: resume 재진입 시 도메인 분석 LLM 중복 호출 제거.
+                # A: resume 재진입 시 도메인 분석 LLM 중복 호출 제거.
                 #   resume 는 fresh invocation 으로 full_state(data_profile 포함)를 초기 state 로 넘기므로
                 #   state.data_profile.domain_analysis 가 이미 존재. 도메인 의미(컬럼 설명·도메인·요약)는
                 #   category/target 변경과 무관 → 컬럼 구성만 같으면 그대로 재사용해도 안전(측정상 -77~204초).
@@ -134,53 +128,6 @@ class DataProfilerAgent(BaseAgent):
             )
             if category not in CATEGORIES:
                 category = "tabular_ml"
-            # CS 2026-06-11 — 최후 수단 가드 (시계열·이상탐지). 모든 분류 경로 통과 후.
-            # _detect_category_safe 는 (1) 사용자 G1 선택값 (2) prefetch cache (3) LLM 호출
-            # 3가지 중 하나 반환. _llm_detect_category 안의 가드는 (3) 만 통과.
-            # 여기에서 가드 적용해야 (1)(2)(3) 모두 통과 보장. 본인 명시 "강제는 최후 수단".
-            try:
-                if category != "timeseries":
-                    from agents.handlers.timeseries.profiler import _detect_date_column  # noqa: WPS433
-
-                    _dc = _detect_date_column(df)
-                    if _dc:
-                        self.logger.info(
-                            "category_last_resort_post_to_timeseries",
-                            original=category,
-                            detected_date_col=str(_dc),
-                        )
-                        category = "timeseries"
-                        if not isinstance(detection, dict):
-                            detection = {}
-                        detection["post_date_override"] = True
-                        detection["detected_date_col"] = str(_dc)
-                if category not in ("timeseries", "anomaly_detection"):
-                    _intent_lc = (intent or "").lower()
-                    _anomaly_keywords = (
-                        "이상탐지",
-                        "이상 탐지",
-                        "anomaly",
-                        "outlier",
-                        "novelty",
-                        "사기",
-                        "fraud",
-                        "이탈",
-                        "비정상",
-                    )
-                    _hits = [k for k in _anomaly_keywords if k in _intent_lc or k in (intent or "")]
-                    if _hits and not target_column:
-                        self.logger.info(
-                            "category_last_resort_post_to_anomaly",
-                            original=category,
-                            intent_hits=_hits[:3],
-                        )
-                        category = "anomaly_detection"
-                        target_column = None
-                        if not isinstance(detection, dict):
-                            detection = {}
-                        detection["post_anomaly_override"] = True
-            except Exception as e:  # noqa: BLE001
-                self.logger.warning("post_last_resort_failed", error=str(e))
             await self._persist_detection(state, category, target_column)
 
             # 2단계: 도메인 LLM 호출과 CPU profile/data_card 빌드를 동시 실행 (E)
@@ -228,26 +175,7 @@ class DataProfilerAgent(BaseAgent):
 
             merged_extras = _merge_pii_extras(state.category_extras, pii_extras)
 
-            # 등급 2 #9 (2026-06-14, 본인 허락) — target_column=None 시 CS X1 target_candidates 자동 승격
-            # 본인 정책: 최소 침습 + 회귀 0. category=="timeseries" + LLM 실패 시만 적용.
-            if (not target_column or target_column not in df.columns) and category == "timeseries":
-                try:
-                    cands = profile.get("target_candidates") if isinstance(profile, dict) else None
-                    if isinstance(cands, list) and cands:
-                        top = cands[0]
-                        if isinstance(top, dict) and top.get("column") in df.columns:
-                            target_column = str(top["column"])
-                            self.logger.info(
-                                "auto_target_promotion",
-                                column=target_column,
-                                score=top.get("score"),
-                                domain_kw=top.get("domain_kw"),
-                                granger=top.get("granger_score"),
-                            )
-                except (TypeError, AttributeError, KeyError):
-                    pass
-
-            # HJ 2026-06-09 G1 단축 I — task 결정을 여기서 (supervisor LLM 제거 대응)
+            # G1 단축 I — task 결정을 여기서 (supervisor LLM 제거 대응)
             # target dtype·nunique 가 확정된 현 시점이 룰 분류 정확도 100%.
             final_task = _resolve_task_from_profile(state.task, category, target_column, df)
 
@@ -284,7 +212,7 @@ class DataProfilerAgent(BaseAgent):
     async def _llm_detect_pii(self, df: Any) -> list[str]:
         """LLM-based PII column detection. Returns [] on failure.
 
-        HJ 2026-06-09 — `_heuristic_anonymize_df` 의 LLM 검증 경로에서만 사용.
+        `_heuristic_anonymize_df` 의 LLM 검증 경로에서만 사용.
         호출자가 잔여 후보 컬럼을 미리 좁혀서 넘기므로 max_tokens=100 으로 충분.
         """
         cols = list(map(str, df.columns))
@@ -357,14 +285,10 @@ class DataProfilerAgent(BaseAgent):
             self.logger.warning("pii_anonymize_fallback", error=str(e))
             return df, {}
 
-    async def _llm_anonymize_df(self, df: Any) -> tuple[Any, dict[str, Any]]:
-        """레거시 alias — 새 호출 경로는 `_heuristic_anonymize_df` 사용."""
-        return await self._heuristic_anonymize_df(df)
-
     async def _llm_domain_analysis(self, df: Any, category: str, target_column: Any, intent: str) -> dict[str, Any]:
         """LLM-based domain understanding: 컬럼 의미·도메인·데이터셋 요약.
 
-        HJ 2026-06-09 G1 단축 V — user_prompt 압축 (sample 5행 → 2행, 잘림 3000자 → 1500자).
+        G1 단축 V — user_prompt 압축 (sample 5행 → 2행, 잘림 3000자 → 1500자).
         도메인 분석은 컬럼 의미·dtype 으로 충분, sample 은 보조 (대표 1~2행이면 짐작 가능).
         입력 토큰 ~2000t → ~700t, 입력 처리 -10~15s.
         """
@@ -385,14 +309,14 @@ class DataProfilerAgent(BaseAgent):
             f"target: {target_column or 'none'}\n"
             f"intent: {(intent or 'none')[:300]}"
         )
-        # HJ 2026-06-09 — G1 단축: max_tokens 800 고정 유지하되 30MB 상한 하 worst case 점검.
+        # G1 단축: max_tokens 800 고정 유지하되 30MB 상한 하 worst case 점검.
         # column_meanings 가 컬럼당 ~15t. 30MB·컬럼 100 → ~1500t 필요할 수 있으나
         # 1) 30MB 상한 가정 + 2) 대부분 데이터셋 컬럼 ≤ 50 → 800 cap 으로 P95 안전.
         # 컬럼 50 초과 시만 cap 동적 (cap = max(800, n_cols * 15 + 300))
         n_cols = len(df.columns) if hasattr(df, "columns") else 0
         _domain_max_tokens = max(800, n_cols * 15 + 300) if n_cols > 50 else 800
 
-        # HJ 2026-06-09 G1 단축 γ — streaming + partial publish.
+        # G1 단축 γ — streaming + partial publish.
         # 도메인 LLM (~71s) 의 첫 필드 (domain) 가 도착하는 시점 (~10s) 에 G1 진행 화면에
         # "도메인: 이커머스" 같이 점진 표시. 사용자 체감 시간 -50~60s.
         # callback 은 누적 텍스트에서 새 필드 등장 시 1회만 publish (throttle 자동).
@@ -423,122 +347,29 @@ class DataProfilerAgent(BaseAgent):
             sample = df.head(3).fillna("").astype(str).to_dict(orient="records")
         except Exception:
             sample = []
-        # CS 2026-06-11 — 4 카테고리 인지 신호를 LLM 에 제공 (강제 X, 인지 보조).
-        #   timeseries: timeseries handler 의 _detect_date_column (datetime/한글/wide format/내용)
-        #   anomaly_detection: intent 키워드 (이상탐지/사기/outlier 등)
-        #   tabular_dl: 대용량 신호 (rows·cols)
-        #   tabular_ml: 그 외 (default)
-        # LLM 이 신호 보고 자체 판단 → 카테고리 결정 (override X).
-        _date_signal = "none"
-        try:
-            from agents.handlers.timeseries.profiler import _detect_date_column  # noqa: WPS433
-
-            _dc = _detect_date_column(df)
-            if _dc:
-                _date_signal = str(_dc)
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            _rows = int(df.shape[0]) if hasattr(df, "shape") else 0
-            _cols_n = int(df.shape[1]) if hasattr(df, "shape") else 0
-        except Exception:  # noqa: BLE001
-            _rows = _cols_n = 0
-        _anomaly_keywords = (
-            "이상탐지",
-            "이상 탐지",
-            "anomaly",
-            "outlier",
-            "novelty",
-            "사기",
-            "fraud",
-            "이탈",
-            "비정상",
-        )
-        _intent_lc = (intent or "").lower()
-        _anomaly_hits = [k for k in _anomaly_keywords if k in _intent_lc or k in (intent or "")]
-        _anomaly_signal = ", ".join(_anomaly_hits[:3]) if _anomaly_hits else "none"
-        _scale_signal = f"rows={_rows}, cols={_cols_n}"
         user_prompt = (
             f"columns: {profile.get('columns', [])}\n"
             f"dtypes: {_json.dumps(profile.get('dtypes', {}), ensure_ascii=False)}\n"
             f"sample_rows: {_json.dumps(sample, ensure_ascii=False)[:2000]}\n"
-            f"user_intent: {intent or 'none'}\n"
-            f"date_column_detected: {_date_signal}\n"
-            f"anomaly_intent_keywords: {_anomaly_signal}\n"
-            f"data_scale: {_scale_signal}"
+            f"user_intent: {intent or 'none'}"
         )
         raw = await self._call_llm(
             system_prompt=_CATEGORY_SYSTEM_PROMPT,
             user_prompt=user_prompt,
-            max_tokens=200,  # HJ 2026-06-09 G1 단축: 300→200 (실측 ~80t, 마진 2.5×)
+            max_tokens=200,  # G1 단축: 300→200 (실측 ~80t, 마진 2.5×)
             temperature=0.0,
             json_mode=True,
         )
         parsed = self._parse_json(raw)
-        category = parsed.get("category", "tabular_ml")
+        category = "tabular_ml"
         target_column = parsed.get("target_column") or None
         reason = parsed.get("reason", "")
-        # CS 2026-06-11 — 본인 명시: "강제는 최후 수단". user_prompt 에 date_column_detected 신호를
-        # 줬는데도 LLM 이 timeseries 외로 분류한 경우만 보정 (= 최후 안전망).
-        # gate_methodology 의 _infer_category_from_text 가 사용자 선택 후 재분류로 보정하지만
-        # 그 사이 5~33% 구간이 정형으로 표시되는 문제 방지.
-        date_override = False
-        anomaly_override = False
-        # (1) 시계열 최후 수단 — date 컬럼 명확 + LLM 누락
-        if category != "timeseries":
-            try:
-                from agents.handlers.timeseries.profiler import _detect_date_column  # noqa: WPS433
-
-                _dc = _detect_date_column(df)
-                if _dc:
-                    self.logger.info(
-                        "category_last_resort_to_timeseries",
-                        original=category,
-                        detected_date_col=str(_dc),
-                    )
-                    reason = f"date 컬럼({_dc}) 명확 + LLM 누락 → 시계열 보정 (최후 수단)"
-                    category = "timeseries"
-                    date_override = True
-            except Exception:  # noqa: BLE001
-                pass
-        # (2) 이상탐지 최후 수단 — intent 키워드 + target 미지정 + LLM 누락
-        if category not in ("timeseries", "anomaly_detection"):
-            try:
-                _intent_lc = (intent or "").lower()
-                _anomaly_keywords = (
-                    "이상탐지",
-                    "이상 탐지",
-                    "anomaly",
-                    "outlier",
-                    "novelty",
-                    "사기",
-                    "fraud",
-                    "이탈",
-                    "비정상",
-                )
-                _hits = [k for k in _anomaly_keywords if k in _intent_lc or k in (intent or "")]
-                if _hits and not target_column:
-                    self.logger.info(
-                        "category_last_resort_to_anomaly",
-                        original=category,
-                        intent_hits=_hits[:3],
-                    )
-                    reason = (
-                        f"intent 키워드({', '.join(_hits[:2])}) + target 없음 + LLM 누락 → 이상탐지 보정 (최후 수단)"
-                    )
-                    category = "anomaly_detection"
-                    target_column = None
-                    anomaly_override = True
-            except Exception:  # noqa: BLE001
-                pass
         detection = {
             "detected_category": category,
             "detected_target": target_column,
             "reason": reason,
             "signals": {
                 "llm_inferred": True,
-                "date_override": date_override,
-                "anomaly_override": anomaly_override,
             },
         }
         return category, target_column, detection
@@ -546,7 +377,7 @@ class DataProfilerAgent(BaseAgent):
     # ------------------------------------------------------------------
 
     def _make_domain_partial_callback(self):
-        """HJ 2026-06-09 G1 단축 γ — 도메인 streaming 의 partial 콜백 생성.
+        """G1 단축 γ — 도메인 streaming 의 partial 콜백 생성.
 
         누적 텍스트에서 ``"domain"``, ``"dataset_summary"``, ``"target_insight"`` 등
         새 필드 등장 시 1회만 publish (throttle 자동). column_meanings 는 컬럼 단위 점진
@@ -661,15 +492,15 @@ class DataProfilerAgent(BaseAgent):
         except Exception as e:
             self.logger.warning("persist_detection_failed", error=str(e))
 
-        # CS 2026-06-12 — 카테고리 확정 즉시(G1 초반) 전용 Redis 키에 1회성 기록.
+        # 카테고리 확정 즉시(G1 초반) 전용 Redis 키에 1회성 기록.
         # ada:gate_data 는 schema_validator 완료(10~35초 후) 까지 비어있어 gate_detail 이
         # 그 사이 "pending" → 휴리스틱/제네릭으로 표시됨. 이 키는 이후 어떤 단계가 덮어써도
         # 영향받지 않는 고정 값으로, gate_detail 이 최우선으로 참조해 0~수초 내 정확한
         # 카테고리를 frontend 에 전달한다.
         try:
-            import redis as _redis  # noqa: WPS433
+            import redis as _redis
 
-            from ada.core.config import settings as _s  # noqa: WPS433
+            from ada.core.config import settings as _s
 
             _r = _redis.Redis.from_url(_s.redis_url)
             _r.set(f"ada:category:{state.job_id}", category, ex=86400)
@@ -683,7 +514,7 @@ class DataProfilerAgent(BaseAgent):
 
 
 def _try_prefetch_cache(df: Any) -> tuple[str, Any, dict[str, Any]] | None:
-    """HJ 2026-06-09 G1 단축 Phase 4 — θ-B prefetch 결과 회수.
+    """G1 단축 Phase 4 — θ-B prefetch 결과 회수.
 
     파일 선택 시점에 frontend 의 /upload/prefetch 가 sha256(sorted_columns) 키로
     카테고리 LLM 결과를 Redis 에 저장. data_profiler 가 동일 키로 조회 → hit 이면
@@ -728,13 +559,12 @@ def _resolve_task_from_profile(
     target_column: Any,
     df: Any,
 ) -> str:
-    """HJ 2026-06-09 G1 단축 I — supervisor LLM 호출을 대체하는 룰 분류.
+    """G1 단축 I — supervisor LLM 호출을 대체하는 룰 분류.
 
     호출 시점: data_profiler 가 category·target_column 을 확정한 직후.
     target dtype·nunique 가 명확하므로 LLM 보다 룰이 더 정확.
 
     정확도 보장:
-      - anomaly_detection / timeseries: 카테고리 → task 1:1 (LLM 도 동일)
       - tabular + int/category target + nunique ≤ 20: classification (LLM 도 동일)
       - tabular + float target + nunique > 20: regression (LLM 도 동일)
       - 모호 영역 (정수 21~50): 보수적으로 classification (별점 1~10 같은 ordinal 회귀 케이스
@@ -743,12 +573,7 @@ def _resolve_task_from_profile(
     # a. 이미 명시된 task 가 있으면 그대로
     if current_task and current_task not in ("auto", "", "unknown"):
         return current_task
-    # b. 카테고리 → task 1:1
-    if category == "anomaly_detection":
-        return "anomaly_detection"
-    if category == "timeseries":
-        return "forecasting"
-    # c. tabular: target dtype 기반
+    # b. tabular: target dtype 기반
     if not target_column or not hasattr(df, "columns") or target_column not in df.columns:
         return "classification"  # 보수 기본값 (target 모름)
     try:
@@ -790,7 +615,7 @@ def _anonymize_uploaded_df(df: Any, state: Any) -> tuple[Any, dict[str, Any]]:
     if not pii_cols:
         return df, {}
     try:
-        from ada.security.guardrails import PIIAnonymizer  # noqa: WPS433
+        from ada.security.guardrails import PIIAnonymizer
 
         anon = PIIAnonymizer()
         masked_df, mapping = anon.anonymize_df(df, pii_columns=pii_cols)
@@ -1166,10 +991,10 @@ def _build_data_card_v1(
     next_steps: list[str] = []
     if dq_score["overall"] < 0.7:
         next_steps.append("DQ Score 낮음 → 전처리 단계에서 결측·중복 우선 처리")
-    if (not target_column) and category != "anomaly_detection":
+    if not target_column:
         next_steps.append("타깃 컬럼 미식별 → EDA 단계에서 후보 추가 검토")
-    if time_cols and category != "timeseries":
-        next_steps.append("시간 컬럼 발견 → 시계열 카테고리 재검토 가능")
+    if time_cols:
+        next_steps.append("시간 컬럼 발견 → 날짜 파생 변수(연·월·요일) 검토")
     if pii_cols:
         next_steps.append("PII 컬럼 마스킹 적용 — 결과물 외부 공유 시 추가 검토")
     if dup_pct > 5:
@@ -1204,13 +1029,7 @@ def _category_specific_checks(
     columns: list[str],
     dtypes: dict[str, str],
 ) -> dict[str, Any]:
-    """카테고리 4종 특화 사전 점검 (EDA 전).
-
-    tabular_ml: 클래스 균형, 타깃 누수 후보, 다중공선성 신호, 카디널리티 분포.
-    tabular_dl: 데이터 규모, 고카디널리티 임베딩 후보, 스케일 격차.
-    timeseries: 시간 컬럼, 빈도, gap, 멀티시리즈 ID, timezone.
-    anomaly_detection: 라벨 유무, contamination, 다변량 후보.
-    """
+    """tabular_ml 사전 점검 (EDA 전): 클래스 균형, 타깃 누수 후보, 다중공선성 신호, 카디널리티 분포."""
     checks: dict[str, Any] = {"category": category}
     try:
         if category == "tabular_ml":
@@ -1248,68 +1067,6 @@ def _category_specific_checks(
             checks["leakage_candidates"] = [
                 c for c in columns if c != target_column and any(k in c.lower() for k in leak_kw)
             ][:5]
-        elif category == "tabular_dl":
-            checks["dataset_size_ok"] = bool(n_rows >= 10000)
-            checks["high_cardinality_embedding_candidates"] = [
-                c for c in columns if dtypes.get(c, "") in ("object", "category") and df[c].nunique(dropna=True) > 50
-            ][:10]
-            num_cols = [c for c in columns if dtypes.get(c, "").startswith(("int", "float"))]
-            ranges = []
-            for c in num_cols:
-                try:
-                    if df[c].notna().any():
-                        ranges.append(float(df[c].max()) - float(df[c].min()))
-                except Exception:
-                    continue
-            if ranges and min(ranges) > 0:
-                checks["scale_spread"] = round(max(ranges) / max(min(ranges), 1e-9), 2)
-            checks["seed"] = 42
-        elif category == "timeseries":
-            time_cols_kind = [c for c in columns if df[c].dtype.kind == "M"]
-            if not time_cols_kind:
-                # 휴리스틱: 컬럼명에 date/time/ts
-                for c in columns:
-                    if any(tok in c.lower() for tok in ("date", "time", "ts")):
-                        try:
-                            import pandas as pd
-
-                            pd.to_datetime(df[c], errors="raise")
-                            time_cols_kind.append(c)
-                            break
-                        except Exception:
-                            continue
-            checks["time_columns"] = time_cols_kind[:3]
-            if time_cols_kind:
-                try:
-                    import pandas as pd
-
-                    ts = pd.to_datetime(df[time_cols_kind[0]], errors="coerce").dropna().sort_values()
-                    if len(ts) > 1:
-                        diffs = ts.diff().dropna().dt.total_seconds()
-                        if len(diffs) > 0:
-                            checks["time_step_seconds"] = float(diffs.median())
-                            checks["time_axis_monotonic"] = bool((diffs > 0).all())
-                        if not diffs.empty:
-                            checks["frequency_hint"] = str(diffs.mode().iloc[0])
-                            checks["timezone"] = str(ts.dt.tz) if ts.dt.tz else "naive"
-                            checks["gap_count"] = int((diffs > diffs.median() * 2).sum())
-                except Exception:
-                    pass
-            checks["multi_series_id_candidates"] = [
-                c
-                for c in columns
-                if dtypes.get(c, "") in ("object", "category", "int64") and 1 < df[c].nunique(dropna=True) <= 100
-            ][:5]
-        elif category == "anomaly_detection":
-            if target_column and target_column in df.columns:
-                vc = df[target_column].value_counts(dropna=True)
-                n = int(vc.sum())
-                if len(vc) == 2 and n > 0:
-                    minor = float(vc.min())
-                    checks["labeled"] = True
-                    checks["contamination_pct"] = round((minor / n) * 100, 3)
-                else:
-                    checks["labeled"] = False
     except Exception:
         pass
     return checks

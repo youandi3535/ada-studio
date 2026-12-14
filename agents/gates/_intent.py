@@ -1,6 +1,6 @@
 """agents.gates._intent — user_intent 태그 suffix 멱등 부착 헬퍼.
 
-HJ 2026-06-11 (jh 대행) — G2/G3/G4 가 user_intent 에 "(태그: 값)" 을
+G2/G3/G4 가 user_intent 에 "(태그: 값)" 을
 중복 체크 없이 덧붙여 gate resume 마다 누적되는 오염 수정
 (실측: "(분석 방향: ...)" 6중첩 → S4 가설 슬라이드 오염).
 

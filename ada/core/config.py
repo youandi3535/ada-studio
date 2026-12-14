@@ -21,8 +21,6 @@ class Settings(BaseSettings):
 
     # ----- LLM -----
     anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
-    langsmith_api_key: str = Field(default="", validation_alias="LANGSMITH_API_KEY")
-    langsmith_project: str = Field(default="ada-pipeline", validation_alias="LANGSMITH_PROJECT")
 
     # ----- Database -----
     database_url: str = Field(
@@ -33,19 +31,14 @@ class Settings(BaseSettings):
     # ----- Redis -----
     redis_url: str = Field(default="redis://redis:6379/0", validation_alias="REDIS_URL")
 
-    # ----- MinIO -----
-    minio_endpoint: str = Field(default="minio:9000", validation_alias="MINIO_ENDPOINT")
-    minio_access_key: str = Field(default="minioadmin", validation_alias="MINIO_ACCESS_KEY")
-    minio_secret_key: str = Field(default="minioadmin", validation_alias="MINIO_SECRET_KEY")
-    minio_bucket: str = Field(default="autoai-artifacts", validation_alias="MINIO_BUCKET")
+    # ----- 파일 저장소 -----
+    #   경로는 ADA_STORE_DIR 환경 변수로만 받는다(tools/file_store.py). 설정이 없으면 저장소를 쓰지 않는
+    #   컨테이너로 보고 예외를 낸다 — 기본값을 두지 않는 것이 의도.
 
     # ----- MLflow -----
-    mlflow_tracking_uri: str = Field(default="http://mlflow:5000", validation_alias="MLFLOW_TRACKING_URI")
-    mlflow_s3_endpoint_url: str = Field(default="http://minio:9000", validation_alias="MLFLOW_S3_ENDPOINT_URL")
-
-    # ----- Vault -----
-    vault_addr: str = Field(default="http://vault:8200", validation_alias="VAULT_ADDR")
-    vault_dev_token: str = Field(default="", validation_alias="VAULT_DEV_TOKEN")
+    mlflow_tracking_uri: str = Field(
+        default="file:///app/models_cache/mlruns", validation_alias="MLFLOW_TRACKING_URI"
+    )
 
     # ----- Security -----
     secret_key: str = Field(default="dev-secret", validation_alias="SECRET_KEY")
@@ -69,21 +62,16 @@ class Settings(BaseSettings):
 
     # ----- App -----
     log_level: str = Field(default="INFO", validation_alias="LOG_LEVEL")
-    # HJ 2026-06-09 — 100 → 30 인하.
+    # 100 → 30 인하.
     # G1 단축 작업의 일부 — 30MB 상한 하에선 컬럼 수 상한 ~100, CPU 비용 ~25s 로
     # max_tokens cap 고정·worst case 통제 가능. 분석 카테고리 4종 모두 정상 사용 가능.
     max_upload_size_mb: int = Field(default=30, validation_alias="MAX_UPLOAD_SIZE_MB")
-    # HJ 2026-06-08: 30 → 60 상향.
+    # 30 → 60 상향.
     # 30 분은 GTX 1060 3GB + qwen2.5:7b 환경에서 카테고리 4종 모두 빈번히 초과.
     # training_started_at 도입 (state.py, training_executor, training_monitor) 으로
     # retry 별 clock 분리는 됐지만, 1회차 실행에서도 안전 마진 추가.
     # .env 의 PIPELINE_TIMEOUT_MIN 으로 override 가능.
     pipeline_timeout_min: int = Field(default=60, validation_alias="PIPELINE_TIMEOUT_MIN")
-    # Heavy 모델(GPU 카테고리)을 학원 worker-training 에 위임할 때 sync wait 타임아웃.
-    # 타임아웃 시 TrainingExecutorAgent 가 CPU 인라인 폴백.
-    training_task_timeout_sec: int = Field(default=900, validation_alias="TRAINING_TASK_TIMEOUT_SEC")
-    kpi_cache_ttl_seconds: int = Field(default=300, validation_alias="KPI_CACHE_TTL_SECONDS")
-    kpi_prometheus_url: str = Field(default="", validation_alias="KPI_PROMETHEUS_URL")
     environment: str = Field(default="development", validation_alias="ENVIRONMENT")
     max_daily_llm_usd: float = Field(default=20.0, validation_alias="MAX_DAILY_LLM_USD")
 
@@ -91,11 +79,6 @@ class Settings(BaseSettings):
     langfuse_host: str = Field(default="", validation_alias="LANGFUSE_HOST")
     langfuse_public_key: str = Field(default="", validation_alias="LANGFUSE_PUBLIC_KEY")
     langfuse_secret_key: str = Field(default="", validation_alias="LANGFUSE_SECRET_KEY")
-
-    # ----- 팀 KB 수집 (내부망 API 키) -----
-    kb_collect_secret: str = Field(default="", validation_alias="KB_COLLECT_SECRET")
-    # 리눅스 서버 주소 (Stop 훅 → 직접 전송 시 사용, 미설정이면 웹서버로 전송)
-    kb_linux_server_url: str = Field(default="", validation_alias="KB_LINUX_SERVER_URL")
 
     # ----- Ollama (로컬 LLM 폴백) -----
     # Docker API 컨테이너 → 호스트 Ollama 접근:  http://host.docker.internal:11434
@@ -123,11 +106,11 @@ class Settings(BaseSettings):
     # CPU 스레드 수: 순수 CPU 추론은 SMT 포함 가능한 한 많은 스레드가 효율적.
     # Ryzen 7 3800XT = 8C/16T → 14 (시스템용 2 여유).
     # ⚠️ 런타임에 _ollama_num_thread() 가 실제 가용 코어 수로 상한을 건다(코어보다 많은
-    #    스레드 지정 시 oversubscription 으로 오히려 추론이 느려짐 — VPS 저코어 환경 보호).
+    #    스레드 지정 시 oversubscription 으로 오히려 추론이 느려짐 — 저코어 환경 보호).
     ollama_num_thread: int = Field(default=14, validation_alias="OLLAMA_NUM_THREAD")
-    # HJ 2026-06-22 — Ollama HTTP(urlopen) 호출 타임아웃(초). 기존 코드 하드코딩 220 을 분리·상향.
-    #   저성능 VPS(GPU 없음·저코어)에서 qwen2.5:7b CPU 추론이 단계당 220s 를 넘기면 urlopen 이
-    #   강제 종료 → 예외 → 파이프라인이 '실패'로 굳던 회귀(로컬 4~5분 작업이 VPS 에선 220s 벽에
+    # Ollama HTTP(urlopen) 호출 타임아웃(초). 기존 코드 하드코딩 220 을 분리·상향.
+    #   저성능 서버(GPU 없음·저코어)에서 qwen2.5:7b CPU 추론이 단계당 220s 를 넘기면 urlopen 이
+    #   강제 종료 → 예외 → 파이프라인이 '실패'로 굳던 회귀(로컬 4~5분 작업이 저사양 서버에선 220s 벽에
     #   걸려 중단)를 막는다. 진행 중이던 정상 추론은 더 기다려 완료시키고, 정말 멈춘 경우만
     #   Celery soft_time_limit(pipeline_timeout_min) 가 최종 안전망. .env OLLAMA_TIMEOUT_SEC 로 조정.
     ollama_timeout_sec: int = Field(default=300, validation_alias="OLLAMA_TIMEOUT_SEC")

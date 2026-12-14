@@ -1,9 +1,15 @@
 # syntax=docker/dockerfile:1
 # ============================================================
 # Dockerfile.worker  -  Celery 워커 이미지 (ML / 오케스트레이션)
-# pipeline / training / output / harness 4종이 이 한 이미지 공용
-# Python 3.10-slim 베이스 (작업지시서 §2.2)
+# worker-pipeline / worker-harness 가 이 한 이미지 공용
 # ============================================================
+
+# 로컬 백업용 pg_dump·pg_restore 를 DB 서버 이미지에서 그대로 가져온다 →
+#   서버와 판(16)이 자동으로 맞는다. DB 이미지 태그를 바꾸면 docker-compose.yml 의
+#   postgres.image 와 이 값을 함께 바꾼다.
+ARG PG_IMAGE=pgvector/pgvector:pg16
+FROM ${PG_IMAGE} AS pgclient
+
 FROM python:3.10-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -11,35 +17,26 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:128
 
-# ML 의존 시스템 패키지 (§3 표 그대로)
-#  - build: gcc/g++/build-essential, libpq-dev   (psycopg2/torch C 확장 빌드)
-#  - runtime: libpq5, libgomp1(OpenMP), libsndfile1(오디오), libgl1/libglib2.0-0(영상),
-#             libmagic1(MIME), poppler-utils(PDF), ffmpeg(A/V)
+# 실행에 필요한 시스템 라이브러리만 둔다 (파이썬 패키지는 모두 미리 빌드된 휠이라 컴파일러 불필요).
+#  - libgomp1: OpenMP (LightGBM·XGBoost·torch)   - libpq5: psycopg2
+#  - libcairo2: cairosvg (SVG 아이콘 → PNG)      - fontconfig: Pretendard 글꼴 등록
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential gcc g++ \
-        libgomp1 libpq-dev libpq5 \
-        libsndfile1 libgl1 libglib2.0-0 \
-        libmagic1 poppler-utils \
-        ffmpeg \
+        libgomp1 libpq5 libcairo2 fontconfig \
         curl ca-certificates \
-        libcairo2 libpango-1.0-0 libgdk-pixbuf-xlib-2.0-0 libffi-dev \
-        fontconfig \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# 1) torch 패밀리(cu121) 를 pytorch 인덱스에서 먼저 설치 — 느린 인덱스를 이 스텝에만 격리.
-#    nvidia-* 런타임(수 GB)도 여기서 함께. torch 는 거의 안 바뀌므로 레이어 캐시 재사용 극대화.
-COPY requirements/torch-cu121.txt /app/requirements/
+# 1) torch(CPU) 를 pytorch 인덱스에서 먼저 설치 — 느린 인덱스를 이 스텝에만 격리.
+#    torch 는 거의 안 바뀌므로 별도 레이어로 두면 캐시 재사용이 극대화된다.
+COPY requirements/torch-cpu.txt /app/requirements/
 RUN --mount=type=cache,target=/root/.cache/pip \
-    PIP_NO_CACHE_DIR=0 pip install --timeout=1200 --retries=10 -r /app/requirements/torch-cu121.txt
+    PIP_NO_CACHE_DIR=0 pip install --timeout=1200 --retries=10 -r /app/requirements/torch-cpu.txt
 # 2) 나머지 의존성은 순수 PyPI 로 설치 → pytorch 인덱스 미조회로 빌드 대폭 단축.
 #    constraints-worker.txt 로 전 패키지 버전 고정 → pip 백트래킹 방지 + 재현성 확보.
-#    transformers/accelerate 등은 이미 설치된 torch 를 그대로 사용(재다운로드 없음).
+#    transformers 등은 이미 설치된 torch 를 그대로 사용(재다운로드 없음).
 COPY requirements/base.txt requirements/worker.txt \
      requirements/handlers-tabular.txt \
-     requirements/handlers-timeseries.txt \
-     requirements/handlers-anomaly.txt \
      requirements/constraints-worker.txt \
      /app/requirements/
 RUN --mount=type=cache,target=/root/.cache/pip \
@@ -47,7 +44,14 @@ RUN --mount=type=cache,target=/root/.cache/pip \
         -c /app/requirements/constraints-worker.txt \
         -r /app/requirements/worker.txt
 
+COPY --from=pgclient /usr/lib/postgresql/16/bin/pg_dump /usr/lib/postgresql/16/bin/pg_restore /usr/local/bin/
+RUN pg_dump --version | grep -q ' 16\.' && pg_restore --version | grep -q ' 16\.'
+
 COPY . /app
+
+# 기동 시험 — 지운 시스템 라이브러리·패키지 때문에 PPT·암호화 경로가 깨지면 빌드에서 바로 실패시킨다.
+RUN python -c "import cairosvg; cairosvg.svg2png(bytestring=b'<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>')" \
+ && python -c "import pptx, sentence_transformers, psycopg2; from cryptography.fernet import Fernet; Fernet(Fernet.generate_key())"
 
 # Pretendard 시스템 폰트 등록 — matplotlib 차트 한글 깨짐 방지
 # (Dockerfile.api 와 동일 패턴. assets/ COPY 후 실행, root 권한)
@@ -57,6 +61,10 @@ RUN mkdir -p /usr/local/share/fonts/pretendard \
 
 # HuggingFace 사전학습 가중치 캐시 (compose 볼륨 마운트 지점)
 RUN mkdir -p /app/models_cache && chmod 777 /app/models_cache
+
+# 파일 저장소(볼륨)·로컬 백업(호스트 폴더) 연결 지점 — 이미지에 미리 만들어 ada 소유로 둔다
+#   (없으면 처음 연결된 볼륨이 root 소유가 되어 쓰기가 거부된다).
+RUN mkdir -p /app/storage /app/backups
 
 RUN useradd -m -u 1001 ada \
  && chown -R ada:ada /app

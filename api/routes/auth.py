@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import uuid
 from datetime import datetime
-from typing import Optional
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -32,7 +31,7 @@ _log = get_logger("auth")
 try:
     from authlib.integrations.starlette_client import OAuth, OAuthError
 
-    _oauth: Optional["OAuth"] = OAuth()
+    _oauth: OAuth | None = OAuth()
     _oauth.register(
         name="google",
         client_id=settings.google_client_id,
@@ -102,10 +101,10 @@ class MeResponse(BaseModel):
     email: str
     role: str
     is_active: bool
-    last_login_at: Optional[datetime] = None
+    last_login_at: datetime | None = None
 
 
-def _extract_bearer(authorization: Optional[str]) -> str:
+def _extract_bearer(authorization: str | None) -> str:
     """`Authorization: Bearer <token>` 헤더에서 토큰 추출."""
     if not authorization:
         raise HTTPException(401, detail="missing authorization header")
@@ -117,7 +116,7 @@ def _extract_bearer(authorization: Optional[str]) -> str:
 
 @router.get("/me", response_model=MeResponse)
 async def me(
-    authorization: Optional[str] = Header(default=None),
+    authorization: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> MeResponse:
     """JWT 토큰 → 현재 로그인 사용자 정보 반환.
@@ -134,7 +133,7 @@ async def me(
     try:
         payload = decode_token(token)
     except Exception:
-        raise HTTPException(401, detail="invalid or expired token")
+        raise HTTPException(401, detail="invalid or expired token") from None
 
     sub = payload.get("sub")
     if not sub:
@@ -143,7 +142,7 @@ async def me(
     try:
         user_uuid = uuid.UUID(sub)
     except Exception:
-        raise HTTPException(401, detail="invalid sub format")
+        raise HTTPException(401, detail="invalid sub format") from None
 
     user = await db.scalar(select(User).where(User.id == user_uuid))
     if user is None or not user.is_active:
@@ -271,14 +270,14 @@ async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
 
 @router.post("/logout")
 async def logout(
-    authorization: Optional[str] = Header(default=None),
+    authorization: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
     """로그아웃 — JWT 는 stateless 라 서버 무효화는 없고, 이력만 기록한다.
 
     실제 세션 종료는 클라이언트가 토큰을 폐기(삭제)함으로써 이뤄진다.
     """
-    actor: Optional[str] = None
+    actor: str | None = None
     if authorization:
         try:
             payload = decode_token(_extract_bearer(authorization))

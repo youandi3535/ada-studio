@@ -10,7 +10,6 @@ Lucide 아이콘 (1400+, MIT) 을 슬라이드 ID·역할별로 자동 매핑 + 
 
 cairosvg 미설치 시: SVG 그대로 반환 (PowerPoint 가 SVG 지원, 단 색 변환 안 됨).
 
-HJ 단독 영역.
 """
 
 from __future__ import annotations
@@ -18,7 +17,6 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
-from typing import Optional
 
 # Lucide 아이콘 디렉토리
 _ICONS_DIR = Path(__file__).resolve().parents[2] / "assets" / "icons" / "lucide"
@@ -35,9 +33,6 @@ _ICON_BY_SLIDE_ID: dict[str, str] = {
     "p1_market": "building-2",
     "p2_pain": "triangle-alert",
     "p3_alt_limits": "octagon-x",
-    "why_dl": "brain",
-    "why_timeseries": "trending-up",
-    "why_anomaly": "shield-alert",
     "why_ml": "sparkles",
     "method_model": "settings-2",
     "architecture_deep": "layers",
@@ -68,13 +63,13 @@ _ICON_BY_ROLE: dict[str, str] = {
 }
 
 
-def svg_icon_path(icon_name: str) -> Optional[Path]:
+def svg_icon_path(icon_name: str) -> Path | None:
     """Lucide 아이콘 SVG 파일 경로 반환. 없으면 None."""
     p = _ICONS_DIR / f"{icon_name}.svg"
     return p if p.exists() else None
 
 
-def icon_for_slide(slide_id: str, role: str = "claim") -> Optional[Path]:
+def icon_for_slide(slide_id: str, role: str = "claim") -> Path | None:
     """슬라이드 ID 우선, 미매칭이면 role 폴백, 둘 다 없으면 None."""
     name = _ICON_BY_SLIDE_ID.get(slide_id) or _ICON_BY_ROLE.get(role)
     if not name:
@@ -100,7 +95,7 @@ def svg_to_png_recolored(
     icon_name: str,
     color: str = "#2563eb",
     size_px: int = 128,
-) -> Optional[Path]:
+) -> Path | None:
     """Lucide SVG 를 지정 색·사이즈 PNG 로 변환 후 캐시 경로 반환.
 
     cairosvg 미설치 시 None.

@@ -6,7 +6,7 @@
 
 기존 `ada/core/breaker.py` (pybreaker) 와 차이:
     - pybreaker = in-memory, 프로세스 1개 안에서만 상태 공유
-    - 본 모듈   = Redis 공유, 다중 worker / 다중 인스턴스 (VPS+백업) 상태 동기화
+    - 본 모듈   = Redis 공유, 다중 worker / 다중 인스턴스 상태 동기화
 
 상태 전이:
     CLOSED → (failure_threshold 회 연속 실패) → OPEN
@@ -36,7 +36,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, Awaitable, Callable, Optional
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from ada.core.logger import get_logger
 
@@ -63,7 +64,7 @@ _inmem_state: dict[str, dict[str, Any]] = {}
 class _InMemoryBackend:
     """Redis 없을 때 폴백 — 단일 프로세스 안에서만 동작.
 
-    ⚠️ 다중 워커(worker-pipeline / worker-training / worker-harness) 환경:
+    ⚠️ 다중 워커(worker-pipeline / worker-harness) 환경:
         Redis 가 다운되면 각 워커가 독립된 _InMemoryBackend 를 가지므로 회로 상태가
         프로세스 간에 동기화되지 않는다. 즉 ollama/claude 가 죽어도 워커마다 따로
         carrier 호출이 카운트돼 각자 OPEN 까지 도달한다 → 트래픽 ×N 발생.
@@ -71,7 +72,7 @@ class _InMemoryBackend:
     """
 
     @staticmethod
-    async def get_state(name: str) -> Optional[str]:
+    async def get_state(name: str) -> str | None:
         rec = _inmem_state.get(name)
         if not rec:
             return None
@@ -124,7 +125,7 @@ class _RedisBackend:
         import redis.asyncio as aioredis  # noqa
 
         self._url = redis_url
-        self._client: Optional[Any] = None
+        self._client: Any | None = None
 
     async def _get_client(self) -> Any:
         if self._client is None:
@@ -139,7 +140,7 @@ class _RedisBackend:
     def _key_fails(self, name: str) -> str:
         return f"ada:cb:{name}:fails"
 
-    async def get_state(self, name: str) -> Optional[str]:
+    async def get_state(self, name: str) -> str | None:
         r = await self._get_client()
         v = await r.get(self._key_state(name))
         if v is None:
@@ -192,7 +193,7 @@ class CircuitBreaker:
         *,
         failure_threshold: int = 5,
         recovery_timeout: int = 300,
-        redis_url: Optional[str] = None,
+        redis_url: str | None = None,
     ) -> None:
         self.name = name
         self.failure_threshold = failure_threshold

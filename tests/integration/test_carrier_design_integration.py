@@ -189,7 +189,7 @@ class TestCatalogMissCounter:
 class TestCategorySanity:
     """4 카테고리 모두에서 주요 슬라이드의 룰 1위가 합리적."""
 
-    @pytest.mark.parametrize("category", ["tabular_ml", "tabular_dl", "timeseries", "anomaly_detection"])
+    @pytest.mark.parametrize("category", ["tabular_ml"])
     def test_exec_summary_top1_is_big_stats_across_categories(self, category):
         ctx = ReportContext()
         ctx.meta.category = category
@@ -200,7 +200,7 @@ class TestCategorySanity:
         # exec_summary 는 카테고리 무관 has_id("exec_summary") 90점 → big_stats
         assert top[0].name == "big_stats"
 
-    @pytest.mark.parametrize("category", ["tabular_ml", "tabular_dl", "timeseries", "anomaly_detection"])
+    @pytest.mark.parametrize("category", ["tabular_ml"])
     def test_each_category_has_at_least_some_candidates(self, category):
         """카테고리 무관 — 빈 ctx 라도 후보 1개 이상 (안전망)."""
         ctx = ReportContext()

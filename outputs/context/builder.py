@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 from ada.core.state import PipelineState
 from outputs.context.schema import (
@@ -82,11 +82,6 @@ def build_report_context(state: PipelineState) -> ReportContext:
         ctx.citations = CitationIndex()
 
     return ctx
-
-
-def to_state_dict(ctx: ReportContext) -> dict[str, Any]:
-    """ReportContext → state.report_context 에 저장 가능한 dict."""
-    return ctx.to_dict()
 
 
 # ==============================================================
@@ -225,7 +220,7 @@ def _augment_features(ctx: ReportContext, state: PipelineState) -> None:
 
 
 def _augment_eda(ctx: ReportContext, state: PipelineState) -> None:
-    """state.eda_charts (MinIO 경로 리스트) → EDAFindings.charts."""
+    """state.eda_charts (저장소 키 리스트) → EDAFindings.charts."""
     try:
         if ctx.eda.charts:
             return
@@ -300,9 +295,6 @@ def _augment_evaluation(ctx: ReportContext, state: PipelineState) -> None:
         category = state.category or ""
         preferred = {
             "tabular_ml": ["auc", "roc_auc", "f1", "accuracy", "rmse", "mae"],
-            "tabular_dl": ["auc", "f1", "accuracy", "rmse"],
-            "timeseries": ["smape", "mape", "rmse", "mae"],
-            "anomaly_detection": ["pr_auc", "f1", "precision", "recall"],
         }.get(category, [])
         primary_name = next((p for p in preferred if p in metrics_norm), None)
         if not primary_name and metrics_norm:
@@ -332,7 +324,7 @@ def _augment_evaluation(ctx: ReportContext, state: PipelineState) -> None:
 def _ensure_verdict(ctx: ReportContext, state: PipelineState) -> None:
     """Evaluation.verdict 도출 — 스키마 필드만 있고 생산자가 없던 배관 연결.
 
-    (jh 2026-06-11, HJ 구두 협의 — verdict-aware skeleton 분기가 '미정' 으로
+    (verdict-aware skeleton 분기가 '미정' 으로
     방치되던 원인. eval_result 의 명시 verdict > gate 휴리스틱 순.)
 
     규칙:
@@ -370,7 +362,7 @@ def _augment_interpretation(ctx: ReportContext, state: PipelineState) -> None:
         for src in sources:
             if not isinstance(src, dict):
                 continue
-            # jh 2026-06-12 — ExplainabilityAgent 의 실제 저장 키 "shap_top_features" 추가.
+            # ExplainabilityAgent 의 실제 저장 키 "shap_top_features" 추가.
             # (키 불일치로 SHAP 이 계산되고도 ctx 에 못 들어와 S13 이 '미적립' 으로 나가던 결함)
             fi = (
                 src.get("feature_importance")
@@ -392,7 +384,7 @@ def _augment_interpretation(ctx: ReportContext, state: PipelineState) -> None:
                 for x in fi[:10]:
                     if isinstance(x, dict):
                         try:
-                            # jh 2026-06-12 — ExplainabilityAgent 는 "feature" 키로 저장
+                            # ExplainabilityAgent 는 "feature" 키로 저장
                             # ("name" 만 읽어 S13 이 빈 이름으로 미적립 처리되던 결함).
                             _fname = str(x.get("name") or x.get("feature") or "")
                             if not _fname:
@@ -416,7 +408,7 @@ def _augment_interpretation(ctx: ReportContext, state: PipelineState) -> None:
 def _augment_from_assets(ctx: ReportContext, state: PipelineState) -> None:
     """category_extras 의 assets 차트 (CM 히트맵 등) 를 ctx 로 배달.
 
-    jh 2026-06-12 — 핸들러 output_extras 가 CM·calibration 차트를 MinIO 에
+    핸들러 output_extras 가 CM·calibration 차트를 파일 저장소 에
     저장하고 있었으나 ctx 까지 배달이 안 돼 S15 가 빈 화면이던 결함.
     경로의 kind 문자열 (tabular/confusion_matrix 등) 로 매핑.
     """
@@ -435,7 +427,7 @@ def _augment_from_assets(ctx: ReportContext, state: PipelineState) -> None:
                 cal.setdefault("chart_path", sp)
                 ctx.evaluation.calibration = cal
 
-        # jh 2026-06-12 — 분석 수치 (CM tn/fp/fn/tp · per_segment · local_examples)
+        # 분석 수치 (CM tn/fp/fn/tp · per_segment · local_examples)
         analysis = extras.get("analysis") or {}
         if isinstance(analysis, dict):
             cm_nums = analysis.get("confusion_matrix")
@@ -448,7 +440,7 @@ def _augment_from_assets(ctx: ReportContext, state: PipelineState) -> None:
                 ctx.evaluation.per_segment = list(analysis["per_segment"])
             if not ctx.interpretation.local_examples and isinstance(analysis.get("local_examples"), list):
                 ctx.interpretation.local_examples = list(analysis["local_examples"])
-            # jh 2026-06-12 — 전역 SHAP 2중 안전망 (ExplainabilityAgent 실패 시 S13 백업)
+            # 전역 SHAP 2중 안전망 (ExplainabilityAgent 실패 시 S13 백업)
             gi = analysis.get("global_importance")
             if not ctx.interpretation.global_importance and isinstance(gi, list) and gi:
                 from outputs.context.schema import GlobalImportance
@@ -487,7 +479,7 @@ def _augment_limitations(ctx: ReportContext, state: PipelineState) -> None:
         pass
 
 
-def _build_meta(state: PipelineState, current: Optional[Meta]) -> Meta:
+def _build_meta(state: PipelineState, current: Meta | None) -> Meta:
     """state 의 최신 식별자/의도/카테고리/요청산출물로 Meta 갱신."""
     base = current or Meta()
     base.job_id = state.job_id or base.job_id
@@ -498,7 +490,7 @@ def _build_meta(state: PipelineState, current: Optional[Meta]) -> Meta:
     # 산출물 — state.requested_outputs 가 있으면 매핑
     if state.requested_outputs:
         mapped: list[str] = []
-        codemap = {"OUT-01": "pptx", "OUT-02": "pdf", "OUT-03": "txt", "OUT-04": "html", "OUT-07": "md"}
+        codemap = {"OUT-01": "pptx"}
         for code in state.requested_outputs:
             form = codemap.get(code)
             if form and form not in mapped:

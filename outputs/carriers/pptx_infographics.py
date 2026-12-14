@@ -28,7 +28,7 @@ SLIDE_H = 19.05
 def _ws_cut(text, max_chars, suffix="…"):
     """단어/어절 경계 기준 안전 절단 — 영문 단어·한글 어절 중간을 자르지 않음.
 
-    jh 2026-06-13 — carrier 곳곳의 raw 슬라이스(str(...)[:N])가 'accur' 처럼
+    carrier 곳곳의 raw 슬라이스(str(...)[:N])가 'accur' 처럼
     단어 중간을 잘라 산출물에 그대로 노출되던 결함(S18 SWOT 등). 경계에서 끊고
     말줄임표(…)를 붙여 '잘리다 만' 인상을 제거한다.
     """
@@ -46,8 +46,8 @@ def _add_paragraphs(slide, x, y, w, h, lines, size_pt=12, color_hex="#0F172A",
                     bold=False, space_after_pt=8):
     """여러 줄을 단락 간격(space_after)과 함께 한 텍스트박스에 — 가독성용.
 
-    jh 2026-06-12 — 빽빽한 caption 을 문장 단위로 끊어 단락 간격 부여.
-    jh 2026-06-13 — 박스 높이(h) 초과 추정 시 폰트·간격 자동 축소 (잘림 방지).
+    빽빽한 caption 을 문장 단위로 끊어 단락 간격 부여.
+    박스 높이(h) 초과 추정 시 폰트·간격 자동 축소 (잘림 방지).
     """
     from pptx.dml.color import RGBColor
     from pptx.util import Cm, Pt
@@ -412,42 +412,6 @@ def draw_radial_nodes(slide, center_text, items, primary, accent, ink, muted, li
         )
 
 
-def draw_photo_placeholder(slide, x_cm, y_cm, w_cm, h_cm, primary, accent, label="PHOTO"):
-    """Gradient placeholder where a real photo would go.
-
-    Designed so user can later swap with actual PNG via add_picture.
-    """
-    add_gradient_rect(slide, x_cm, y_cm, w_cm, h_cm, primary, accent, angle=135)
-    # Big icon in center
-    add_text_box(
-        slide,
-        x_cm,
-        y_cm + h_cm / 2 - 1.5,
-        w_cm,
-        3.0,
-        GLYPHS["data"],
-        size_pt=72,
-        bold=True,
-        color_hex="#FFFFFF",
-        align="center",
-        vcenter=True,
-    )
-    # Label at bottom
-    add_text_box(
-        slide,
-        x_cm,
-        y_cm + h_cm - 1.0,
-        w_cm,
-        0.7,
-        label,
-        size_pt=10,
-        bold=True,
-        color_hex="#FFFFFF",
-        align="center",
-        vcenter=True,
-    )
-
-
 def draw_percentage_grid_4(slide, items, primary, accent, ink, muted, light_bg):
     """2x2 grid of large percentage cards with icons (user image style)."""
     glyphs = [GLYPHS["target"], GLYPHS["chart"], GLYPHS["bulb"], GLYPHS["star"]]
@@ -519,91 +483,6 @@ def draw_percentage_grid_4(slide, items, primary, accent, ink, muted, light_bg):
             color_hex=label_color,
             align="left",
             vcenter=False,
-        )
-
-
-def draw_vs_comparison(slide, left, right, points, primary, accent, ink, muted, light_bg):
-    """Center 'VS' circle + 3 points on each side (Samsung Pay vs Apple Pay style).
-
-    left/right: {label, icon_glyph?}
-    points: list of {left_text, right_text, label_no}
-    """
-    # Background light tint
-    add_rect(slide, 0, 4.5, SLIDE_W, SLIDE_H - 6.0, "#FAFBFC")
-    # Center VS circle
-    vs_size = 3.5
-    cx, cy = SLIDE_W / 2, 11.0
-    add_oval(slide, cx - vs_size / 2 - 0.3, cy - vs_size / 2 - 0.3, vs_size + 0.6, vs_size + 0.6, accent)
-    add_oval(slide, cx - vs_size / 2, cy - vs_size / 2, vs_size, vs_size, primary)
-    add_text_box(
-        slide,
-        cx - vs_size / 2,
-        cy - vs_size / 2,
-        vs_size,
-        vs_size,
-        "VS",
-        size_pt=36,
-        bold=True,
-        color_hex="#FFFFFF",
-        align="center",
-        vcenter=True,
-    )
-    # Left side label
-    add_text_box(
-        slide,
-        1.5,
-        5.5,
-        SLIDE_W / 2 - 3.0,
-        1.2,
-        left.get("label", "OPTION A"),
-        size_pt=18,
-        bold=True,
-        color_hex=primary,
-        align="center",
-        vcenter=True,
-    )
-    # Right side label
-    add_text_box(
-        slide,
-        SLIDE_W / 2 + 1.5,
-        5.5,
-        SLIDE_W / 2 - 3.0,
-        1.2,
-        right.get("label", "OPTION B"),
-        size_pt=18,
-        bold=True,
-        color_hex=primary,
-        align="center",
-        vcenter=True,
-    )
-    # 3 comparison points
-    for i, p in enumerate(points[:3]):
-        y = 7.5 + i * 2.6
-        # Left point
-        add_text_box(
-            slide,
-            1.5,
-            y,
-            SLIDE_W / 2 - 3.0,
-            2.2,
-            f"{i + 1:02d}.  {p.get('left_text', '')}",
-            size_pt=11,
-            color_hex=ink,
-            align="right",
-            vcenter=True,
-        )
-        # Right point
-        add_text_box(
-            slide,
-            SLIDE_W / 2 + 1.5,
-            y,
-            SLIDE_W / 2 - 3.0,
-            2.2,
-            f"{i + 1:02d}.  {p.get('right_text', '')}",
-            size_pt=11,
-            color_hex=ink,
-            align="left",
-            vcenter=True,
         )
 
 
@@ -714,7 +593,7 @@ def draw_5step_alt_callouts(slide, steps, primary, accent, ink, muted, light_bg)
     margin_x = 2.5
     avail_w = SLIDE_W - 2 * margin_x
     step = avail_w / max(1, n - 1) if n > 1 else avail_w
-    # jh 2026-06-12 — 노드 행을 위로 올려 (10.0→6.8) 하단 WHY 카드 공간 확보,
+    # 노드 행을 위로 올려 (10.0→6.8) 하단 WHY 카드 공간 확보,
     # 캡션은 전부 노드 아래 단일 배치 (위/아래 교차 폐지 — 헤더 충돌·동선 혼란)
     y_node = 6.8
     # Horizontal connecting line
@@ -814,7 +693,7 @@ def draw_thank_you_closing(slide, ctx, primary, accent, ink, muted):
     )
     # Accent line
     add_rect(slide, SLIDE_W * 0.35, SLIDE_H * 0.66, 6.0, 0.15, accent)
-    # Footer info — jh 2026-06-12: 게이트 태그 suffix 제거 (S20 푸터가
+    # Footer info — 게이트 태그 suffix 제거 (S20 푸터가
     # "(주제: ... 데이터로 " 처럼 중간 절단되던 결함, cover 와 동일 규칙)
     import re as _re
 
@@ -1206,11 +1085,11 @@ def draw_big_stats(slide, items, primary, accent, ink, muted, light_bg):
         add_rect(slide, x, y, card_w, card_h, bg)
         # Top thin line
         add_rect(slide, x + 1.0, y + 1.5, card_w - 2.0, 0.06, accent if is_solid else primary)
-        # HUGE number — jh 2026-06-11: 길이별 자동 폰트.
+        # HUGE number — 길이별 자동 폰트.
         # 고정 128pt 는 "79%" 같은 3자도 카드 폭 초과 줄바꿈 (probe 실측) →
         # 카드 폭 (avail/n) 과 글자 수에서 안전 폰트 도출.
         _val = str(item.get("value", "0"))
-        # jh 2026-06-12 — 견본 실측 120pt(3자) 기준 상향.
+        # 견본 실측 120pt(3자) 기준 상향.
         _size = {1: 128, 2: 128, 3: 120, 4: 96, 5: 80, 6: 66}.get(len(_val), 56)
         add_text_box(
             slide,
@@ -1417,6 +1296,7 @@ def draw_donut_metric(slide, value_pct, label, caption, primary, accent, ink, mu
 
     Renders donut via matplotlib then embeds. side_items: list[str].
     """
+    import os
     import tempfile
 
     try:
@@ -1441,7 +1321,8 @@ def draw_donut_metric(slide, value_pct, label, caption, primary, accent, ink, mu
     ax.text(0, 0.05, f"{pct:.0f}%", ha="center", va="center", fontsize=58, fontweight="bold", color=primary)
     ax.text(0, -0.25, label.upper()[:24], ha="center", va="center", fontsize=12, color="#64748B")
     ax.axis("off")
-    out = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
+    fd, out = tempfile.mkstemp(suffix=".png")  # 예전엔 열린 파일 핸들이 남았다
+    os.close(fd)
     plt.savefig(out, dpi=140, bbox_inches="tight", transparent=True)
     plt.close(fig)
 
@@ -1565,57 +1446,6 @@ def draw_numbered_rows(slide, items, primary, accent, ink, muted, light_bg):
             align="left",
             vcenter=True,
         )
-
-
-def draw_research_cover(slide, ctx, primary, accent, ink, muted):
-    """Research-style cover with big year + contact box (alternative cover)."""
-    # Top primary band
-    add_rect(slide, 0, 0, SLIDE_W, 1.0, primary)
-    # Right side decorative wave (oval mass)
-    add_oval(slide, SLIDE_W - 14.0, -6.0, 22.0, 22.0, _shade(primary, 1.4))
-    add_oval(slide, SLIDE_W - 10.0, -3.0, 16.0, 16.0, _shade(primary, 1.2))
-    # Big year
-    year = (ctx.meta.generated_at or "")[:4] or "2026"
-    add_text_box(
-        slide, 2.0, 4.0, 12.0, 4.0, year, size_pt=120, bold=True, color_hex=primary, align="left", vcenter=False
-    )
-    # Subtitle
-    add_text_box(
-        slide,
-        2.0,
-        8.5,
-        18.0,
-        2.0,
-        (ctx.meta.user_intent or "Analysis Report")[:60],
-        size_pt=28,
-        bold=True,
-        color_hex=ink,
-        align="left",
-        vcenter=False,
-    )
-    # Accent line
-    add_rect(slide, 2.0, 11.0, 6.0, 0.15, accent)
-    # Contact box bottom
-    add_rect(slide, 2.0, 14.0, 8.0, 3.0, primary)
-    add_text_box(
-        slide, 2.3, 14.2, 7.4, 0.6, "CONTACT", size_pt=10, bold=True, color_hex="#FFFFFF", align="left", vcenter=True
-    )
-    chosen = (ctx.model_selection.chosen or {}).get("name", "-")
-    add_text_box(
-        slide, 2.3, 15.0, 7.4, 0.8, f"Model · {chosen}", size_pt=11, color_hex="#FFFFFF", align="left", vcenter=True
-    )
-    add_text_box(
-        slide,
-        2.3,
-        15.8,
-        7.4,
-        0.8,
-        f"Classification · {ctx.meta.classification}",
-        size_pt=11,
-        color_hex="#FFFFFF",
-        align="left",
-        vcenter=True,
-    )
 
 
 def draw_linked_circles_4(slide, items, primary, accent, ink, muted, light_bg):
@@ -2089,7 +1919,7 @@ def draw_swot_matrix(slide, items, primary, accent, ink, muted, light_bg):
             align="center",
             vcenter=True,
         )
-        # Bullets — jh 2026-06-12 견본 구조: 첫 항목은 16B 헤드라인, 나머지는 11pt 세부
+        # Bullets — 견본 구조: 첫 항목은 16B 헤드라인, 나머지는 11pt 세부
         import re as _re
 
         # 라벨 접두 제거 — "S ·", "S(강점) ·", "W · 약점(W) ·" 류 중복 방지 (2회 적용)
@@ -2104,7 +1934,7 @@ def draw_swot_matrix(slide, items, primary, accent, ink, muted, light_bg):
         # 페어 bullet 1개뿐이면 " — " 에서 분할해 헤드라인+세부 2층 구성
         if len(pts) == 1 and " — " in pts[0]:
             _head, _det = pts[0].split(" — ", 1)
-            # jh 2026-06-14 — _head 가 "강점(S)"·"약점(W)" 류 카테고리명이면 큰 글자(S)·
+            # _head 가 "강점(S)"·"약점(W)" 류 카테고리명이면 큰 글자(S)·
             # 이름(STRENGTHS)과 중복이므로 버리고, 세부를 헤드라인+상세로 다시 분할.
             if _re.match(r"^\s*(?:강점|약점|기회|위협)\s*\([SWOT]\)\s*$", _head.strip()):
                 _re_parts = _det.split(", ", 1)
@@ -2300,7 +2130,7 @@ def draw_price_compare_3(slide, items, primary, accent, ink, muted, light_bg):
         )
         # Accent line
         add_rect(slide, x + card_w / 2 - 1.5, y_card + 5.2, 3.0, 0.08, accent if is_highlight else primary)
-        # Caption lines — jh 2026-06-12: 4→5줄, 56자 (사례 설명 풍부화)
+        # Caption lines — 4→5줄, 56자 (사례 설명 풍부화)
         for j, ln in enumerate(item.get("lines", [])[:5]):
             add_text_box(
                 slide,
@@ -2637,74 +2467,6 @@ def draw_process_4_chevron(slide, items, primary, accent, ink, muted, light_bg):
             color_hex=text_c,
             align="center",
             vcenter=False,
-        )
-
-
-def draw_dashboard_chart(slide, ctx, primary, accent, ink, muted, light_bg, render_fn):
-    """Big chart left + 3 mini-stats stacked right."""
-    # Big chart left 60%
-    from outputs.architect.plan import VisualSpec
-
-    if render_fn:
-        try:
-            vs = VisualSpec(
-                type="chart_annotated_bar",
-                title="핵심 지표 추이",
-                spec={
-                    "items": [
-                        (k, m.get("value", 0))
-                        for k, m in list(ctx.evaluation.metrics.items())[:5]
-                        if isinstance(m.get("value"), (int, float))
-                    ]
-                },
-            )
-            png = render_fn(vs, ctx)
-            if png:
-                from pptx.util import Cm
-
-                slide.shapes.add_picture(png, Cm(1.5), Cm(5.0), width=Cm(18.5), height=Cm(SLIDE_H - 7.0))
-        except Exception:
-            pass
-    # Right - 3 stat cards stacked
-    rx = 21.0
-    rw = SLIDE_W - rx - 1.5
-    card_h = (SLIDE_H - 7.0) / 3 - 0.3
-    stats = []
-    for k, m in list(ctx.evaluation.metrics.items())[:3]:
-        v = m.get("value")
-        stats.append((k, f"{v:.3f}" if isinstance(v, float) and v < 1 else str(v)))
-    while len(stats) < 3:
-        stats.append(("metric", "—"))
-    for i, (lab, val) in enumerate(stats[:3]):
-        y = 5.0 + i * (card_h + 0.3)
-        add_rounded_rect(
-            slide, rx, y, rw, card_h, primary if i == 0 else light_bg, line_hex=None if i == 0 else primary
-        )
-        add_text_box(
-            slide,
-            rx + 0.3,
-            y + 0.3,
-            rw - 0.6,
-            1.0,
-            lab.upper()[:24],
-            size_pt=10,
-            bold=True,
-            color_hex="#E2E8F0" if i == 0 else muted,
-            align="left",
-            vcenter=True,
-        )
-        add_text_box(
-            slide,
-            rx + 0.3,
-            y + 1.3,
-            rw - 0.6,
-            card_h - 1.5,
-            val,
-            size_pt=32,
-            bold=True,
-            color_hex="#FFFFFF" if i == 0 else primary,
-            align="left",
-            vcenter=True,
         )
 
 
@@ -3491,178 +3253,10 @@ def draw_bento_grid(slide, items, primary, accent, ink, muted, light_bg):
         )
 
 
-def draw_roadmap_with_upgrades(slide, phases, upgrades, primary, accent, ink, muted, light_bg):
-    """Top: 3-phase horizontal chevron timeline.
-    Bottom: 3 upgrade cards grid (future development).
-    """
-    # ===== Top section: Phase 1 -> 2 -> 3 horizontal flow =====
-    add_text_box(
-        slide,
-        1.5,
-        4.7,
-        14.0,
-        0.8,
-        "단계별 실행 · ROLLOUT PHASES",
-        size_pt=11,
-        bold=True,
-        color_hex=primary,
-        align="left",
-        vcenter=True,
-    )
-    add_rect(slide, 1.5, 5.5, 3.0, 0.08, accent)
-
-    phase_y = 6.0
-    # jh 2026-06-12 — 캡션이 chevron 밖으로 흘러 흰 글씨가 흰 배경에 묻히던 결함:
-    # 캡션을 chevron *아래* ink 색으로 이동 (항상 가독), chevron 은 라벨+제목만.
-    phase_h = 2.8
-    margin_x = 1.5
-    avail_w = SLIDE_W - 2 * margin_x
-    n_phases = min(len(phases), 3)
-    chev_w = avail_w / n_phases - 0.4
-    for i in range(n_phases):
-        item = phases[i]
-        x = margin_x + i * (chev_w + 0.4)
-        c = primary if i % 2 == 0 else accent
-        text_c = "#FFFFFF" if i % 2 == 0 else primary
-        # Chevron arrow
-        add_chevron(slide, x, phase_y, chev_w, phase_h, c)
-        # Phase label — x+0.9: 첫 글자가 chevron 왼끝에 물리지 않게
-        add_text_box(
-            slide,
-            x + 0.9,
-            phase_y + 0.25,
-            chev_w - 1.9,
-            0.9,
-            f"PHASE {i + 1:02d}",
-            size_pt=11,
-            bold=True,
-            color_hex=text_c,
-            align="left",
-            vcenter=True,
-        )
-        # Title
-        add_text_box(
-            slide,
-            x + 0.9,
-            phase_y + 1.15,
-            chev_w - 1.9,
-            1.2,
-            str(item.get("title", "")).strip()[:30],
-            size_pt=14,
-            bold=True,
-            color_hex=text_c,
-            align="left",
-            vcenter=True,
-        )
-        # Caption — chevron 아래, ink 색 (가독 보장)
-        add_text_box(
-            slide,
-            x + 0.3,
-            phase_y + phase_h + 0.15,
-            chev_w - 0.6,
-            1.5,
-            str(item.get("caption", ""))[:90],
-            size_pt=11,
-            color_hex=ink,
-            align="left",
-            vcenter=False,
-        )
-
-    # ===== Divider =====
-    div_y = phase_y + phase_h + 1.8
-    add_rect(slide, 1.5, div_y, SLIDE_W - 3.0, 0.04, "#E2E8F0")
-
-    # ===== Bottom section: 3 upgrade cards =====
-    add_text_box(
-        slide,
-        1.5,
-        div_y + 0.4,
-        14.0,
-        0.8,
-        "향후 고도화 · ENHANCEMENT ROADMAP",
-        size_pt=11,
-        bold=True,
-        color_hex=primary,
-        align="left",
-        vcenter=True,
-    )
-    add_rect(slide, 1.5, div_y + 1.2, 3.0, 0.08, accent)
-
-    n_up = min(len(upgrades), 3)
-    if n_up == 0:
-        return
-    up_card_w = (avail_w - (n_up - 1) * 0.5) / n_up
-    up_y = div_y + 1.8
-    up_h = SLIDE_H - up_y - 2.0
-    glyphs = [GLYPHS["bulb"], GLYPHS["chart"], GLYPHS["target"]]
-    for i in range(n_up):
-        item = upgrades[i]
-        x = margin_x + i * (up_card_w + 0.5)
-        add_rounded_rect(slide, x, up_y, up_card_w, up_h, "#FFFFFF", line_hex=primary)
-        # Top accent strip
-        add_rect(slide, x, up_y, up_card_w, 0.15, accent)
-        # Glyph + number
-        add_oval(slide, x + 0.5, up_y + 0.5, 1.6, 1.6, primary)
-        add_text_box(
-            slide,
-            x + 0.5,
-            up_y + 0.5,
-            1.6,
-            1.6,
-            glyphs[i % len(glyphs)],
-            size_pt=18,
-            bold=True,
-            color_hex="#FFFFFF",
-            align="center",
-            vcenter=True,
-        )
-        # Upgrade number tag
-        add_text_box(
-            slide,
-            x + 2.3,
-            up_y + 0.5,
-            up_card_w - 2.8,
-            0.8,
-            f"UPGRADE  {i + 1:02d}",
-            size_pt=11,
-            bold=True,
-            color_hex=muted,
-            align="left",
-            vcenter=True,
-        )
-        # Title
-        add_text_box(
-            slide,
-            x + 2.3,
-            up_y + 1.3,
-            up_card_w - 2.8,
-            0.9,
-            str(item.get("title", "")).strip()[:30],
-            size_pt=15,
-            bold=True,
-            color_hex=primary,
-            align="left",
-            vcenter=True,
-        )
-        # Caption
-        add_text_box(
-            slide,
-            x + 0.5,
-            up_y + 2.5,
-            up_card_w - 1.0,
-            up_h - 3.0,
-            str(item.get("caption", ""))[:120],
-            size_pt=12,
-            color_hex=ink,
-            align="left",
-            vcenter=False,
-        )
-
-
 def draw_roadmap_timeline(slide, phases, primary, accent, ink, muted, light_bg):
     """실행 로드맵 — 가로 타임라인 + 단계별 「기간·활동·게이트·산출물」 카드.
 
-    jh 2026-06-12 — '언제·무엇을·무엇이 되면 다음' 이 한눈에. 각 단계 하단에
+    '언제·무엇을·무엇이 되면 다음' 이 한눈에. 각 단계 하단에
     게이트(성공 기준) 강조 박스 — 다음 단계로 가는 조건.
     phases: [{period, title, action, gate, output}]
     """
@@ -3689,13 +3283,13 @@ def draw_roadmap_timeline(slide, phases, primary, accent, ink, muted, light_bg):
         add_text_box(slide, x, top_y + 1.5, cw, 0.7, str(p.get("period", "")), size_pt=13,
                      bold=True, color_hex=accent, align="center", vcenter=True)
 
-        # 카드 — jh 2026-06-14: 높이를 내용에 맞게 고정(8.8cm)해 중간 빈 공간 제거.
+        # 카드 — 높이를 내용에 맞게 고정(8.8cm)해 중간 빈 공간 제거.
         # (기존 SLIDE_H 기준 가변 높이는 활동 텍스트가 짧으면 활동↔게이트 사이가 크게
         #  비었음. 게이트·산출은 card_h 상대 위치라 card_h 만 줄이면 자동으로 위로 붙음.)
         card_y = top_y + 2.4
         card_h = 8.8
         add_rounded_rect(slide, x, card_y, cw, card_h, "#FFFFFF", line_hex=primary)
-        # 제목 (primary 헤더) — jh 2026-06-13: 가운데 정렬 (단계 헤더 통일)
+        # 제목 (primary 헤더) — 가운데 정렬 (단계 헤더 통일)
         add_rounded_rect(slide, x, card_y, cw, 1.2, primary)
         add_text_box(slide, x + 0.4, card_y, cw - 0.8, 1.2, str(p.get("title", "")), size_pt=16,
                      bold=True, color_hex="#FFFFFF", align="center", vcenter=True)
@@ -3725,14 +3319,14 @@ def draw_roadmap_timeline(slide, phases, primary, accent, ink, muted, light_bg):
 def draw_policy_decision(slide, badge, kpis, rules, primary, accent, ink, muted, light_bg):
     """S17 운영 도입 — 상단 판정 배지 + KPI / 하단 운영 룰 3 아이콘 카드.
 
-    jh 2026-06-12 — STEP 세로 카드 폐지 (가독성↓). '도입 결정' 이 한눈에 오게.
+    STEP 세로 카드 폐지 (가독성↓). '도입 결정' 이 한눈에 오게.
     badge=(라벨, 설명, kind), kpis=[(name,val)], rules=[{title,caption}]
     """
     label, desc, kind = badge
     badge_color = {"ok": "#16A34A", "warn": "#D97706", "no": "#DC2626"}.get(kind, primary)
     glyph = {"ok": GLYPHS["ok"], "warn": GLYPHS["warn"], "no": GLYPHS["no"]}.get(kind, GLYPHS["ok"])
 
-    # 상단 — 판정 배지 (좌) + KPI 스탯 (우). jh 2026-06-13 — 배지 높이 축소로
+    # 상단 — 판정 배지 (좌) + KPI 스탯 (우). 배지 높이 축소로
     # 하단 룰 카드 공간 확보 (룰 잘림 방지).
     by, bh = 4.5, 3.4
     add_rounded_rect(slide, 1.5, by, 11.0, bh, badge_color)
@@ -3772,16 +3366,16 @@ def draw_policy_decision(slide, badge, kpis, rules, primary, accent, ink, muted,
                      color_hex="#FFFFFF", align="center", vcenter=True)
         add_text_box(slide, x + 2.2, ry + 0.6, rw - 2.6, 1.3, str(r.get("title", ""))[:24],
                      size_pt=16, bold=True, color_hex=primary, align="left", vcenter=True)
-        # jh 2026-06-12 — 문장 단위 줄바꿈 + 단락 간격 (빽빽함·잘림 해소, 사용자 지적)
+        # 문장 단위 줄바꿈 + 단락 간격 (빽빽함·잘림 해소, 사용자 지적)
         _cap = str(r.get("caption", "")).strip()
         _sents = [s.strip() for s in _cap.replace(". ", ".\n").split("\n") if s.strip()]
-        # jh 2026-06-14 — 운영 룰에 데이터셋 설명문("이 데이터셋은 …")이 카피라이터 변환으로
+        # 운영 룰에 데이터셋 설명문("이 데이터셋은 …")이 카피라이터 변환으로
         # 섞여 들어오면 제거(행동 지침이 아니라 배경 설명이라 부적절).
         _sents = [
             s for s in _sents
             if not s.lstrip().startswith(("이 데이터셋", "본 데이터셋", "데이터셋은", "이 데이터"))
         ]
-        # jh 2026-06-13 — 문장이 카드 폭을 크게 넘으면 단어 경계 절단(…)으로 잘림면 방지
+        # 문장이 카드 폭을 크게 넘으면 단어 경계 절단(…)으로 잘림면 방지
         # + 최대 3문장으로 카드 높이 내 안착.
         _sents = [_ws_cut(s, 72) for s in _sents][:3]
         _add_paragraphs(slide, x + 0.5, ry + 2.3, rw - 1.0, rh - 2.6, _sents,
@@ -3791,7 +3385,7 @@ def draw_policy_decision(slide, badge, kpis, rules, primary, accent, ink, muted,
 def draw_background_brief(slide, purpose, questions, kpi_line, primary, accent, ink, muted, light_bg):
     """분석 배경 — 상단 목적 배너 / 중단 Q1~Q3 카드 / 하단 KPI 결과 스트립.
 
-    jh 2026-06-12 — '왜 이 분석인가(목적) + 핵심 질문 + KPI 결과' 도입부.
+    '왜 이 분석인가(목적) + 핵심 질문 + KPI 결과' 도입부.
     """
     # 상단 — 목적 배너 (primary 솔리드, 흰 글씨)
     add_rounded_rect(slide, 1.5, 4.5, SLIDE_W - 3.0, 2.4, primary)
@@ -3829,7 +3423,7 @@ def draw_insight_synthesis(slide, insights, applications, evidence, primary, acc
                            top_features=None):
     """발견 종합 — 좌 60% 인사이트(大, 번호뱃지+SHAP 미니바) / 우 40% 접목(단계) / 하단 근거.
 
-    jh 2026-06-12 — 데이터·패턴 균등 4열 폐지, 인사이트·접목 비중 확대 + 미니비주얼 (사용자 지시).
+    데이터·패턴 균등 4열 폐지, 인사이트·접목 비중 확대 + 미니비주얼 (사용자 지시).
     top_features: [(name, shap_importance), ...] — 좌측 하단 SHAP 미니바.
     """
     y0, h0 = 4.6, 11.2
@@ -3900,7 +3494,7 @@ def draw_insight_synthesis(slide, insights, applications, evidence, primary, acc
 
 
 def draw_exec_summary_v32(slide, findings, boxes, primary, accent, ink, muted, light_bg):
-    """Executive Summary v32 — 목표치 덱 S3 실측 이식 (jh 2026-06-12).
+    """Executive Summary v32 — 목표치 덱 S3 실측 이식.
 
     상단: 3 FINDING 카드 (라벨 10B / 빅수치 46B / 이름 14B+밑줄 / 세부 10pt 3줄)
     하단: METHOD·PERFORMANCE·LIMITATION 3박스 (라벨 10B / 핵심값 18B / 세부 11pt 3줄)
@@ -3972,7 +3566,7 @@ def draw_exec_summary_v32(slide, findings, boxes, primary, accent, ink, muted, l
 
 
 # ==============================================================
-# 2026-06-11 jh — 수작업 견본 덱 레이아웃 이식 3종 (카탈로그 보강)
+# 수작업 견본 덱 레이아웃 이식 3종 (카탈로그 보강)
 # 기하는 견본 (2026-06-10 수정본) 슬라이드에서 실측한 좌표.
 # ==============================================================
 
@@ -4063,6 +3657,6 @@ def draw_icon_columns(slide, items, primary, accent, ink, muted, light_bg):
         glyph = GLYPHS.get(str(it.get("glyph", "")), GLYPHS.get("data", "")) or ""
         add_text_box(slide, x, 8.0, col_w, 1.6, glyph, size_pt=28, color_hex=primary,
                      align="center", vcenter=True)
-        # jh 2026-06-12 — 본문 10→13pt + 세로 중앙 (인사이트 종합 글씨 작고 짧다 지적)
+        # 본문 10→13pt + 세로 중앙 (인사이트 종합 글씨 작고 짧다 지적)
         add_text_box(slide, x + 0.4, 10.0, col_w - 0.8, 6.7, str(it.get("text", ""))[:220],
                      size_pt=13, color_hex=ink, align="left", vcenter=True)

@@ -1,77 +1,62 @@
-# AGENTS.md — ADA v2 개발 룰 카탈로그
+# AGENTS.md — ADA 개발 규칙
 
-> 권위 문서. 모든 코드/PR 이 본 문서를 따른다.
-> 룰 코드 체계: 시리즈별 100 단위 (예: R-001 ~ R-099 시크릿/보안 기본, R-100~ DB 등)
+> 코드와 PR 이 따르는 규칙 목록. 여기 적힌 규칙은 모두 코드에 구현돼 있다.
+> 규칙을 추가하거나 바꾸면 `ada/db/seeds.py` 의 `RULE_SEED` 목록도 함께 맞춘다.
 
-## R-001 ~ R-005 핵심
-- **R-001** 모든 시크릿은 `.env` 로만 관리. 코드 하드코딩 금지.
-- **R-002** 공통 모듈(`ada/core/`, `agents/base.py`) 변경은 팀 합의 + PR 2인 승인.
-- **R-003** 에이전트는 반드시 `BaseAgent` 상속. 독립 구현 금지.
-- **R-004** 모든 LLM 호출은 `BaseAgent._call_llm()` 단일 진입점. 직접 SDK 호출 금지.
-- **R-005** `PipelineState` 직접 수정 금지. `state.with_update(...)` 패턴만.
-- **R-007** 페르소나 변경 시 `agent_registry.persona_version` 도 함께 bump.
+## 범위
+
+- 분석 카테고리: `tabular_ml` (정형 머신러닝) 하나.
+- 산출물: `OUT-01` PPT(.pptx) 하나 — `outputs/ppt_v2.py` → `outputs/carriers/pptx_designer.py`.
+- 오케스트레이션: LangGraph 그래프 (`orchestrator/graph.py`) + Celery 워커 (`orchestrator/runner.py`).
+- 하네스: 자기학습 KB (`ada/harness/`) + 오류 자동 수정 (`ada/error_handler/`).
+
+## R-001 ~ R-007 핵심
+
+- **R-001** 시크릿은 `.env` 로만 관리한다. 코드에 하드코딩하지 않는다.
+- **R-003** 에이전트는 `agents/base.py` 의 `BaseAgent` 를 상속한다.
+- **R-004** LLM 호출은 `BaseAgent._call_llm()` 하나로만 한다. SDK 를 직접 부르지 않는다.
+- **R-005** `PipelineState` 를 직접 바꾸지 않는다. `state.with_update(...)` 만 쓴다.
+- **R-007** `agents/personas.py` 의 페르소나를 바꾸면 `ada/db/seeds.py` 의 `_PERSONA_VERSION_BUMPS` 도 올린다.
 
 ## R-101 ~ R-103 데이터
-- **R-101** DB 스키마 변경은 Alembic 마이그레이션으로만 (v2.2 의무화).
-- **R-102** JSONB 컬럼 값은 Pydantic 모델 직렬화 결과여야 함.
-- **R-103** PII (이메일/주민번호/전화) 로그 출력 금지 — `logger._pii_redactor` 자동 마스킹.
+
+- **R-101** DB 스키마 변경은 Alembic 마이그레이션(`migrations/versions/`)으로만 한다.
+- **R-102** JSONB 컬럼 값은 Pydantic 모델 직렬화 결과여야 한다.
+- **R-103** PII(이메일·주민번호·전화)를 로그에 남기지 않는다 — `ada/core/logger.py` 의 `_pii_redactor` 가 자동 마스킹.
 
 ## R-201 ~ R-203 모델
-- **R-201** 모든 학습은 MLflow run 기록 의무.
-- **R-202** Celery worker_prefetch_multiplier=1 (Bulkhead).
-- **R-203** `is_best=True` 모델은 job 당 1개만 존재.
 
-## R-403 트랜스포머
-- **R-403** 트랜스포머 강제는 데이터 ≥ 5,000 행 또는 GPU 가용일 때만 (v2.2 완화).
+- **R-201** 모든 학습은 MLflow run 으로 기록한다 (`pipelines/base.py`).
+- **R-202** Celery `worker_prefetch_multiplier=1` (Bulkhead).
+- **R-203** `is_best=True` 모델은 job 당 1개만 존재한다.
 
-## R-501 ~ R-505 자체학습 Harness
-- **R-501** RAG 검색 후 그래프 노드에 인용을 강제. 인용 없으면 KB 비사용으로 표시.
-- **R-502** confidence cap = 0.95 (KB 오염 방지).
-- **R-503** record_outcome 의무 — KB 사용 결과는 success/fail 로 자동 마킹.
-- **R-504** 자동 retraction — confidence < 0.2 + 최근 5회 실패 시 retire.
-- **R-505** decay — 60일 미사용 KB 의 confidence 0.9× 감쇠. 재루프 캡 max 2.
+## R-403 자동 수정 영역
 
-## R-601 ~ R-602 Claude CLI
-- **R-601** Claude CLI 호출은 SDK 비동기로. subprocess 직접 호출은 sidecar 컨테이너 안에서만.
-- **R-602** sidecar 의 workspace 마운트는 read-only. patches/ 만 read-write.
+- **R-403** 오류 자동 수정 패치는 허용 경로 안의 파일만 바꿀 수 있다 (`ada/error_handler/sandbox.py` 의 `HJ_ALLOWED_PREFIXES`, `FORBIDDEN_PATTERNS`).
 
-## R-703 ~ R-709 보안 풀스택
-- **R-703** mTLS — 컨테이너 간 통신 TLS 의무 (Day20 완료 시점).
-- **R-704** 모델 SHA256 무결성 — `models.model_sha256` 누락 금지.
-- **R-705** MFA — admin 역할은 MFA 필수.
-- **R-706** cosign — 외부 배포 모델은 cosign 서명.
-- **R-707** JWT RS256 권장 (HS256 은 dev 만).
-- **R-708** indirect prompt injection 가드 — LLM Guard 통과한 컨텐츠만 LLM 입력.
-- **R-709** pybreaker — 외부 호출(Anthropic, MLflow, MinIO, Vault) 회로차단 의무.
+## R-501 ~ R-505 자기학습 하네스
 
-## R-901 ~ R-903 백업/Vault
-- **R-901** backup_catalog 테이블에 모든 백업 인벤토리 등록.
-- **R-902** 백업 파일 SHA256 무결성 컬럼 의무.
-- **R-903** Vault Dev 모드 운영 금지. Raft 스토리지 백엔드 + snapshot.
+- **R-501** RAG 검색 결과를 쓰면 인용을 남긴다. 인용이 없으면 KB 비사용으로 표시한다.
+- **R-502** KB confidence 상한은 0.95 (KB 오염 방지).
+- **R-503** KB 를 쓴 결과는 `record_outcome` 으로 success/fail 을 기록한다.
+- **R-504** confidence < 0.2 이고 최근 5회 실패면 자동 retraction.
+- **R-505** 60일 미사용 KB 는 confidence 를 0.9배로 감쇠한다. 재루프는 최대 2회.
 
-## R-1001 ~ R-1008 신규 도구 (v2.4)
-- **R-1001** Langfuse — 모든 LLM 호출 trace 의무 (운영에서 PUBLIC/SECRET 키 설정 시).
-- **R-1002** LLM Guard — 사용자 입력은 PII/injection 스캔 통과 후 그래프 진입.
-- **R-1003** PyOD v3 — 이상탐지 카테고리 백본.
-- **R-1004** python-docx — Word 산출물 (현재 v2 스코프 미사용, 백로그).
-- **R-1005** Guardrails AI — JSON 스키마 응답은 Guardrails 검증 의무.
-- **R-1006** FLAML — HPO warm-start 의무 (정형ML).
-- **R-1007** StatsForecast — 시계열 기본 후보 포함.
-- **R-1008** Chart.js / Plotly — HTML 대시보드(OUT-04) 차트 백본.
+## R-704 ~ R-709 보안·안정성
 
-## 산출물 5종 (v2 스코프 — 2026-05-18)
-| 코드 | 형식 | 책임 |
-|---|---|---|
-| OUT-01 | .pptx | python-pptx 기반 발표자료 |
-| OUT-02 | .pdf  | reportlab + matplotlib |
-| OUT-03 | .txt  | 발표 대본 |
-| OUT-04 | .html | 정적 단일 파일 대시보드 (Chart.js inline) |
-| OUT-07 | .md   | 인사이트 정리 |
+- **R-704** 모델 SHA256 무결성 — `models.model_sha256` 을 비우지 않는다.
+- **R-707** JWT 는 RS256 권장 (HS256 은 로컬 개발용) — `ada/security/jwt.py`.
+- **R-708** 간접 프롬프트 인젝션 가드 — 입력 가드를 통과한 내용만 LLM 에 넣는다.
+- **R-709** 외부 호출(Anthropic·Langfuse 등)은 pybreaker 회로차단기로 감싼다 — `ada/core/breaker.py`.
 
-OUT-05/06/08~13 은 v2 에서 제거됨.
+## R-901 ~ R-902 백업
 
-## 4 카테고리
-`tabular_ml`, `tabular_dl`, `timeseries`, `anomaly_detection` (image/nlp 제거).
+- **R-901** 백업 인벤토리는 `backup_catalog` 테이블에 등록한다.
+- **R-902** 백업 파일은 SHA256 무결성 값을 함께 기록한다.
 
-## 27 에이전트 카테고리
-supervisor (1) · input (3) · gates (5) · preprocessing (4) · modeling (6) · eval (3) · output (1) · meta (3) · recovery (1) = **27**.
+## R-1001 ~ R-1006 도구
+
+- **R-1001** Langfuse — 키가 설정돼 있으면 모든 LLM 호출을 trace 한다 (`ada/core/langfuse_client.py`).
+- **R-1002** LLM Guard — 사용자 입력은 PII·인젝션 검사를 통과한 뒤 그래프에 들어간다 (`agents/security_guard.py`).
+- **R-1005** Guardrails — JSON 응답은 스키마 검증을 거친다 (`ada/security/guardrails.py`).
+- **R-1006** FLAML warm-start 설정으로 HPO 를 시작한다 (`pipelines/tabular_ml/search_space.py`).

@@ -1,9 +1,9 @@
 """tests.handlers.tabular.test_leakage_safe_expert — 누수 차단 전문가 버전 회귀 가드.
 
-2026-06-15 (HJ, 마스터 권한) — 4단계 보드에서 스케일 민감 모델(LR)만 부풀던 누수를
+4단계 보드에서 스케일 민감 모델(LR)만 부풀던 누수를
 구조적으로 차단한 5개 Fix 의 회귀 가드. 각 테스트는 "수정 없으면 실패, 수정 있으면 통과".
 
-- Fix 1: training_executor._leakage_split_bounds 가 tabular/anomaly 두 키 네이밍 모두 인정.
+- Fix 1: training_executor._leakage_split_bounds 가 tabular 경계 키를 인정.
 - Fix 2: preprocessor._transform_only 가 val/test 를 train 통계로만 변환(자기 통계 누수 금지)
          + encode 후 train/val 컬럼 스키마 일치.
 - Fix 5: preprocessor.fit_transform_train_val 가 폴드별 누수 없는 전처리(스키마 일치) 제공.
@@ -24,7 +24,7 @@ def _state(target: str = "y", category: str = "tabular_ml") -> PipelineState:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Fix 1 — 경계 키 정합 (tabular / anomaly 키 모두 인정)
+# Fix 1 — 경계 키 정합 (tabular 키)
 # ──────────────────────────────────────────────────────────────────────────────
 class TestLeakageSplitBoundsKeyCompat:
     def test_tabular_keys(self):
@@ -36,15 +36,6 @@ class TestLeakageSplitBoundsKeyCompat:
             }
         )
         assert _leakage_split_bounds(st) == (80, 20)
-
-    def test_anomaly_keys(self):
-        from agents.training_executor import _leakage_split_bounds
-
-        st = _state(category="anomaly_detection").with_update(
-            category_extras={"anomaly_detection": {"leakage_safe_split": {"n_train": 70, "n_val": 30}}}
-        )
-        # 수정 전: anomaly 는 n_train/n_val 만 기록 → None → 무작위 재분할 누수 폴백.
-        assert _leakage_split_bounds(st) == (70, 30)
 
     def test_incomplete_returns_none(self):
         from agents.training_executor import _leakage_split_bounds

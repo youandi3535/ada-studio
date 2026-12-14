@@ -7,7 +7,7 @@ dataset_embeddings / intent_embeddings / lesson_embeddings 3 컬렉션.
 from __future__ import annotations
 
 import threading
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 from sqlalchemy import select, text
@@ -22,13 +22,16 @@ log = get_logger("rag")
 
 
 # ---------------------------------------------------------------------------
-# 임베더 싱글톤 (HJ 2026-06-22) — 프로세스당 1회 로드·전역 재사용.
+# 임베더 싱글톤 — 프로세스당 1회 로드·전역 재사용.
 # ---------------------------------------------------------------------------
 # 기존엔 KBRAG 인스턴스마다 _embedder 를 따로 들어, 오류처리·KB검색이 KBRAG 를 매번 새로 만들 때마다
 # 1GB SentenceTransformer 를 재적재했다. 파이썬/torch 가 그 메모리를 OS 로 잘 반환하지 않아 RSS 가
 # 고수위로 래칫(ratchet)·단편화 → 하네스 워커가 컨테이너 한도까지 차오르던 근본 원인.
 # 모듈 전역에 1회만 로드해 모든 KBRAG(및 api/worker 전 프로세스)가 공유하면 작업셋이 평평해진다.
 # api 컨테이너는 멀티스레드라 동시 첫 로드 경합을 Lock 으로 막는다(double-checked locking).
+# 모델은 scripts/fetch_models.sh 로 models_cache 볼륨(HF_HOME)에 미리 받아 둔다(컨테이너는 오프라인).
+EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+
 _EMBEDDER_SINGLETON: Any = None
 _EMBEDDER_FAILED = False
 _EMBEDDER_LOCK = threading.Lock()
@@ -53,7 +56,7 @@ def _load_shared_embedder() -> Any:
         try:
             from sentence_transformers import SentenceTransformer  # type: ignore
 
-            _EMBEDDER_SINGLETON = SentenceTransformer("sentence-transformers/paraphrase-multilingual-mpnet-base-v2")
+            _EMBEDDER_SINGLETON = SentenceTransformer(EMBED_MODEL)
         except Exception as e:
             # 임베더 미설치/로드 실패 → 0 벡터 폴백. silent 가 아니라 명시적으로 경고한다
             # (KB 벡터검색이 무력화되어 R-501 인용 품질이 보장되지 않는 상태 신호).
@@ -61,7 +64,7 @@ def _load_shared_embedder() -> Any:
             log.warning(
                 "rag_embedder_unavailable",
                 error=str(e),
-                impact="zero-vector fallback — KB vector search unreliable, citations not guaranteed",
+                impact="KB 색인·검색을 건너뜀 — scripts/fetch_models.sh 로 모델을 받아 두세요",
             )
             return None
     return _EMBEDDER_SINGLETON
@@ -74,19 +77,24 @@ class KBRAG:
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
-        self._embedder: Optional[Any] = None
+        self._embedder: Any | None = None
 
     # ------------------------------------------------------------------
     def _get_embedder(self) -> Any:
-        # HJ 2026-06-22 — 인스턴스별 재적재 폐지. 프로세스 전역 싱글톤을 참조만 한다(매 KBRAG 1GB 재로드 방지).
+        # 인스턴스별 재적재 폐지. 프로세스 전역 싱글톤을 참조만 한다(매 KBRAG 1GB 재로드 방지).
         if self._embedder is None:
             self._embedder = _load_shared_embedder()
         return self._embedder
 
+    def embedding_available(self) -> bool:
+        """임베딩 모델을 쓸 수 있는지. 없으면 색인·검색을 건너뛴다(0 벡터를 저장·비교하지 않는다)."""
+        return self._get_embedder() is not None
+
     def embed(self, text_in: str) -> list[float]:
         emb_model = self._get_embedder()
         if emb_model is None:
-            # 임베더 없으면 0 벡터 (개발 환경 fallback)
+            # 임베더 없으면 0 벡터. 색인·검색 함수는 embedding_available() 로 먼저 걸러
+            # 0 벡터가 DB 의 기존 벡터를 덮어쓰거나 유사도 계산(NaN)에 쓰이지 않게 한다.
             return [0.0] * self.EMBED_DIM
         vec = emb_model.encode(text_in, convert_to_numpy=True)
         if vec.shape[0] != self.EMBED_DIM:
@@ -94,9 +102,17 @@ class KBRAG:
             vec = np.resize(vec, self.EMBED_DIM)
         return vec.astype(float).tolist()
 
+    def _skip_without_embedder(self, action: str) -> bool:
+        if self.embedding_available():
+            return False
+        log.warning("rag_skipped_no_embedder", action=action)
+        return True
+
     # ------------------------------------------------------------------
     async def search_lessons(self, query: str, top_k: int = 5, *, cite: bool = True) -> list[dict[str, Any]]:
         """failure_lesson 검색."""
+        if self._skip_without_embedder("search_lessons"):
+            return []
         emb = self.embed(query)
         sql = text(
             """
@@ -128,33 +144,6 @@ class KBRAG:
                 pass
         return results
 
-    async def search_recipes(self, category: str, top_k: int = 5, *, cite: bool = True) -> list[dict[str, Any]]:
-        """category 기반 recipe 검색 (pgvector 없이 단순 정렬)."""
-        rows = await self.session.scalars(
-            select(SelfLearningKB)
-            .where(
-                SelfLearningKB.kb_type == "recipe",
-                SelfLearningKB.category == category,
-            )
-            .order_by(SelfLearningKB.success_count.desc())
-            .limit(top_k)
-        )
-        results = [
-            {"hash": r.hash, "payload": r.payload, "confidence": r.confidence, "success_count": r.success_count}
-            for r in rows
-            # R-504 — retracted KB 제외 (폐기된 레시피는 인용 금지)
-            if not (isinstance(r.payload, dict) and r.payload.get("retracted"))
-        ]
-        # Day11/KP9 — 반환 레시피를 KB 인용으로 카운트
-        if cite and results:
-            try:
-                from ada.observability.metrics import record_kb_citation
-
-                for _ in results:
-                    record_kb_citation(source="recipes_kb")
-            except Exception:
-                pass
-        return results
 
     # ------------------------------------------------------------------
     async def fetch_warm_start_map(self, category: str) -> dict[str, dict[str, Any]]:
@@ -238,6 +227,8 @@ class KBRAG:
         return out
 
     async def index_lesson(self, kb_id: Any, summary: str) -> None:
+        if self._skip_without_embedder("index_lesson"):
+            return
         emb = self.embed(summary)
         # ON CONFLICT (kb_id) DO UPDATE — 같은 kb_id 재색인 시 덮어쓰기 (중복 방지)
         await self.session.execute(
@@ -254,6 +245,8 @@ class KBRAG:
         )
 
     async def index_intent(self, job_id: Any, intent_text: str) -> None:
+        if self._skip_without_embedder("index_intent"):
+            return
         emb = self.embed(intent_text)
         await self.session.execute(
             text(
@@ -266,6 +259,8 @@ class KBRAG:
         )
 
     async def index_dataset(self, upload_id: Any, summary: str) -> None:
+        if self._skip_without_embedder("index_dataset"):
+            return
         emb = self.embed(summary)
         await self.session.execute(
             text(

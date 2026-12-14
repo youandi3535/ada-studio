@@ -1,13 +1,12 @@
-"""ada.security.jwt — JWT 발급/검증 (Day17 R-707 + Day 5 RS256 전환).
+"""ada.security.jwt — JWT 발급/검증 (R-707).
 
 알고리즘 결정 우선순위 (decode 는 둘 다 허용):
-    1) settings.jwt_algo == 'RS256' 이고 Vault 에서 RS 키 로드 성공 → RS256
+    1) settings.jwt_algo == 'RS256' 이고 RS 키 로드 성공 → RS256
     2) 그 외 → HS256 (개발 fallback)
 
 키 로드:
-    - read_secret('jwt/rs256') → {"private_key": "...PEM...", "public_key": "...PEM..."}
-    - Vault 응답 비면 환경변수 JWT_PRIVATE_KEY / JWT_PUBLIC_KEY 시도
-    - 그것도 없으면 HS256 으로 강제 fallback
+    - 환경변수 JWT_PRIVATE_KEY / JWT_PUBLIC_KEY (PEM) — scripts/security/jwt_keygen.sh 로 생성
+    - 없으면 HS256 으로 fallback
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -31,18 +30,7 @@ security = HTTPBearer(auto_error=False)
 # ----- 키 로드 ----------------------------------------------------------------
 @lru_cache(maxsize=1)
 def _load_rs_keys() -> dict[str, str]:
-    """Vault 또는 환경변수에서 RS256 키 PEM 로드. 실패 시 빈 dict."""
-    # 1) Vault
-    try:
-        from ada.security.vault import read_secret
-
-        v = read_secret("jwt/rs256")
-        if v and v.get("private_key") and v.get("public_key"):
-            return {"private_key": v["private_key"], "public_key": v["public_key"]}
-    except Exception as e:
-        _log.warning("vault_rs_key_load_failed", error=str(e))
-
-    # 2) 환경변수 fallback
+    """환경변수(JWT_PRIVATE_KEY / JWT_PUBLIC_KEY)에서 RS256 키 PEM 로드. 없으면 빈 dict."""
     priv = os.environ.get("JWT_PRIVATE_KEY", "")
     pub = os.environ.get("JWT_PUBLIC_KEY", "")
     if priv and pub:
@@ -74,7 +62,7 @@ def create_access_token(
     *,
     sub: str,
     role: str = "analyst",
-    expires_minutes: Optional[int] = None,
+    expires_minutes: int | None = None,
 ) -> str:
     exp = datetime.now(timezone.utc) + timedelta(
         minutes=expires_minutes or settings.jwt_expire_min,
@@ -111,14 +99,14 @@ def decode_token(token: str) -> dict[str, Any]:
 
 async def get_current_user(
     request: Request,
-    creds: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    creds: HTTPAuthorizationCredentials | None = Depends(security),
 ) -> dict[str, Any]:
     if creds is None or not creds.credentials:
         raise HTTPException(401, detail="missing bearer")
     try:
         payload = decode_token(creds.credentials)
     except JWTError as e:
-        raise HTTPException(401, detail=f"invalid token: {e}")
+        raise HTTPException(401, detail=f"invalid token: {e}") from e
     return {
         "user_id": payload.get("sub"),
         "role": payload.get("role", "analyst"),
@@ -126,5 +114,5 @@ async def get_current_user(
 
 
 def reset_key_cache() -> None:
-    """테스트/로테이션 시 호출 — Vault 재로드 강제."""
+    """테스트/로테이션 시 호출 — 키 재로드 강제."""
     _load_rs_keys.cache_clear()

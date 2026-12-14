@@ -21,7 +21,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any, Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
 # ADR-008 L3.2: shared PII patterns from single source of truth
 from ada.security._pii_patterns import (
@@ -130,7 +131,7 @@ class PIIAnonymizer:
                 pii_cols.append(str(col))
         return pii_cols
 
-    def anonymize_df(self, df: Any, pii_columns: Optional[Iterable[str]] = None) -> tuple[Any, dict[str, str]]:
+    def anonymize_df(self, df: Any, pii_columns: Iterable[str] | None = None) -> tuple[Any, dict[str, str]]:
         """Mask PII columns in df. Returns (masked_df, mapping)."""
         if df is None or not hasattr(df, "copy"):
             return df, {}
@@ -178,7 +179,7 @@ class PIIAnonymizer:
 # ==============================================================
 HANGUL_RE = re.compile(r"[\uac00-\ud7a3]")
 NUM_RE = re.compile(r"-?\d+(?:[.,]\d+)?\s*%?")
-# P2 (Day 8 V3): \uc22b\uc790 \uc0ac\uc774\uc758 . \ub294 split \ub300\uc0c1 \uc81c\uc678 \u2014 "0.83" \uc774 \ubb38\uc7a5 \uad6c\ubd84\uc790\ub85c \uc624\uc778\ub418\uc9c0 \uc54a\ub3c4\ub85d.
+# P2 (Day 8 V3): 숫자 사이의 . 는 split 대상 제외 — "0.83" 이 문장 구분자로 오인되지 않도록.
 _SENT_SPLIT_RE = re.compile(r"(?<!\d)[.!?](?!\d)\s*")
 
 
@@ -194,7 +195,7 @@ def insight_must_cite(
     """Day 8 guard — (a) numeric, (b) top feature, (c) 3-5 sentences, (d) Korean.
 
     Contract (Day 8): keyword-only default 인자만 추가 허용. 위치 인자 / 반환 키
-    변경 금지 (CS/NY/jh 핸들러 호환성 보호).
+    변경 금지 (카테고리 핸들러 핸들러 호환성 보호).
 
     Args:
         require_metric_keyword: True 면 "수치는 있으나 metric_names 와 무관한 숫자"

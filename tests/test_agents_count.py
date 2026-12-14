@@ -1,4 +1,4 @@
-"""28 에이전트 클래스 카운트 검증 (HJ 2026-06-08: ReportArchitectAgent 추가)."""
+"""28 에이전트 클래스 카운트 검증."""
 
 from __future__ import annotations
 

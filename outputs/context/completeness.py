@@ -26,7 +26,7 @@ ReportArchitect 가 보고서 목차를 짜기 전·후에 호출. ``ReportConte
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from outputs.context.citation_manager import CitationReport, verify_citations
 from outputs.context.schema import ReportContext
@@ -52,7 +52,7 @@ class CompletenessReport:
     """완전성 점검 종합 결과."""
 
     issues: list[CompletenessIssue] = field(default_factory=list)
-    citation_report: Optional[CitationReport] = None
+    citation_report: CitationReport | None = None
 
     @property
     def blocking(self) -> list[CompletenessIssue]:
@@ -90,8 +90,8 @@ class CompletenessReport:
 def check_completeness(
     ctx: ReportContext,
     *,
-    used_ref_ids: Optional[list[str]] = None,
-    skeleton: Optional[str] = None,
+    used_ref_ids: list[str] | None = None,
+    skeleton: str | None = None,
 ) -> CompletenessReport:
     """ReportContext 완전성 점검.
 
@@ -159,7 +159,8 @@ def check_completeness(
                 CompletenessIssue(
                     severity="block",
                     code="CITATION_UNRESOLVED",
-                    message=f"미해결 인용 {len(cit.unresolved)}건 — 인용 색인에 없는 ref_id 가 슬라이드에서 사용되었습니다.",
+                    message=f"미해결 인용 {len(cit.unresolved)}건 — 인용 색인에 없는 ref_id 가 슬라이드에서 "
+                            f"사용되었습니다.",
                     stage="citations",
                     remediation="CitationManager.apply_ref_ids 재실행 또는 슬라이드 인용 정리.",
                 )
@@ -171,7 +172,8 @@ def check_completeness(
             CompletenessIssue(
                 severity="warn",
                 code="BUSINESS_KPI_EMPTY",
-                message="비즈니스 임팩트(business_kpi) 가 비어있습니다. Executive Summary KPI 카드를 메트릭으로 폴백합니다.",
+                message="비즈니스 임팩트(business_kpi) 가 비어있습니다. Executive Summary KPI 카드를 메트릭으로 "
+                        "폴백합니다.",
                 stage="evaluation",
                 remediation="BusinessImpactQuantifier 미실행 — Phase 2 이후 보강.",
             )
@@ -182,7 +184,8 @@ def check_completeness(
             CompletenessIssue(
                 severity="warn",
                 code="INTERPRETATION_EMPTY",
-                message="해석(Interpretation) 데이터가 없습니다. 해석 슬라이드 또는 SHAP 인사이트 슬라이드가 스킵됩니다.",
+                message="해석(Interpretation) 데이터가 없습니다. 해석 슬라이드 또는 SHAP 인사이트 슬라이드가 "
+                        "스킵됩니다.",
                 stage="interpretation",
                 remediation="Explainability agent 결과 확인.",
             )

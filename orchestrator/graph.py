@@ -2,15 +2,16 @@
 
 Day04 v2 §1~§4 + ADR-006 Phase 1.
 PostgresSaver checkpointer 로 영속화.
-HJ 2026-06-08: report_architect 노드 추가 (insight → report_architect → gate_outputs).
+report_architect 노드 추가 (insight → report_architect → gate_outputs).
 """
 
 from __future__ import annotations
 
 import os
 import traceback
-from functools import lru_cache, wraps
-from typing import Any, Callable
+from collections.abc import Callable
+from functools import wraps
+from typing import Any
 
 from ada.core.state import PipelineState
 from agents.auto_error_handler import AutoErrorHandlerAgent
@@ -81,7 +82,7 @@ def _coerce_to_pipeline_state(state) -> PipelineState:
 
 
 def _agent_session_cm(agent: Any):
-    """HJ 2026-06-16 — 세션 주입 대상이면 AsyncSessionLocal() CM 반환, 아니면 None.
+    """세션 주입 대상이면 AsyncSessionLocal() CM 반환, 아니면 None.
 
     제어 스위치(2단):
       - 마스터 킬스위치 env ``ADA_AGENT_DB_SESSION=off`` → 전면 비활성(즉시 복귀, 워커 재시작).
@@ -100,7 +101,7 @@ def _agent_session_cm(agent: Any):
     ):
         return None
     try:
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.db.session import AsyncSessionLocal
 
         return AsyncSessionLocal()
     except Exception:  # noqa: BLE001
@@ -114,7 +115,7 @@ def safe_node(agent_callable: Callable) -> Callable:
     정상 transition 으로 진행하고, route_after_* 가 ``state.error`` 보고
     auto_error_handler 로 라우팅.
 
-    HJ 2026-06-16 — uses_db_session 노드에는 전용 DB 세션을 주입한다(성공 시 commit, 예외 시
+    uses_db_session 노드에는 전용 DB 세션을 주입한다(성공 시 commit, 예외 시
     rollback, 항상 self.session 복원). 세션 컨텍스트 자체 실패(연결 등)는 무세션으로 폴백해
     분석이 끊기지 않게 한다. commit 실패도 best-effort(분석 성공 > DB 기록).
 
@@ -210,10 +211,6 @@ def safe_gate_node(agent_callable: Callable) -> Callable:
 # ---------------------------------------------------------------------------
 # 라우팅 함수
 # ---------------------------------------------------------------------------
-def _is_attempt_exhausted(state: PipelineState) -> bool:
-    return state.auto_fix_attempts >= state.max_auto_fix_attempts
-
-
 def route_after_supervisor(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
@@ -235,7 +232,7 @@ def route_after_validation(state: PipelineState) -> str:
         if state.auto_fix_attempts >= state.max_auto_fix_attempts:
             return "error_recovery"
         return "auto_error_handler"
-    # CS 2026-06-12 — schema_validator 는 검증 실패 시에도 category 를 강제
+    # schema_validator 는 검증 실패 시에도 category 를 강제
     # 변경하지 않고 warning 만 추가한 뒤 error=None + next_agent="gate_direction"
     # 으로 진행시킨다 (22accff). validation.is_valid 만 보면 이 soft-fail 케이스가
     # 무조건 error_recovery 로 빠져 "최대 자동 재시도 횟수 초과" 루프를 탔다.
@@ -259,7 +256,7 @@ def route_after_metrics(state: PipelineState) -> str:
         if state.auto_fix_attempts >= state.max_auto_fix_attempts:
             return "error_recovery"
         return "auto_error_handler"
-    # HJ 2026-06-13 — 4단계 baseline 리루프: metrics_aggregator 가 next_agent 를
+    # 4단계 baseline 리루프: metrics_aggregator 가 next_agent 를
     #   preprocessing_strategist 로 지정하면 전처리부터 재시작(전 단계 롤백, 화면은 유지).
     if state.next_agent == "preprocessing_strategist":
         return "preprocessing_strategist"
@@ -359,7 +356,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
     g.add_node("eval_agent", safe_node(EvalAgent()))
     g.add_node("explainability", safe_node(ExplainabilityAgent()))
     g.add_node("insight", safe_node(InsightAgent()))
-    # HJ 2026-06-08 — Phase 2 통합: ReportArchitect 가 state.report_plan 채움.
+    # Phase 2 통합: ReportArchitect 가 state.report_plan 채움.
     # silent-safe (실패해도 state.error 안 세우고 gate_outputs 로 통과).
     g.add_node("report_architect", safe_node(ReportArchitectAgent()))
     g.add_node("gate_outputs", safe_gate_node(GATE_NODES["gate_outputs"]()))
@@ -385,7 +382,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
     g.add_edge("training_monitor", "metrics_aggregator")
     g.add_edge("fine_tune_executor", "eval_agent")
     g.add_edge("explainability", "insight")
-    # HJ 2026-06-08 — insight → report_architect → gate_outputs 로 분기.
+    # insight → report_architect → gate_outputs 로 분기.
     # report_architect 는 silent-safe 로 state.error 안 세팅 → 단순 고정 엣지로 충분.
     g.add_edge("insight", "report_architect")
     g.add_edge("report_architect", "gate_outputs")
@@ -500,14 +497,3 @@ def build_graph(checkpointer: Any | None = None) -> Any:
     if checkpointer is not None:
         compile_kwargs["checkpointer"] = checkpointer
     return g.compile(**compile_kwargs)
-
-
-@lru_cache(maxsize=1)
-def get_pipeline_graph() -> Any:
-    """싱글턴 — 운영에서는 PostgresSaver 를 주입한 그래프."""
-    try:
-        from orchestrator.checkpoint import get_checkpointer
-
-        return build_graph(checkpointer=get_checkpointer())
-    except Exception:
-        return build_graph(checkpointer=None)

@@ -1,4 +1,4 @@
-"""agents.handlers.tabular.threshold_optimizer — cost-sensitive 임계치 (jh, Day 11++).
+"""agents.handlers.tabular.threshold_optimizer — cost-sensitive 임계치.
 
 문제 정의
 ========
@@ -398,7 +398,7 @@ def _build_strategy_chart(
         import matplotlib.pyplot as plt
         from sklearn.metrics import precision_recall_curve
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         prec, rec, thr = precision_recall_curve(y_true, y_proba)
         # precision_recall_curve 는 thr 가 prec/rec 보다 1 짧음 — 마지막 점 보정
@@ -442,7 +442,7 @@ def _build_strategy_chart(
         ax.legend(loc="lower left", fontsize=9)
         fig.tight_layout()
 
-        return save_chart_to_minio(
+        return save_chart(
             fig, kind="tabular/threshold_strategies", job_id=getattr(state, "job_id", "")
         )
     except Exception as exc:

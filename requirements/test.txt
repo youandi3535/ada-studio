@@ -1,6 +1,6 @@
 # Python: 3.10
 # =============================================================
-# test.txt  -  로컬 테스트 전용 (end_of_day.sh 에서 자동 설치)
+# test.txt  -  테스트 전용 (CI 에서 설치)
 #
 # dev.txt 는 torch CPU/CUDA 충돌 + uvloop Windows 미지원으로
 # Windows 로컬 환경에서 설치 불가. 테스트 통과에 필요한 패키지만
@@ -9,7 +9,7 @@
 # 포함하지 않는 것:
 #   - torch / torchvision / torchaudio  (CPU↔CUDA 버전 충돌)
 #   - sentence-transformers             (torch 의존)
-#   - transformers / accelerate / peft  (torch 의존)
+#   - transformers                      (torch 의존)
 #   - uvloop                            (Linux 전용)
 #   - spacy / presidio                  (무거운 NLP 모델)
 #   - locust / jupyterlab               (테스트 불필요)
@@ -43,11 +43,10 @@ langchain==0.2.3
 langchain-anthropic==0.1.13
 langsmith==0.1.77
 
-# 보안 (ada/security/* — hvac 미포함 시 vault 테스트 실패)
+# 보안 (ada/security/*)
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 itsdangerous==2.2.0
-hvac==2.3.0
 slowapi==0.1.9
 
 # 관측
@@ -69,4 +68,4 @@ pytest-cov==5.0.0
 pytest-mock==3.14.0
 
 # 코드 품질 (ruff 는 pre-commit 이 관리 — 여기서 제외, 재설치 시 Windows 권한 오류 발생)
-# ruff 는 별도 설치: pip install ruff==0.4.5
+# ruff 는 requirements/dev.txt 의 ruff==0.15.15 를 쓴다 (CI 와 같은 버전)

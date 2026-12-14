@@ -6,7 +6,7 @@ Day02 §3 + v2.2 RLS 미들웨어 진입점.
 from __future__ import annotations
 
 import os
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -31,7 +31,7 @@ else:
     ASYNC_URL = RAW_URL
 
 # --- Engine + Session --------------------------------------------------------
-# HJ 2026-06-15 — Celery 워커는 태스크마다 asyncio.run() 으로 새 이벤트루프를 만든다.
+# Celery 워커는 태스크마다 asyncio.run() 으로 새 이벤트루프를 만든다.
 #   QueuePool 에 캐시된 asyncpg 커넥션은 그 커넥션을 생성한 (이전·이미 닫힌) 루프에 묶여 있어,
 #   다음 태스크의 새 루프에서 재사용하면 "Event loop is closed / Future attached to a different
 #   loop" 가 난다(_set_job_terminal 등 status/progress 갱신 간헐 실패의 근본 원인).
@@ -46,14 +46,14 @@ def _use_nullpool() -> bool:
         return True
     if _DB_POOL_OVERRIDE in ("pool", "queuepool", "default"):
         return False
-    import sys as _sys  # noqa: WPS433
+    import sys as _sys
 
     _argv = " ".join(_sys.argv).lower()  # celery worker/beat 프로세스 자동 감지
     return "celery" in _argv and ("worker" in _argv or "beat" in _argv)
 
 
 if _use_nullpool():
-    from sqlalchemy.pool import NullPool  # noqa: WPS433
+    from sqlalchemy.pool import NullPool
 
     engine = create_async_engine(
         ASYNC_URL,

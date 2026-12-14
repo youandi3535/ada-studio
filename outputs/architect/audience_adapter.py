@@ -6,7 +6,6 @@
 추정 시그널 (휴리스틱):
     - user_intent / business_context 의 키워드
     - meta.classification 등급
-    - 분석 유형 (시계열 forecasting vs anomaly diagnostic)
     - 출력 형식 (PPT 만 → 발표용 → c_level/manager 가능성↑)
     - 길이 hint (10~12 → c_level, 16~20 → analyst)
 
@@ -145,15 +144,6 @@ def adapt_audience(ctx: ReportContext) -> AudienceInference:
         scores["c_level"] += 0.3
         scores["manager"] += 0.3
         signals.append("pptx_only")
-    if "md" in output_forms or "html" in output_forms:
-        scores["analyst"] += 0.3
-        signals.append("includes_dev_forms")
-
-    # 카테고리 힌트 — anomaly_detection 진단형은 보통 manager/analyst
-    if ctx.meta.category == "anomaly_detection":
-        scores["analyst"] += 0.4
-        scores["manager"] += 0.2
-        signals.append("category_anomaly")
 
     # 도메인 인용 풍부 → external_client 가능성↑
     if len(ctx.domain.web_citations) + len(ctx.domain.kb_citations) >= 3:

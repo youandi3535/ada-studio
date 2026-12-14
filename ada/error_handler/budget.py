@@ -36,7 +36,7 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 from ada.core.logger import get_logger
 
@@ -122,7 +122,7 @@ class _RedisBackend:
         import redis.asyncio as aioredis  # noqa
 
         self._url = redis_url
-        self._client: Optional[Any] = None
+        self._client: Any | None = None
 
     async def _get_client(self) -> Any:
         if self._client is None:
@@ -175,7 +175,7 @@ class _RedisBackend:
 class BudgetManager:
     """일일 한도 추적 매니저 — 싱글턴 권장 (전역 1개)."""
 
-    def __init__(self, *, redis_url: Optional[str] = None, daily_limit_usd: Optional[float] = None) -> None:
+    def __init__(self, *, redis_url: str | None = None, daily_limit_usd: float | None = None) -> None:
         self._redis_url = redis_url
         self._daily_limit_usd = daily_limit_usd
         self._backend: Any = None
@@ -206,7 +206,7 @@ class BudgetManager:
     def _today_key(self) -> str:
         """UTC 기준 오늘 날짜 (YYYY-MM-DD).
 
-        UTC 사용 이유: 다중 인스턴스 (VPS + 백업) 가 같은 키 공유.
+        UTC 사용 이유: 다중 인스턴스가 같은 키 공유.
         """
         return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
@@ -281,7 +281,7 @@ class BudgetManager:
 # 싱글턴
 # =============================================================================
 
-_INSTANCE: Optional[BudgetManager] = None
+_INSTANCE: BudgetManager | None = None
 
 
 def get_budget_manager() -> BudgetManager:

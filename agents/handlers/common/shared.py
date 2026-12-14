@@ -1,21 +1,22 @@
-"""agents.handlers.common.shared — 4 카테고리 모두 사용하는 헬퍼 (HJ).
+"""agents.handlers.common.shared — 카테고리 무관 공용 헬퍼.
 
-- load_dataframe_from_state(state) → MinIO 로딩 통일
-- save_chart_to_minio(fig, kind, job_id) → matplotlib fig 저장 통일
+- load_dataframe_from_state(state) → 파일 저장소 로딩 통일
+- save_chart(fig, kind, job_id) → matplotlib fig 저장 통일
 - basic_dataframe_profile(df, target_column) → 4 카테고리 공통 stat
 """
 
 from __future__ import annotations
 
+import os
 import tempfile
-from typing import Any, Optional
+from typing import Any
 
 
 def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> Any:
-    """state.preprocessed_data_id 우선 로드 → uploads/ fallback (HJ-A, 2026-06-05).
+    """state.preprocessed_data_id 우선 로드 → uploads/ fallback.
 
-    HJ-A 단절 해소: preprocessor.apply() 가 processed/{job}.parquet 으로 저장한
-    전처리 결과 (lag/달력/푸리에/exog/diff/boxcox 모든 파생 피처 포함) 를
+    단절 해소: preprocessor.apply() 가 processed/{job}.parquet 으로 저장한
+    전처리 결과 (모든 파생 피처 포함) 를
     training_executor·output_extras 가 우선 로드. 미존재 시 원본 uploads/ fallback.
 
     Parameters
@@ -28,11 +29,11 @@ def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> A
     -------
     pd.DataFrame
     """
-    from tools.minio_tool import get_minio_client
+    from tools.file_store import get_store
 
-    client = get_minio_client()
+    client = get_store()
 
-    # 1순위: preprocessed_data_id (HJ-A 해소)
+    # 1순위: preprocessed_data_id
     if prefer_processed:
         pid = getattr(state, "preprocessed_data_id", None)
         if isinstance(pid, str) and pid:
@@ -65,23 +66,33 @@ def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> A
     return client.load_dataframe(file_id, fmt=fmt)
 
 
-def save_chart_to_minio(fig: Any, *, kind: str, job_id: str) -> str:
-    """matplotlib Figure → MinIO 저장 → s3:// 경로 반환."""
-    import matplotlib.pyplot as plt  # noqa: WPS433
+def save_chart(fig: Any, *, kind: str, job_id: str) -> str:
+    """matplotlib Figure → 파일 저장소 저장 → 상대 키 반환.
 
-    from tools.minio_tool import get_minio_client
+    kind 에는 피처 이름이 들어갈 수 있어(예: shap_dependence_<피처>) 경로에 쓸 수 없는
+    글자를 ``_`` 로 바꾸고 조각 길이를 제한한다.
+    """
+    import re
 
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-    tmp.close()
-    fig.savefig(tmp.name, dpi=120, bbox_inches="tight")
-    plt.close(fig)
-    return get_minio_client().save_artifact(tmp.name, f"eda/{kind}", job_id)
+    import matplotlib.pyplot as plt
+
+    from tools.file_store import get_store
+
+    parts = [re.sub(r"[^0-9A-Za-z가-힣_.-]", "_", p)[:80].strip(".") or "_" for p in kind.split("/")]
+    fd, tmp_png = tempfile.mkstemp(suffix=".png")
+    os.close(fd)
+    try:
+        fig.savefig(tmp_png, dpi=120, bbox_inches="tight")
+        plt.close(fig)
+        return get_store().save_artifact(tmp_png, "eda/" + "/".join(parts), job_id)
+    finally:
+        os.unlink(tmp_png)
 
 
-def basic_dataframe_profile(df: Any, *, target_column: Optional[str]) -> dict[str, Any]:
+def basic_dataframe_profile(df: Any, *, target_column: str | None) -> dict[str, Any]:
     """4 카테고리 공통 profile — n_rows, n_cols, dtypes, missing, cardinality, memory."""
-    import numpy as np  # noqa: WPS433
-    import pandas as pd  # noqa: WPS433
+    import numpy as np
+    import pandas as pd
 
     n_rows = int(len(df))
     n_cols = int(df.shape[1])

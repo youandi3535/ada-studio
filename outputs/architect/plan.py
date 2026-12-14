@@ -18,7 +18,7 @@ Architect 가 만들고, SlideContentGenerator·VisualGenerator·Carrier 가 소
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields as dc_fields, is_dataclass
-from typing import Any, Optional
+from typing import Any, get_args, get_origin
 
 # ==============================================================
 # 상수 — Layout & Role 화이트리스트
@@ -80,7 +80,7 @@ class MessageNode:
     id: str = ""  # "root" / "claim_a" 등
     text: str = ""  # 1 줄 메시지
     role: str = "claim"  # SLIDE_ROLES 중 하나
-    parent_id: Optional[str] = None  # root 면 None
+    parent_id: str | None = None  # root 면 None
     slide_ids: list[str] = field(default_factory=list)  # 이 메시지를 다루는 슬라이드들
     children: list[str] = field(default_factory=list)  # 자식 노드 id
 
@@ -95,7 +95,8 @@ class VisualSpec:
     """비주얼 1개의 추상 명세 — VisualGenerator (Phase 3) 가 구체화.
 
     type 후보 (Part 9 카탈로그):
-        diagram_*    : architecture_layered / process_linear / hub_spoke / agent_map / tree_diagram / funnel / timeline_gantt
+        diagram_*    : architecture_layered / process_linear / hub_spoke / agent_map / tree_diagram / funnel /
+                       timeline_gantt
         chart_*      : annotated_bar / annotated_line / scatter / histogram / heatmap / box / radar
         table_*      : feature_matrix / score_card / before_after / risk_register / pros_cons
         kpi_*        : single / delta / vs_baseline / trend_sparkline
@@ -120,10 +121,10 @@ class SlideSpec:
     role: str = "claim"  # SLIDE_ROLES 중 하나
     so_what: str = ""  # 상단 1줄 결론 (자체검증 통과본)
     body_outline: list[str] = field(default_factory=list)  # 본문 포인트 (각 ref_id 인용)
-    visual_spec: Optional[VisualSpec] = None
+    visual_spec: VisualSpec | None = None
     speaker_notes_hint: str = ""  # SlideContentGenerator 가 화자노트 생성 시 가이드
     data_refs: list[str] = field(default_factory=list)
-    parent_message_id: Optional[str] = None  # Pyramid 부모 메시지
+    parent_message_id: str | None = None  # Pyramid 부모 메시지
     contribution: str = ""  # 부모 메시지 어떻게 지지하는지
     thread_part: str = ""  # setup / conflict / resolution
     transition_in: str = ""  # 섹션 전환 시 연결구
@@ -160,7 +161,7 @@ class ReportPlan:
 
     skeleton: str = ""  # "SCQA" | "PSI" | "Pyramid" | ...
     audience: str = "analyst"  # 청중 final
-    output_form: str = "pptx"  # "pptx" | "pdf" | "html" | "md"
+    output_form: str = "pptx"
     slide_count_target: int = 14  # length_adjuster 결과
     sections: list[SectionSpec] = field(default_factory=list)
     narrative_thread: NarrativeThread = field(default_factory=NarrativeThread)
@@ -178,7 +179,7 @@ class ReportPlan:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "ReportPlan":
+    def from_dict(cls, data: dict[str, Any] | None) -> ReportPlan:
         """dict → ReportPlan. 누락 필드는 기본값."""
         if not data:
             return cls()
@@ -242,8 +243,9 @@ def _hydrate(cls: type, data: Any) -> Any:
 def _hydrate_value(target_type: Any, value: Any) -> Any:
     if value is None:
         return None
-    origin = getattr(target_type, "__origin__", None)
-    args = getattr(target_type, "__args__", ())
+    # typing.get_origin/get_args 는 Optional[X] 와 X | None(types.UnionType, __origin__ 없음)을 모두 다룬다.
+    origin = get_origin(target_type)
+    args = get_args(target_type)
     if origin is list and args and isinstance(value, list):
         item_type = args[0]
         if is_dataclass(item_type):

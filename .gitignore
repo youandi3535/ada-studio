@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.pyc
 *.pyo
@@ -8,36 +8,35 @@ pytest-cache-files-*/
 .mypy_cache/
 .ruff_cache/
 
-# 媛?곹솚寃?
+# 가상환경
 venv/
 .venv/
 env/
 ENV/
 
-# ?섍꼍蹂??(?덈? 而ㅻ컠 湲덉?!)
+# 환경변수·비밀값 (절대 커밋 금지)
 .env
 .env.local
 .env.*.local
+.env.bak*
 *.key
 *.pem
 secrets.json
 
-# IDE
+# IDE / OS
 .vscode/
 .idea/
 *.swp
 *.swo
-
-# OS
 .DS_Store
 Thumbs.db
 desktop.ini
 
-# 濡쒓렇
+# 로그
 *.log
 logs/
 
-# ?곗씠??(???뚯씪? ?곕줈 愿由?
+# 데이터 (대용량 파일은 따로 관리)
 data/
 *.csv
 *.parquet
@@ -47,38 +46,21 @@ data/
 # Jupyter
 .ipynb_checkpoints/
 
-# 鍮뚮뱶 ?곗텧臾?
+# 빌드 산출물
 dist/
 build/
 *.egg-info/
 
-# ?곕え 濡쒖뺄 異쒕젰臾?(scripts/demo ?ㅽ뻾 寃곌낵)
-out/
-
-# PPT ?쒓컖 ?먯궛 ?고???罹먯떆 (SVG?뭁NG 蹂??寃곌낵)
+# PPT 시각 자산 런타임 캐시 (SVG → PNG 변환 결과)
 assets/cache/
 
-# Claude Code 濡쒖뺄 ?ㅼ젙 (媛쒖씤 ?뚯씪? 臾댁떆, ? 怨듭쑀 ?ㅼ젙? 異붿쟻)
-.claude/*
-!.claude/settings.json
-
-# ?섏뿰 媛쒖씤 臾몄꽌 (? 怨듭쑀 x, 源껎뿀釉??낅줈???덈? 湲덉?)
-ny_docs/
-
-# MLflow 濡쒖뺄 ?ㅽ뿕 ?곗씠??
+# MLflow 로컬 실험 기록 / CatBoost 학습 로그
 mlruns/
-
-# CatBoost ?숈뒿 濡쒓렇
 catboost_info/
 
-# Claude Code ?대? probe ?뚯씪
-_bashprobe_*.py
-_probe_*
-.env.vps
+# Claude Code 로컬 설정·토론 기록
+.claude/
+.debate/
 
-# env backups (do not commit secrets)
-.env.bak*
-
-# SOPS: the encrypted env IS allowed in git (values are ciphertext, safe).
-# Plaintext .env, *.key, *.pem stay blocked above. Never commit the age private key.
-!.env.sops
+# 로컬 백업 (DB 덤프·파일 압축본) — 커밋·이미지에 넣지 않는다
+/backups/

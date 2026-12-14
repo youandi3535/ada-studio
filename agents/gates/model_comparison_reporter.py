@@ -31,13 +31,10 @@ class ModelComparisonReporterAgent(BaseGate):
     async def _propose(self, state: PipelineState) -> list[dict[str, Any]]:
         objective_metric = {
             "tabular_ml": "val_f1",
-            "tabular_dl": "val_f1",
-            "timeseries": "val_rmse",
-            "anomaly_detection": "val_auc",
         }.get(state.category, "val_f1")
         direction = "min" if objective_metric == "val_rmse" else "max"
 
-        # HJ 2026-06-13 — baseline(Dummy/LR 등)은 G5 추천 카드에서 제외. baseline 은 비교용이지
+        # baseline(Dummy/LR 등)은 G5 추천 카드에서 제외. baseline 은 비교용이지
         #   사용자가 채택할 최종 모델이 아니다(특히 baseline 미달 케이스에서 Dummy 가 1·2위로 떠
         #   "더미 제외 상위 2개" 요구를 어기는 것 방지). metrics_aggregator 와 동일 키 사용.
         _cat_key = "tabular" if state.category.startswith("tabular") else state.category

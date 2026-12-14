@@ -10,7 +10,6 @@ Day 8 가드:
 
 위반 시: 시스템 프롬프트에 수정 요구를 덧붙여 1회 retry. 그래도 실패면 fallback.
 
-수정 권한: HJ 단독 (dispatcher).
 """
 
 from __future__ import annotations
@@ -20,31 +19,14 @@ import json
 import re
 from typing import Any
 
-import agents.handlers.anomaly  # noqa: F401
 import agents.handlers.tabular  # noqa: F401
-import agents.handlers.timeseries  # noqa: F401
 from ada.core.state import PipelineState
 from ada.security.guardrails import insight_must_cite
+from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
 
-
-# HJ 2026-06-11 — G5 모달 라이브 피드용.
-def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
-    if not job_id or not isinstance(partial, dict) or not partial:
-        return
-    try:
-        from orchestrator.runner import publish_stage_partial as _psp
-
-        _psp(job_id, partial)
-    except Exception:  # noqa: BLE001
-        pass
-
-
 CATEGORY_TO_MODULE = {
-    "timeseries": "agents.handlers.timeseries.insight",
-    "anomaly_detection": "agents.handlers.anomaly.insight",
     "tabular_ml": "agents.handlers.tabular.insight",
-    "tabular_dl": "agents.handlers.tabular.insight",
 }
 
 GUARD_FAIL_RETRY_PROMPT = (
@@ -81,7 +63,7 @@ class InsightAgent(BaseAgent):
 
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
-            # HJ 2026-06-11 — G5 모달 라이브 피드: 인사이트 LLM 호출 시작 status.
+            # G5 모달 라이브 피드: 인사이트 LLM 호출 시작 status.
             _safe_publish_stage_partial(
                 state.job_id,
                 {
@@ -166,10 +148,10 @@ class InsightAgent(BaseAgent):
             if not text:
                 text = "이번 분석 결과는 추가 검토가 필요합니다."
 
-            # HJ 2026-06-11 — G5 모달 라이브 피드: 최종 인사이트 자연어 publish.
+            # G5 모달 라이브 피드: 최종 인사이트 자연어 publish.
             # 한국어 3~5 문장을 문장 단위로 분리해 G2 의 eda_insights 처럼 그룹 표시.
             try:
-                # HJ 2026-06-22 — 마침표 무조건 split 은 소수점(F1 0.83·중요도(1.77))까지 끊어 한 문장이
+                # 마침표 무조건 split 은 소수점(F1 0.83·중요도(1.77))까지 끊어 한 문장이
                 #   여러 줄로 쪼개진다("F1 0" / "83"). 문장 종결 마침표(뒤에 공백/끝 — 소수점은 뒤가 숫자라
                 #   매칭 제외)만 경계로 분리한다.
                 _sentences = [

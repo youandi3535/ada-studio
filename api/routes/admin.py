@@ -1,26 +1,18 @@
-"""api.routes.admin — Day 3 관리자 전용 라우터.
+"""api.routes.admin — 관리자 전용 라우터.
 
 엔드포인트:
-    GET /admin/audit                          최근 SecurityAuditLog 페이지네이션
-    GET /admin/audit/summary                   event_type 별 카운트
-    GET /admin/observability/langfuse          Langfuse 연결 헬스체크
-    GET /admin/observability/prometheus_check  /metrics endpoint smoke check
-    GET /admin/autofix/failure_logs            Phase 2 failure_logs 페이지네이션
-    GET /admin/autofix/patch_applications      패치 적용 status 집계
-    GET /admin/autofix/circuit_breakers        회로 차단기 현재 상태 + 최근 이벤트
-    GET /admin/autofix/budget                  오늘 LLM 예산 스냅샷
+    GET /admin/storage/overview   저장소(DB·파일·모델) 현황 — frontend/admin_dashboard.html
 
-모두 RBAC: admin 또는 service 역할만 허용.
+RBAC: admin 또는 service 역할만 허용.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
-from sqlalchemy import desc, func, select
+from fastapi import APIRouter, Depends
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ada.db.session import get_db
@@ -31,379 +23,6 @@ router = APIRouter()
 # 'admin' 권한 — RBAC 매트릭스에서 admin/service 만 허용
 _admin_only = require_perm("admin.audit.read")
 
-
-class AuditEntry(BaseModel):
-    id: str
-    event_type: str
-    actor_user_id: Optional[str] = None
-    actor_role: Optional[str] = None
-    resource: Optional[str] = None
-    action: Optional[str] = None
-    result: Optional[str] = None
-    ip_address: Optional[str] = None
-    details: Optional[dict[str, Any]] = None
-    created_at: Optional[str] = None
-
-
-class AuditPage(BaseModel):
-    items: list[AuditEntry]
-    total: int
-    page: int
-    page_size: int
-
-
-@router.get("/admin/audit", response_model=AuditPage, tags=["Admin"])
-async def get_audit_log(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=500),
-    event_type: Optional[str] = None,
-    actor_user_id: Optional[str] = None,
-    result: Optional[str] = None,
-    since_hours: Optional[int] = Query(None, ge=1, le=24 * 30),
-    db: AsyncSession = Depends(get_db),
-    _user: dict = Depends(_admin_only),
-) -> AuditPage:
-    """SecurityAuditLog 페이지네이션 — admin 전용."""
-    from ada.db.models import SecurityAuditLog
-
-    where_clauses = []
-    if event_type:
-        where_clauses.append(SecurityAuditLog.event_type == event_type)
-    if result:
-        where_clauses.append(SecurityAuditLog.result == result)
-    if actor_user_id:
-        where_clauses.append(SecurityAuditLog.actor_user_id == actor_user_id)
-    if since_hours:
-        where_clauses.append(SecurityAuditLog.created_at >= datetime.utcnow() - timedelta(hours=since_hours))
-
-    base_q = select(SecurityAuditLog)
-    if where_clauses:
-        for c in where_clauses:
-            base_q = base_q.where(c)
-
-    # total count
-    count_q = select(func.count()).select_from(base_q.subquery())
-    total = int((await db.execute(count_q)).scalar() or 0)
-
-    rows = (
-        await db.scalars(
-            base_q.order_by(desc(SecurityAuditLog.created_at)).offset((page - 1) * page_size).limit(page_size)
-        )
-    ).all()
-
-    items = [
-        AuditEntry(
-            id=str(r.id),
-            event_type=r.event_type,
-            actor_user_id=str(r.actor_user_id) if r.actor_user_id else None,
-            actor_role=r.actor_role,
-            resource=r.resource,
-            action=r.action,
-            result=r.result,
-            ip_address=r.ip_address,
-            details=r.details if isinstance(r.details, dict) else None,
-            created_at=r.created_at.isoformat() if r.created_at else None,
-        )
-        for r in rows
-    ]
-    return AuditPage(items=items, total=total, page=page, page_size=page_size)
-
-
-@router.get("/admin/audit/summary", tags=["Admin"])
-async def get_audit_summary(
-    since_hours: int = Query(24, ge=1, le=24 * 30),
-    db: AsyncSession = Depends(get_db),
-    _user: dict = Depends(_admin_only),
-) -> dict[str, Any]:
-    """event_type × result 별 누적 카운트 (최근 N 시간)."""
-    from ada.db.models import SecurityAuditLog
-
-    since = datetime.utcnow() - timedelta(hours=since_hours)
-    rows = await db.execute(
-        select(
-            SecurityAuditLog.event_type,
-            SecurityAuditLog.result,
-            func.count().label("n"),
-        )
-        .where(SecurityAuditLog.created_at >= since)
-        .group_by(SecurityAuditLog.event_type, SecurityAuditLog.result)
-    )
-    summary: dict[str, dict[str, int]] = {}
-    for et, res, n in rows:
-        summary.setdefault(et or "?", {})[res or "?"] = int(n)
-    return {"since_hours": since_hours, "summary": summary}
-
-
-@router.get("/admin/observability/langfuse", tags=["Admin"])
-async def langfuse_health(_user: dict = Depends(_admin_only)) -> dict[str, Any]:
-    """Day 3 — Langfuse 연결 헬스체크."""
-    from ada.core.langfuse_client import verify_connection
-
-    return verify_connection()
-
-
-@router.get("/admin/observability/prometheus_check", tags=["Admin"])
-async def prometheus_check(_user: dict = Depends(_admin_only)) -> dict[str, Any]:
-    """Prometheus 메트릭 노출 smoke check."""
-    from ada.observability.metrics import render_metrics
-
-    body = render_metrics()
-    text = body.decode("utf-8", errors="ignore")
-    return {
-        "available": "ada_agent_duration_seconds" in text or "ada_jobs_active" in text,
-        "size_bytes": len(body),
-        "sample_lines": text.splitlines()[:5],
-    }
-
-
-# =============================================================================
-# ADR-008 L4 — PII 마스킹 통계
-# =============================================================================
-
-
-class PIIHourlyBucket(BaseModel):
-    hour: str
-    events: int
-    tokens: int
-
-
-class PIITopActor(BaseModel):
-    actor_user_id: str
-    events: int
-
-
-class PIIStatsResponse(BaseModel):
-    total_tokens_masked: int
-    total_events: int
-    by_hour: list[PIIHourlyBucket]
-    top_actors: list[PIITopActor]
-    since_hours: int
-
-
-@router.get("/admin/security/pii", response_model=PIIStatsResponse, tags=["Admin", "Security"])
-async def get_pii_stats(
-    since_hours: int = Query(24, ge=1, le=24 * 30),
-    db: AsyncSession = Depends(get_db),
-    _user: dict = Depends(_admin_only),
-) -> PIIStatsResponse:
-    """ADR-008 L4 — SecurityAuditLog 의 pii_anonymized 이벤트 집계."""
-    from sqlalchemy import desc, select
-
-    from ada.db.models import SecurityAuditLog
-
-    since = datetime.utcnow() - timedelta(hours=since_hours)
-
-    rows = (
-        await db.scalars(
-            select(SecurityAuditLog)
-            .where(SecurityAuditLog.action == "pii_anonymized")
-            .where(SecurityAuditLog.created_at >= since)
-            .order_by(desc(SecurityAuditLog.created_at))
-        )
-    ).all()
-
-    total_tokens = 0
-    total_events = 0
-    by_hour: dict[str, dict[str, int]] = {}
-    actor_count: dict[str, int] = {}
-
-    for r in rows:
-        total_events += 1
-        n = (r.details or {}).get("n_tokens", 0) if isinstance(r.details, dict) else 0
-        total_tokens += int(n)
-
-        hour_key = r.created_at.strftime("%Y-%m-%dT%H") if r.created_at else "unknown"
-        bucket = by_hour.setdefault(hour_key, {"events": 0, "tokens": 0})
-        bucket["events"] += 1
-        bucket["tokens"] += int(n)
-
-        actor = str(r.actor_user_id) if r.actor_user_id else "anonymous"
-        actor_count[actor] = actor_count.get(actor, 0) + 1
-
-    return PIIStatsResponse(
-        total_tokens_masked=total_tokens,
-        total_events=total_events,
-        by_hour=[PIIHourlyBucket(hour=h, events=v["events"], tokens=v["tokens"]) for h, v in sorted(by_hour.items())],
-        top_actors=sorted(
-            [PIITopActor(actor_user_id=a, events=c) for a, c in actor_count.items()],
-            key=lambda x: x.events,
-            reverse=True,
-        )[:10],
-        since_hours=since_hours,
-    )
-
-
-# =============================================================================
-# ADR-006 Phase 2 — Autofix 운영 모니터링 라우트
-# =============================================================================
-
-_KNOWN_BREAKERS = ["ollama", "claude_cli", "anthropic"]
-
-
-class FailureLogItem(BaseModel):
-    id: str
-    error_hash: Optional[str] = None
-    classified_as: Optional[str] = None
-    severity: Optional[str] = None
-    created_at: Optional[str] = None
-
-
-class FailureLogPage(BaseModel):
-    items: list[FailureLogItem]
-    total: int
-    page: int
-    page_size: int
-
-
-@router.get("/admin/autofix/failure_logs", tags=["Admin"])
-async def get_failure_logs(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=500),
-    classified_as: Optional[str] = None,
-    severity: Optional[str] = None,
-    db: AsyncSession = Depends(get_db),
-    _user: dict = Depends(_admin_only),
-) -> FailureLogPage:
-    """Phase 2 failure_logs 페이지네이션 — admin 전용."""
-    from ada.db.models import FailureLog
-
-    base_q = select(FailureLog)
-    if classified_as:
-        base_q = base_q.where(FailureLog.classified_as == classified_as)
-    if severity:
-        base_q = base_q.where(FailureLog.severity == severity)
-
-    count_q = select(func.count()).select_from(base_q.subquery())
-    total = int((await db.execute(count_q)).scalar() or 0)
-
-    rows = (
-        await db.scalars(base_q.order_by(desc(FailureLog.created_at)).offset((page - 1) * page_size).limit(page_size))
-    ).all()
-
-    items = [
-        FailureLogItem(
-            id=str(r.id),
-            error_hash=r.error_hash,
-            classified_as=r.classified_as,
-            severity=r.severity,
-            created_at=r.created_at.isoformat() if r.created_at else None,
-        )
-        for r in rows
-    ]
-    return FailureLogPage(items=items, total=total, page=page, page_size=page_size)
-
-
-@router.get("/admin/autofix/patch_applications", tags=["Admin"])
-async def get_patch_applications(
-    db: AsyncSession = Depends(get_db),
-    _user: dict = Depends(_admin_only),
-) -> dict[str, Any]:
-    """patch_applications status 집계 — admin 전용."""
-    from ada.db.models import PatchApplication
-
-    result = await db.execute(
-        select(PatchApplication.status, func.count().label("n")).group_by(PatchApplication.status)
-    )
-    status_counts: dict[str, int] = {}
-    for row in result:
-        status_counts[row[0] or "unknown"] = int(row[1])
-    return {"total": sum(status_counts.values()), "status_counts": status_counts}
-
-
-@router.get("/admin/autofix/circuit_breakers", tags=["Admin"])
-async def get_circuit_breakers(
-    db: AsyncSession = Depends(get_db),
-    _user: dict = Depends(_admin_only),
-) -> dict[str, Any]:
-    """회로 차단기 현재 상태 + 최근 이벤트 — admin 전용."""
-    from ada.db.models import CircuitBreakerEvent
-    from ada.error_handler.circuit_breaker import _InMemoryBackend
-
-    current_state: dict[str, dict[str, Any]] = {}
-    for name in _KNOWN_BREAKERS:
-        state = await _InMemoryBackend.get_state(name)
-        current_state[name] = {"state": state or "unknown"}
-
-    recent_rows = (
-        await db.scalars(select(CircuitBreakerEvent).order_by(desc(CircuitBreakerEvent.created_at)).limit(50))
-    ).all()
-    recent_events = [
-        {
-            "id": str(r.id),
-            "breaker_name": r.breaker_name,
-            "event_type": r.event_type,
-            "failure_count": r.failure_count,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-        }
-        for r in recent_rows
-    ]
-    return {"current_state": current_state, "recent_events": recent_events}
-
-
-@router.get("/admin/autofix/budget", tags=["Admin"])
-async def get_budget_snapshot(
-    _user: dict = Depends(_admin_only),
-) -> dict[str, Any]:
-    """오늘 LLM 예산 현황 스냅샷 — admin 전용."""
-    from ada.error_handler.budget import get_budget_manager
-
-    bm = get_budget_manager()
-    today_spend = await bm.get_today_spend()
-    today_calls = await bm.get_today_calls()
-    daily_limit = bm._daily_limit()
-    exceeded = await bm.is_exceeded()
-    remaining = await bm.remaining_budget()
-
-    return {
-        "today_spend_usd": round(today_spend, 4),
-        "today_calls": today_calls,
-        "daily_limit_usd": daily_limit,
-        "remaining_usd": round(remaining, 4),
-        "is_exceeded": exceeded,
-        "date_utc": datetime.utcnow().date().isoformat(),
-    }
-
-
-@router.get("/admin/metrics/dashboard", tags=["Admin"])
-async def get_metrics_dashboard(
-    db: AsyncSession = Depends(get_db),
-    _user: dict = Depends(_admin_only),
-) -> dict[str, Any]:
-    """데이터 저장·활용 현황 집계 — admin 전용 (관리자 대시보드용)."""
-    from ada.db.models import ConversationLog, FailureLog, SelfLearningKB
-
-    failures_total = await db.scalar(select(func.count()).select_from(FailureLog)) or 0
-    failures_auto = (
-        await db.scalar(select(func.count()).select_from(FailureLog).where(FailureLog.auto_handled_by_kb.is_(True)))
-        or 0
-    )
-    kb_total = await db.scalar(select(func.count()).select_from(SelfLearningKB)) or 0
-    qa_total = await db.scalar(select(func.count()).select_from(ConversationLog)) or 0
-    qa_processed = (
-        await db.scalar(select(func.count()).select_from(ConversationLog).where(ConversationLog.processed.is_(True)))
-        or 0
-    )
-    kb_by_type: dict[str, int] = {}
-    for _row in (await db.execute(select(SelfLearningKB.kb_type, func.count()).group_by(SelfLearningKB.kb_type))).all():
-        kb_by_type[str(_row[0])] = int(_row[1])
-
-    return {
-        "failures_total": int(failures_total),
-        "failures_auto_handled": int(failures_auto),
-        "auto_handle_rate": (round(int(failures_auto) / int(failures_total) * 100, 1) if failures_total else 0.0),
-        "kb_total": int(kb_total),
-        "kb_by_type": kb_by_type,
-        "qa_total": int(qa_total),
-        "qa_processed": int(qa_processed),
-    }
-
-
-# =============================================================================
-# 운영 콘솔 — 데이터 저장 실시간 통합 현황
-#   VPS 원본(PostgreSQL/MinIO/MLflow/Redis) + 로컬 백업 서버를 한 화면에서 감시.
-#   30개 테이블을 8개 데이터 카테고리로 분류 + 각 스토리지 연결 헬스(정상/경고/위험).
-# =============================================================================
-
 # 테이블 → 데이터 카테고리 매핑 (운영 콘솔 분류 기준). models.py 의 30개 테이블 전수 포함.
 _CATEGORY_DEFS: list[dict[str, Any]] = [
     {
@@ -411,7 +30,7 @@ _CATEGORY_DEFS: list[dict[str, Any]] = [
         "title": "원본 데이터 · 업로드",
         "icon": "📥",
         "desc": "사용자가 올린 원본 데이터셋과 의미 임베딩",
-        "stores": ["MinIO autoai-artifacts", "VPS /opt/ada/data", "PostgreSQL"],
+        "stores": ["파일 저장소", "PostgreSQL"],
         "tables": ["uploads", "dataset_embeddings"],
     },
     {
@@ -434,8 +53,8 @@ _CATEGORY_DEFS: list[dict[str, Any]] = [
         "key": "outputs",
         "title": "산출물 · 학습 모델",
         "icon": "📦",
-        "desc": "PPT·PDF·HTML 등 5종 산출물과 학습된 모델 아티팩트",
-        "stores": ["MinIO autoai-artifacts", "MLflow"],
+        "desc": "PPT 산출물과 학습된 모델 아티팩트",
+        "stores": ["파일 저장소", "MLflow"],
         "tables": ["outputs", "artifacts", "output_recipes", "models", "model_artifact_catalog"],
     },
     {
@@ -464,7 +83,7 @@ _CATEGORY_DEFS: list[dict[str, Any]] = [
         "key": "qa",
         "title": "Q&A · 대화 수집",
         "icon": "💬",
-        "desc": "Cowork·Claude Code 대화 → 임베딩 → KB 학습 원천",
+        "desc": "대화 → 임베딩 → KB 학습 원천",
         "stores": ["PostgreSQL"],
         "tables": ["conversation_logs"],
     },
@@ -480,8 +99,8 @@ _CATEGORY_DEFS: list[dict[str, Any]] = [
         "key": "backup",
         "title": "백업 카탈로그",
         "icon": "💾",
-        "desc": "로컬 백업 서버 적재 기록 (Pull 방식, 1일 3회 03·12·18시)",
-        "stores": ["로컬 /srv/backup/ada"],
+        "desc": "백업 적재 기록",
+        "stores": ["PostgreSQL"],
         "tables": ["backup_catalog"],
     },
 ]
@@ -513,7 +132,7 @@ async def storage_overview(
     from sqlalchemy import text
 
     from ada.core.config import settings
-    from tools.minio_tool import get_minio_client
+    from tools.file_store import get_store
 
     now = datetime.utcnow()
     out: dict[str, Any] = {"generated_at": now.isoformat() + "Z"}
@@ -524,7 +143,7 @@ async def storage_overview(
     recent24: dict[str, int] = {}
     db_total = 0
     pg_status = "down"
-    pg_latency: Optional[float] = None
+    pg_latency: float | None = None
     pg_detail = "연결 실패"
     try:
         t0 = time.time()
@@ -553,7 +172,7 @@ async def storage_overview(
     except Exception:  # noqa: BLE001
         recent24 = {}
 
-    # 앱 관점 실제 저장 용량 (MinIO 적재 바이트)
+    # 앱 관점 실제 저장 용량 (파일 저장소 적재 바이트)
     uploads_bytes = outputs_bytes = 0
     try:
         uploads_bytes = int(await db.scalar(text("SELECT coalesce(sum(size_bytes),0) FROM uploads")) or 0)
@@ -561,31 +180,15 @@ async def storage_overview(
     except Exception:  # noqa: BLE001
         pass
 
-    # ── 2) 보조 스토리지 헬스 (MinIO / Redis / MLflow) — 스레드 + 타임아웃 격리 ──
-    def _scan_minio() -> dict[str, Any]:
-        cli = get_minio_client()
-        s3, bucket = cli.s3, cli.bucket
-        total_b = total_n = pages = 0
-        pref: dict[str, dict[str, int]] = {}
-        for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
-            for obj in page.get("Contents", []):
-                sz = int(obj.get("Size", 0))
-                total_b += sz
-                total_n += 1
-                top = obj["Key"].split("/", 1)[0]
-                d = pref.setdefault(top, {"n": 0, "b": 0})
-                d["n"] += 1
-                d["b"] += sz
-            pages += 1
-            if pages >= 60 or total_n >= 60000:
-                break
+    # ── 2) 보조 스토리지 헬스 (파일 저장소 / Redis / MLflow) — 스레드 + 타임아웃 격리 ──
+    def _scan_store() -> dict[str, Any]:
+        st = get_store().stats()
         return {
-            "bucket": bucket,
-            "objects": total_n,
-            "bytes": total_b,
-            "truncated": pages >= 60 or total_n >= 60000,
+            "root": str(get_store().root),
+            "objects": sum(v["files"] for v in st.values()),
+            "bytes": sum(v["bytes"] for v in st.values()),
             "prefixes": sorted(
-                [{"name": k, "objects": v["n"], "bytes": v["b"]} for k, v in pref.items()],
+                [{"name": k, "objects": v["files"], "bytes": v["bytes"]} for k, v in st.items()],
                 key=lambda x: -x["bytes"],
             )[:12],
         }
@@ -620,19 +223,19 @@ async def storage_overview(
         except Exception as e:  # noqa: BLE001
             return False, str(e)[:160]
 
-    (minio_ok, minio_res), (redis_ok, redis_res), (mlflow_ok, mlflow_res) = await asyncio.gather(
-        _safe(_scan_minio),
+    (store_ok, store_res), (redis_ok, redis_res), (mlflow_ok, mlflow_res) = await asyncio.gather(
+        _safe(_scan_store, timeout=10.0),
         _safe(_scan_redis),
         _safe(_check_mlflow, timeout=4.0),
     )
 
-    # ── 3) 백업 현황 (backup_catalog + 고정 스케줄) ─────────────────────────
+    # ── 3) 백업 현황 (backup_catalog — 파이프라인 워커가 하루 1회 자동 백업) ──────────
     backup_last: list[dict[str, Any]] = []
-    last_backup_at: Optional[str] = None
+    last_backup_at: str | None = None
     try:
         from ada.db.models import BackupCatalog
 
-        for bt in ("db", "minio", "data", "vault"):
+        for bt in ("db", "files"):
             row = (
                 await db.scalars(
                     select(BackupCatalog)
@@ -649,20 +252,23 @@ async def storage_overview(
                         "size_bytes": int(row.size_bytes or 0),
                         "status": row.status or "ok",
                         "path": row.minio_path,
+                        "note": row.note or "",
                     }
                 )
-                if row.created_at and (last_backup_at is None or row.created_at.isoformat() > last_backup_at):
-                    last_backup_at = row.created_at.isoformat()
     except Exception:  # noqa: BLE001
         backup_last = []
 
-    # 백업 상태 판정: 기록 있으면 신선도(>20h 경고/>30h 위험), 없으면 경고(앱 DB 미기록)
+    # 백업 상태 판정: 최근 기록이 실패면 위험, 기록 없으면 경고, 있으면 신선도(>26h 경고/>48h 위험).
+    #   last_backup_at 은 마지막 '성공' 시각만 쓴다(실패 행 제외).
     backup_status = "warn"
     backup_note = (
-        "백업 파일은 로컬 서버에 적재되지만 backup_catalog 기록이 아직 없습니다. "
-        "백업 스크립트(backup_postgres.sh)를 1회 실행하면 카탈로그에 등록되어 🟢 정상으로 표시됩니다."
+        "아직 백업 기록이 없습니다. 파이프라인 워커가 하루 1회 자동으로 백업합니다"
+        "(기동 후 1시간 안에 첫 백업, 저장 위치: 저장소의 backups/ 폴더)."
     )
-    backup_age_h: Optional[float] = None
+    backup_age_h: float | None = None
+    _failed = [b for b in backup_last if b["status"] == "failed"]
+    _ok_times = [b["at"] for b in backup_last if b["status"] == "ok" and b["at"]]
+    last_backup_at = max(_ok_times) if _ok_times else None
     if last_backup_at:
         try:
             # created_at 은 tz-aware(+00:00)일 수 있어 naive now(utcnow)와 직접 빼면 TypeError →
@@ -672,33 +278,36 @@ async def storage_overview(
                 _p = _p.astimezone(timezone.utc).replace(tzinfo=None)
             age = (now - _p).total_seconds() / 3600.0
             backup_age_h = round(age, 1)
-            backup_status = "ok" if age <= 20 else ("warn" if age <= 30 else "down")
-            backup_note = f"최근 백업 {backup_age_h}시간 전 · 영구 저장"
+            backup_status = "ok" if age <= 26 else ("warn" if age <= 48 else "down")
+            backup_note = f"최근 백업 {backup_age_h}시간 전 · backups/ 폴더(같은 디스크) · 최근 7개 보관"
         except Exception:  # noqa: BLE001
             pass
+    if _failed:
+        backup_status = "down"
+        backup_note = "최근 백업 실패: " + "; ".join(f"{b['type']} — {b['note'][:120]}" for b in _failed)
 
     # ── 4) 서비스 헬스 묶음 ────────────────────────────────────────────────
     services = [
         {
             "key": "postgres",
             "name": "PostgreSQL · 원본 DB",
-            "where": "VPS ada-postgres",
+            "where": "로컬 Docker · ada-postgres",
             "status": pg_status,
             "metric": _fmt_bytes(db_total) if pg_status == "ok" else "—",
             "detail": pg_detail,
         },
         {
-            "key": "minio",
-            "name": "MinIO · 오브젝트 스토리지",
-            "where": "VPS autoai-artifacts",
-            "status": "ok" if minio_ok else "down",
-            "metric": (_fmt_bytes(minio_res["bytes"]) if minio_ok else "—"),
-            "detail": (f"{minio_res['objects']:,}개 객체" if minio_ok else f"연결 실패: {minio_res}"),
+            "key": "files",
+            "name": "파일 저장소 · 업로드·차트·모델·PPT",
+            "where": "로컬 Docker 볼륨 · ada_files",
+            "status": "ok" if store_ok else "down",
+            "metric": (_fmt_bytes(store_res["bytes"]) if store_ok else "—"),
+            "detail": (f"{store_res['objects']:,}개 파일" if store_ok else f"확인 실패: {store_res}"),
         },
         {
             "key": "redis",
             "name": "Redis · 실시간 큐·캐시",
-            "where": "VPS ada-redis",
+            "where": "로컬 Docker · ada-redis",
             "status": "ok" if redis_ok else "down",
             "metric": (_fmt_bytes(redis_res["used_memory"]) if redis_ok else "—"),
             "detail": (
@@ -708,15 +317,15 @@ async def storage_overview(
         {
             "key": "mlflow",
             "name": "MLflow · 학습 추적",
-            "where": "VPS mlflow:5000",
+            "where": "models_cache/mlruns (파일 저장소)",
             "status": "ok" if mlflow_ok else "down",
             "metric": ("정상" if mlflow_ok else "—"),
             "detail": ("추적 서버 응답" if mlflow_ok else "응답 없음"),
         },
         {
             "key": "backup",
-            "name": "로컬 백업 서버 · 학원 Linux",
-            "where": "/srv/backup/ada (Pull)",
+            "name": "로컬 백업",
+            "where": "backups/ · backup_catalog",
             "status": backup_status,
             "metric": (f"{backup_age_h}h 전" if backup_age_h is not None else "기록 없음"),
             "detail": backup_note,
@@ -879,20 +488,20 @@ async def storage_overview(
     except Exception:  # noqa: BLE001
         pass
 
-    # ── 8) 스토리지 토폴로지 (VPS 원본 → 로컬 백업) ────────────────────────
+    # ── 8) 스토리지 토폴로지 (원본 → 백업) ────────────────────────
     storage_nodes = [
         {
             "role": "primary",
-            "name": "VPS 웹 서버 (원본 · 실시간)",
-            "path": "/opt/ada · ada-postgres · autoai-artifacts",
+            "name": "로컬 Docker (원본 · 실시간)",
+            "path": "ada-postgres · ada_files",
             "status": pg_status if pg_status == "ok" else "warn",
             "detail": f"DB {_fmt_bytes(db_total)}"
-            + (f" · MinIO {_fmt_bytes(minio_res['bytes'])}" if minio_ok else " · MinIO 점검필요"),
+            + (f" · 파일 {_fmt_bytes(store_res['bytes'])}" if store_ok else " · 파일 저장소 점검필요"),
         },
         {
             "role": "backup",
-            "name": "로컬 백업 서버 (학원 Linux)",
-            "path": "/srv/backup/ada/{postgres,datasets}",
+            "name": "로컬 백업",
+            "path": "backups/",
             "status": backup_status,
             "detail": backup_note,
         },
@@ -924,16 +533,12 @@ async def storage_overview(
     _PER = 12  # 테이블당 최신 N (내용 보강 — 더 풍부한 피드)
     _OL = {
         "OUT-01": "PPT",
-        "OUT-02": "PDF 보고서",
-        "OUT-03": "발표 대본",
-        "OUT-04": "HTML 대시보드",
-        "OUT-07": "인사이트 요약",
     }
-    # HJ 2026-06-19 — '실시간 활동 로그' 비어 보임 수정 + '무엇이 어디에 어떻게 저장되는지' 전면 노출.
+    # '실시간 활동 로그' 비어 보임 수정 + '무엇이 어디에 어떻게 저장되는지' 전면 노출.
     #   기존 8개 소스(Q&A·자동수정·오류·KB·산출물·백업·감사)는 모두 이벤트성이라 분석이 돌아도 거의 안 쌓임.
     #   정작 분석 중 실제로 쓰이는 jobs/agent_runs/models/experiments/artifacts 가 피드에 없었다.
     #   → 분석 활동(작업·에이전트 실행·모델·실험·아티팩트)을 추가하고, where 에 저장 위치
-    #     (PostgreSQL·테이블 / MinIO·경로 / MLflow)를 명시한다. 소스별 try 격리로 한 테이블 실패가
+    #     (PostgreSQL·테이블 / 파일 저장소·경로 / MLflow)를 명시한다. 소스별 try 격리로 한 테이블 실패가
     #     전체 피드를 비우지 않게 한다(기존 단일 try 는 한 곳만 어긋나도 통째로 빈 배열이 됐다).
     try:
         from ada.db.models import (
@@ -1009,9 +614,7 @@ async def storage_overview(
 
     _BK_WHAT = {
         "db": "PostgreSQL 전체 DB 덤프(pg_dump · 모든 테이블)",
-        "minio": "MinIO 오브젝트(업로드 데이터셋·산출물·모델)",
-        "data": "데이터셋 파일",
-        "vault": "Vault 시크릿",
+        "files": "파일 저장소 압축본(업로드·차트·모델·PPT)",
     }
 
     def _build_bk(r: Any) -> tuple:
@@ -1058,7 +661,8 @@ async def storage_overview(
         intent = (getattr(r, "user_intent", None) or getattr(r, "user_question", None) or "").strip()
         n_out = len(r.requested_outputs or [])
         det = (f"주제: {_clip(intent, 55)} · " if intent else "") + (
-            f"타깃 {r.target_column or '-'} · 게이트 {r.current_gate or 'G1'} · 산출물 {n_out}종 · 재시도 {r.retry_count or 0}"
+            f"타깃 {r.target_column or '-'} · 게이트 {r.current_gate or 'G1'} · 산출물 {n_out}종 · 재시도 "
+            f"{r.retry_count or 0}"
         )
         return (
             r.updated_at or r.created_at,
@@ -1106,7 +710,7 @@ async def storage_overview(
             r.created_at,
             "🗂️",
             "아티팩트 저장",
-            "MinIO · " + _tail(r.minio_path),
+            "파일 · " + _tail(r.minio_path),
             _ART_LABEL.get(r.artifact_type, r.artifact_type) or "아티팩트",
             nm or _tail(r.minio_path, 80),
         )
@@ -1171,7 +775,7 @@ async def storage_overview(
             f"해결: {_clip(r.resolution, 110)}",
         ),
     )
-    # ── 파일/모델 실제 저장 위치 (MinIO 경로 노출) ─────────────────────────
+    # ── 파일/모델 실제 저장 위치 (저장소 경로 노출) ─────────────────────────
     await _src(
         _OUT,
         _OUT.created_at if _OUT is not None else None,
@@ -1179,7 +783,7 @@ async def storage_overview(
             r.created_at,
             "📦",
             "산출물 저장",
-            "MinIO · " + _tail(r.minio_path),
+            "파일 · " + _tail(r.minio_path),
             f"{_OL.get(r.output_code, r.output_code)} · {r.status or 'completed'}",
             f"{_fmt_bytes(r.file_size_bytes)} · {r.generation_ms or 0}ms",
         ),
@@ -1191,7 +795,7 @@ async def storage_overview(
             r.created_at,
             "🤖",
             "모델 저장",
-            "MinIO · " + _tail(r.minio_path),
+            "파일 · " + _tail(r.minio_path),
             f"{r.model_name} · {r.framework}" + (" · best" if r.is_best else ""),
             f"mlflow {(r.mlflow_run_id or '-')[:8]} · sha {(r.model_sha256 or '-')[:8]}",
         ),
@@ -1225,10 +829,10 @@ async def storage_overview(
         _wn = datetime.now(timezone.utc)
         _WIN = [("all", None), ("year", 365), ("half", 180), ("month", 30), ("week", 7)]
 
-        def _cutoff(days: Optional[int]) -> Optional[datetime]:
+        def _cutoff(days: int | None) -> datetime | None:
             return None if days is None else _wn - timedelta(days=days)
 
-        def _avg_by_window(rows: list[tuple]) -> dict[str, Optional[float]]:
+        def _avg_by_window(rows: list[tuple]) -> dict[str, float | None]:
             """rows=[(ts,val)] → 윈도별 평균(비율 metric 은 val 을 0/1 로 넣으면 비율)."""
             acc: dict[str, list[float]] = {k: [] for k, _ in _WIN}
             t0 = None
@@ -1242,7 +846,7 @@ async def storage_overview(
                     c = _cutoff(days)
                     if c is None or ts >= c:
                         acc[k].append(float(val))
-            res: dict[str, Optional[float]] = {}
+            res: dict[str, float | None] = {}
             for k, _ in _WIN:
                 res[k] = (sum(acc[k]) / len(acc[k])) if acc[k] else None
             # 최초 30일 평균(first) — Δ% 기준선
@@ -1252,12 +856,12 @@ async def storage_overview(
             res["_first"] = (sum(first_vals) / len(first_vals)) if first_vals else None
             return res
 
-        def _delta(cur: Optional[float], first: Optional[float]) -> Optional[float]:
+        def _delta(cur: float | None, first: float | None) -> float | None:
             if cur is None or first is None or first == 0:
                 return None
             return round((cur - first) / abs(first) * 100, 1)
 
-        def _primary_metric_val(m: Any) -> Optional[float]:
+        def _primary_metric_val(m: Any) -> float | None:
             if not isinstance(m, dict):
                 return None
             for k in ("val_f1", "val_accuracy", "val_roc_auc", "val_r2", "f1", "accuracy", "roc_auc", "r2"):
@@ -1352,7 +956,7 @@ async def storage_overview(
 
     # ── 8) API 운영 비용 (분석 단계별 LLM 추정비용 + 인프라 고정비) ───────────
     #   ⚠️ LLM 비용 = agent_runs 토큰 × 단가(추정). Ollama(1~3단계)=로컬·무료. 4~6단계=Claude(유료).
-    #   ⚠️ 인프라 고정비(VPS 등)는 데이터로 알 수 없어 '설정값' — 아래 _INFRA_MONTHLY_USD 에 실제 금액 입력.
+    #   ⚠️ 인프라 고정비(서버 등)는 데이터로 알 수 없어 '설정값' — 아래 _INFRA_MONTHLY_USD 에 실제 금액 입력.
     cost_overview: dict[str, Any] = {}
     try:
         from sqlalchemy import text as _sqltext
@@ -1384,15 +988,18 @@ async def storage_overview(
 
         # 인프라 고정비(월, USD) — ⚠️ 실제 금액으로 수정(기본 0 = 미입력, 허수 표시 안 함)
         _INFRA_MONTHLY_USD = [
-            {"name": "VPS 서버(호스팅)", "usd": 0.0},
+            {"name": "서버", "usd": 0.0},
             {"name": "도메인", "usd": 0.0},
             {"name": "스토리지·백업·기타", "usd": 0.0},
         ]
 
-        async def _tokens_since(days: Optional[int]) -> dict[str, tuple]:
+        async def _tokens_since(days: int | None) -> dict[str, tuple]:
             """agent_name → (sum_in, sum_out), 최근 days 일(None=전체)."""
             where = "" if days is None else "WHERE created_at >= now() - (:d || ' days')::interval"
-            sql = f"SELECT agent_name, COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0) FROM agent_runs {where} GROUP BY agent_name"
+            sql = (
+                f"SELECT agent_name, COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0) FROM agent_runs "
+                f"{where} GROUP BY agent_name"
+            )
             params = {} if days is None else {"d": str(days)}
             try:
                 res = await db.execute(_sqltext(sql), params)
@@ -1472,7 +1079,8 @@ async def storage_overview(
             "totals": {wk: round(llm_by_win.get(wk, 0.0) + infra_by_win.get(wk, 0.0), 2) for wk in _WINS_COST},
             "note": (
                 "LLM 비용은 agent_runs 토큰×단가 추정입니다. 1~3·7단계는 Ollama(로컬·무료), 4~6단계는 Claude(유료). "
-                "인프라 고정비(VPS 등)는 데이터로 알 수 없어 '설정값'이며, 현재 0(미입력)입니다 — 실제 금액 입력 시 합산됩니다."
+                "인프라 고정비(서버 등)는 데이터로 알 수 없어 '설정값'이며, 현재 0(미입력)입니다 — 실제 금액 입력 시 "
+                "합산됩니다."
             ),
         }
     except Exception:  # noqa: BLE001
@@ -1486,11 +1094,11 @@ async def storage_overview(
             "cost_overview": cost_overview,
             "kpis": {
                 "db_total_bytes": db_total,
-                "minio_bytes": (minio_res["bytes"] if minio_ok else None),
-                "minio_objects": (minio_res["objects"] if minio_ok else None),
-                # 영구 저장소(PostgreSQL + MinIO) 누적 총량 — '지금까지 저장된 모든 데이터'.
+                "files_bytes": (store_res["bytes"] if store_ok else None),
+                "files_count": (store_res["objects"] if store_ok else None),
+                # 영구 저장소(PostgreSQL + 파일 저장소) 누적 총량 — '지금까지 저장된 모든 데이터'.
                 # Redis(used_memory)는 휘발성 캐시이므로 누적 총량에서 제외한다.
-                "persistent_total_bytes": db_total + (minio_res["bytes"] if minio_ok else 0),
+                "persistent_total_bytes": db_total + (store_res["bytes"] if store_ok else 0),
                 "total_rows": total_rows_all,
                 "uploads_bytes": uploads_bytes,
                 "outputs_bytes": outputs_bytes,
@@ -1498,21 +1106,17 @@ async def storage_overview(
                 "backup_age_h": backup_age_h,
             },
             "categories": categories,
-            "minio": (minio_res if minio_ok else {"error": minio_res}),
+            "files": (store_res if store_ok else {"error": store_res}),
             "redis": (redis_res if redis_ok else {"error": redis_res}),
             "trends": trends,
             "trends_24h": trends_24h,
             "highlight": highlight,
             "self_healing": self_healing,
             "backup": {
-                "schedule": "매일 03 · 12 · 18시 (1일 3회)",
-                "method": "Pull (로컬 서버 → VPS) · DB pg_dump + MinIO mc mirror(증분)",
-                "retention": "영구 저장",
-                "paths": [
-                    "/srv/backup/ada/postgres",
-                    "/srv/backup/ada/minio",
-                    "/srv/backup/ada/datasets",
-                ],
+                "schedule": "하루 1회 자동 (파이프라인 워커, 1시간마다 확인)",
+                "method": "DB pg_dump -Fc + 파일 저장소 tar.gz · SHA256 기록",
+                "retention": "최근 7개",
+                "paths": ["backups/"],
                 "status": backup_status,
                 "note": backup_note,
                 "last": backup_last,
@@ -1524,7 +1128,7 @@ async def storage_overview(
     return out
 
 
-def _fmt_bytes(n: Optional[int]) -> str:
+def _fmt_bytes(n: int | None) -> str:
     """바이트 → 사람이 읽는 단위 (KB/MB/GB)."""
     if not n:
         return "0 B"

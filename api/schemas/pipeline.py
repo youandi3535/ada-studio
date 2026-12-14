@@ -3,22 +3,22 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-Category = Literal["tabular_ml", "tabular_dl", "timeseries", "anomaly_detection"]
+Category = Literal["tabular_ml"]
 GateCode = Literal["G1", "G2", "G3", "G4", "G5", "G6"]
-OutputCode = Literal["OUT-01", "OUT-02", "OUT-03", "OUT-04", "OUT-07"]
+OutputCode = Literal["OUT-01"]
 
 
 class PipelineStartRequest(BaseModel):
     file_id: str
     # 게이트 주도: 미지정 시 데이터 프로파일 기반 자동 탐지 → G2 에서 사용자 확인/override
-    category: Optional[Category] = None
-    target_column: Optional[str] = None
-    user_question: Optional[str] = None
-    user_intent: Optional[str] = None
+    category: Category | None = None
+    target_column: str | None = None
+    user_question: str | None = None
+    user_intent: str | None = None
     max_retries: int = Field(default=3, ge=1, le=10)
     requested_outputs: list[OutputCode] = Field(default_factory=list)
 
@@ -27,7 +27,7 @@ class PipelineStartResponse(BaseModel):
     job_id: str
     status: str = "pending"
     created_at: datetime
-    estimated_duration_min: Optional[int] = None
+    estimated_duration_min: int | None = None
 
 
 class GateResponseRequest(BaseModel):
@@ -43,16 +43,16 @@ class PipelineResumeRequest(BaseModel):
 class PipelineStatusResponse(BaseModel):
     job_id: str
     status: str
-    category: Optional[str] = None  # 게이트 주도: 자동탐지/확정된 카테고리
-    target_column: Optional[str] = None  # 자동탐지/확정된 타깃
-    current_agent: Optional[str] = None
-    current_gate: Optional[str] = None
+    category: str | None = None  # 게이트 주도: 자동탐지/확정된 카테고리
+    target_column: str | None = None  # 자동탐지/확정된 타깃
+    current_agent: str | None = None
+    current_gate: str | None = None
     progress_pct: int = 0
     # 단계 baseline ETA — 단계 시작 시점에 file_size/rows/cols 기반으로 계산된 잔여 초.
     # 프론트가 (현재시각 - eta_base_ts) 만큼 감소시켜 표시한다.
-    eta_sec: Optional[int] = None
-    eta_base_ts: Optional[float] = None
-    error: Optional[str] = None
+    eta_sec: int | None = None
+    eta_base_ts: float | None = None
+    error: str | None = None
     created_at: datetime
     updated_at: datetime
     requested_outputs: list[str] = []
@@ -61,20 +61,19 @@ class PipelineStatusResponse(BaseModel):
 
 # ----- /pipeline/result 응답 스키마 (Day 11 — 웹 대시보드 표시) -----
 class OutputItem(BaseModel):
-    """outputs 테이블 한 행 + presigned URL.
+    """outputs 테이블 한 행 + 다운로드 주소.
 
-    Frontend(Streamlit) 가 이 항목을 카드로 그려내고,
-    OUT-04 는 components.html 로 인라인 임베드, 나머지는 download_button 으로 처리.
+    Frontend 가 이 항목을 다운로드 카드로 그린다.
     """
 
-    code: str  # OUT-01..04, OUT-07
+    code: str  # OUT-01
     filename: str  # presentation.pptx 등
-    minio_path: str  # s3://bucket/outputs/...
-    size_bytes: Optional[int] = None
-    generation_ms: Optional[int] = None
+    minio_path: str  # 저장소 상대 키 (예: outputs/OUT-01/<job>/x.pptx). 컬럼 이름은 호환 유지
+    size_bytes: int | None = None
+    generation_ms: int | None = None
     status: str = "completed"
-    url: Optional[str] = None  # presigned (1h)
-    url_expires_in: int = 3600
+    url: str | None = None  # /pipeline/download/{job_id}/{code}
+    url_expires_in: int | None = None  # 만료 없음
 
 
 class PipelineResultResponse(BaseModel):

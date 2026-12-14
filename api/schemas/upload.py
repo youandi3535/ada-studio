@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -20,4 +20,4 @@ class UploadResponse(BaseModel):
 class ProfileResponse(BaseModel):
     file_id: str
     profile: dict[str, Any]
-    created_at: Optional[datetime] = None
+    created_at: datetime | None = None

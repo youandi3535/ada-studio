@@ -10,7 +10,7 @@ from agents.base import BaseAgent
 
 
 def _save_g2_screen_ready(state: PipelineState) -> None:
-    """HJ 2026-06-09 G1 단축 Z' — G2 화면 사전 진입용 부분 gate_data 를 Redis 에 저장.
+    """G1 단축 Z' — G2 화면 사전 진입용 부분 gate_data 를 Redis 에 저장.
 
     저장 키: ``ada:gate_data:{job_id}`` — 기존 _save_gate_data 와 동일 키 사용.
     gate_direction 이 끝나면 _save_gate_data 가 proposals 채워 덮어씀 — race-safe.
@@ -24,9 +24,9 @@ def _save_g2_screen_ready(state: PipelineState) -> None:
     누수 방지: Redis 실패해도 본 G1 흐름 영향 없음 (best-effort).
     """
     try:
-        import redis as _redis  # noqa: WPS433
+        import redis as _redis
 
-        from ada.core.config import settings as _s  # noqa: WPS433
+        from ada.core.config import settings as _s
 
         r = _redis.Redis.from_url(_s.redis_url)
         dp = state.data_profile or {}
@@ -58,59 +58,9 @@ def _save_g2_screen_ready(state: PipelineState) -> None:
         # G1 critical path 안전 — Redis 실패해도 정상 진행
         pass
 
-    # CS 2026-06-10 — 백그라운드 prefetch 제거. race condition 원인.
+    # 백그라운드 prefetch 제거. race condition 원인.
     # propose_topics 는 AnalysisProposerAgent.__call__ 에서 메인 흐름으로 호출됨.
     # (gate_direction 노드의 실제 작업으로 → 마일스톤 sync 정합 + 스키마 검증 완료 후 팝업)
-
-
-async def _prefetch_topic_proposals(state: PipelineState) -> None:
-    """G2 Sub-1 주제 5개 백그라운드 생성. 30초 timeout + 실패 시 fallback patch.
-
-    CS 2026-06-10 — 무한 대기 방지:
-      - LLM 호출 30초 안에 응답 없으면 TimeoutError 발생 → fallback 으로 patch
-      - 어떤 예외가 나도 _TOPIC_FALLBACK_DEFAULTS 정적 5개를 Redis 에 patch
-      - 결과 : 사용자가 30초 이상 영원히 "주제 후보 준비 중…" 보지 않음
-    """
-    import asyncio as _asyncio
-
-    try:
-        from agents.gates.analysis_proposer import AnalysisProposerAgent  # noqa: WPS433
-
-        agent = AnalysisProposerAgent()
-        topics = await _asyncio.wait_for(agent.propose_topics(state), timeout=30.0)
-        _patch_gate_data(state.job_id, {"topic_proposals": topics})
-    except Exception:  # noqa: BLE001
-        # 실패·timeout → fallback 즉시 patch (무한 대기 방지)
-        try:
-            # HJ 2026-06-14 — generic 정적 폴백 대신 data_profile 구조 기반 동적 폴백.
-            from agents.gates.analysis_proposer import _build_topic_fallback  # noqa: WPS433
-
-            _patch_gate_data(
-                state.job_id,
-                {"topic_proposals": _build_topic_fallback(getattr(state, "data_profile", None))},
-            )
-        except Exception:  # noqa: BLE001
-            pass
-
-
-def _patch_gate_data(job_id: str, patch: dict[str, Any]) -> None:
-    """기존 ada:gate_data:{job_id} 의 키 보존 + patch 만 덮어쓰기."""
-    try:
-        import redis as _redis  # noqa: WPS433
-
-        from ada.core.config import settings as _s  # noqa: WPS433
-
-        r = _redis.Redis.from_url(_s.redis_url)
-        raw = r.get(f"ada:gate_data:{job_id}")
-        gd = _json.loads(raw) if raw else {}
-        gd.update(patch)
-        r.set(
-            f"ada:gate_data:{job_id}",
-            _json.dumps(gd, ensure_ascii=False, default=str),
-            ex=86400,
-        )
-    except Exception:  # noqa: BLE001
-        pass
 
 
 # v2 4 카테고리만
@@ -120,20 +70,6 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
         "max_cols": 1000,
         "requires_target": True,
         "min_target_classes": 2,
-    },
-    "tabular_dl": {
-        "min_rows": 1000,
-        "max_cols": 1000,
-        "requires_target": True,
-    },
-    "timeseries": {
-        "min_rows": 50,
-        "requires_target": True,
-        "requires_date_col": True,
-    },
-    "anomaly_detection": {
-        "min_rows": 500,
-        "requires_target": False,
     },
 }
 
@@ -149,16 +85,14 @@ class SchemaValidatorAgent(BaseAgent):
                 return state.with_update(validation=v, next_agent="error_recovery", error=v["errors"][0])
             v = self._validate(state.data_profile or {}, rules)
             if v["is_valid"]:
-                # HJ 2026-06-09 G1 단축 Z' — 검증 성공 시 G2 화면 사전 진입 신호.
+                # G1 단축 Z' — 검증 성공 시 G2 화면 사전 진입 신호.
                 # gate_direction LLM (~55s) 가 진행되는 동안 사용자는 G2 의 "주제 선정" 영역
                 # (도메인·column_meanings) 을 먼저 보면서 결정 고민. 사용자 고민 시간이
                 # gate_direction LLM 시간에 흡수 → 체감 -30~50s.
                 _save_g2_screen_ready(state)
                 return state.with_update(validation=v, next_agent="gate_direction", error=None)
 
-            # CS 2026-06-11 — 본인 명시: 강제 X, 인지 정확.
-            # 기존은 검증 실패 시 tabular_ml 로 강제 변경 → 시계열 데이터가 정형으로 표시되는 원인.
-            # 카테고리 유지 + warning 만 노출 + 정상 진행. _save_g2_screen_ready 도 호출.
+            # 검증 실패 시에도 warning 만 노출하고 정상 진행.
             warn_msg = (
                 f"선택한 카테고리({state.category}) 검증 경고: "
                 f"{'; '.join(v['errors'])}. 카테고리는 유지하며 다음 단계로 진행합니다."
@@ -196,8 +130,6 @@ class SchemaValidatorAgent(BaseAgent):
             if cd and len(cd) < rules["min_target_classes"]:
                 errors.append(f"target 클래스 수 부족: {len(cd)} < {rules['min_target_classes']}")
 
-        if rules.get("requires_date_col") and not profile.get("date_col"):
-            errors.append("시계열 카테고리: 날짜 컬럼 필수")
 
         for col, missing_rate in (profile.get("missing") or {}).items():
             if missing_rate > 0.5:

@@ -1,4 +1,4 @@
-"""Day 5 — RS256 JWT 전환 + Vault 키 로딩.
+"""RS256 JWT — 환경변수 키 로딩·HS256 호환.
 
 DoD:
     - JWT_ALGO=RS256 + 키 환경변수 있을 때 RS256 으로 sign/verify
@@ -136,17 +136,3 @@ def test_decode_accepts_both_when_rs_available(monkeypatch):
     assert decoded["sub"] == "old"
 
 
-# ----- 5) Vault 로드 우선순위 — Vault 가 있으면 환경변수보다 우선 ----------------
-def test_vault_priority_over_env(monkeypatch):
-    """Vault 가 키를 반환하면 환경변수는 무시."""
-    from ada.security import jwt as jwt_mod, vault as vault_mod
-
-    monkeypatch.setenv("JWT_PRIVATE_KEY", "env-priv")
-    monkeypatch.setenv("JWT_PUBLIC_KEY", "env-pub")
-    monkeypatch.setattr(
-        vault_mod, "read_secret", lambda path, mount="secret": {"private_key": "vault-priv", "public_key": "vault-pub"}
-    )
-    jwt_mod.reset_key_cache()
-    keys = jwt_mod._load_rs_keys()
-    assert keys["private_key"] == "vault-priv"
-    assert keys["public_key"] == "vault-pub"

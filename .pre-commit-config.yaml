@@ -1,28 +1,18 @@
 # ============================================================
-# ADA v2 — pre-commit 훅 (클라이언트측 가드)
+# ADA — pre-commit 훅
 # ============================================================
-# 매 git commit 시 자동 실행되어 영역 위반/포매팅 오류를 차단.
-# post-merge 훅: git pull 완료 시 테스트 의존성 자동 동기화.
+# git commit 때 ruff·포맷·파일 검사를 실행한다.
+# post-merge 훅: git pull 뒤 requirements/test.txt 를 자동 동기화한다.
 #
 # 최초 1회 설치:
 #   pip install pre-commit
-#   pre-commit install          ← pre-commit + post-merge 훅 모두 설치됨
+#   pre-commit install
 #
 # 수동 실행:
 #   pre-commit run --all-files
 #
-# 우회 (긴급시만, HJ 협의 필수):
-#   git commit --no-verify
-#
-# ── Windows Smart App Control(WinError 4551) 회피 ──
-# pre-commit 이 만드는 서명 없는 console-script launcher(.exe) 를
-# Windows 애플리케이션 제어 정책(SAC/WDAC)이 멀티프로세스 동시 spawn 시
-# 일관되게 차단한다("[WinError 4551] 애플리케이션 제어 정책에서 이 파일을 차단했습니다").
-# 그래서 pre-commit-hooks 외부 repo 대신 local + `python -m <module>` 진입으로
-# 실행한다 — 서명된 python.exe 로 모듈을 직접 호출해 launcher 를 우회한다.
-# (ruff 는 단일 Rust 바이너리라 launcher 가 없어 영향 없음 → 외부 repo 유지.)
-#
-# 수정 권한: HJ 단독 (.github/CODEOWNERS 참조)
+# 기본 파일 검사는 외부 repo 대신 local + `python -m <module>` 으로 실행한다
+# (Windows 애플리케이션 제어 정책이 서명 없는 launcher 를 막는 문제 회피).
 # ============================================================
 
 # pre-commit install 한 번으로 아래 훅 타입 모두 자동 설치
@@ -115,28 +105,10 @@ repos:
       # LF 강제 적용은 .gitattributes eol=lf + CI (Linux) 에서 보장.
 
   # ─────────────────────────────────────────────────────────
-  # 3) 본인 영역 외 수정 차단 (ADA 특화)
+  # 3) 로컬 훅
   # ─────────────────────────────────────────────────────────
   - repo: local
     hooks:
-      - id: scope-check
-        name: "본인 영역 외 수정 차단 (CODEOWNERS 동기)"
-        entry: bash scripts/dev/check_scope.sh
-        language: system
-        pass_filenames: false
-        stages: [pre-commit]
-        # 우회: git commit --no-verify (HJ 협의 필수)
-
-      - id: shared-deps-warning
-        name: "공유 의존성 파일 수정 경고"
-        entry: bash scripts/dev/check_shared_deps.sh
-        language: system
-        pass_filenames: false
-        stages: [pre-commit]
-        # 경고만 (exit 0). 차단은 CODEOWNERS 가 PR 단계에서 강제.
-        # 인라인 bash -c '...' 는 Windows entry 파싱과 충돌(괄호 syntax error)하여
-        # 스크립트 파일로 분리함.
-
       - id: ensure-post-merge-hook
         name: "post-merge 훅 자동 설치 확인"
         entry: bash -c 'if [ ! -f .git/hooks/post-merge ]; then pre-commit install --hook-type post-merge 2>/dev/null && echo "✅ post-merge 훅 설치됨 (이후 git pull 마다 자동 동기화)"; fi'

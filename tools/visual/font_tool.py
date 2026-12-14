@@ -8,20 +8,16 @@ PowerPoint 가 열 때 사용자 PC 에 폰트가 설치되어 있어야 보임.
     2. 사용자 PC: PowerPoint 로 .pptx 열 때 Pretendard 미설치면 fallback (Malgun Gothic)
     3. .pptx 안에 폰트 임베드는 python-pptx 한계 — Aspose.Slides 상용이면 가능
 
-HJ 단독 영역.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-# Pretendard 폰트 weight 별 매핑
+# Pretendard 폰트 weight 별 매핑 (번들: Regular·Bold. 그 외 weight 는 Regular 로 대체)
 PRETENDARD_WEIGHTS: dict[str, str] = {
     "regular": "Pretendard-Regular.otf",
-    "medium": "Pretendard-Medium.otf",
-    "semibold": "Pretendard-SemiBold.otf",
     "bold": "Pretendard-Bold.otf",
-    "extrabold": "Pretendard-ExtraBold.otf",
 }
 
 # 자산 디렉토리

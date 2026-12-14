@@ -1,7 +1,6 @@
 """agents.preprocessing_strategist — Day 0 dispatcher 패턴.
 
 LLM 으로 plan 시도 → 실패 시 ``handlers/{cat}/preprocessor.plan()`` fallback.
-수정 권한: **HJ 단독** (dispatcher).
 """
 
 from __future__ import annotations
@@ -9,27 +8,13 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import agents.handlers.anomaly  # noqa: F401
 import agents.handlers.tabular  # noqa: F401
-import agents.handlers.timeseries  # noqa: F401
 from ada.core.state import PipelineState
+from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
 from agents.handlers import get_handler
 
-
-# HJ 2026-06-11 — G3 모달 라이브 피드용. eda_agent.py 패턴 동일.
-def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
-    if not job_id or not isinstance(partial, dict) or not partial:
-        return
-    try:
-        from orchestrator.runner import publish_stage_partial as _psp
-
-        _psp(job_id, partial)
-    except Exception:  # noqa: BLE001
-        pass
-
-
-# HJ 2026-06-11 — plan step 이름 → 사용자 친화 prefix·설명 매핑.
+# plan step 이름 → 사용자 친화 prefix·설명 매핑.
 # G2 의 eda_insights "결측 분석:", "상관관계:" 패턴과 동일. frontend 가 prefix 별 그룹화.
 _STEP_PREFIX: dict[str, str] = {
     "impute_numeric": "결측 처리",
@@ -129,7 +114,7 @@ def _plan_to_insights(plan: list, profile: dict | None) -> list[str]:
     return insights
 
 
-# HJ 2026-06-13 — G3 전처리 윤색 선계산 캐시 (G2 eda_insights prefetch 패턴 동일).
+# G3 전처리 윤색 선계산 캐시 (G2 eda_insights prefetch 패턴 동일).
 #   gate_methodology(G3 방법론 화면) 대기 중 worker 가 plan+윤색을 미리 만들어 Redis 에 저장.
 #   resume 후 __call__ 이 캐시 히트 시 LLM·윤색을 모두 스킵·즉시 표시 → 품질 보장·0 블록.
 def _g3_pre_cache_key(job_id: str) -> str:
@@ -257,17 +242,17 @@ class PreprocessingStrategistAgent(BaseAgent):
 
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
-            # HJ 2026-06-11 — G3 모달 라이브 피드: 진행 시작 즉시 status publish.
+            # G3 모달 라이브 피드: 진행 시작 즉시 status publish.
             _safe_publish_stage_partial(
                 state.job_id,
                 {"g3_phase": "preprocessing_strategist_start", "g3_status": "전처리 전략 LLM 호출 중…"},
             )
 
-            # HJ 2026-06-13 — G2 eda_insights prefetch 패턴 이식. gate_methodology(G3 방법론
+            # G2 eda_insights prefetch 패턴 이식. gate_methodology(G3 방법론
             #   화면) 대기 중 worker 가 plan+윤색을 선계산(_g3_pre_prefetch_async)해 Redis 에 저장.
             #   캐시 히트면 LLM·윤색(최대 165s)을 모두 스킵하고 완성된 윤색을 즉시 동기 publish →
             #   윤색이 항상 표시(품질 보장)되고 feature_engineer 가 0 블록으로 전진.
-            # HJ 2026-06-14 — 재시도(rollback) 시에는 G3 선계산 캐시를 무시하고 반드시 재계산한다.
+            # 재시도(rollback) 시에는 G3 선계산 캐시를 무시하고 반드시 재계산한다.
             #   캐시는 '첫 표시 속도' 최적화용인데, 4·5단계 자동 롤백(전처리 재검토)에서 캐시를
             #   히트하면 직전 회차와 동일 plan 이 그대로 재사용돼 재시도가 무의미해진다(수치 불변).
             #   회차 0(첫 실행)에서는 기존대로 캐시 사용 → 동작·속도 불변(하위호환).

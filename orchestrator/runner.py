@@ -1,10 +1,8 @@
-"""orchestrator.runner — Celery 4 큐 + LangGraph 인보크 (Day04 v2).
+"""orchestrator.runner — Celery 2 큐 + LangGraph 인보크.
 
 큐 토폴로지:
-    pipeline  ← run_pipeline_task / resume_pipeline_task
-    training  ← train_model_task (Day08)
-    output    ← generate_output_task (Day12)
-    harness   ← distill_kb_task / decay_kb_task (Day09)
+    pipeline  ← ada.pipeline.run / ada.pipeline.resume / ada.backup.*
+    harness   ← ada.harness.* / ada.error_handler.* (beat 는 worker-harness 안에서 -B 로 실행)
 """
 
 from __future__ import annotations
@@ -41,31 +39,30 @@ celery_app.conf.update(
     task_acks_late=True,
     task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,  # R-202 Bulkhead
-    # HJ 2026-06-19 — 자식 프로세스 메모리 상한(KB). 누적 사용량이 ~2GB 초과 시 현재 task 완료 후
+    # 자식 프로세스 메모리 상한(KB). 누적 사용량이 ~2GB 초과 시 현재 task 완료 후
     #   자식을 우아하게 재생성 → 메모리 누수·DataFrame 캐시 누적으로 인한 cgroup 2500M OOM kill
     #   (워커 사망 → 실행 중 job 고아화 → "running" 고착)을 사전 차단한다. 한도(2.5GB)보다 낮게 둬 여유 확보.
     worker_max_memory_per_child=2_000_000,
     task_time_limit=settings.pipeline_timeout_min * 60,
     task_soft_time_limit=settings.pipeline_timeout_min * 60 - 60,
     # 워커가 시작될 때 추가 모듈을 import 해 task 데코레이터가 등록되도록 한다.
-    # 본 파일에 모든 task 가 있지 않으므로 (harness_tasks, training_tasks 분리)
-    # 명시적으로 include 하지 않으면 worker-harness / worker-training 가 task 미등록
-    # 상태로 idle 이 된다 (NY 가 보고한 정확한 증상).
+    # 본 파일에 모든 task 가 있지 않으므로 (harness_tasks, backup_tasks 분리)
+    # 명시적으로 include 하지 않으면 worker-harness 가 task 미등록 상태로 idle 이 된다.
     include=[
         "orchestrator.harness_tasks",
-        "orchestrator.training_tasks",
+        "orchestrator.backup_tasks",
     ],
     task_routes={
         "ada.pipeline.run": {"queue": "pipeline"},
         "ada.pipeline.resume": {"queue": "pipeline"},
-        "ada.training.*": {"queue": "training"},
-        "ada.output.*": {"queue": "output"},
         "ada.harness.*": {"queue": "harness"},
+        "ada.backup.*": {"queue": "pipeline"},
     },
     # ── Celery Beat 주기 스케줄 ──────────────────────────────────────────
     # decay  : R-505 — 60일 미사용 KB confidence 0.9× (1일 1회)
     # retract: R-504 — confidence < 0.20 KB 비활성화 (1일 1회)
-    # error-handler-scan: Day02 AutoErrorHandler 폴링 (30초)
+    # error-handler-scan: AutoErrorHandler 폴링 (30초)
+    # backup-if-due: 로컬 백업 — 1시간마다 확인, 마지막 성공이 20시간 넘었으면 실행 (pipeline 큐)
     beat_schedule={
         "ada-kb-decay-daily": {
             "task": "ada.harness.decay",
@@ -87,12 +84,17 @@ celery_app.conf.update(
             "schedule": 86400.0,  # 24시간
             "options": {"queue": "harness"},
         },
-        # HJ 2026-06-19 — 정체 잡(hang/고아) 감시: running 인데 진행 멈춘 잡을 failed+failure_logs 로
+        # 정체 잡(hang/고아) 감시: running 인데 진행 멈춘 잡을 failed+failure_logs 로
         #   자동 기록 → 멈춤도 '오류'로 잡아 자가치유 루프에 입력 공급 (5분 주기).
         "ada-stalled-jobs-scan": {
             "task": "ada.harness.stalled_jobs_scan",
             "schedule": 300.0,  # 5분
             "options": {"queue": "harness"},
+        },
+        "ada-backup-if-due": {
+            "task": "ada.backup.if_due",
+            "schedule": 3600.0,  # 1시간
+            "options": {"queue": "pipeline"},
         },
     },
 )
@@ -174,7 +176,7 @@ def agent_phase_progress(agent_key: str, phase: str) -> int:
 
 
 def _get_redis() -> Any:
-    import redis  # noqa: WPS433
+    import redis
 
     return redis.Redis.from_url(settings.redis_url)
 
@@ -236,12 +238,12 @@ async def _stage_avg_duration_sec(stage: str) -> int | None:
     if not agents:
         return None
     try:
-        from datetime import datetime, timedelta, timezone  # noqa: WPS433
+        from datetime import datetime, timedelta, timezone
 
-        from sqlalchemy import func, select  # noqa: WPS433
+        from sqlalchemy import func, select
 
-        from ada.db.models import AgentRun  # noqa: WPS433
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.db.models import AgentRun
+        from ada.db.session import AsyncSessionLocal
 
         since = datetime.now(timezone.utc) - timedelta(days=_STAGE_AVG_LOOKBACK_DAYS)
 
@@ -343,7 +345,7 @@ def estimate_stage_eta(
 
 
 def publish_stage_partial(job_id: str, partial: dict[str, Any]) -> None:
-    """HJ 2026-06-10 — 단계 2~6 의 long-phase agent 가 인크리멘털 결과를 publish 하는 헬퍼.
+    """단계 2~6 의 long-phase agent 가 인크리멘털 결과를 publish 하는 헬퍼.
 
     1단계 G1 의 ``ada:domain_partial:{job_id}`` 와 동일한 구조 — 단, 모든 후행 단계가 공용 사용.
     Redis 키: ``ada:stage_partial:{job_id}`` (TTL 600s).
@@ -413,7 +415,7 @@ def publish_progress(
         payload["eta_base_ts"] = time.time()
     if pipeline_status:
         payload["status"] = pipeline_status
-    # HJ 2026-06-09 G1 단축 γ — partial domain 등 보조 정보 전달 (frontend G1 화면 점진 표시).
+    # G1 단축 γ — partial domain 등 보조 정보 전달 (frontend G1 화면 점진 표시).
     if extra and isinstance(extra, dict):
         for k, v in extra.items():
             if k not in payload:  # 핵심 필드 덮어쓰기 금지
@@ -421,7 +423,7 @@ def publish_progress(
     if error:
         # R-103 — PII 마스킹 후 영속화
         try:
-            from ada.core.logger import _pii_mask  # noqa: WPS433
+            from ada.core.logger import _pii_mask
 
             payload["error"] = _pii_mask(str(error))[:1000]
         except Exception:  # noqa: BLE001
@@ -433,7 +435,7 @@ def publish_progress(
         r.set(f"ada:progress:{job_id}", body, ex=3600)
     except Exception:  # noqa: BLE001
         pass
-    # HJ 2026-06-22 — '분석 활성' 신호(harness 양보용). 저사양 VPS 는 RAM(7.9GB)에 Ollama 모델(4.7GB)+
+    # '분석 활성' 신호(harness 양보용). 저사양 서버는 RAM(7.9GB)에 Ollama 모델(4.7GB)+
     #   harness 임베더(~1GB)가 동시에 못 올라가 모델이 swap → prompt_eval 파국(86~222s). 분석이 도는
     #   동안만 ada:analysis_active 를 refresh 하면, harness 데몬이 이를 보고 스캔을 건너뛰어(임베더 미적재
     #   + 메모리한도 child 재활용으로 기적재분 반환) RAM 을 분석에 양보한다. 유휴 시엔 정상 자가치유.
@@ -457,11 +459,11 @@ async def _set_job_terminal(job_id: str, status: str, error: str | None = None) 
     try:
         import uuid as _uuid
 
-        from sqlalchemy import select  # noqa: WPS433
+        from sqlalchemy import select
 
-        from ada.core.logger import _pii_mask  # noqa: WPS433
-        from ada.db.models import Job  # noqa: WPS433
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.core.logger import _pii_mask
+        from ada.db.models import Job
+        from ada.db.session import AsyncSessionLocal
 
         async with AsyncSessionLocal() as session:
             job = await session.scalar(select(Job).where(Job.id == _uuid.UUID(job_id)))
@@ -494,12 +496,12 @@ async def _persist_outputs_to_db(
         import uuid as _uuid
 
         from sqlalchemy import (
-            delete as _sa_delete,  # noqa: WPS433
-            select as _sa_select,  # noqa: WPS433
+            delete as _sa_delete,
+            select as _sa_select,
         )
 
-        from ada.db.models import Job, Output  # noqa: WPS433
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.db.models import Job, Output
+        from ada.db.session import AsyncSessionLocal
 
         jid = _uuid.UUID(job_id)
         paths = output_paths or {}
@@ -535,16 +537,16 @@ async def _persist_models_to_db(
 
     '재진행 = 교체' 의미로 기존 Model 행은 지우고 이번 실행분만 다시 넣는다(누적 방지).
     best_model 과 model_name 이 일치하는 행에 is_best=True. minio_path/sha256/mlflow_run_id 는
-    있으면 그대로 저장 → serving 이 MLflow(run_id) 또는 MinIO(joblib+sha) 로 로드 가능.
+    있으면 그대로 저장 → serving 이 MLflow(run_id) 또는 파일 저장소(joblib+sha) 로 로드 가능.
     best-effort — 실패해도 파이프라인 완료엔 영향 없음.
     """
     try:
         import uuid as _uuid
 
-        from sqlalchemy import delete as _sa_delete  # noqa: WPS433
+        from sqlalchemy import delete as _sa_delete
 
-        from ada.db.models import Model  # noqa: WPS433
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.db.models import Model
+        from ada.db.session import AsyncSessionLocal
 
         rows_in = list(trained_models or [])
         if not rows_in and isinstance(best_model, dict) and best_model:
@@ -588,38 +590,6 @@ async def _persist_models_to_db(
 # ---------------------------------------------------------------------------
 # 메인 태스크
 # ---------------------------------------------------------------------------
-def _get_callbacks() -> list:
-    """LangSmith / Langfuse 콜백 — 키 없으면 빈 리스트."""
-    callbacks: list = []
-    if settings.langsmith_api_key:
-        try:
-            from langchain.callbacks.tracers import LangChainTracer  # type: ignore
-            from langsmith import Client  # type: ignore
-
-            callbacks.append(
-                LangChainTracer(
-                    project_name=settings.langsmith_project,
-                    client=Client(api_key=settings.langsmith_api_key),
-                )
-            )
-        except Exception:
-            pass
-    if settings.langfuse_public_key:
-        try:
-            from langfuse.callback import CallbackHandler  # type: ignore
-
-            callbacks.append(
-                CallbackHandler(
-                    public_key=settings.langfuse_public_key,
-                    secret_key=settings.langfuse_secret_key,
-                    host=settings.langfuse_host,
-                )
-            )
-        except Exception:
-            pass
-    return callbacks
-
-
 def _get_file_meta(file_id: str | None) -> tuple[int | None, str | None]:
     """업로드 메타 — (size_bytes, extension). 캐시 키는 file_id.
 
@@ -637,12 +607,12 @@ def _get_file_meta(file_id: str | None) -> tuple[int | None, str | None]:
     except Exception:  # noqa: BLE001
         pass
     try:
-        from pathlib import Path as _Path  # noqa: WPS433
+        from pathlib import Path as _Path
 
-        from sqlalchemy import select  # noqa: WPS433
+        from sqlalchemy import select
 
-        from ada.db.models import Upload  # noqa: WPS433
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.db.models import Upload
+        from ada.db.session import AsyncSessionLocal
 
         async def _lookup() -> tuple[int | None, str | None]:
             async with AsyncSessionLocal() as session:
@@ -728,7 +698,7 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
         publish_progress(job_id, "supervisor", "파이프라인 시작", eta_sec=g1_eta)
         return await _invoke(job_id=job_id, state=state, resume=False)
 
-    # HJ 2026-06-19 — 멈춤(hang) 안전망: soft time limit 초과 시 파이썬 예외(SoftTimeLimitExceeded)가
+    # 멈춤(hang) 안전망: soft time limit 초과 시 파이썬 예외(SoftTimeLimitExceeded)가
     #   여기로 올라온다. 이걸 잡아 failure_logs 기록 + 잡 failed 로 종료한다 → 멈춤도 '오류'로 남아
     #   자가치유 루프에 입력되고, 잡이 running 좀비로 남지 않는다. (하드 kill·진짜 고아는 watchdog 가 보완.)
     try:
@@ -736,7 +706,10 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
     except SoftTimeLimitExceeded:
         import traceback as _tb2
 
-        err = f"pipeline_soft_timeout: 진행 정지로 soft time limit(~{settings.pipeline_timeout_min}분) 초과 — 멈춤 자동 종료"
+        err = (
+            f"pipeline_soft_timeout: 진행 정지로 soft time limit(~{settings.pipeline_timeout_min}분) 초과 — 멈춤 자동 "
+            f"종료"
+        )
         log.error("pipeline_soft_timeout", job_id=job_id)
 
         async def _rec_timeout() -> None:
@@ -777,7 +750,7 @@ def ping() -> str:
     return "pong"
 
 
-# HJ 2026-06-12 — C′-1: EDA 윤색 인사이트 선계산 (worker; pandas·matplotlib 보유).
+# C′-1: EDA 윤색 인사이트 선계산 (worker; pandas·matplotlib 보유).
 #   api 컨테이너엔 pandas 가 없어 EDA 선계산을 못 하므로 worker 로 위임한다.
 #   2단계 주제 선택 중 백그라운드 실행 → resume 시 eda_agent 노드가 캐시 재사용해
 #   _dynamic_insights(120~160초)를 스킵. 무거운 import 는 전부 함수 안(지연) — runner 모듈은 api 도 import 함.
@@ -822,7 +795,7 @@ async def _g2_eda_prefetch_async(job_id: str) -> dict:
     return {"status": "done", "n": len(upgraded)}
 
 
-# HJ 2026-06-13 — G3 전처리 윤색 선계산 (worker; Ollama·pandas 보유). gate_methodology(G3
+# G3 전처리 윤색 선계산 (worker; Ollama·pandas 보유). gate_methodology(G3
 #   방법론 화면) 대기 중 plan+윤색을 미리 만들어 Redis 에 저장 → resume 후 preprocessing_strategist
 #   가 캐시 히트 시 LLM·윤색(최대 165초)을 모두 스킵·즉시 표시(품질 보장·0 블록). G2 eda_prefetch 와
 #   동일 구조. 무거운 import 는 함수 안(지연) — runner 모듈은 api 도 import 함.
@@ -897,7 +870,7 @@ def _save_gate_data(job_id: str, final_dict: dict) -> None:
     gate_entry = gr.get(gate) or {}
     try:
         r = _get_redis()
-        # CS 2026-06-10 — schema_validator 가 미리 저장한 topic_proposals / g2_pending 보존.
+        # schema_validator 가 미리 저장한 topic_proposals / g2_pending 보존.
         # 백그라운드 prefetch task 가 patch 한 값을 _save_gate_data 가 덮어쓰지 않도록 기존 값 읽음.
         _prev: dict = {}
         try:
@@ -910,7 +883,7 @@ def _save_gate_data(job_id: str, final_dict: dict) -> None:
             "gate": gate,
             "proposals": gate_entry.get("proposals") or [],
             # 보존 필드 — schema_validator 백그라운드 task 가 patch 한 값 보존
-            # CS 2026-06-10 — G2 흐름 재설계: AnalysisProposerAgent.__call__ 이
+            # G2 흐름 재설계: AnalysisProposerAgent.__call__ 이
             # state.gate_responses[G2].topic_proposals 에 저장 → 여기서 forward.
             # _prev (Redis) 는 백그라운드 prefetch 시절 fallback (제거됨).
             "topic_proposals": gate_entry.get("topic_proposals") or _prev.get("topic_proposals"),
@@ -928,7 +901,7 @@ def _save_gate_data(job_id: str, final_dict: dict) -> None:
             # G6/G7 산출물 영역을 즉시 표시
             "requested_outputs": final_dict.get("requested_outputs") or [],
             "output_paths": final_dict.get("output_paths") or {},
-            # HJ 2026-06-11 — G3~G6 모달의 풍부한 분석 데이터 forward.
+            # G3~G6 모달의 풍부한 분석 데이터 forward.
             # PipelineState 에 이미 채워진 필드들을 frontend 가 받지 못하던 문제 해결.
             # 사용자가 게이트 화면에서 직전 단계 분석 결과를 라이브로 확인 가능.
             "chosen_recipe": final_dict.get("chosen_recipe"),  # G2 선택 = G3 화면 표시
@@ -937,7 +910,7 @@ def _save_gate_data(job_id: str, final_dict: dict) -> None:
             "feature_engineering": final_dict.get("feature_engineering"),  # G3 결과 = G4 화면 표시
             "preprocessing_plan": final_dict.get("preprocessing_plan"),  # G3 plan steps
             "candidate_models": final_dict.get("candidate_models"),  # G4 결과 = G5 화면 표시
-            # HJ 2026-06-13 — 4단계 baseline 3회 미달 시 G5 에서 "계속/처음으로" 선택 팝업 트리거 플래그.
+            # 4단계 baseline 3회 미달 시 G5 에서 "계속/처음으로" 선택 팝업 트리거 플래그.
             "baseline_not_beaten": final_dict.get("baseline_not_beaten"),
             "best_params": final_dict.get("best_params"),  # G4 튜닝 결과 = G5 화면 표시
             "explainability": final_dict.get("explainability"),  # G5 결과 = G6 화면 표시
@@ -967,16 +940,16 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
         checkpointer = CompatMemorySaver()
         load_checkpoint(checkpointer, job_id)
         graph = build_graph(checkpointer=checkpointer)
-        config = {"configurable": {"thread_id": job_id}, "callbacks": _get_callbacks()}
+        config = {"configurable": {"thread_id": job_id}}
         await _set_job_terminal(job_id, "running")
 
         final = await graph.ainvoke(state, config=config) if not resume else None
         final_dict = _final_to_dict(final)
 
-        # HJ 2026-06-13 — 백그라운드 인사이트 윤색(create_task) 회수. 게이트/완료 publish
+        # 백그라운드 인사이트 윤색(create_task) 회수. 게이트/완료 publish
         # 직전에 미완 윤색을 모달에 마저 반영. pending 없으면 즉시 반환(no-op).
         try:
-            from agents.base import drain_background_insights  # noqa: WPS433
+            from agents.base import drain_background_insights
 
             await drain_background_insights()
         except Exception:  # noqa: BLE001
@@ -1008,7 +981,7 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
         if is_terminal:
             publish_progress(job_id, "END", "complete", pipeline_status="completed")
             await _set_job_terminal(job_id, "completed")
-            # HJ 2026-06-16 — 산출물/요청목록 + 모델 등록부 DB 영속화. 기능은 Redis/MLflow 로 동작하나 DB 기록 보완.
+            # 산출물/요청목록 + 모델 등록부 DB 영속화. 기능은 Redis/MLflow 로 동작하나 DB 기록 보완.
             await _persist_outputs_to_db(job_id, final_dict.get("requested_outputs"), final_dict.get("output_paths"))
             await _persist_models_to_db(job_id, final_dict.get("trained_models"), final_dict.get("best_model"))
         else:
@@ -1075,13 +1048,13 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         load_checkpoint(checkpointer, job_id)
         graph = build_graph(checkpointer=checkpointer)
         config = {"configurable": {"thread_id": job_id}}
-        # HJ 2026-06-15 — 재개 즉시(상태 'running' 전환 전) 이전 실행의 stale 라이브 피드를 비운다.
+        # 재개 즉시(상태 'running' 전환 전) 이전 실행의 stale 라이브 피드를 비운다.
         #   publish_stage_partial 은 ada:stage_partial:{job_id} 에 '누적 머지'만 하고 절대 지우지 않으므로,
         #   이전 단계(또는 되감기 전 상위 단계)의 eda_insights·methodology_candidates·차트수 등이 남아
         #   다음 단계 모달에 그대로 떠 '재진행했는데 이미 분석이 끝난 내용이 채워진 채 95% 부터 시작'하던
         #   버그를 유발했다. 다음 단계 agent 가 곧 자기 키를 fresh 로 republish 하므로 여기서 비우는 것이 안전.
         #   (상태 'running' 전에 지워야 프론트의 stale 가드 해제 시점에 이미 깨끗하다.)
-        #   HJ 2026-06-15 — 함께 ada:progress 도 비운다. 이 키엔 직전 실행이 남긴 글로벌 진행률이 있는데,
+        #   함께 ada:progress 도 비운다. 이 키엔 직전 실행이 남긴 글로벌 진행률이 있는데,
         #   '아무 단계나' 이전으로 돌아가 재진행하면 그 값이 (되돌아온 단계 기준) 정확히 그 단계 범위
         #   '꼭대기'(예: G3 게이트=33=G2 범위 상단)라 프론트에서 stageProgress≈1.0 → 95% 로 클램프돼
         #   _barFlowPct(단조 증가)에 래치 → 모달 진행바가 0% 아닌 95% 부터 시작하던 버그. status='running'
@@ -1183,7 +1156,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             "user_choice": gate_response.get("choice"),  # 사용자 선택 항상 최우선
         }
 
-        from orchestrator.graph import GATE_NODES as _GN  # noqa: WPS433
+        from orchestrator.graph import GATE_NODES as _GN
 
         _gate_cls = next((cls for cls in _GN.values() if getattr(cls, "gate_code", None) == gate_code), None)
 
@@ -1196,7 +1169,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
                 del new_responses[_k]
             full_state_dict = {
                 **full_state_dict,
-                # HJ 2026-06-11 — resume 시 user_intent 누적 초기화.
+                # resume 시 user_intent 누적 초기화.
                 #   user_intent 는 각 게이트가 선택을 append 로 쌓는 비멱등 필드다.
                 #   리셋하지 않으면 (a) 재진행(이전 게이트 되감기) 시 옛 방향·방법론·전략이 남아
                 #   새 카드 선택이 오염되고, (b) pre-apply + fresh invocation 이중 적용으로
@@ -1228,7 +1201,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             try:
                 _rc = _get_redis()
                 _rc.delete(f"ada:gate_data:{job_id}")
-                # HJ 2026-06-15 — 재진행 시 제출 게이트 이후 단계가 쓰는 prefetch 캐시도 무효화한다.
+                # 재진행 시 제출 게이트 이후 단계가 쓰는 prefetch 캐시도 무효화한다.
                 #   캐시 키가 job_id 만이라(ada:g2_eda_ins / ada:g3_pre) 사용자 선택(방향·방법론) 변경을
                 #   구분하지 못한다. 무효화하지 않으면 eda_agent/preprocessing_strategist 가 캐시 히트로
                 #   _generate_plan 등 실제 재분석을 스킵 → "다른 옵션을 골라 재진행했는데 재분석 없이
@@ -1241,7 +1214,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             except Exception:  # noqa: BLE001
                 pass
 
-        # full_state_dict 가 비어 있으면 snap.values 로 보완 (jh 방식의 견고한 추출 적용)
+        # full_state_dict 가 비어 있으면 snap.values 로 보완
         if not full_state_dict.get("job_id"):
             snap_dict: dict = {}
             if isinstance(cur, dict):
@@ -1255,7 +1228,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         # _apply_choice 를 미리 적용 (fresh invocation 의 게이트 통과 시 중복 적용되지만 멱등)
         if _gate_cls:
             try:
-                from ada.core.state import PipelineState as _PS  # noqa: WPS433
+                from ada.core.state import PipelineState as _PS
 
                 _base = {**full_state_dict, "gate_responses": new_responses}
                 _ps_fields = getattr(_PS, "model_fields", None) or _PS.__fields__
@@ -1266,7 +1239,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
                     new_responses.get(gate_code, {}).get("proposals") or [],
                 )
                 for _f in _ps_fields:
-                    # HJ 2026-06-11 — user_intent 는 pre-apply 에서 seed 하지 않는다.
+                    # user_intent 는 pre-apply 에서 seed 하지 않는다.
                     #   fresh invocation 의 게이트 재통과에서만 누적 → pre-apply 가 미리 채우면
                     #   같은 선택이 두 번 append 되어 중복. category·target 등 overwrite 필드는 그대로.
                     if _f == "user_intent":
@@ -1282,7 +1255,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         # 항상 fresh invocation — 체크포인트 실행 위치에 의존하지 않음
         fresh_cp = CompatMemorySaver()
         fresh_graph = build_graph(checkpointer=fresh_cp)
-        from ada.core.state import PipelineState as _PS_r  # noqa: WPS433
+        from ada.core.state import PipelineState as _PS_r
 
         _ps_r_fields = getattr(_PS_r, "model_fields", None) or _PS_r.__fields__
         # None 값은 제외해서 Pydantic 기본값(예: task="auto")이 적용되도록 한다.
@@ -1301,7 +1274,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         #   gate_outputs(G6) 까지 못 가고 is_terminal=True 로 잘못 완료 처리된다.
         #   "정말 완료" 신호는 output_paths (report_composer 가 채움) 만으로 충분.
         #
-        # HJ 2026-06-14 — 재시도(re-loop) 시 5단계→7단계 점프 버그 수정.
+        # 재시도(re-loop) 시 5단계→7단계 점프 버그 수정.
         #   interrupt_after 는 이미 user_choice 가 있어 패스스루되는 게이트에도 매번 발화한다.
         #   G5 응답 후 fresh invocation 은 G2→G3→G4→G5 를 패스스루로 되밟은 뒤 eval_agent 를
         #   도는데, eval 의 3-tier 자동 재시도(1차 HP재튜닝·2차 피처재구성·3차 전처리재검토)가
@@ -1338,11 +1311,11 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
 
         checkpointer = fresh_cp
 
-        # HJ 2026-06-13 — 백그라운드 인사이트 윤색(create_task) 회수. G4 등에서 각 agent 가
+        # 백그라운드 인사이트 윤색(create_task) 회수. G4 등에서 각 agent 가
         # 윤색을 백그라운드로 던지고 전진했으므로, 게이트(G5) 도달 직전에 미완 윤색을
         # 모달에 마저 반영한다. pending 없으면 즉시 반환(no-op).
         try:
-            from agents.base import drain_background_insights  # noqa: WPS433
+            from agents.base import drain_background_insights
 
             await drain_background_insights()
         except Exception:  # noqa: BLE001
@@ -1374,7 +1347,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             await _set_job_terminal(job_id, "failed", error=_leftover_err)
             return {"status": "failed", "error": _leftover_err}
 
-        # HJ 2026-06-14 — 패스 예산 소진(_budget_exhausted)은 완료로 오판하지 않는다.
+        # 패스 예산 소진(_budget_exhausted)은 완료로 오판하지 않는다.
         #   current_gate·output_paths·error 없이 빠져나온 stall 을 completed 로 발행하면
         #   6단계(G6 산출물 선택)를 건너뛰고 7단계로 점프하므로, 이 경우는 awaiting 으로 둔다.
         is_terminal = bool(final_dict) and not final_dict.get("current_gate") and not _budget_exhausted
@@ -1402,7 +1375,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
                 _r.set(f"ada:gate_data:{job_id}", json.dumps(_gd, ensure_ascii=False, default=str), ex=86400)
             except Exception:  # noqa: BLE001
                 pass
-            # HJ 2026-06-16 — 재진행 완료 시에도 산출물/요청목록 + 모델 등록부 DB 영속화(교체 의미).
+            # 재진행 완료 시에도 산출물/요청목록 + 모델 등록부 DB 영속화(교체 의미).
             await _persist_outputs_to_db(job_id, final_dict.get("requested_outputs"), final_dict.get("output_paths"))
             await _persist_models_to_db(job_id, final_dict.get("trained_models"), final_dict.get("best_model"))
         else:

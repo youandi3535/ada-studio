@@ -6,7 +6,7 @@
   3) 박스에 빈 공간 *낭비* → 위계 무너짐
 
 본 모듈은 *박스 기하 (cm) + 폰트 (pt)* → *글자 예산 (chars)* 환산 + 문장 경계 축약을
-한 곳에서 처리. 모든 carrier (PPT/PDF/HTML/MD) 에서 동일 룰 사용 가능.
+한 곳에서 처리. PPT carrier 에서 사용.
 
 핵심 원칙:
   - **mid-word truncation 금지** — 한국어 음절 / 영문 단어 경계에서만 자름
@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass
-from typing import Optional
 
 # ==============================================================
 # 1) 폰트 → 글자 폭 환산 (한글 1ch vs 영문 1ch)
@@ -204,7 +203,7 @@ def _find_safe_cut(text: str, max_visual: float) -> int:
 def fit_text(
     text: str,
     budget: TextBudget,
-    suffix: Optional[str] = _TRUNCATION_SUFFIX,
+    suffix: str | None = _TRUNCATION_SUFFIX,
 ) -> str:
     """텍스트를 글자 예산 이내로 *문장 경계* 에서 축약.
 
@@ -269,7 +268,7 @@ def format_metric(
     value: float,
     metric_name: str = "",
     *,
-    as_percent: Optional[bool] = None,
+    as_percent: bool | None = None,
     decimals: int = 3,
 ) -> str:
     """metric 값 단일 포매터.

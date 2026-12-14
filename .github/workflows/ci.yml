@@ -1,6 +1,6 @@
 # =============================================================
 # CI  -  Lint + Test (PR 및 모든 브랜치 push 시 실행)
-# 빠른 피드백 목적이라 Docker 빌드는 deploy.yml 에서만 수행
+# 빠른 피드백 목적 — Docker 는 api·frontend 빌드 가능 여부만 확인
 # =============================================================
 name: CI
 
@@ -58,10 +58,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements/base.txt
           pip install -r requirements/api.txt
-          pip install -r requirements/handlers-anomaly.txt
-          # 핸들러별 무거운 deps(prophet/statsmodels/xgboost/lightgbm/catboost)는 CI 에서 설치하지 않는다.
-          # 해당 테스트는 importorskip / require_* fixture 로 자동 skip 되어 CI 를 가볍게 유지한다.
-          # (handlers-timeseries/tabular 를 설치했더니 install 단계가 15분 timeout 에 걸려 잡이 멈췄음)
+          pip install "matplotlib>=3.7.0,<4"
+          # 무거운 모델 deps(xgboost/lightgbm/catboost)는 CI 에서 설치하지 않는다.
+          # 해당 테스트는 importorskip / require_* fixture 로 자동 skip 된다.
           # smoke test 용 최소 데이터 라이브러리 (worker.txt 전체는 torch 때문에 무거움)
           pip install pandas==2.2.2 numpy==1.26.4 scikit-learn==1.5.0
           # prometheus_client: api.txt 에 포함되나 명시적 핀 (Day01 metrics 테스트)
@@ -81,7 +80,7 @@ jobs:
 
   docker-build-check:
     # PR 단계에서 Dockerfile 문법/빌드 가능 여부만 검증 (push 는 안 함)
-    # worker 는 torch CUDA (~3 GB) 때문에 CI 에서 제외 → deploy.yml 에서만 빌드
+    # worker 는 torch (~3 GB) 때문에 CI 에서 제외 (로컬에서 docker compose 로 빌드)
     runs-on: ubuntu-latest
     needs: lint-and-test
     timeout-minutes: 20

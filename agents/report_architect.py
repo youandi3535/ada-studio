@@ -16,15 +16,15 @@ G6 진입 전 호출돼 `state.report_plan` 을 채운다.
       report_plan=None 이면 carrier 가 legacy 폴백 (V2 → V1) 작동.
     - 단일 Skeleton 시 LLM 호출 스킵 — 비용 절감 + 응답 시간 단축.
 
-HJ 2026-06-08 — Skeleton 4종 완성 (ML · DL · Timeseries · Anomaly Pitch). 4 카테고리
+Skeleton 4종 완성 (ML · DL · Timeseries · Anomaly Pitch). 4 카테고리
 모두 자체 skeleton. Anomaly Pitch 는 6 도메인 (fraud/industrial_iot/system_logs/
 security/quality_control/medical) 자동 적응.
-HJ 단독 영역 (시스템 노드).
 """
 
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from ada.core.state import PipelineState
@@ -42,27 +42,8 @@ Skeleton 가이드:
             Cover · ExecSummary · Agenda + 본문 16장 + Closing.
             Action Title + MECE + Baseline 비교 + Error Analysis + Monitoring KPI 표준.
 
-- DL Pitch: tabular_dl 카테고리 전용 (20장 고정).
-            Cover · Agenda · ExecSummary + 본문 16장 + Closing.
-            DL 특화 (Why DL · Architecture Deep · Training Dynamics · Calibration
-            · Inference Cost · MLOps Stack) 표준.
-
-- Timeseries Pitch: timeseries 카테고리 전용 (20장 고정).
-            Cover · Agenda · ExecSummary + 본문 16장 + Closing.
-            시계열 특화 (Why 시계열 · Forecast Plot · STL Decomposition · PI Coverage
-            · Long-horizon Decay · Forecast Refresh) 표준.
-
-- Anomaly Pitch: anomaly_detection 카테고리 전용 (20장 + 6 도메인 자동 적응).
-            Cover · Agenda · ExecSummary + 본문 16장 + Closing.
-            이상탐지 특화 (Why Anomaly · Score Distribution · PR-AUC · Threshold Tuning
-            · FAR · Root Cause · Drift) 표준. 도메인 (fraud/industrial_iot/system_logs/
-            security/quality_control/medical) 자동 텍스트 적응.
-
 선택 룰:
 - ctx.meta.category == "tabular_ml" 이면 ML Pitch 우선
-- ctx.meta.category == "tabular_dl" 이면 DL Pitch 우선
-- ctx.meta.category == "timeseries" 이면 Timeseries Pitch 우선
-- ctx.meta.category == "anomaly_detection" 이면 Anomaly Pitch 우선
 - 그 외 카테고리는 heuristic_recommendation 따름
 
 응답은 반드시 JSON 한 개:
@@ -86,6 +67,8 @@ class ReportArchitectAgent(BaseAgent):
                 ctx = build_report_context(state)
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("architect_ctx_build_failed", error=str(e))
+                if os.environ.get("ADA_STRICT_PPT") == "1":
+                    raise
                 return state.with_update(next_agent="gate_outputs")
 
             # 2) Skeleton 선정 — 휴리스틱 (단일 Skeleton 이면 LLM 스킵)
@@ -134,6 +117,8 @@ class ReportArchitectAgent(BaseAgent):
                 )
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("architect_plan_failed", skeleton=skeleton, error=str(e))
+                if os.environ.get("ADA_STRICT_PPT") == "1":
+                    raise
                 return state.with_update(next_agent="gate_outputs")
 
     # ------------------------------------------------------------------
