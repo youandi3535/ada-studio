@@ -18,7 +18,7 @@ Architect 가 만들고, SlideContentGenerator·VisualGenerator·Carrier 가 소
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields as dc_fields, is_dataclass
-from typing import Any
+from typing import Any, get_args, get_origin
 
 # ==============================================================
 # 상수 — Layout & Role 화이트리스트
@@ -242,8 +242,9 @@ def _hydrate(cls: type, data: Any) -> Any:
 def _hydrate_value(target_type: Any, value: Any) -> Any:
     if value is None:
         return None
-    origin = getattr(target_type, "__origin__", None)
-    args = getattr(target_type, "__args__", ())
+    # typing.get_origin/get_args 는 Optional[X] 와 X | None(types.UnionType, __origin__ 없음)을 모두 다룬다.
+    origin = get_origin(target_type)
+    args = get_args(target_type)
     if origin is list and args and isinstance(value, list):
         item_type = args[0]
         if is_dataclass(item_type):

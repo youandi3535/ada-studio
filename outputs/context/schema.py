@@ -29,7 +29,7 @@ Visual Generator / Carrier / QA 모두 이 dataclass 만 참조한다 — **단�
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
-from typing import Any
+from typing import Any, get_args, get_origin
 
 # 스키마 버전 — builder/citation_manager 가 호환성 체크용
 REPORT_CONTEXT_VERSION: str = "1.0.0"
@@ -468,8 +468,9 @@ def _hydrate_value(target_type: Any, value: Any) -> Any:
         return None
 
     # list[Dataclass] 처리
-    origin = getattr(target_type, "__origin__", None)
-    args = getattr(target_type, "__args__", ())
+    # typing.get_origin/get_args 는 Optional[X] 와 X | None(types.UnionType, __origin__ 없음)을 모두 다룬다.
+    origin = get_origin(target_type)
+    args = get_args(target_type)
     if origin is list and args and isinstance(value, list):
         item_type = args[0]
         if is_dataclass(item_type):

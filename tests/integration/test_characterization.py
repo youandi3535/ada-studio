@@ -44,6 +44,7 @@ def _celery_signature() -> dict:
 def _deck_signature(tmp_path: Path) -> dict:
     from pptx import Presentation
 
+    from outputs.architect.plan import ReportPlan
     from outputs.architect.skeletons import ml_pitch
     from outputs.carriers.pptx_designer import generate_pptx_designed
     from tests.integration._skeleton_ctx_factory import make_rich_ctx
@@ -52,7 +53,9 @@ def _deck_signature(tmp_path: Path) -> dict:
     for verdict in ("adopt", "reject"):
         ctx = make_rich_ctx("tabular_ml", verdict=verdict)
         path = tmp_path / f"{verdict}.pptx"
-        generate_pptx_designed(ml_pitch.build(ctx, {}), ctx, path)
+        # 실제 파이프라인처럼 계획을 dict 로 저장했다가 되살린 뒤 그린다(복원 경로까지 고정).
+        plan = ReportPlan.from_dict(ml_pitch.build(ctx, {}).to_dict())
+        generate_pptx_designed(plan, ctx, path)
         slides = []
         for slide in Presentation(str(path)).slides:
             kinds: dict[str, int] = {}
