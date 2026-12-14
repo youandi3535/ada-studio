@@ -106,7 +106,7 @@ async def get_current_user(
     try:
         payload = decode_token(creds.credentials)
     except JWTError as e:
-        raise HTTPException(401, detail=f"invalid token: {e}")
+        raise HTTPException(401, detail=f"invalid token: {e}") from e
     return {
         "user_id": payload.get("sub"),
         "role": payload.get("role", "analyst"),

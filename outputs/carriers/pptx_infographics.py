@@ -1296,6 +1296,7 @@ def draw_donut_metric(slide, value_pct, label, caption, primary, accent, ink, mu
 
     Renders donut via matplotlib then embeds. side_items: list[str].
     """
+    import os
     import tempfile
 
     try:
@@ -1320,7 +1321,8 @@ def draw_donut_metric(slide, value_pct, label, caption, primary, accent, ink, mu
     ax.text(0, 0.05, f"{pct:.0f}%", ha="center", va="center", fontsize=58, fontweight="bold", color=primary)
     ax.text(0, -0.25, label.upper()[:24], ha="center", va="center", fontsize=12, color="#64748B")
     ax.axis("off")
-    out = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
+    fd, out = tempfile.mkstemp(suffix=".png")  # 예전엔 열린 파일 핸들이 남았다
+    os.close(fd)
     plt.savefig(out, dpi=140, bbox_inches="tight", transparent=True)
     plt.close(fig)
 

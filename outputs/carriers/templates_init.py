@@ -139,7 +139,7 @@ def t_chevron_5(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     else:
         items = [
             {"title": (c.name or "")[:20], "caption": _clip_sentence(cap, 80)}
-            for c, cap in zip(cands[:5], caps)
+            for c, cap in zip(cands[:5], caps, strict=False)
         ]
     if not items:
         items = _items_from_body(sl, 5)
@@ -800,7 +800,7 @@ def t_solution_overview(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     step_labels = ("INPUT", "MODEL", "OUTPUT")
     step_keys = (("입력", "데이터", "피처"), ("모델",), ("출력", "예측", "결과"))
     steps = []
-    for lab, keys in zip(step_labels, step_keys):
+    for lab, keys in zip(step_labels, step_keys, strict=False):
         match = next((s for s in specs if any(k in s["label"] for k in keys)), None)
         steps.append({"label": lab, "text": (match or {}).get("text", "")[:70]})
 
@@ -834,7 +834,7 @@ def t_lineage_2col(slide, sl, ctx, primary, accent, ink, muted, light_bg):
             I.draw_lineage_2col(slide, bars[:4], cards, primary, accent, ink, muted, light_bg)
             return
     parsed = [
-        dict(zip(("label", "text"), _split_label(line, fallback=f"단계 {i + 1}")))
+        dict(zip(("label", "text"), _split_label(line, fallback=f"단계 {i + 1}"), strict=False))
         for i, line in enumerate(sl.body_outline[:7])
     ]
     bars, cards = parsed[:4], parsed[4:7]

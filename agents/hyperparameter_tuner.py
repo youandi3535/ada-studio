@@ -260,7 +260,7 @@ class HyperparameterTunerAgent(BaseAgent):
                     params = space_fn(model_name, trial)
                 except Exception as e:
                     self.logger.warning("space_failed", model=model_name, error=str(e))
-                    raise optuna.exceptions.TrialPruned()
+                    raise optuna.exceptions.TrialPruned() from e
 
                 if hasattr(pipeline, "train_with_cv"):
                     try:
@@ -275,7 +275,7 @@ class HyperparameterTunerAgent(BaseAgent):
                         return float(result.get("mean", 0.0))
                     except Exception as e:
                         self.logger.warning("cv_failed", model=model_name, error=str(e))
-                        raise optuna.exceptions.TrialPruned()
+                        raise optuna.exceptions.TrialPruned() from e
 
                 try:
                     model = pipeline.train(X, y, model_name=model_name, params=params)
@@ -287,7 +287,7 @@ class HyperparameterTunerAgent(BaseAgent):
                     return float(next(iter(metrics.values())) if metrics else 0.0)
                 except Exception as e:
                     self.logger.warning("fit_failed", model=model_name, error=str(e))
-                    raise optuna.exceptions.TrialPruned()
+                    raise optuna.exceptions.TrialPruned() from e
 
             try:
                 study.optimize(

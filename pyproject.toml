@@ -31,7 +31,10 @@ extend-exclude = [
 [tool.ruff.lint]
 # E (pycodestyle errors), F (pyflakes), W (pycodestyle warnings), I (isort),
 # UP (pyupgrade — Google 3.19 타입 표기: Optional[X] → X | None 등, py310 기준)
-select = ["E", "F", "W", "I", "UP"]
+# 버그를 잡는 규칙만 골라 켠다 (Google 2.4 예외·2.12 가변 기본값 등):
+#   B006 가변 기본 인자 · B008 기본 인자에서 함수 호출 · B018 쓸모없는 식 · B023 반복 변수 늦은 묶임
+#   B904 except 안 raise 에 from 누락 · B905 zip 길이 불일치 무시 · SIM115 파일 닫기 누락 · E722 맨 except
+select = ["E", "F", "W", "I", "UP", "B006", "B008", "B018", "B023", "B904", "B905", "SIM115", "E722"]
 ignore = [
     "E501",  # line-too-long — line-length 120 으로 완화
     "E402",  # module-level-import-not-at-top — try/except 조건부 import 허용
@@ -48,9 +51,13 @@ ignore = [
 "tests/*" = ["F401", "F841"]
 "scripts/*" = ["E402"]   # 스크립트는 sys.path 조작 후 import 허용
 # NY 영역은 NY 와 합의한 뒤 같은 규칙을 적용한다 (작업 충돌 방지).
-"agents/handlers/tabular/*" = ["UP"]
-"pipelines/tabular_ml/*" = ["UP"]
-"tests/handlers/tabular/*" = ["UP"]
+"agents/handlers/tabular/*" = ["UP", "B905", "SIM115"]
+"pipelines/tabular_ml/*" = ["UP", "B905", "SIM115"]
+"tests/handlers/tabular/*" = ["UP", "B905", "SIM115"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI 의 의존성 주입(Depends·File 등)은 기본 인자 자리에서 호출하는 것이 정상 사용법이다.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.File", "fastapi.Query", "fastapi.Form", "fastapi.Body", "fastapi.Header"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["ada", "agents", "api", "orchestrator", "outputs", "pipelines", "tests", "tools"]

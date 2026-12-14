@@ -316,7 +316,7 @@ class LLMCopywriter(BaseAgent):
             joined = " ".join([out.get("title_ko", ""), out.get("so_what", "")] + out.get("body_outline", []))
             draft_blob = json.dumps(draft, ensure_ascii=False)
 
-            def _known(n: str) -> bool:
+            def _known(n: str, draft_blob: str = draft_blob) -> bool:  # 이번 반복의 값으로 묶는다
                 if n in data_blob or n in draft_blob:
                     return True
                 try:

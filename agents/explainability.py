@@ -7,6 +7,7 @@ SHAP 층화 샘플링(R-501) — 큰 데이터에서 stratified sample 1000 row.
 from __future__ import annotations
 
 import asyncio
+import os
 import tempfile
 from typing import Any
 
@@ -350,11 +351,11 @@ class ExplainabilityAgent(BaseAgent):
                 if sv2.ndim == 3:
                     sv2 = sv2[..., 0]
                 shap.summary_plot(sv2, X[: len(sv2)], show=False, max_display=15)
-            tmpf = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-            tmpf.close()
-            plt.savefig(tmpf.name, dpi=120, bbox_inches="tight")
+            fd, tmp_png = tempfile.mkstemp(suffix=".png")
+            os.close(fd)
+            plt.savefig(tmp_png, dpi=120, bbox_inches="tight")
             plt.close()
-            return store.save_artifact(tmpf.name, "explanations/shap", state.job_id)
+            return store.save_artifact(tmp_png, "explanations/shap", state.job_id)
         except Exception as e:  # noqa: BLE001
             self.logger.warning("shap_summary_plot_failed", error=str(e))
             return None
@@ -410,11 +411,10 @@ class ExplainabilityAgent(BaseAgent):
         import joblib
 
         def _download_load(k: str) -> Any:
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".joblib")
-            tmp.close()
-            with open(tmp.name, "wb") as f:
+            fd, tmp_path = tempfile.mkstemp(suffix=".joblib")
+            with os.fdopen(fd, "wb") as f:
                 f.write(store.download_bytes(k))
-            return joblib.load(tmp.name)
+            return joblib.load(tmp_path)
 
         key = store.object_key(str(best["minio_path"]))
 

@@ -454,7 +454,7 @@ async def download_output(job_id: str, output_code: str, db: AsyncSession = Depe
         key = store.object_key(minio_path)
         body = store.download_bytes(key)
     except Exception as e:
-        raise HTTPException(500, f"파일 다운로드 실패: {e}")
+        raise HTTPException(500, f"파일 다운로드 실패: {e}") from e
 
     ct, fname = _DL_META.get(output_code, ("application/octet-stream", "output.bin"))
     return StreamingResponse(

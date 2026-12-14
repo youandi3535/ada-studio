@@ -1640,7 +1640,7 @@ def _prepick_designs(slides_flat: list, ctx) -> None:
         return  # LLM batch 실패 — 룰 폴백
 
     # 각 슬라이드에 결과 저장
-    for sl, result in zip(task_slides, results):
+    for sl, result in zip(task_slides, results, strict=False):
         if isinstance(result, Exception):
             continue
         if not isinstance(result, dict):

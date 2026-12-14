@@ -79,14 +79,14 @@ def save_chart(fig: Any, *, kind: str, job_id: str) -> str:
     from tools.file_store import get_store
 
     parts = [re.sub(r"[^0-9A-Za-z가-힣_.-]", "_", p)[:80].strip(".") or "_" for p in kind.split("/")]
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-    tmp.close()
+    fd, tmp_png = tempfile.mkstemp(suffix=".png")
+    os.close(fd)
     try:
-        fig.savefig(tmp.name, dpi=120, bbox_inches="tight")
+        fig.savefig(tmp_png, dpi=120, bbox_inches="tight")
         plt.close(fig)
-        return get_store().save_artifact(tmp.name, "eda/" + "/".join(parts), job_id)
+        return get_store().save_artifact(tmp_png, "eda/" + "/".join(parts), job_id)
     finally:
-        os.unlink(tmp.name)
+        os.unlink(tmp_png)
 
 
 def basic_dataframe_profile(df: Any, *, target_column: str | None) -> dict[str, Any]:

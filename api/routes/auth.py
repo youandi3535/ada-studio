@@ -133,7 +133,7 @@ async def me(
     try:
         payload = decode_token(token)
     except Exception:
-        raise HTTPException(401, detail="invalid or expired token")
+        raise HTTPException(401, detail="invalid or expired token") from None
 
     sub = payload.get("sub")
     if not sub:
@@ -142,7 +142,7 @@ async def me(
     try:
         user_uuid = uuid.UUID(sub)
     except Exception:
-        raise HTTPException(401, detail="invalid sub format")
+        raise HTTPException(401, detail="invalid sub format") from None
 
     user = await db.scalar(select(User).where(User.id == user_uuid))
     if user is None or not user.is_active:

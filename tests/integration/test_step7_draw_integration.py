@@ -10,6 +10,7 @@ draw 함수가 design_hint 를 *실제로 우선* 적용하는지 검증.
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -31,7 +32,7 @@ def test_draw_slide_calls_check_and_log_miss_at_entry():
     """
     from outputs.carriers import pptx_designer as m
 
-    src = open(m.__file__, encoding="utf-8").read()
+    src = Path(m.__file__).read_text(encoding="utf-8")
     assert "check_and_log_miss(sl)" in src, \
         "부족 신호 카운터 호출 누락"
 

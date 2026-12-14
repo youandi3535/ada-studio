@@ -247,7 +247,7 @@ async def update_patch_status(
     try:
         pid = _uuid.UUID(patch_id)
     except ValueError:
-        raise HTTPException(status_code=400, detail="invalid patch_id format")
+        raise HTTPException(status_code=400, detail="invalid patch_id format") from None
 
     row = await db.scalar(select(PendingPatch).where(PendingPatch.id == pid))
     if not row:

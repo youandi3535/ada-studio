@@ -7,6 +7,7 @@ ADR-008 L2: reattach_pii() 헬퍼 — carrier 의 사용자 노출 직전 PII �
 from __future__ import annotations
 
 import abc
+import os
 import tempfile
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -150,8 +151,8 @@ class OutputGenerator(abc.ABC):
             store = get_store()
             key = store.object_key(chart_path)
             body = store.download_bytes(key)
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png").name
-            with open(tmp, "wb") as f:
+            fd, tmp = tempfile.mkstemp(suffix=".png")
+            with os.fdopen(fd, "wb") as f:  # 예전엔 NamedTemporaryFile(...).name 으로 파일 핸들이 열린 채 남았다
                 f.write(body)
             return tmp
         except Exception:

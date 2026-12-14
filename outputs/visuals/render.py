@@ -378,7 +378,7 @@ def _render_bar(vs: VisualSpec, ctx: ReportContext, primary: str, accent: str, p
     bars = ax.bar(
         labels, values, color=colors_list, width=(0.62 if len(values) <= 4 else 0.7), zorder=3, edgecolor="none"
     )
-    for i, (bar, v) in enumerate(zip(bars, values)):
+    for i, (bar, v) in enumerate(zip(bars, values, strict=False)):
         y = bar.get_height()
         lbl = f"{v:.3f}" if 0 < v < 1 else (f"{int(v)}" if v == int(v) else f"{v:.1f}")
         # 강조 값에는 더 굵게 + 살짝 큰 폰트
@@ -439,7 +439,7 @@ def _render_line(vs: VisualSpec, ctx: ReportContext, primary: str, accent: str, 
         zorder=3,
     )
     ax.fill_between(x, values, mn - (mx - mn + 1) * 0.3, color=_lc, alpha=0.07, zorder=1)
-    for xi, v in zip(x, values):
+    for xi, v in zip(x, values, strict=False):
         lbl = f"{int(v)}" if v == int(v) else f"{v:.1f}"
         ax.text(
             xi, v + (mx - mn + 1) * 0.05, lbl, ha="center", va="bottom", fontsize=21, color="#0F172A", fontweight="bold"
@@ -483,7 +483,7 @@ def _render_hbar(vs: VisualSpec, ctx: ReportContext, primary: str, accent: str, 
     fig.patch.set_facecolor("white")
     ax.barh(y, [_track] * len(values), color="#F1F5F9", height=0.58, zorder=1)  # 트랙(배경 진행바)
     ax.barh(y, values, color=colors_list, height=0.58, zorder=3)  # 값 막대
-    for yi, v in zip(y, values):
+    for yi, v in zip(y, values, strict=False):
         lbl = (f"{int(v)}" if v == int(v) else f"{v:.1f}") + _unit
         ax.text(v + mx * 0.025, yi, lbl, va="center", ha="left", fontsize=20, color="#0F172A", fontweight="bold")
     ax.set_yticks(y)
