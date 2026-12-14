@@ -45,6 +45,3 @@ def classification_treatment(classification: str) -> dict:
     return dict(_CLASSIFICATION_TREATMENT.get(classification, _CLASSIFICATION_TREATMENT["Internal"]))
 
 
-def is_blocking(classification: str) -> bool:
-    """공유 차단 등급 여부 (carrier 가 사전 검증)."""
-    return classification in ("Confidential", "Strictly Confidential")

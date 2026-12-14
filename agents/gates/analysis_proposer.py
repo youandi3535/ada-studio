@@ -15,17 +15,6 @@ import json
 import re
 from typing import Any
 
-
-def _strip_topic_subtitle(title: str) -> str:
-    """주제 제목에서 ' — XXX' / ' – XXX' 부제 패턴 제거.
-    Ollama 가 TOPIC_SYSTEM_PROMPT 의 '부제 금지' 지시를 안 지킬 때 안전망."""
-    if not isinstance(title, str):
-        return title
-    # em-dash (—), en-dash (–), 또는 큰 하이픈 사이 공백 패턴 제거
-    cleaned = re.sub(r"\s+[—–]\s+.*$", "", title).strip()
-    return cleaned or title
-
-
 from ada.core.lang_guard import looks_non_korean
 from ada.core.state import CATEGORIES, PipelineState
 from agents.gates._base_gate import BaseGate

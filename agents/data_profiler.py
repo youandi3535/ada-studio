@@ -284,10 +284,6 @@ class DataProfilerAgent(BaseAgent):
             self.logger.warning("pii_anonymize_fallback", error=str(e))
             return df, {}
 
-    async def _llm_anonymize_df(self, df: Any) -> tuple[Any, dict[str, Any]]:
-        """레거시 alias — 새 호출 경로는 `_heuristic_anonymize_df` 사용."""
-        return await self._heuristic_anonymize_df(df)
-
     async def _llm_domain_analysis(self, df: Any, category: str, target_column: Any, intent: str) -> dict[str, Any]:
         """LLM-based domain understanding: 컬럼 의미·도메인·데이터셋 요약.
 

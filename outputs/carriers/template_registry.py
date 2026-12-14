@@ -75,17 +75,6 @@ class TemplateRegistry:
                 best_score = score
         return best
 
-    def all_scored(self, slide, ctx) -> list[tuple[str, float]]:
-        """Debug: return all templates with their scores, sorted descending."""
-        out = []
-        for spec in self._specs.values():
-            try:
-                out.append((spec.name, float(spec.fit(slide, ctx))))
-            except Exception:
-                out.append((spec.name, 0.0))
-        out.sort(key=lambda x: -x[1])
-        return out
-
     def candidates_for(
         self,
         slide,
@@ -186,11 +175,6 @@ def has_role(*roles: str) -> FitFn:
 
 def has_body_min(n: int) -> FitFn:
     return lambda sl, c: 50.0 if len(sl.body_outline) >= n else 0.0
-
-
-def has_category(*cats: str) -> FitFn:
-    s = set(cats)
-    return lambda sl, c: 50.0 if c.meta.category in s else 0.0
 
 
 def matches_keywords(*kws: str) -> FitFn:

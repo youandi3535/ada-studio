@@ -190,33 +190,6 @@ class OutputGenerator(abc.ABC):
         with ThreadPoolExecutor(max_workers=workers) as ex:
             return list(ex.map(self._download_chart, chart_paths))
 
-    def _download_chart_bytes(self, chart_path: str) -> bytes | None:
-        """저장소 키의 차트를 raw bytes 로 반환 (HTML inline base64 용)."""
-        try:
-            from tools.file_store import get_store
-
-            store = get_store()
-            key = store.object_key(chart_path)
-            return store.download_bytes(key)
-        except Exception:
-            return None
-
-    def _download_chart_bytes_parallel(
-        self,
-        chart_paths: list[str],
-        max_workers: int | None = None,
-    ) -> list[bytes | None]:
-        """차트 경로 리스트를 병렬 다운로드 후 raw bytes 리스트 반환. 순서 보존."""
-        if not chart_paths:
-            return []
-        from concurrent.futures import ThreadPoolExecutor
-
-        workers = min(max_workers or self._DOWNLOAD_MAX_WORKERS, len(chart_paths))
-        if workers <= 1:
-            return [self._download_chart_bytes(p) for p in chart_paths]
-        with ThreadPoolExecutor(max_workers=workers) as ex:
-            return list(ex.map(self._download_chart_bytes, chart_paths))
-
 
 # ==============================================================
 # ADR-008 L2 — PII Re-attach 헬퍼 (모듈 레벨)

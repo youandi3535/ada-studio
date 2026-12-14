@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import re
 from datetime import datetime
 
 # ==============================================================
@@ -113,24 +112,6 @@ def _coerce_dt(value):
 # 종결어미 일관성
 # ==============================================================
 
-_ENDING_GROUPS = {
-    "합니다": ["합니다", "입니다", "됩니다", "옵니다"],
-    "한다": ["한다", "이다", "된다", "온다"],
-    "드립니다": ["드립니다"],
-}
-
-
-def detect_ending_style(text: str) -> str | None:
-    """텍스트의 주요 종결어미 그룹 추정."""
-    counts: dict[str, int] = {}
-    for group, words in _ENDING_GROUPS.items():
-        c = sum(text.count(w) for w in words)
-        if c > 0:
-            counts[group] = c
-    if not counts:
-        return None
-    return max(counts.keys(), key=lambda g: counts[g])
-
 
 def josa(word: str, kind: str) -> str:
     """받침 판정 후 조사 자동 선택 — kind: subj(은/는)·nom(이/가)·obj(을/를)·and(와/과)·with(로/으로).
@@ -168,9 +149,3 @@ def josa(word: str, kind: str) -> str:
 # ==============================================================
 
 
-_NUM_NOUN_SPACE = re.compile(r"(\d+)\s+(건|개|명|회·|회|시간|일|분|초|차|위)")
-
-
-def fix_number_noun_spacing(text: str) -> str:
-    """'12 건' → '12건' (한국어 표준 띄어쓰기)."""
-    return _NUM_NOUN_SPACE.sub(r"\1\2", text)

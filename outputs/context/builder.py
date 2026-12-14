@@ -84,11 +84,6 @@ def build_report_context(state: PipelineState) -> ReportContext:
     return ctx
 
 
-def to_state_dict(ctx: ReportContext) -> dict[str, Any]:
-    """ReportContext → state.report_context 에 저장 가능한 dict."""
-    return ctx.to_dict()
-
-
 # ==============================================================
 # 묶음별 보강 함수 (silent-safe)
 # ==============================================================

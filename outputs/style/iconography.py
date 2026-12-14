@@ -36,6 +36,3 @@ def lucide_icon_name(concept: str) -> str | None:
     return _COMMON_ICONS.get(concept.lower())
 
 
-def icon_url(name: str) -> str:
-    """lucide 아이콘 CDN URL (HTML carrier 가 사용)."""
-    return f"https://unpkg.com/lucide-static@latest/icons/{name}.svg"

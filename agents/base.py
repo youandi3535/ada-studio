@@ -222,37 +222,6 @@ class BaseAgent(abc.ABC):
             ctx[stage] = dict(payload)
         return state.with_update(report_context=ctx)
 
-    def append_to_context_list(
-        self,
-        state: PipelineState,
-        stage: str,
-        sub_key: str,
-        items: list[Any],
-    ) -> PipelineState:
-        """``state.report_context[stage][sub_key]`` 리스트에 ``items`` extend.
-
-        ``stage`` 가 dict 가 아니거나 ``sub_key`` 가 list 가 아니면 자동 초기화.
-        """
-        if stage not in REPORT_CONTEXT_STAGES:
-            try:
-                self.logger.warning("append_invalid_stage", stage=stage)
-            except Exception:
-                pass
-            return state
-        if not isinstance(items, list):
-            items = [items]
-
-        ctx = dict(state.report_context or {})
-        bucket = ctx.get(stage)
-        if not isinstance(bucket, dict):
-            bucket = {}
-        existing = bucket.get(sub_key)
-        if not isinstance(existing, list):
-            existing = []
-        bucket[sub_key] = [*existing, *items]
-        ctx[stage] = bucket
-        return state.with_update(report_context=ctx)
-
     @asynccontextmanager
     async def log_agent_run(self, state: PipelineState) -> AsyncIterator[None]:
         from ada.db.models import AgentRun

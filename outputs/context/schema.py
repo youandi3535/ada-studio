@@ -432,10 +432,6 @@ class ReportContext:
             return self.version
         return getattr(self, stage_name, None)
 
-    def is_empty(self) -> bool:
-        """모든 묶음이 기본값인지 판단 (builder 가 초기 상태 감지용)."""
-        return all(_is_default(getattr(self, f.name)) for f in fields(self) if f.name != "version")
-
 
 # ==============================================================
 # 직렬화 헬퍼 (모듈 내부)

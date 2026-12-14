@@ -18,19 +18,6 @@ from outputs.carriers.template_registry import (
     matches_keywords,
 )
 
-
-def _wrap_no_args(draw_fn, args_builder):
-    """Wrap a draw_fn to extract args from (slide, sl, ctx, ...)."""
-
-    def w(slide, sl, ctx, primary, accent, ink, muted, light_bg, **kw):
-        args = args_builder(sl, ctx)
-        if args is None:
-            return
-        draw_fn(slide, *args, primary, accent, ink, muted, light_bg)
-
-    return w
-
-
 # ==============================================================
 # Argument builders (slide+ctx -> args for the draw function)
 # ==============================================================

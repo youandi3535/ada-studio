@@ -144,33 +144,6 @@ class KBRAG:
                 pass
         return results
 
-    async def search_recipes(self, category: str, top_k: int = 5, *, cite: bool = True) -> list[dict[str, Any]]:
-        """category 기반 recipe 검색 (pgvector 없이 단순 정렬)."""
-        rows = await self.session.scalars(
-            select(SelfLearningKB)
-            .where(
-                SelfLearningKB.kb_type == "recipe",
-                SelfLearningKB.category == category,
-            )
-            .order_by(SelfLearningKB.success_count.desc())
-            .limit(top_k)
-        )
-        results = [
-            {"hash": r.hash, "payload": r.payload, "confidence": r.confidence, "success_count": r.success_count}
-            for r in rows
-            # R-504 — retracted KB 제외 (폐기된 레시피는 인용 금지)
-            if not (isinstance(r.payload, dict) and r.payload.get("retracted"))
-        ]
-        # Day11/KP9 — 반환 레시피를 KB 인용으로 카운트
-        if cite and results:
-            try:
-                from ada.observability.metrics import record_kb_citation
-
-                for _ in results:
-                    record_kb_citation(source="recipes_kb")
-            except Exception:
-                pass
-        return results
 
     # ------------------------------------------------------------------
     async def fetch_warm_start_map(self, category: str) -> dict[str, dict[str, Any]]:

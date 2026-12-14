@@ -99,22 +99,6 @@ class VisualDNA:
     metric_color_map: dict[str, str] = field(default_factory=dict)
     metric_axis_range: dict[str, list[float]] = field(default_factory=dict)
 
-    def color_for_data(self, label: str) -> str:
-        """라벨 → 색 HEX. 의미 매핑 우선, 없으면 primary."""
-        key = (label or "").strip().lower()
-        # 이미 보고서 단위 매핑이 있으면 우선
-        if key in self.metric_color_map:
-            return self.metric_color_map[key]
-        # 의미 매핑
-        for token, semantic_key in self.data_semantic_map.items():
-            if token in key:
-                return self.semantic.get(semantic_key, self.palette.get("primary", "#2563eb"))
-        return self.palette.get("primary", "#2563eb")
-
-    def get_axis_range(self, metric_name: str) -> list[float] | None:
-        """같은 메트릭은 모든 차트에서 동일 y 범위 (Part 11-3)."""
-        return self.metric_axis_range.get(metric_name)
-
 
 # ==============================================================
 # 빌더

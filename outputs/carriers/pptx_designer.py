@@ -491,111 +491,9 @@ def _draw_cover(slide, sl: SlideSpec, ctx: ReportContext, primary: str, accent: 
 # ==============================================================
 
 
-def _draw_section_divider(slide, title: str, chapter_num: int, primary: str, accent: str, secondary: str):
-    # Diagonal gradient background
-    add_gradient_rect(slide, 0, 0, SLIDE_W, SLIDE_H, primary, secondary, angle=135)
-    # Big decorative circle bottom right
-    add_oval(slide, SLIDE_W - 8.0, SLIDE_H - 8.0, 14.0, 14.0, accent)
-    add_oval(slide, SLIDE_W - 6.5, SLIDE_H - 6.5, 11.0, 11.0, primary)
-    # Big hex glyph as section icon
-    add_text_box(
-        slide,
-        SLIDE_W - 12.0,
-        3.0,
-        6.0,
-        6.0,
-        GLYPHS["hex"],
-        size_pt=180,
-        bold=True,
-        color_hex=accent,
-        align="center",
-        vcenter=False,
-    )
-    # Section / Chapter label
-    add_text_box(
-        slide,
-        1.5,
-        3.5,
-        14.0,
-        1.5,
-        f"SECTION  ·  {chapter_num:02d}",
-        size_pt=14,
-        bold=True,
-        color_hex=accent,
-        align="left",
-        vcenter=False,
-    )
-    # Accent line
-    add_rect(slide, 1.5, 5.0, 3.0, 0.12, accent)
-    # Huge chapter number
-    add_text_box(
-        slide,
-        1.5,
-        6.0,
-        14.0,
-        7.0,
-        f"{chapter_num:02d}",
-        size_pt=220,
-        bold=True,
-        color_hex="#FFFFFF",
-        align="left",
-        vcenter=False,
-    )
-    # Section title
-    add_text_box(
-        slide,
-        1.5,
-        13.5,
-        SLIDE_W - 3.0,
-        2.5,
-        title,
-        size_pt=40,
-        bold=True,
-        color_hex="#FFFFFF",
-        align="left",
-        vcenter=False,
-    )
-    # Progress dots
-    for i in range(5):
-        cx = SLIDE_W - 6.0 + i * 0.8
-        c = "#FFFFFF" if i == chapter_num - 1 else accent
-        size = 0.45 if i == chapter_num - 1 else 0.3
-        add_oval(slide, cx, SLIDE_H - 1.8, size, size, c)
-
-
 # ==============================================================
 # Closing slide
 # ==============================================================
-
-
-def _draw_closing(slide, sl: SlideSpec, ctx: ReportContext, primary: str, accent: str):
-    add_rect(slide, 0, 0, SLIDE_W, SLIDE_H, "#FFFFFF")
-    # Top color band
-    add_rect(slide, 0, 0, SLIDE_W, 1.5, primary)
-    # Big "Thank You" / Summary
-    add_text_box(
-        slide,
-        2.0,
-        4.5,
-        SLIDE_W - 4.0,
-        3.0,
-        "Summary & Q&A",
-        size_pt=54,
-        bold=True,
-        color_hex=primary,
-        align="center",
-        vcenter=False,
-    )
-    # 3 box summary
-    box_w = (SLIDE_W - 6.0) / 3
-    for i, line in enumerate(sl.body_outline[:3]):
-        x = 2.0 + i * (box_w + 1.0)
-        add_rounded_rect(slide, x, 9.5, box_w, 4.0, "#F8FAFC", line_hex=primary)
-        add_text_box(
-            slide, x + 0.5, 10.2, box_w - 1.0, 3.0, line, size_pt=13, color_hex="#0F172A", align="left", vcenter=True
-        )
-    # Bottom accent
-    add_rect(slide, 0, SLIDE_H - 0.4, SLIDE_W, 0.4, accent)
 
 
 # ==============================================================
@@ -1629,28 +1527,6 @@ def _draw_big_stats(slide, sl, ctx, primary, accent, ink, muted, light_bg):
             {"value": "12,000", "label": "SAMPLES", "caption": "분석 대상"},
         ]
     draw_big_stats(slide, items[:3], primary, accent, ink, muted, light_bg)
-
-
-def _draw_donut(slide, sl, ctx, primary, accent, ink, muted, light_bg):
-    _draw_header(slide, sl, primary, ink, muted)
-    from outputs.carriers.pptx_infographics import draw_donut_metric
-
-    pm = ctx.evaluation.primary_metric or {}
-    v = pm.get("value", 0.85)
-    pct = float(v) * 100 if isinstance(v, float) and v < 1 else float(v)
-    side = sl.body_outline[:5] or [f"{k}: {m.get('value')}" for k, m in list(ctx.evaluation.metrics.items())[:4]]
-    draw_donut_metric(
-        slide,
-        pct,
-        pm.get("name", "PRIMARY"),
-        "KEY METRIC INSIGHT",
-        primary,
-        accent,
-        ink,
-        muted,
-        light_bg,
-        side_items=side,
-    )
 
 
 # ==============================================================

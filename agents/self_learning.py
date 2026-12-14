@@ -15,7 +15,6 @@ job 종료 시:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import uuid
 from typing import Any, Optional
@@ -417,14 +416,3 @@ async def validate_and_record(
         return {"recorded": False, "kb_id": None, "reason": f"db_error: {e}"}
 
 
-# hash 헬퍼 — auto_handler.fingerprint() 와 동일 알고리즘이 필요한 외부 호출자용
-def stable_hash_for_signature(signature: str, stack_top: str = "") -> str:
-    """error_signature + stack_top 으로 SHA256 hash 생성.
-
-    자동수정 fingerprint() 와 정확히 동일한 입력 포맷 (clean\n---\nstack_top)
-    을 사용해, 호출자가 동일 에러로 처리될 hash 를 손쉽게 만들 수 있게 함.
-    팀원이 수동 제출하는 error_fix 가 자동수정 KB 와 매칭되려면 같은 hash 가
-    필요하기 때문에 helper 로 노출.
-    """
-    composite = f"{(signature or '')[:2000]}\n---\n{(stack_top or '')[:1000]}"
-    return hashlib.sha256(composite.encode("utf-8")).hexdigest()
