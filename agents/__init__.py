@@ -1,7 +1,7 @@
-"""ADA v2 — 27 에이전트 패키지.
+"""ADA v2 — 에이전트 패키지(그래프 노드 25개, 등록 클래스 26개).
 
 각 에이전트는 ``agents.base.BaseAgent`` 를 상속한다 (R-003).
-이 패키지는 graph_v2 에서 노드로 등록되는 27 에이전트를 노출한다.
+그래프 노드 목록은 orchestrator/graph.py, 클래스 목록은 agents/stubs.py 가 권위다.
 """
 
 from agents.base import BaseAgent  # noqa: F401

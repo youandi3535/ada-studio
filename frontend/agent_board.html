@@ -2,13 +2,13 @@
   <div class="cboard">
     <div class="chead">
       <div class="ctitle"><span class="cdot"></span>ADA · 뉴럴 오케스트레이션 <span class="cmuted">코어</span></div>
-      <div class="csub">슈퍼바이저 중심 28개 에이전트 궤도 협력 · <b>재학습 루프</b> · 완료 시 <b>PPT 보고서</b></div>
+      <div class="csub">슈퍼바이저 중심 26개 에이전트 궤도 협력 · <b>재학습 루프</b> · 완료 시 <b>PPT 보고서</b></div>
     </div>
     <div class="cchips">
-      <span class="cchip">🤖 28 에이전트</span>
+      <span class="cchip">🤖 26 에이전트</span>
       <span class="cchip gold">♻ 재학습 루프</span>
       <span class="cchip" id="retryChip">↺ 재학습 0회</span>
-      <span class="cchip ok">🛡 보안·자동복구</span>
+      <span class="cchip ok">🛡 보안 가드</span>
       <span class="cchip">📦 PPT 보고서</span>
     </div>
     <div id="cstage"></div>
@@ -67,8 +67,8 @@ html,body{margin:0;background:#070a1f;}
 (function(){
   var stage=document.getElementById('cstage'); if(!stage) return;
   var NS='http://www.w3.org/2000/svg';
-  var GC={orch:'#9aa8ff',sec:'#ffae4d',error:'#ff7a7a',input:'#2ee6d6',explore:'#5aa0ff',gate:'#ffcf4d',model:'#6c8bff',eval:'#3be89a',report:'#c08bff',meta:'#a9bcd6',rl:'#f0967e'};
-  var GN={orch:'오케스트레이션',sec:'보안 가드레일',error:'오류 자동복구',input:'입력·이해',explore:'탐색·전략',gate:'사용자 합의',model:'모델·학습',eval:'평가·해석',report:'인사이트·리포트',meta:'자가학습',rl:'재학습 루프'};
+  var GC={orch:'#9aa8ff',sec:'#ffae4d',input:'#2ee6d6',explore:'#5aa0ff',gate:'#ffcf4d',model:'#6c8bff',eval:'#3be89a',report:'#c08bff',meta:'#a9bcd6',rl:'#f0967e'};
+  var GN={orch:'오케스트레이션',sec:'보안 가드레일',input:'입력·이해',explore:'탐색·전략',gate:'사용자 합의',model:'모델·학습',eval:'평가·해석',report:'인사이트·리포트',meta:'자가학습',rl:'재학습 루프'};
   var ORD=[['intent','의도 분석','input'],['profile','데이터 프로파일','input'],['schema','스키마 검증','input'],['g_dir','방향 합의','gate'],['eda','EDA 탐색','explore'],['g_method','방법론 합의','gate'],['prep','전처리 전략','explore'],['feat','피처 엔지니어링','explore'],['g_mstrat','모델전략 합의','gate'],['msel','모델 선택','model'],['tune','하이퍼튜닝','model'],['train','학습 실행','model'],['monitor','학습 모니터','model'],['metrics','지표 집계','model'],['g_best','베스트 합의','gate'],['eval','평가','eval'],['xai','XAI 설명','eval'],['insight','인사이트','report'],['arch','리포트 설계','report'],['g_out','산출물 선택','gate'],['compose','리포트 작성','report'],['learn','자가학습','meta']];
   var guardSet={1:1,17:1,20:1};
   var C={x:490,y:388},R=250,STEP=360/ORD.length;
@@ -130,7 +130,7 @@ html,body{margin:0;background:#070a1f;}
   var t2=E('text',{x:C.x,y:C.y+12,'text-anchor':'middle',fill:'#e3ddff','font-size':9.5});t2.textContent='오케스트레이터';coreG.appendChild(t2);
 
   var guardG=document.getElementById('cguard'),guardEl={};
-  var guards=[{id:'security',t:'보안 가드',g:'sec',x:150,y:96},{id:'aeh',t:'자동 오류 처리',g:'error',x:830,y:96},{id:'erec',t:'오류 복구',g:'error',x:830,y:690}];
+  var guards=[{id:'security',t:'보안 가드',g:'sec',x:150,y:96}];
   guards.forEach(function(gd){
     var g=E('g',{});
     var hg=E('g',{});hg.appendChild(E('circle',{cx:gd.x,cy:gd.y,r:25,fill:'none',stroke:GC[gd.g],'stroke-width':1.3,'stroke-dasharray':'3 6',opacity:.55}));rotA(hg,gd.x,gd.y,'9s');g.appendChild(hg);
@@ -167,7 +167,7 @@ html,body{margin:0;background:#070a1f;}
   });
 
   var leg=document.getElementById('cleg');
-  ['orch','sec','error','input','explore','gate','model','eval','report','meta','rl'].forEach(function(kk){var d=document.createElement('div');d.className='clg';var ii=document.createElement('i');ii.style.background=GC[kk];var sp=document.createElement('span');sp.textContent=GN[kk];d.appendChild(ii);d.appendChild(sp);leg.appendChild(d);});
+  ['orch','sec','input','explore','gate','model','eval','report','meta','rl'].forEach(function(kk){var d=document.createElement('div');d.className='clg';var ii=document.createElement('i');ii.style.background=GC[kk];var sp=document.createElement('span');sp.textContent=GN[kk];d.appendChild(ii);d.appendChild(sp);leg.appendChild(d);});
 
   var capM=document.getElementById('ccapMain'),capF=document.getElementById('ccapFlow'),retryChip=document.getElementById('retryChip');
   var orbit=document.getElementById('orbit');
@@ -202,7 +202,6 @@ html,body{margin:0;background:#070a1f;}
     else capM.textContent='진행 중 · '+a[1];
     capF.textContent= (from!=null&&from>=0)?(ORD[from][1]+'   →   '+a[1]):'코어 → 파이프라인 시작';
     if(guardSet[to])flashGuard();
-    if(from>=0&&a[2]!=='gate'&&!dartS.active&&Math.random()<0.1)spawnDart(to);
   }
   function completeCycle(){clearSeg();capM.textContent='✓ 분석 완료 — PPT 생성 완료';capF.textContent='PPTX 프레젠테이션';ov.style.opacity=0;orbit.classList.add('dim');dwrap.classList.add('show');cards.forEach(function(c,i){setTimeout(function(){c.classList.add('in');},170*i);});phase='done';pauseUntil=performance.now()+3600;}
   function reset(){phase='run';orbit.classList.remove('dim');ov.style.opacity=1;dwrap.classList.remove('show');cards.forEach(function(c){c.classList.remove('in');});orbEl.forEach(function(o){o.classList.remove('node-on','node-err');});forwardSeg.forEach(function(f){f.path.classList.remove('seg-on','seg-done');});[].forEach.call(document.getElementById('cchord').querySelectorAll('path[stroke="'+GC.rl+'"]'),function(e){e.parentNode.removeChild(e);});activeBeam=null;rllbl.setAttribute('opacity',0);loopedM=false;loopedE=false;retry=0;retryChip.textContent='↺ 재학습 0회';cur=0;arrive(0,-1);go();capM.textContent='새 작업 수신 · 코어 가동';}

@@ -2,7 +2,7 @@
   <div class="rfwrap">
     <div class="dhead">
       <div class="dtitle"><span class="ddot"></span>ADA 에이전트 전체 동작 흐름 <span class="dmut">— 분석 시작부터 산출물까지</span></div>
-      <div class="dsub">사용자가 데이터를 넣으면 28개 에이전트가 협력해 보고서를 뽑아 돌려줍니다</div>
+      <div class="dsub">사용자가 데이터를 넣으면 26개 에이전트가 협력해 보고서를 뽑아 돌려줍니다</div>
     </div>
     <div id="dstage"></div>
     <div class="dcap" id="dcap">대기 중…</div>
@@ -138,7 +138,7 @@
   for(var i=0;i<14;i++){var ang=i/14*Math.PI*2;P(ring,'circle',{cx:chipC.x+72*Math.cos(ang),cy:chipC.y+46*Math.sin(ang),r:4.5,fill:'#b9a6ff',filter:'url(#dglow)'});}
   P(ring,'animateTransform',{attributeName:'transform',attributeType:'XML',type:'rotate',from:'0 '+chipC.x+' '+chipC.y,to:'360 '+chipC.x+' '+chipC.y,dur:'14s',repeatCount:'indefinite'});
   P(gNodes,'circle',{cx:chipC.x,cy:chipC.y,r:36,fill:'url(#d_purple)',filter:'url(#dglow)'});
-  var ct=P(gNodes,'text',{x:chipC.x,y:chipC.y+4,'text-anchor':'middle',fill:'#fff','font-size':30,'font-weight':800});ct.textContent='28';
+  var ct=P(gNodes,'text',{x:chipC.x,y:chipC.y+4,'text-anchor':'middle',fill:'#fff','font-size':30,'font-weight':800});ct.textContent='26';
   var cl=P(gNodes,'text',{x:chipC.x,y:chipC.y+44,'text-anchor':'middle',fill:'#c6b6ff','font-size':16,'font-weight':800});cl.textContent='AGENTS';
   var gchips=[],gw=40,gg=6,gx0=engine.x+(engine.w-(7*gw+6*gg))/2,gy=engine.y+engine.h-48;
   for(var i=0;i<7;i++){var gc=P(gNodes,'g',{'class':'gchip'});var x=gx0+i*(gw+gg);P(gc,'rect',{x:x,y:gy,width:gw,height:30,rx:8});var tx=P(gc,'text',{x:x+gw/2,y:gy+15,'text-anchor':'middle','dominant-baseline':'central','font-size':14});tx.textContent='G'+(i+1);gchips.push(gc);}
@@ -156,7 +156,7 @@
   var cap=document.getElementById('dcap');
   function setOn(k,on){if(nodeEl[k])nodeEl[k].classList.toggle('on',on);}
   function edgeOn(k,on){if(edges[k])edges[k].classList.toggle('on',on);}
-  var caps={user_in:'① 사용자가 데이터 파일을 시스템에 투입(업로드)',web:'② 웹 계층(Nginx·Streamlit)이 요청 수신',api:'③ API(FastAPI)가 분석 작업 생성',queue:'④ 작업 큐(Redis·Celery) 등록 → 워커 배정',engine:'⑤ 분석 엔진 가동 — 28개 에이전트 협력',outputs:'⑥ PPT 보고서 생성',user_out:'🎉 완료 — 사용자가 보고서를 받고 기뻐함!'};
+  var caps={user_in:'① 사용자가 데이터 파일을 시스템에 투입(업로드)',web:'② 웹 계층(Nginx·Streamlit)이 요청 수신',api:'③ API(FastAPI)가 분석 작업 생성',queue:'④ 작업 큐(Redis·Celery) 등록 → 워커 배정',engine:'⑤ 분석 엔진 가동 — 26개 에이전트 협력',outputs:'⑥ PPT 보고서 생성',user_out:'🎉 완료 — 사용자가 보고서를 받고 기뻐함!'};
   var ecx={user_in:180,web:330,api:540,queue:750,engine:1020,outputs:1310,user_out:1520};
   var reqSeq=['user_in','web','api','queue','engine'],delSeq=['engine','outputs','user_out'];
   var seq,si,prog,phase='move',moveEnd=null,SP=5.2;

@@ -8,7 +8,7 @@
 - 분석 카테고리: `tabular_ml` (정형 머신러닝) 하나.
 - 산출물: `OUT-01` PPT(.pptx) 하나 — `outputs/ppt_v2.py` → `outputs/carriers/pptx_designer.py`.
 - 오케스트레이션: LangGraph 그래프 (`orchestrator/graph.py`) + Celery 워커 (`orchestrator/runner.py`).
-- 하네스: 자기학습 KB (`ada/harness/`) + 오류 자동 수정 (`ada/error_handler/`).
+- 하네스: 자기학습 KB (`ada/harness/`) + 실패 기록 (`ada/failures/`).
 
 ## R-001 ~ R-007 핵심
 
@@ -29,10 +29,6 @@
 - **R-201** 모든 학습은 MLflow run 으로 기록한다 (`pipelines/base.py`).
 - **R-202** Celery `worker_prefetch_multiplier=1` (Bulkhead).
 - **R-203** `is_best=True` 모델은 job 당 1개만 존재한다.
-
-## R-403 자동 수정 영역
-
-- **R-403** 오류 자동 수정 패치는 허용 경로 안의 파일만 바꿀 수 있다 (`ada/error_handler/sandbox.py` 의 `HJ_ALLOWED_PREFIXES`, `FORBIDDEN_PATTERNS`).
 
 ## R-501 ~ R-505 자기학습 하네스
 
