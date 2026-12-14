@@ -2,7 +2,7 @@
 
 큐 토폴로지:
     pipeline  ← ada.pipeline.run / ada.pipeline.resume / ada.backup.*
-    harness   ← ada.harness.* / ada.error_handler.* (beat 는 worker-harness 안에서 -B 로 실행)
+    harness   ← ada.harness.* (beat 는 worker-harness 안에서 -B 로 실행)
 """
 
 from __future__ import annotations
@@ -61,7 +61,6 @@ celery_app.conf.update(
     # ── Celery Beat 주기 스케줄 ──────────────────────────────────────────
     # decay  : R-505 — 60일 미사용 KB confidence 0.9× (1일 1회)
     # retract: R-504 — confidence < 0.20 KB 비활성화 (1일 1회)
-    # error-handler-scan: AutoErrorHandler 폴링 (30초)
     # backup-if-due: 로컬 백업 — 1시간마다 확인, 마지막 성공이 20시간 넘었으면 실행 (pipeline 큐)
     beat_schedule={
         "ada-kb-decay-daily": {
@@ -74,18 +73,8 @@ celery_app.conf.update(
             "schedule": 86400.0,  # 24시간
             "options": {"queue": "harness"},
         },
-        "ada-error-handler-scan": {
-            "task": "ada.error_handler.scan",
-            "schedule": 30.0,  # 30초
-            "options": {"queue": "harness"},
-        },
-        "ada-fixer-promote-daily": {
-            "task": "ada.error_handler.promote_fixers",
-            "schedule": 86400.0,  # 24시간
-            "options": {"queue": "harness"},
-        },
         # 정체 잡(hang/고아) 감시: running 인데 진행 멈춘 잡을 failed+failure_logs 로
-        #   자동 기록 → 멈춤도 '오류'로 잡아 자가치유 루프에 입력 공급 (5분 주기).
+        #   자동 기록 → 멈춤도 '오류'로 남긴다 (5분 주기).
         "ada-stalled-jobs-scan": {
             "task": "ada.harness.stalled_jobs_scan",
             "schedule": 300.0,  # 5분
@@ -437,10 +426,10 @@ def publish_progress(
         pass
     # '분석 활성' 신호(harness 양보용). 저사양 서버는 RAM(7.9GB)에 Ollama 모델(4.7GB)+
     #   harness 임베더(~1GB)가 동시에 못 올라가 모델이 swap → prompt_eval 파국(86~222s). 분석이 도는
-    #   동안만 ada:analysis_active 를 refresh 하면, harness 데몬이 이를 보고 스캔을 건너뛰어(임베더 미적재
-    #   + 메모리한도 child 재활용으로 기적재분 반환) RAM 을 분석에 양보한다. 유휴 시엔 정상 자가치유.
+    #   동안만 ada:analysis_active 를 refresh 하면, harness 태스크가 이를 보고 작업을 건너뛰어 RAM 을 분석에
+    #   양보한다.
     #   비종단 진행마다 90s TTL 갱신(LLM 보간이 ~1s 마다 publish → 분석 중 만료 없음). 완료/실패 시 즉시
-    #   삭제해 자가치유 즉시 재개. 워커 사망 등 비정상 종료 시에도 TTL 만료로 자동 해제(영구 차단 방지).
+    #   삭제해 harness 즉시 재개. 워커 사망 등 비정상 종료 시에도 TTL 만료로 자동 해제(영구 차단 방지).
     try:
         if pipeline_status in ("completed", "failed"):
             r.delete("ada:analysis_active")
@@ -712,8 +701,8 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
         return await _invoke(job_id=job_id, state=state, resume=False)
 
     # 멈춤(hang) 안전망: soft time limit 초과 시 파이썬 예외(SoftTimeLimitExceeded)가
-    #   여기로 올라온다. 이걸 잡아 failure_logs 기록 + 잡 failed 로 종료한다 → 멈춤도 '오류'로 남아
-    #   자가치유 루프에 입력되고, 잡이 running 좀비로 남지 않는다. (하드 kill·진짜 고아는 watchdog 가 보완.)
+    #   여기로 올라온다. 이걸 잡아 failure_logs 기록 + 잡 failed 로 종료한다 → 멈춤도 '오류'로 남고,
+    #   잡이 running 좀비로 남지 않는다. (하드 kill·진짜 고아는 watchdog 가 보완.)
     try:
         return asyncio.run(_start())
     except SoftTimeLimitExceeded:
@@ -1182,8 +1171,6 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
                 "re_loop_count": 0,
                 "error": None,
                 "error_traceback": None,
-                "error_fingerprint": None,
-                "error_classified_as": None,
                 "next_agent": None,
             }
             try:

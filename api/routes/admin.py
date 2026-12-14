@@ -59,17 +59,11 @@ _CATEGORY_DEFS: list[dict[str, Any]] = [
     },
     {
         "key": "errors",
-        "title": "오류 자동 수정 (self-healing)",
+        "title": "오류 기록",
         "icon": "🛠️",
-        "desc": "오류 자동 캐치·진단·패치 이력 (원본은 AES-GCM 암호화 보관)",
+        "desc": "실패한 작업의 오류 기록 (원본은 AES-GCM 암호화 보관)",
         "stores": ["PostgreSQL (암호화)"],
-        "tables": [
-            "failure_logs",
-            "error_kb",
-            "pending_patches",
-            "patch_applications",
-            "circuit_breaker_events",
-        ],
+        "tables": ["failure_logs"],
     },
     {
         "key": "learning",
@@ -99,7 +93,7 @@ _CATEGORY_DEFS: list[dict[str, Any]] = [
 
 _ALL_TABLES: list[str] = [t for c in _CATEGORY_DEFS for t in c["tables"]]
 # created_at 이 아닌 타임스탬프 컬럼을 쓰는 테이블 (신규 적재 감지·트렌드용)
-_TS_COL: dict[str, str] = {"patch_applications": "applied_at", "job_distillation_log": "distilled_at"}
+_TS_COL: dict[str, str] = {"job_distillation_log": "distilled_at"}
 
 
 def _ts_col(table: str) -> str:
@@ -398,80 +392,39 @@ async def storage_overview(
         "outputs": await _hourly("outputs"),
     }
 
-    # ── 7) 오류 자동수정 · 학습 하이라이트 (요약 카드) ─────────────────────
+    # ── 7) 오류 기록 · 학습 하이라이트 (요약 카드) ─────────────────────
     highlight: dict[str, Any] = {}
     try:
         fl_total = counts.get("failure_logs", 0)
-        fl_auto = int(await db.scalar(text("SELECT count(*) FROM failure_logs WHERE auto_handled_by_kb = true")) or 0)
         kb_by_type: dict[str, int] = {}
         for r in (await db.execute(text("SELECT kb_type, count(*) AS n FROM self_learning_kb GROUP BY kb_type"))).all():
             kb_by_type[str(r.kb_type)] = int(r.n)
         highlight = {
             "failures_total": fl_total,
-            "failures_auto_handled": fl_auto,
-            "auto_handle_rate": (round(fl_auto / fl_total * 100, 1) if fl_total else 0.0),
             "kb_total": counts.get("self_learning_kb", 0),
             "kb_by_type": kb_by_type,
         }
     except Exception:  # noqa: BLE001
         highlight = {}
 
-    # ── 7-b) 자가치유·자기학습 활용 현황 (언제/무엇이/어떻게 작동·적용됐나) ───────────
-    #   저장만 하는 게 아니라 '실제로 활용/자동수정에 쓰인' 수치 + 최근 이벤트(과정·결과)를 노출.
-    self_healing: dict[str, Any] = {"errors": {}, "learning": {}, "recent": []}
+    # ── 7-b) 오류 기록·자기학습 활용 현황 ───────────
+    self_healing: dict[str, Any] = {"errors": {}, "learning": {}}
     try:
 
         async def _c(sql: str) -> int:
             return int(await db.scalar(text(sql)) or 0)
 
         _d24 = "now() - interval '24 hours'"
-        # 오류: 캐치(failure_logs) + 실제 자동수정 적용(patch_applications) + KB 자동해결(auto_handled_by_kb)
         self_healing["errors"] = {
             "caught_total": counts.get("failure_logs", 0),
             "caught_24h": await _c(f"SELECT count(*) FROM failure_logs WHERE created_at > {_d24}"),
-            "auto_fixed_total": await _c("SELECT count(*) FROM patch_applications WHERE status='success'"),
-            "auto_fixed_24h": await _c(
-                f"SELECT count(*) FROM patch_applications WHERE status='success' AND applied_at > {_d24}"
-            ),
-            "kb_resolved_total": await _c("SELECT count(*) FROM failure_logs WHERE auto_handled_by_kb = true"),
-            "kb_resolved_24h": await _c(
-                f"SELECT count(*) FROM failure_logs WHERE auto_handled_by_kb = true AND created_at > {_d24}"
-            ),
-            "rolled_back": await _c("SELECT count(*) FROM patch_applications WHERE status='rolled_back'"),
         }
-        # 자기학습: 학습자산 수 + 재사용(누적 success_count 합) + 24h 활용(최근 갱신/자동해결)
+        # 자기학습: 학습자산 수 + 재사용(누적 success_count 합) + 24h 활용(최근 갱신)
         self_healing["learning"] = {
-            "assets": counts.get("self_learning_kb", 0) + counts.get("error_kb", 0),
-            "reuse_total": (await _c("SELECT coalesce(sum(success_count),0) FROM self_learning_kb"))
-            + (await _c("SELECT coalesce(sum(success_count),0) FROM error_kb")),
-            "reuse_24h": self_healing["errors"]["kb_resolved_24h"],
+            "assets": counts.get("self_learning_kb", 0),
+            "reuse_total": await _c("SELECT coalesce(sum(success_count),0) FROM self_learning_kb"),
             "active_24h": await _c(f"SELECT count(*) FROM self_learning_kb WHERE updated_at > {_d24}"),
         }
-        # 최근 자동수정 이벤트 (언제 · 어떤 단계/오류 · 누가/어떻게(commit) · 결과)
-        ev_rows = (
-            await db.execute(
-                text(
-                    "SELECT pa.applied_at, pa.status, pa.applied_by, pa.git_commit_sha, pa.duration_ms, "
-                    "ek.error_signature, ek.fingerprint "
-                    "FROM patch_applications pa LEFT JOIN error_kb ek ON ek.id = pa.error_kb_id "
-                    "ORDER BY pa.applied_at DESC LIMIT 8"
-                )
-            )
-        ).all()
-        for r in ev_rows:
-            fp = r.fingerprint if isinstance(r.fingerprint, dict) else {}
-            self_healing["recent"].append(
-                {
-                    "at": r.applied_at.isoformat() if r.applied_at else None,
-                    "status": r.status or "",
-                    "by": r.applied_by or "",
-                    "sha": (r.git_commit_sha or "")[:8],
-                    "ms": int(r.duration_ms or 0),
-                    "stage": str(fp.get("stage", "") or ""),
-                    "error_type": str(fp.get("error_type", "") or ""),
-                    "signature": (r.error_signature or "")[:120],
-                }
-            )
     except Exception:  # noqa: BLE001
         pass
 
@@ -522,7 +475,7 @@ async def storage_overview(
         "OUT-01": "PPT",
     }
     # '실시간 활동 로그' 비어 보임 수정 + '무엇이 어디에 어떻게 저장되는지' 전면 노출.
-    #   기존 소스(자동수정·오류·KB·산출물·백업·감사)는 모두 이벤트성이라 분석이 돌아도 거의 안 쌓임.
+    #   기존 소스(오류·KB·산출물·백업·감사)는 모두 이벤트성이라 분석이 돌아도 거의 안 쌓임.
     #   정작 분석 중 실제로 쓰이는 jobs/agent_runs/models/experiments/artifacts 가 피드에 없었다.
     #   → 분석 활동(작업·에이전트 실행·모델·실험·아티팩트)을 추가하고, where 에 저장 위치
     #     (PostgreSQL·테이블 / 파일 저장소·경로 / MLflow)를 명시한다. 소스별 try 격리로 한 테이블 실패가
@@ -532,18 +485,16 @@ async def storage_overview(
             AgentRun as _AR,
             Artifact as _ART,
             BackupCatalog as _BC,
-            ErrorKB as _EK,
             Experiment as _EXP,
             FailureLog as _FL,
             Job as _J,
             Model as _M,
             Output as _OUT,
-            PatchApplication as _PA,
             SecurityAuditLog as _SA,
             SelfLearningKB as _KB,
         )
     except Exception:  # noqa: BLE001
-        _AR = _ART = _BC = _EK = _EXP = _FL = _J = _M = _OUT = _PA = _SA = _KB = None
+        _AR = _ART = _BC = _EXP = _FL = _J = _M = _OUT = _SA = _KB = None
 
     def _tail(s: Any, n: int = 56) -> str:
         t = "" if s is None else str(s)
@@ -663,19 +614,6 @@ async def storage_overview(
         )
         return (r.created_at, "⚙️", "에이전트 실행", "PostgreSQL · agent_runs", f"{r.agent_name} · {r.status}", det)
 
-    def _build_patch(r: Any) -> tuple:
-        sv = r.sandbox_validation if isinstance(r.sandbox_validation, dict) else {}
-        checks = [f"{k}={sv[k]}" for k in ("ruff", "pytest", "passed", "tests_passed") if k in sv]
-        val = (" · 검증 " + ", ".join(checks[:3])) if checks else ""
-        return (
-            r.applied_at,
-            "🔧",
-            "자동수정",
-            "PostgreSQL · patch_applications",
-            f"{r.applied_by or 'auto-fix-bot'} · {r.status or '?'}",
-            f"commit {(r.git_commit_sha or '-')[:8]} · {r.duration_ms or 0}ms{val}",
-        )
-
     def _build_fail(r: Any) -> tuple:
         sev = f"[{r.severity}] " if (r.severity and r.severity != "normal") else ""
         return (
@@ -683,7 +621,7 @@ async def storage_overview(
             "⚠️",
             "오류 캐치",
             "PostgreSQL · failure_logs",
-            f"{r.error_category or '미분류'} · {r.classified_as or '대기'}",
+            r.error_category or "미분류",
             sev + (r.error_message or "(메시지 없음)"),
         )
 
@@ -730,22 +668,9 @@ async def storage_overview(
     # ── 분석 활동 (가장 빈번): 작업 진행 + 에이전트 실행 ─────────────────────
     await _src(_J, _J.updated_at if _J is not None else None, _build_job)
     await _src(_AR, _AR.created_at if _AR is not None else None, _build_agent)
-    # ── 자동수정 / 오류 / KB (이벤트성) ─────────────────────────────────────
-    await _src(_PA, _PA.applied_at if _PA is not None else None, _build_patch)
+    # ── 오류 / KB (이벤트성) ─────────────────────────────────────
     await _src(_FL, _FL.created_at if _FL is not None else None, _build_fail)
     await _src(_KB, _KB.created_at if _KB is not None else None, _build_kb)
-    await _src(
-        _EK,
-        _EK.created_at if _EK is not None else None,
-        lambda r: (
-            r.created_at,
-            "📚",
-            "오류 KB",
-            "PostgreSQL · error_kb",
-            r.error_signature or "(서명 없음)",
-            f"해결: {_clip(r.resolution, 110)}",
-        ),
-    )
     # ── 파일/모델 실제 저장 위치 (저장소 경로 노출) ─────────────────────────
     await _src(
         _OUT,
@@ -792,8 +717,7 @@ async def storage_overview(
     recent_activity = recent_activity[:60]
 
     # ── 7) 시간에 따른 학습 효과 (얼마나 좋아지고 있나, %) ─────────────────────
-    #   실제 영속 테이블만 사용: models.metrics(성능) / failure_logs.auto_handled_by_kb(KB 즉시해결=
-    #   외부 LLM·Claude 불필요) / patch_applications.status(자동수정) . 윈도별 값 + 최초 대비 Δ%.
+    #   실제 영속 테이블만 사용: models.metrics(성능). 윈도별 값 + 최초 대비 Δ%.
     learning_trend: dict[str, Any] = {"windows": ["전체", "1년", "6개월", "1개월", "이번주"], "metrics": [], "note": ""}
     try:
         _aware = lambda t: t.replace(tzinfo=timezone.utc) if t is not None and t.tzinfo is None else t  # noqa: E731
@@ -865,61 +789,8 @@ async def storage_overview(
         except Exception:  # noqa: BLE001
             pass
 
-        # (2) 오류 자동수정 성공률 — patch_applications status='success' 비율
-        try:
-            from ada.db.models import PatchApplication as _PP
-
-            prows = list((await db.scalars(select(_PP).order_by(desc(_PP.applied_at)).limit(10000))).all())
-            pv = _avg_by_window([(r.applied_at, 1.0 if (r.status == "success") else 0.0) for r in prows])
-            learning_trend["metrics"].append(
-                {
-                    "label": "🔧 오류 자동수정 성공률",
-                    "icon": "🔧",
-                    "fmt": "pct",
-                    "better": "up",
-                    "vals": {k: (pv[k] * 100 if pv[k] is not None else None) for k, _ in _WIN},
-                    "delta": _delta(pv["week"] or pv["month"], pv["_first"]),
-                }
-            )
-        except Exception:  # noqa: BLE001
-            pass
-
-        # (3) KB 즉시해결률(학습으로 LLM 없이 해결) & (4) Claude·외부LLM 의존률(=1-그것)
-        try:
-            from ada.db.models import FailureLog as _FF
-
-            frows = list((await db.scalars(select(_FF).order_by(desc(_FF.created_at)).limit(20000))).all())
-            kv = _avg_by_window([(r.created_at, 1.0 if r.auto_handled_by_kb else 0.0) for r in frows])
-            learning_trend["metrics"].append(
-                {
-                    "label": "🧠 KB 즉시해결률 (학습 자동해결)",
-                    "icon": "🧠",
-                    "fmt": "pct",
-                    "better": "up",
-                    "vals": {k: (kv[k] * 100 if kv[k] is not None else None) for k, _ in _WIN},
-                    "delta": _delta(kv["week"] or kv["month"], kv["_first"]),
-                }
-            )
-            # Claude·외부 LLM 의존률 = 100 - KB즉시해결률 (낮아질수록 좋음)
-            dep = {k: (100 - kv[k] * 100 if kv[k] is not None else None) for k, _ in _WIN}
-            dep_first = (100 - kv["_first"] * 100) if kv["_first"] is not None else None
-            dep_cur = dep["week"] if dep["week"] is not None else dep["month"]
-            learning_trend["metrics"].append(
-                {
-                    "label": "☁️ Claude·외부 LLM 의존률",
-                    "icon": "☁️",
-                    "fmt": "pct",
-                    "better": "down",
-                    "vals": dep,
-                    "delta": _delta(dep_cur, dep_first),
-                }
-            )
-        except Exception:  # noqa: BLE001
-            pass
-
         learning_trend["note"] = (
-            "모델 성능은 best 모델의 대표 지표 평균, 자동수정률은 패치 성공 비율, KB 즉시해결률은 학습된 지식으로 "
-            "LLM 없이 즉시 해결한 비율입니다. Claude 의존률은 그 보수값(학습이 쌓일수록 낮아지면 좋음). "
+            "모델 성능은 best 모델의 대표 지표 평균입니다. "
             "Δ% 는 '최초 30일' 대비 현재. 데이터가 짧으면 일부 구간은 '—'(축적 중)으로 표시됩니다."
         )
     except Exception:  # noqa: BLE001
@@ -1028,24 +899,11 @@ async def storage_overview(
             "month": round(infra_month, 2),
             "total": round(infra_month / 30.0 * _elapsed_days, 2),
         }
-        # 자동수정 Claude 비용(Redis budget, 최근만) — 오늘 스냅샷
-        autofix_today = None
-        try:
-            import redis as _rd
-
-            _rc = _rd.from_url(settings.redis_url, decode_responses=True)
-            _dk = datetime.utcnow().strftime("%Y-%m-%d")
-            _sp = _rc.get(f"ada:budget:spend:{_dk}")
-            autofix_today = round(float(_sp), 4) if _sp else 0.0
-        except Exception:  # noqa: BLE001
-            autofix_today = None
-
         cost_overview = {
             "stages": stages_total,
             "llm": llm_by_win,
             "infra_items": _INFRA_MONTHLY_USD,
             "infra": infra_by_win,
-            "autofix_today_usd": autofix_today,
             "elapsed_days": round(_elapsed_days, 1),
             "totals": {wk: round(llm_by_win.get(wk, 0.0) + infra_by_win.get(wk, 0.0), 2) for wk in _WINS_COST},
             "note": (

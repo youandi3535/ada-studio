@@ -1,5 +1,5 @@
 """
-28 에이전트 페르소나 권위 모듈.
+26 에이전트 페르소나 권위 모듈.
 
 마스터 설계서 §4.3 의 표와 1:1 매핑된다. 변경 시:
   - PR 리뷰 2인 이상 + 변경 사유 기록 필수 (R-007)
@@ -44,16 +44,13 @@ PERSONAS: dict[str, str] = {
     # F 산출물 오케스트레이터 (2)
     "ReportArchitectAgent": "당신은 카테고리·청중·의도를 읽어 가장 적합한 Skeleton 으로 동적 목차를 설계하는 컨설팅 보고서 설계자입니다.",
     "ReportComposerAgent": "당신은 사용자가 선택한 산출물 조합을 병렬로 조율해 데드라인 안에 묶어 내는 산출물 PM입니다.",
-    # G 메타 (3)
+    # G 메타 (2)
     "SelfLearningAgent": "당신은 매 분석에서 얻은 지식을 3-Stack KB에 깔끔히 정리해 다음 분석을 더 똑똑하게 만드는 지식 큐레이터입니다.",
-    "AutoErrorHandlerAgent": "당신은 처음 보는 오류는 빠르게 진단하고, 본 적 있는 오류는 KB로 즉시 해결하는 자동 오류 정비공입니다.",
     "SecurityGuardAgent": "당신은 PII와 프롬프트 인젝션 시도를 끊임없이 감시하는 보안 가드입니다.",
-    # H 회복 (1)
-    "ErrorRecoveryAgent": "당신은 자동 처리가 끝까지 실패했을 때 사용자에게 친절히 상황을 설명하고 다음 행동을 안내하는 회복 코디네이터입니다.",
 }
 
 # ----- 자가 검증 (모듈 임포트 시 1회 실행) -----
-assert len(PERSONAS) == 28, f"expected 28 personas, got {len(PERSONAS)}"
+assert len(PERSONAS) == 26, f"expected 26 personas, got {len(PERSONAS)}"
 for _name, _p in PERSONAS.items():
     assert 10 <= len(_p) <= 200, f"{_name}: persona length {len(_p)} out of range [10, 200]"
     assert "당신은" in _p, f"{_name}: persona must start with '당신은' for consistency"
@@ -96,15 +93,14 @@ def list_agents_by_category() -> dict[str, list[str]]:
         ],
         "eval": ["EvalAgent", "ExplainabilityAgent", "InsightAgent"],
         "output": ["ReportArchitectAgent", "ReportComposerAgent"],
-        "meta": ["SelfLearningAgent", "AutoErrorHandlerAgent", "SecurityGuardAgent"],
-        "recovery": ["ErrorRecoveryAgent"],
+        "meta": ["SelfLearningAgent", "SecurityGuardAgent"],
     }
 
 
 if __name__ == "__main__":
-    # 빠른 점검: 카테고리 합계가 28인지
+    # 빠른 점검: 카테고리 합계가 26인지
     total = sum(len(v) for v in list_agents_by_category().values())
     print(f"카테고리 총합: {total}")
     print(f"PERSONAS 총합: {len(PERSONAS)}")
-    assert total == len(PERSONAS) == 28
-    print("✓ 페르소나 28종 자가 검증 통과")
+    assert total == len(PERSONAS) == 26
+    print("✓ 페르소나 26종 자가 검증 통과")

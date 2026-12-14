@@ -1,6 +1,6 @@
-"""ada.db.seeds — agent_registry 28행 시드.
+"""ada.db.seeds — agent_registry 26행 시드.
 
-Day02 §5 (v2 §5.5) — 28 에이전트 메타데이터 + persona 일괄 INSERT.
+Day02 §5 (v2 §5.5) — 26 에이전트 메타데이터 + persona 일괄 INSERT.
 ReportArchitectAgent 추가 (Phase 2 통합).
 """
 
@@ -52,15 +52,12 @@ AGENT_META: list[tuple[str, str, str, str]] = [
         "claude-opus-4-6",
     ),
     ("ReportComposerAgent", "output", "5종 산출물 fan-out + audit", "none"),
-    # G 메타 (3)
+    # G 메타 (2)
     ("SelfLearningAgent", "meta", "3-Stack KB 증류 (Postgres+파일 저장소+pgvector)", "none"),
-    ("AutoErrorHandlerAgent", "meta", "ErrorKB 매칭 → claude-cli 패치 자동 처리", "none"),
     ("SecurityGuardAgent", "meta", "LLM Guard PII / indirect injection 가드", "none"),
-    # H 회복 (1)
-    ("ErrorRecoveryAgent", "recovery", "최후 회복 + 사용자 친절 안내", "claude-opus-4-7"),
 ]
 
-assert len(AGENT_META) == 28, f"expected 28 agents, got {len(AGENT_META)}"
+assert len(AGENT_META) == 26, f"expected 26 agents, got {len(AGENT_META)}"
 
 # I/O 시그니처 — Day05~13 본문에서 본 형식대로 일관 유지
 AGENT_IO: dict[str, dict[str, list[str]]] = {
@@ -89,9 +86,7 @@ AGENT_IO: dict[str, dict[str, list[str]]] = {
     "ReportArchitectAgent": {"inputs": ["report_context"], "outputs": ["report_plan"]},
     "ReportComposerAgent": {"inputs": ["insights", "output_codes", "report_plan"], "outputs": ["artifacts"]},
     "SelfLearningAgent": {"inputs": ["job_id"], "outputs": ["kb_entries"]},
-    "AutoErrorHandlerAgent": {"inputs": ["error_event"], "outputs": ["patch_or_escalate"]},
     "SecurityGuardAgent": {"inputs": ["request_payload"], "outputs": ["security_verdict"]},
-    "ErrorRecoveryAgent": {"inputs": ["failure_log"], "outputs": ["user_message", "next_action"]},
 }
 
 CAPABILITY_MAP: dict[str, list[str]] = {
@@ -120,9 +115,7 @@ CAPABILITY_MAP: dict[str, list[str]] = {
     "ReportArchitectAgent": ["skeleton_picking", "narrative_design", "pyramid_validation"],
     "ReportComposerAgent": ["fan_out"],
     "SelfLearningAgent": ["kb_distill"],
-    "AutoErrorHandlerAgent": ["error_match", "patch_apply"],
     "SecurityGuardAgent": ["pii_guard", "injection_block"],
-    "ErrorRecoveryAgent": ["user_recovery"],
 }
 
 
@@ -136,7 +129,6 @@ RULE_SEED: list[dict[str, Any]] = [
     {"rule_code": "R-102", "title": "JSONB는 Pydantic 검증", "category": "db"},
     {"rule_code": "R-103", "title": "PII 로그 출력 금지", "category": "data"},
     {"rule_code": "R-202", "title": "Bulkhead prefetch=1", "category": "celery"},
-    {"rule_code": "R-403", "title": "자동 수정 패치 영역 제한", "category": "error"},
     {"rule_code": "R-501", "title": "KB 인용 강제", "category": "harness"},
     {"rule_code": "R-503", "title": "record_outcome 의무", "category": "harness"},
     {"rule_code": "R-504", "title": "자동 retraction", "category": "harness"},
@@ -163,7 +155,7 @@ _PERSONA_VERSION_BUMPS: dict[str, str] = {
 
 
 async def seed_agent_registry(session: AsyncSession) -> int:
-    """agent_registry 28 행 upsert. 이미 있으면 persona 업데이트만."""
+    """agent_registry 26 행 upsert. 이미 있으면 persona 업데이트만."""
     inserted = 0
     for name, role, desc, llm in AGENT_META:
         existing = await session.scalar(select(AgentRegistry).where(AgentRegistry.agent_name == name))

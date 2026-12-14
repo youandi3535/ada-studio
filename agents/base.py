@@ -281,8 +281,6 @@ class BaseAgent(abc.ABC):
                 e._ada_state = state.with_update(
                     error=error,
                     error_traceback=traceback.format_exc()[:8000],
-                    auto_fix_attempts=state.auto_fix_attempts + 1,
-                    next_agent="auto_error_handler",
                 )
             except Exception:
                 pass

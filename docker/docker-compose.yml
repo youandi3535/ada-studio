@@ -99,7 +99,6 @@ services:
       CUDA_VISIBLE_DEVICES: ""
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"
-      OLLAMA_CODER_MODEL: "qwen2.5-coder:7b"
       MLFLOW_TRACKING_URI: "file:///app/models_cache/mlruns"   # MLflow 서버 없이 파일 기록 (R-201)
       HF_HOME: /app/models_cache/hf   # 하네스 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
       ADA_STORE_DIR: /app/storage
@@ -194,7 +193,6 @@ services:
       #   .env 의 OLLAMA_BASE_URL 중복/불일치에 영향받지 않도록 api 와 동일하게 명시한다.
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"
-      OLLAMA_CODER_MODEL: "qwen2.5-coder:7b"
       HF_HOME: /app/models_cache/hf   # 하네스 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
       ADA_STORE_DIR: /app/storage
       ADA_BACKUP_DIR: /app/backups   # 로컬 백업 (orchestrator/backup_tasks.py, 이 워커에서만 실행)
@@ -250,13 +248,12 @@ services:
       CUDA_VISIBLE_DEVICES: ""
       PYTHONPATH: /app
       TZ: UTC   # 코드가 시간대 없는 UTC 시각을 DB 에 쓴다 — .env 의 TZ 와 무관하게 UTC 고정
-      # harness 워커(오류 자동수정)도 Ollama coder 호출 → .env 의존 대신 api 와 동일 명시.
+      # .env 의 OLLAMA_BASE_URL 중복/불일치에 영향받지 않도록 api 와 동일하게 명시한다.
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"
-      OLLAMA_CODER_MODEL: "qwen2.5-coder:7b"
       HF_HOME: /app/models_cache/hf   # 하네스 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
     extra_hosts:
-      - "host.docker.internal:host-gateway"   # Linux 호환 — auto_error_handler 의 3순위 Ollama 호출용
+      - "host.docker.internal:host-gateway"   # Linux 호환 — 컨테이너에서 호스트 Ollama 호출용
     depends_on:
       postgres:
         condition: service_healthy

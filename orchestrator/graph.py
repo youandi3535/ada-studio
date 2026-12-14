@@ -1,4 +1,4 @@
-"""orchestrator.graph — LangGraph v2 (27 노드: 26 일반 + auto_error_handler).
+"""orchestrator.graph — LangGraph v2 (25 노드). 노드 오류는 END 로 가고 runner 가 failed 로 끝낸다.
 
 Day04 v2 §1~§4 + ADR-006 Phase 1.
 PostgresSaver checkpointer 로 영속화.
@@ -14,12 +14,10 @@ from functools import wraps
 from typing import Any
 
 from ada.core.state import PipelineState
-from agents.auto_error_handler import AutoErrorHandlerAgent
 from agents.stubs import (
     AnalysisProposerAgent,
     DataProfilerAgent,
     EDAAgent,
-    ErrorRecoveryAgent,
     EvalAgent,
     ExplainabilityAgent,
     FeatureEngineerAgent,
@@ -112,14 +110,12 @@ def safe_node(agent_callable: Callable) -> Callable:
     """모든 일반 노드를 감싸는 어댑터.
 
     노드가 raise 한 예외에서 ``_ada_state`` 를 꺼내 state 로 반환 → 그래프는
-    정상 transition 으로 진행하고, route_after_* 가 ``state.error`` 보고
-    auto_error_handler 로 라우팅.
+    정상 transition 으로 진행하고, route_after_* 가 ``state.error`` 를 보면 END 로 보낸다
+    (runner 종착점이 failed 표시 + 실패 기록).
 
     uses_db_session 노드에는 전용 DB 세션을 주입한다(성공 시 commit, 예외 시
     rollback, 항상 self.session 복원). 세션 컨텍스트 자체 실패(연결 등)는 무세션으로 폴백해
     분석이 끊기지 않게 한다. commit 실패도 best-effort(분석 성공 > DB 기록).
-
-    auto_error_handler 자체는 wrap 하지 않음 (자기 호출 방지).
     """
 
     @wraps(agent_callable)
@@ -135,8 +131,6 @@ def safe_node(agent_callable: Callable) -> Callable:
             return state.with_update(
                 error=f"{type(e).__name__}: {e}"[:2000],
                 error_traceback=traceback.format_exc()[:8000],
-                auto_fix_attempts=state.auto_fix_attempts + 1,
-                next_agent="auto_error_handler",
             )
 
         session_cm = _agent_session_cm(agent_callable)
@@ -210,8 +204,6 @@ def safe_gate_node(agent_callable: Callable) -> Callable:
             return state.with_update(
                 error=f"{type(e).__name__}: {e}"[:2000],
                 error_traceback=traceback.format_exc()[:8000],
-                auto_fix_attempts=state.auto_fix_attempts + 1,
-                next_agent="auto_error_handler",
             )
 
     return wrapped
@@ -223,37 +215,24 @@ def safe_gate_node(agent_callable: Callable) -> Callable:
 def route_after_supervisor(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
-        if state.auto_fix_attempts >= state.max_auto_fix_attempts:
-            return "error_recovery"
-        return "auto_error_handler"
+        return "END"
     return state.next_agent or "intent_elicitor"
-
-
-def route_after_auto_handler(state: PipelineState) -> str:
-    if state.error is None:
-        return state.next_agent or "supervisor"
-    return "error_recovery"
 
 
 def route_after_validation(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
-        if state.auto_fix_attempts >= state.max_auto_fix_attempts:
-            return "error_recovery"
-        return "auto_error_handler"
-    # schema_validator 는 검증 실패 시에도 category 를 강제
-    # 변경하지 않고 warning 만 추가한 뒤 error=None + next_agent="gate_direction"
-    # 으로 진행시킨다 (22accff). validation.is_valid 만 보면 이 soft-fail 케이스가
-    # 무조건 error_recovery 로 빠져 "최대 자동 재시도 횟수 초과" 루프를 탔다.
-    return state.next_agent or "error_recovery"
+        return "END"
+    # schema_validator 는 검증 실패 시에도 category 를 강제 변경하지 않고 warning 만 추가한 뒤
+    # error=None + next_agent="gate_direction" 으로 진행시킨다(soft-fail). error 없이 END 로 가면
+    # runner 가 잡을 completed 로 잘못 표시하므로, 오류가 없을 때의 기본값은 gate_direction 이다.
+    return state.next_agent if state.next_agent == "gate_direction" else "gate_direction"
 
 
 def route_after_feature_engineer(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
-        if state.auto_fix_attempts >= state.max_auto_fix_attempts:
-            return "error_recovery"
-        return "auto_error_handler"
+        return "END"
     if state.preprocessing_plan and any(s.get("needs_review") for s in state.preprocessing_plan):
         return "preprocessing_choice"
     return "gate_model_strategy"
@@ -262,9 +241,7 @@ def route_after_feature_engineer(state: PipelineState) -> str:
 def route_after_metrics(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
-        if state.auto_fix_attempts >= state.max_auto_fix_attempts:
-            return "error_recovery"
-        return "auto_error_handler"
+        return "END"
     # 4단계 baseline 리루프: metrics_aggregator 가 next_agent 를
     #   preprocessing_strategist 로 지정하면 전처리부터 재시작(전 단계 롤백, 화면은 유지).
     if state.next_agent == "preprocessing_strategist":
@@ -275,9 +252,7 @@ def route_after_metrics(state: PipelineState) -> str:
 def route_after_gate_best_model(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
-        if state.auto_fix_attempts >= state.max_auto_fix_attempts:
-            return "error_recovery"
-        return "auto_error_handler"
+        return "END"
     g5 = state.gate_responses.get("G5", {})
     if g5.get("user_choice", {}).get("requires_finetune"):
         return "fine_tune_executor"
@@ -290,9 +265,7 @@ route_after_g4 = route_after_gate_best_model
 def route_after_eval(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
-        if state.auto_fix_attempts >= state.max_auto_fix_attempts:
-            return "error_recovery"
-        return "auto_error_handler"
+        return "END"
     _RELOOP_TARGETS = {"hyperparameter_tuner", "feature_engineer", "preprocessing_strategist"}
     if state.next_agent in _RELOOP_TARGETS:
         return state.next_agent
@@ -302,37 +275,22 @@ def route_after_eval(state: PipelineState) -> str:
 def route_after_g5(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
-        if state.auto_fix_attempts >= state.max_auto_fix_attempts:
-            return "error_recovery"
-        return "auto_error_handler"
+        return "END"
     return "report_composer"
 
 
 def route_after_report_composer(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
-        if state.auto_fix_attempts >= state.max_auto_fix_attempts:
-            return "error_recovery"
-        return "auto_error_handler"
+        return "END"
     return "self_learning_dispatch"
 
 
 def route_after_self_learning(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
-        if state.auto_fix_attempts >= state.max_auto_fix_attempts:
-            return "error_recovery"
-        return "auto_error_handler"
+        return "END"
     return "END"
-
-
-def route_after_error_recovery(state: PipelineState) -> str:
-    state = _coerce_to_pipeline_state(state)
-    if state.retry_count >= state.max_retries:
-        return "END"
-    if state.next_agent == "END":
-        return "END"
-    return "supervisor"
 
 
 # ---------------------------------------------------------------------------
@@ -371,8 +329,6 @@ def build_graph(checkpointer: Any | None = None) -> Any:
     g.add_node("gate_outputs", safe_gate_node(GATE_NODES["gate_outputs"]()))
     g.add_node("report_composer", safe_node(ReportComposerAgent()))
     g.add_node("self_learning_dispatch", safe_node(SelfLearningAgent()))
-    g.add_node("error_recovery", ErrorRecoveryAgent())
-    g.add_node("auto_error_handler", AutoErrorHandlerAgent())
 
     g.set_entry_point("supervisor")
 
@@ -403,8 +359,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
         {
             "intent_elicitor": "intent_elicitor",
             "data_profiler": "data_profiler",
-            "auto_error_handler": "auto_error_handler",
-            "error_recovery": "error_recovery",
+            "END": END,
         },
     )
     g.add_conditional_edges(
@@ -412,8 +367,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
         route_after_validation,
         {
             "gate_direction": "gate_direction",
-            "auto_error_handler": "auto_error_handler",
-            "error_recovery": "error_recovery",
+            "END": END,
         },
     )
     g.add_conditional_edges(
@@ -422,8 +376,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
         {
             "preprocessing_choice": "preprocessing_choice",
             "gate_model_strategy": "gate_model_strategy",
-            "auto_error_handler": "auto_error_handler",
-            "error_recovery": "error_recovery",
+            "END": END,
         },
     )
     g.add_conditional_edges(
@@ -432,8 +385,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
         {
             "gate_best_model": "gate_best_model",
             "preprocessing_strategist": "preprocessing_strategist",
-            "auto_error_handler": "auto_error_handler",
-            "error_recovery": "error_recovery",
+            "END": END,
         },
     )
     g.add_conditional_edges(
@@ -442,8 +394,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
         {
             "fine_tune_executor": "fine_tune_executor",
             "eval_agent": "eval_agent",
-            "auto_error_handler": "auto_error_handler",
-            "error_recovery": "error_recovery",
+            "END": END,
         },
     )
     g.add_conditional_edges(
@@ -454,8 +405,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
             "hyperparameter_tuner": "hyperparameter_tuner",
             "feature_engineer": "feature_engineer",
             "preprocessing_strategist": "preprocessing_strategist",
-            "auto_error_handler": "auto_error_handler",
-            "error_recovery": "error_recovery",
+            "END": END,
         },
     )
     g.add_conditional_edges(
@@ -463,18 +413,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
         route_after_g5,
         {
             "report_composer": "report_composer",
-            "auto_error_handler": "auto_error_handler",
-            "error_recovery": "error_recovery",
-        },
-    )
-    g.add_conditional_edges(
-        "auto_error_handler",
-        route_after_auto_handler,
-        {
-            "supervisor": "supervisor",
-            "error_recovery": "error_recovery",
-            "intent_elicitor": "intent_elicitor",
-            "data_profiler": "data_profiler",
+            "END": END,
         },
     )
     g.add_conditional_edges(
@@ -482,8 +421,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
         route_after_report_composer,
         {
             "self_learning_dispatch": "self_learning_dispatch",
-            "auto_error_handler": "auto_error_handler",
-            "error_recovery": "error_recovery",
+            "END": END,
         },
     )
     g.add_conditional_edges(
@@ -491,14 +429,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
         route_after_self_learning,
         {
             "END": END,
-            "auto_error_handler": "auto_error_handler",
-            "error_recovery": "error_recovery",
         },
-    )
-    g.add_conditional_edges(
-        "error_recovery",
-        route_after_error_recovery,
-        {"supervisor": "supervisor", "END": END},
     )
 
     # ---- 컴파일 (인터럽트 + 체크포인터) -------------------------------
