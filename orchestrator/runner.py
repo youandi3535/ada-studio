@@ -1,10 +1,8 @@
-"""orchestrator.runner — Celery 4 큐 + LangGraph 인보크 (Day04 v2).
+"""orchestrator.runner — Celery 2 큐 + LangGraph 인보크.
 
 큐 토폴로지:
-    pipeline  ← run_pipeline_task / resume_pipeline_task
-    training  ← train_model_task (Day08)
-    output    ← generate_output_task (Day12)
-    harness   ← distill_kb_task / decay_kb_task (Day09)
+    pipeline  ← ada.pipeline.run / ada.pipeline.resume / ada.backup.*
+    harness   ← ada.harness.* / ada.error_handler.* (beat 는 worker-harness 안에서 -B 로 실행)
 """
 
 from __future__ import annotations

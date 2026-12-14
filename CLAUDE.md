@@ -153,7 +153,7 @@ git push origin feat/{역할}-{주제}
 ### 9-1. 수정이 반영되는 방식
 - frontend: `../frontend:/app/frontend` 마운트 + `.streamlit/config.toml`(`fileWatcherType="poll"`, `runOnSave=true`)
   → 브라우저 새로고침(F5)이면 반영된다.
-- api·worker 코드(`ada/`, `api/`, `agents/`, `orchestrator/`, `pipelines/`, `tools/`, `outputs/`, `assets/`)도
+- api·worker 코드(`ada/`, `api/`(api 만), `agents/`, `orchestrator/`, `pipelines/`, `tools/`, `outputs/`, `assets/`)도
   `docker/docker-compose.yml` 이 원본 폴더를 컨테이너에 마운트한다. 파이썬은 이미 읽은 모듈을 다시 읽지 않으므로
   **컨테이너를 재시작**하면 반영된다(빌드 불필요):
   ```bash

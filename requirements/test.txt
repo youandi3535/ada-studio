@@ -68,4 +68,4 @@ pytest-cov==5.0.0
 pytest-mock==3.14.0
 
 # 코드 품질 (ruff 는 pre-commit 이 관리 — 여기서 제외, 재설치 시 Windows 권한 오류 발생)
-# ruff 는 별도 설치: pip install ruff==0.4.5
+# ruff 는 requirements/dev.txt 의 ruff==0.15.15 를 쓴다 (CI 와 같은 버전)

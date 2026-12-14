@@ -137,7 +137,7 @@ scripts/restore_backup.sh backups/ada-db-<시각>.dump backups/ada-files-<시각
 ### 5. 코드 수정 반영
 
 - `frontend/` 는 컨테이너에 마운트돼 있어 브라우저 새로고침이면 반영됩니다.
-- `ada/`·`api/`·`agents/`·`orchestrator/`·`pipelines/`·`tools/`·`outputs/`·`assets/` 도 마운트돼 있어 컨테이너를 재시작하면 반영됩니다:
+- `ada/`·`api/`(api 만)·`agents/`·`orchestrator/`·`pipelines/`·`tools/`·`outputs/`·`assets/` 도 마운트돼 있어 컨테이너를 재시작하면 반영됩니다:
   ```bash
   docker restart ada-api ada-worker-pipeline ada-worker-harness
   ```
