@@ -10,15 +10,11 @@
 # 바꾸는 것
 #   - name: ada-local          → 볼륨·네트워크 이름을 ada-local 로 고정
 #   - image: ada-local/*:dev   → ghcr.io 이미지를 내려받지 않고 로컬에서 빌드
-#   - TORCH_REQ                → 맥 arm64 에서도 설치되는 CPU torch
 # ports 는 여기서 다시 쓰지 않는다 (compose 는 ports 를 덮어쓰지 않고 이어 붙임).
 # =============================================================
 name: ada-local
 
 x-local-worker: &local-worker
-  build:
-    args:
-      TORCH_REQ: requirements/torch-cpu-local.txt
   image: ada-local/ada-worker:dev
   environment:
     MLFLOW_TRACKING_URI: "file:///app/models_cache/mlruns"
@@ -26,9 +22,6 @@ x-local-worker: &local-worker
 
 services:
   api:
-    build:
-      args:
-        TORCH_REQ: requirements/torch-cpu-local.txt
     image: ada-local/ada-api:dev
     environment:
       MLFLOW_TRACKING_URI: "file:///app/models_cache/mlruns"

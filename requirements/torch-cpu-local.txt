@@ -1,5 +1,0 @@
-# 로컬 개발 전용 torch (docker/docker-compose.local.yml 이 빌드 인자 TORCH_REQ 로 지정)
-# - 버전 꼬리표(+cpu) 없이 적어야 x86_64(+cpu 휠)와 arm64(꼬리표 없는 휠) 모두 설치된다 (PEP 440).
-# - 운영 이미지는 torch-cu121.txt / torch-cpu.txt 를 그대로 쓴다.
---extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.3.1
