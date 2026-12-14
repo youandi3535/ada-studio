@@ -1,4 +1,4 @@
-"""agents.handlers.tabular.calibration — 확률 보정 (jh 담당, Day 11++).
+"""agents.handlers.tabular.calibration — 확률 보정.
 
 문제 정의
 ========
@@ -22,7 +22,7 @@ expected loss, prioritization)이 다 깨짐.
   - val 샘플 < 50 → skip (ECE 신뢰 불가)
   - 모델 재로드 실패 → skip
 
-저장 위치 (jh 영역)
+저장 위치 (tabular 영역)
 ==================
 state.category_extras["tabular"]["calibration"] = {
     "ece_before"            : float — 보정 전 ECE
@@ -30,7 +30,7 @@ state.category_extras["tabular"]["calibration"] = {
     "method"                : "platt" | "isotonic" | None
     "methods_tried"         : dict{name: ece} — 시도한 모든 방법
     "improvement_ratio"     : float — ece_after / ece_before (0~1, 낮을수록 개선)
-    "reliability_chart_path": str | None — MinIO 차트 경로
+    "reliability_chart_path": str | None — 파일 저장소 차트 경로
     "n_samples_used"        : int
     "skipped_reason"        : str | None
 }
@@ -279,7 +279,7 @@ def _skipped_result(reason: str) -> dict[str, Any]:
 
 
 def _serialize_calibrator(calibrator: Any, method: str, state: Any) -> str | None:
-    """학습된 calibrator 를 joblib 로 직렬화 → MinIO 업로드 → 경로 반환.
+    """학습된 calibrator 를 joblib 로 직렬화 → 파일 저장소 업로드 → 경로 반환.
 
     실패 시 None (graceful — calibrate() 가 skipped_reason 안 채움. 산출물 표
     + insight 는 측정값만 그대로 표시. serving 적용은 calibrator 없으면 skip).
@@ -289,17 +289,16 @@ def _serialize_calibrator(calibrator: Any, method: str, state: Any) -> str | Non
 
         import joblib
 
-        from tools.minio_tool import get_minio_client
+        from tools.file_store import get_store
 
         buf = io.BytesIO()
         joblib.dump({"calibrator": calibrator, "method": method}, buf)
         buf.seek(0)
 
-        mc = get_minio_client()
+        store = get_store()
         job_id = getattr(state, "job_id", "no-job")
         key = f"calibrators/tabular/{job_id}/{method}.joblib"
-        mc.upload_bytes(buf.read(), key)
-        return f"s3://{mc.bucket}/{key}"
+        return store.upload_bytes(buf.read(), key)
     except Exception as exc:
         logger.warning("calibrator_serialize_failed: %s", exc)
         return None
@@ -331,7 +330,7 @@ def apply_calibration(state: Any, raw_proba: Any) -> Any:
     if not method:
         return raw
 
-    # 경로 1: MinIO 에서 calibrator joblib 다운로드
+    # 경로 1: 파일 저장소 에서 calibrator joblib 다운로드
     path = cal_info.get("calibrator_minio_path")
     if path:
         try:
@@ -339,11 +338,11 @@ def apply_calibration(state: Any, raw_proba: Any) -> Any:
 
             import joblib
 
-            from tools.minio_tool import get_minio_client
+            from tools.file_store import get_store
 
-            mc = get_minio_client()
-            key = mc.object_key(path)
-            blob = mc.download_bytes(key)
+            store = get_store()
+            key = store.object_key(path)
+            blob = store.download_bytes(key)
             payload = joblib.load(io.BytesIO(blob))
             calibrator = payload.get("calibrator")
             if callable(calibrator):
@@ -466,7 +465,7 @@ def calibrate(state: Any) -> dict[str, Any]:
         chart_path = _build_reliability_chart(y_true, y_proba, methods_tried, best_method, ece_before, state)
 
         # honest gap closure — best method 로 전체 val 에 fit 한 calibrator 직렬화
-        # → MinIO 업로드. apply_calibration() 이 이걸 읽어 serving 시점에 적용.
+        # → 파일 저장소 업로드. apply_calibration() 이 이걸 읽어 serving 시점에 적용.
         if best_method == "platt":
             best_calibrator = fit_platt(y_true, y_proba)
         elif best_method == "isotonic":
@@ -516,7 +515,7 @@ def _build_reliability_chart(
         import matplotlib.pyplot as plt
         import numpy as np
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         model_name = (getattr(state, "best_model", None) or {}).get("model_name", "모델")
 
@@ -574,7 +573,7 @@ def _build_reliability_chart(
 
         fig.tight_layout()
 
-        return save_chart_to_minio(fig, kind="tabular/reliability_diagram", job_id=getattr(state, "job_id", ""))
+        return save_chart(fig, kind="tabular/reliability_diagram", job_id=getattr(state, "job_id", ""))
     except Exception as exc:
         logger.warning("reliability_chart_failed: %s", exc)
         return None

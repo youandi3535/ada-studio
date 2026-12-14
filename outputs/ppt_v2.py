@@ -9,16 +9,16 @@ V2 는 ``state.report_plan`` (ReportArchitect 가 생성한 동적 목차) 을 �
     - 슬라이드마다 REGISTRY.best_for(sl, ctx) 로 fit 점수 최고 템플릿 선택
     - 카테고리별 palette·classification·footer 자동 적용
 
-폴백 정책 (silent-safe):
-    1. state.report_plan 없음           → V1 으로 폴백 (legacy 동작 보존)
-    2. report_plan 있으나 designer 실패 → V1 으로 폴백
+폴백 정책:
+    1. state.report_plan 없음           → V1 으로 폴백 (경고 로그)
+    2. report_plan 있으나 designer 실패 → V1 으로 폴백 (경고 로그)
     3. V1 도 예외                       → ReportComposer 가 catch (None path)
-
-HJ 2026-06-08 — Phase 2 통합 (designer 전환).
+    ADA_STRICT_PPT=1 이면 1·2 를 예외로 드러낸다.
 """
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from outputs.base import OutputGenerator, reattach_pii
@@ -96,7 +96,14 @@ class PresentationGeneratorV2(OutputGenerator):
 
     # ------------------------------------------------------------------
     def _fallback_v1(self, **kwargs: Any) -> str:
-        """V1 PresentationGenerator 위임. 동일 job_id·output_code 유지."""
+        """V1 PresentationGenerator 위임. 동일 job_id·output_code 유지.
+
+        V1 폴백은 디자인 PPT 가 깨진 신호이므로 항상 경고를 남기고,
+        ADA_STRICT_PPT=1 이면 폴백 대신 예외로 드러낸다 (테스트·점검용).
+        """
+        self.logger_warn("ppt_v2_fallback_v1", "디자인 PPT 대신 V1 로 생성")
+        if os.environ.get("ADA_STRICT_PPT") == "1":
+            raise RuntimeError("ADA_STRICT_PPT=1 — V1 폴백 금지")
         legacy = _LegacyPresentationGenerator(self.job_id)
         return legacy.generate(**kwargs)
 

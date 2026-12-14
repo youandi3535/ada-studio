@@ -1,4 +1,4 @@
-"""tests.handlers.tabular.test_shap_explainability — SHAP 본구현 검증 (jh, Day 11++).
+"""tests.handlers.tabular.test_shap_explainability — SHAP 본구현 검증.
 
 검증 범위:
   1. explainer 자동 선택 (TreeExplainer/LinearExplainer/KernelExplainer 분기)
@@ -69,9 +69,6 @@ class TestExplainerSelection:
 
     def test_linear_for_lasso(self):
         assert shap_mod._select_explainer_type("Lasso", "tabular_ml") == "linear"
-
-    def test_kernel_for_dl_category(self):
-        assert shap_mod._select_explainer_type("RandomForest", "tabular_dl") == "kernel"
 
     def test_kernel_for_unknown_model(self):
         assert shap_mod._select_explainer_type("MysteryModel", "tabular_ml") == "kernel"

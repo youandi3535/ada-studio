@@ -45,16 +45,6 @@ class TestTargetEncoding:
         assert "Sex__te" in df_out.columns
         assert "Sex" not in df_out.columns
 
-    def test_te_skipped_for_dl(self, tab_df, tab_dl_state):
-        """tabular_dl → target_encoding 실행해도 column __te 안 만들어야 함.
-        (plan 수준에서 skip; 직접 호출 시에도 category_extras에 encoder 저장됨)"""
-        # plan()이 DL에서 TE step 생성 안 하는지 검증
-        from agents.handlers.tabular.preprocessor import plan
-
-        steps = plan(tab_dl_state)
-        names = [s["name"] for s in steps]
-        assert "target_encoding" not in names
-
     def test_te_produces_te_suffix(self, tab_df, tab_state):
         """출력 컬럼이 {col}__te 접미사."""
         step = {
@@ -140,15 +130,6 @@ class TestClassWeight:
         cw = _artifacts(state_out)["class_weight"]
         assert cw["strategy"] == "disabled_due_to_smote"
 
-    def test_cw_dl_stores_imbalance_strategy(self, tab_df, tab_dl_state):
-        """tabular_dl → dl_imbalance_strategy artifact 저장."""
-        step = {"name": "class_weight_compute", "params": {"cap_value": 100}}
-        _, state_out = _apply_step(tab_df, step, tab_dl_state)
-        arts = _artifacts(state_out)
-        assert arts.get("dl_imbalance_strategy") is not None
-        assert "sampler_weights" in arts["dl_imbalance_strategy"]
-
-
 # ---------------------------------------------------------------------------
 # SMOTE: #11~#17 — SMOTE Resample
 # ---------------------------------------------------------------------------
@@ -191,17 +172,6 @@ class TestSmoteResample:
             "params": {},
         }
         _, state_out = _apply_step(tab_df, step, tab_state_regression)
-        smote = _artifacts(state_out).get("smote_meta") or {}
-        assert smote.get("applied") is not True
-
-    def test_smote_skipped_gate2_dl(self, tab_df_extreme_imbalance, tab_dl_state):
-        """tabular_dl → gate2 실패, SMOTE skip."""
-        step = {
-            "name": "smote_resample",
-            "columns": [],
-            "params": {},
-        }
-        _, state_out = _apply_step(tab_df_extreme_imbalance, step, tab_dl_state)
         smote = _artifacts(state_out).get("smote_meta") or {}
         assert smote.get("applied") is not True
 
@@ -281,15 +251,6 @@ class TestVifDrop:
         df_out, state_out = _apply_step(tab_df_collinear, step, tab_state)
         dropped = _artifacts(state_out)["vif_dropped"]
         assert len(dropped) > 0
-
-    def test_vif_skipped_for_dl_via_plan(self, tab_df_collinear, tab_dl_state):
-        """tabular_dl → plan()에서 vif_drop 생성 안 함."""
-        from agents.handlers.tabular.preprocessor import plan
-
-        state = _state_with_profile(tab_dl_state, vif_top={"Age_copy_0": 50.0}, numeric_count=8)
-        steps = plan(state)
-        names = [s["name"] for s in steps]
-        assert "vif_drop" not in names
 
     def test_vif_protects_hint_columns(self, tab_df_collinear, tab_state):
         """vif_protect_columns → 보호 컬럼은 drop 안 됨."""
@@ -651,27 +612,6 @@ class TestIntegration:
         arts = _artifacts(state_out)
         assert "preprocess_artifacts" in state_out.category_extras["tabular"]
 
-    def test_full_pipeline_tab_dl(self, tab_df, tab_dl_state):
-        """tabular_dl 전체 파이프라인: label_encoding 경로 검증."""
-        from agents.handlers.tabular.preprocessor import apply, plan
-
-        state = _state_with_profile(
-            tab_dl_state,
-            cardinality_levels={"Sex": "low"},
-            n_rows=len(tab_df),
-        )
-        steps = plan(state)
-        names = [s["name"] for s in steps]
-        assert "label_encoding" in names
-        assert "target_encoding" not in names
-
-        df_out, state_out = apply(tab_df, steps, state)
-        assert isinstance(df_out, pd.DataFrame)
-
-        # DL label encoding: Sex should be numeric
-        if "Sex" in df_out.columns:
-            assert pd.api.types.is_numeric_dtype(df_out["Sex"])
-
     def test_apply_returns_tuple(self, tab_df, tab_state):
         """apply() 반환값이 (df, state) 튜플."""
         from agents.handlers.tabular.preprocessor import apply
@@ -694,34 +634,9 @@ class TestIntegration:
         result = plan(tab_state)
         assert isinstance(result, list)
 
-    def test_class_weight_adapters_sklearn(self):
-        """to_sklearn adapter 기본 동작."""
-        from agents.handlers.tabular._class_weight_adapters import to_sklearn
-
-        w = {0: 0.66, 1: 2.08}
-        result = to_sklearn(w)
-        assert result[0] == pytest.approx(0.66)
-        assert result[1] == pytest.approx(2.08)
-
-    def test_class_weight_adapters_xgboost_binary(self):
-        """to_xgboost_binary: scale_pos_weight = w_minority / w_majority."""
-        from agents.handlers.tabular._class_weight_adapters import to_xgboost_binary
-
-        w = {0: 0.66, 1: 2.08}
-        spw = to_xgboost_binary(w)
-        assert spw == pytest.approx(2.08 / 0.66, rel=1e-3)
-
-    def test_class_weight_adapters_catboost(self):
-        """to_catboost: 오름차순 리스트."""
-        from agents.handlers.tabular._class_weight_adapters import to_catboost
-
-        w = {1: 2.08, 0: 0.66}
-        result = to_catboost(w)
-        assert result == pytest.approx([0.66, 2.08])
-
 
 # ---------------------------------------------------------------------------
-# Day 11 (jh) — apply_split: leakage-safe entry tests
+# Day 11 — apply_split: leakage-safe entry tests
 # ---------------------------------------------------------------------------
 
 
@@ -773,7 +688,7 @@ class TestApplySplitLeakageGuard:
     def test_id_like_drop_removes_pk_from_all_splits(self):
         """★ S13 누수 가드 — id_like_drop 스텝이 train/val/test 모두에서 PK 제거.
 
-        jh 2026-06-13 — profiler 가 id_like 를 감지해도 실행 핸들러가 없어
+        profiler 가 id_like 를 감지해도 실행 핸들러가 없어
         PassengerId 류 PK 가 모델·SHAP 에 남던 결함의 회귀 방지. 핸들러가
         apply()(train)·_transform_only(val/test) 양쪽에서 동일 컬럼을 제거해야 한다.
         """
@@ -879,9 +794,9 @@ class TestApplySplitLeakageGuard:
         assert len(result) == 4
 
     def test_apply_split_registered_as_capability(self):
-        """HANDLER_REGISTRY 자동 등록 확인 (HJ 영역 _base.py 변경 검증)."""
+        """HANDLER_REGISTRY 자동 등록 확인 (_base.py 변경 검증)."""
         import agents.handlers.tabular  # noqa: F401
         from agents.handlers import HANDLER_REGISTRY
 
-        for cat in ("tabular_ml", "tabular_dl"):
+        for cat in ("tabular_ml",):
             assert "apply_split" in HANDLER_REGISTRY.get(cat, {}), f"{cat} 에 apply_split 미등록"

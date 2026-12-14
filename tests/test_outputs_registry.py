@@ -1,10 +1,10 @@
-"""산출물 5종 등록 자가 검증."""
+"""산출물 등록 자가 검증 — PPT(OUT-01) 1종."""
 from __future__ import annotations
 
 
 def test_generator_count():
     from outputs import GENERATORS
-    assert set(GENERATORS.keys()) == {"OUT-01", "OUT-02", "OUT-03", "OUT-04", "OUT-07"}
+    assert set(GENERATORS.keys()) == {"OUT-01"}
 
 
 def test_generator_codes():

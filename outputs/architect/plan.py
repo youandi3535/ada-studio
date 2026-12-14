@@ -160,7 +160,7 @@ class ReportPlan:
 
     skeleton: str = ""  # "SCQA" | "PSI" | "Pyramid" | ...
     audience: str = "analyst"  # 청중 final
-    output_form: str = "pptx"  # "pptx" | "pdf" | "html" | "md"
+    output_form: str = "pptx"
     slide_count_target: int = 14  # length_adjuster 결과
     sections: list[SectionSpec] = field(default_factory=list)
     narrative_thread: NarrativeThread = field(default_factory=NarrativeThread)

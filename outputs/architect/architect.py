@@ -12,9 +12,7 @@
     7. CitationManager 색인 빌드 + ref_id 적용.
     8. Completeness 게이트 — block 사유 있으면 RuntimeError.
 
-HJ 2026-06-08 — Skeleton 4종 완성 (ML Pitch · DL Pitch · Timeseries Pitch · Anomaly Pitch).
-4 카테고리 모두 자체 skeleton 보유. Anomaly Pitch 는 6 도메인 (fraud · industrial_iot ·
-system_logs · security · quality_control · medical) 자동 적응.
+Skeleton 은 ML Pitch(tabular_ml) 1종.
 """
 
 from __future__ import annotations
@@ -53,7 +51,7 @@ def build_plan(
 
     Args:
         ctx: 정규화된 ReportContext (outputs.context.builder.build_report_context 통과본).
-        output_form: 최종 출력 형식 — "pptx" | "pdf" | "html" | "md".
+        output_form: 최종 출력 형식 — "pptx".
         skeleton_override: 사용자가 G7 에서 강제 선택한 Skeleton 이름.
         kb_results/web_results/benchmarks: DomainEnricher 입력 — None 이면 스킵.
         enforce_completeness: True 면 block 사유 발견 시 RuntimeError.
@@ -133,22 +131,11 @@ def build_plan(
 def pick_skeleton(ctx: ReportContext, profile: dict[str, Any]) -> str:
     """ReportContext + 청중 profile 로부터 적합 Skeleton 1개 선정.
 
-    카테고리 우선 라우팅 (4 카테고리 모두 등록 완료):
-        tabular_ml         → ML Pitch
-        tabular_dl         → DL Pitch
-        timeseries         → Timeseries Pitch
-        anomaly_detection  → Anomaly Pitch (6 도메인 자동 적응)
+    카테고리 우선 라우팅: tabular_ml → ML Pitch. 그 외는 DEFAULT_SKELETON.
     """
     cat = ctx.meta.category
 
-    # 카테고리별 라우팅
-    if cat == "tabular_dl":
-        return "DL Pitch"
     if cat == "tabular_ml":
         return "ML Pitch"
-    if cat == "timeseries":
-        return "Timeseries Pitch"
-    if cat == "anomaly_detection":
-        return "Anomaly Pitch"
 
     return DEFAULT_SKELETON

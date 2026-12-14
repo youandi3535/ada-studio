@@ -1,7 +1,7 @@
-"""agents.handlers.tabular.explainability — 정형 모델 SHAP 본구현 (jh 담당).
+"""agents.handlers.tabular.explainability — 정형 모델 SHAP 본구현.
 
 Day 11++ — insight payload 의 shap_top 키가 빈값이던 문제 해결.
-실제 SHAP 값으로 채워 산출물(insight 텍스트, OUT-07 MD, PPT 슬라이드 14)에
+실제 SHAP 값으로 채워 산출물(insight 텍스트, PPT 슬라이드 14)에
 "왜 이 예측이 나왔는지" 정보 노출.
 
 Explainer 자동 선택
@@ -18,22 +18,22 @@ Explainer 자동 선택
   - n_rows > 5000 → 1000 행 샘플링
   - shap 라이브러리 import 실패 → skip (graceful)
 
-저장 위치 (jh 영역, state.category_extras)
+저장 위치 (tabular 영역, state.category_extras)
 =========================================
 state.category_extras["tabular"]["shap"] = {
     "shap_top_features"     : list[dict] — [{feature, mean_abs_shap, sign}] top-N
-    "shap_summary_path"     : str | None — beeswarm 차트 MinIO 경로
+    "shap_summary_path"     : str | None — beeswarm 차트 저장소 키
     "shap_dependence_paths" : list[str]  — top-3 feature dependence 차트
     "explainer_type"        : "tree" | "linear" | "kernel"
     "n_samples_used"        : int
     "skipped_reason"        : str | None
 }
 
-Insight·output_extras 가 이 키를 직접 읽음. 향후 HJ 가 agents/explainability.py
+Insight·output_extras 가 이 키를 직접 읽음. 향후 agents/explainability.py
 dispatcher 에 "explain" capability 호출을 연결하면 state.explanations 에도
 자동 머지될 수 있도록 동일 페이로드 형식으로 explain() 도 노출.
 
-진입함수 (jh 영역)
+진입함수 (tabular 영역)
 =================
   - explain(state) -> dict       : 위 dict 그대로 반환 (dispatcher 용)
   - shap_summary_chart(state)    : output_extras 가 호출 (charts 리스트에 추가)
@@ -73,8 +73,6 @@ _DEPENDENCE_TOP_K = 3
 
 def _select_explainer_type(model_name: str, category: str) -> str:
     """모델명 + 카테고리로 explainer 종류 결정."""
-    if category == "tabular_dl":
-        return "kernel"
     if model_name in _TREE_MODELS:
         return "tree"
     if model_name in _LINEAR_MODELS:
@@ -148,7 +146,7 @@ def _shap_values_to_top(
     if _synthetic_names:
         feature_names = [f"feature_{i}" for i in range(n_features)]
 
-    # jh 2026-06-14 — 원-핫 인코딩 컬럼을 베이스 피처로 합산 집계 (Sex_male+Sex_female→Sex,
+    # 원-핫 인코딩 컬럼을 베이스 피처로 합산 집계 (Sex_male+Sex_female→Sex,
     # Embarked_C/Q/S→Embarked). '<base>_<value>' 형태이고 같은 base 형제가 2개 이상일 때만
     # 묶어, 단일 언더스코어 피처(charge_per_tenure 등) 오병합을 방지한다.
     import re as _re
@@ -287,12 +285,12 @@ def _build_summary_chart(
     feature_names: list[str],
     state: Any,
 ) -> str | None:
-    """SHAP beeswarm summary chart → MinIO."""
+    """SHAP beeswarm summary chart → 파일 저장소."""
     try:
         import matplotlib.pyplot as plt
         import shap as _shap
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         # multi-class 면 class 0 사용 (일관성)
         sv = shap_values[0] if isinstance(shap_values, list) else shap_values
@@ -306,7 +304,7 @@ def _build_summary_chart(
         fig.suptitle(f"SHAP Summary — {model_name}", fontsize=12)
         fig.tight_layout()
 
-        return save_chart_to_minio(fig, kind="tabular/shap_summary", job_id=getattr(state, "job_id", ""))
+        return save_chart(fig, kind="tabular/shap_summary", job_id=getattr(state, "job_id", ""))
     except Exception as exc:
         logger.warning("shap_summary_chart_failed: %s", exc)
         return None
@@ -319,13 +317,13 @@ def _build_dependence_charts(
     top_features: list[dict[str, Any]],
     state: Any,
 ) -> list[str]:
-    """top-3 feature 의 SHAP dependence plot → MinIO."""
+    """top-3 feature 의 SHAP dependence plot → 파일 저장소."""
     paths: list[str] = []
     try:
         import matplotlib.pyplot as plt
         import shap as _shap
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         sv = shap_values[0] if isinstance(shap_values, list) else shap_values
         if hasattr(sv, "ndim") and sv.ndim == 3:
@@ -347,7 +345,7 @@ def _build_dependence_charts(
                 fig = plt.gcf()
                 fig.suptitle(f"SHAP Dependence — {feat}", fontsize=11)
                 fig.tight_layout()
-                path = save_chart_to_minio(fig, kind=f"tabular/shap_dependence_{feat}", job_id=job_id)
+                path = save_chart(fig, kind=f"tabular/shap_dependence_{feat}", job_id=job_id)
                 if path:
                     paths.append(path)
             except Exception as exc:

@@ -1,9 +1,9 @@
 """orchestrator.training_tasks — ``ada.training.*`` Celery 태스크.
 
 운영 의도:
-    무거운 학습(특히 GPU 가속이 필요한 DL 모델)을 별도 워커 컨테이너
-    (학원 서버 worker-training, GTX 1060 3GB) 로 위임해 VPS worker-pipeline
+    무거운 학습을 별도 워커 컨테이너(worker-training)로 위임해 worker-pipeline
     이 다른 단계(전처리·EDA·평가·인사이트) 를 빠르게 진행하도록 한다.
+    현재 HEAVY_MODELS 는 비어 있어 모든 학습이 worker-pipeline 에서 인라인 실행된다.
 
 라우팅:
     ``orchestrator.runner.celery_app.conf.task_routes`` 에 이미
@@ -19,9 +19,8 @@
         )
         info = async_result.get(timeout=settings.training_task_timeout_sec)
 
-    학원 워커가 응답 없으면 타임아웃 → caller 가 CPU 인라인 폴백.
+    training 워커가 응답 없으면 타임아웃 → caller 가 CPU 인라인 폴백.
 
-수정 권한: **HJ 단독** (orchestrator/ 전체).
 """
 
 from __future__ import annotations
@@ -40,22 +39,8 @@ _log = get_logger("training_tasks")
 # 무거운 모델 화이트리스트 — TrainingExecutorAgent 도 동일 셋을 import.
 # 한 곳에서 관리해 두 파일이 어긋나지 않게 함.
 # ---------------------------------------------------------------------------
-HEAVY_MODELS: frozenset[str] = frozenset(
-    {
-        # tabular_dl — 전부 무거움 (Transformer 계열)
-        "TabTransformer",
-        "FTTransformer",
-        "TabPFN",
-        # timeseries DL — Transformer 계열만. ARIMA/SARIMA/Prophet 은 CPU 인라인.
-        "Informer",
-        "TFT",
-        "PatchTST",
-        # anomaly DL — AutoEncoder + Transformer 계열. IsolationForest/LOF/OCSVM 은 CPU.
-        "AutoEncoder",
-        "TranAD",
-        "AnomalyTransformer",
-    }
-)
+# tabular_ml 모델(RF/XGBoost/LightGBM/CatBoost)은 모두 CPU 인라인 학습 → 현재 비어 있음.
+HEAVY_MODELS: frozenset[str] = frozenset()
 
 
 def is_heavy_model(model_name: str) -> bool:
@@ -64,13 +49,13 @@ def is_heavy_model(model_name: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# train_model_task — 단일 모델 학습을 학원 워커에 위임
+# train_model_task — 단일 모델 학습을 training 워커에 위임
 # ---------------------------------------------------------------------------
 @celery_app.task(
     bind=True,
     name="ada.training.run",
     queue="training",
-    # 학원 GPU 워커 hard time limit — pipeline 큐와 동일 30 분.
+    # training 워커 hard time limit — pipeline 큐와 동일 30 분.
     time_limit=settings.pipeline_timeout_min * 60,
     soft_time_limit=settings.pipeline_timeout_min * 60 - 60,
     max_retries=0,  # 학습은 재시도 비용이 커서 caller 가 폴백 결정.
@@ -85,10 +70,10 @@ def train_model_task(
     params: dict[str, Any] | None = None,
     seed: int = 42,
 ) -> dict[str, Any]:
-    """단일 모델 학습 → 평가 → MinIO 저장 → 메타데이터 반환.
+    """단일 모델 학습 → 평가 → 파일 저장소 저장 → 메타데이터 반환.
 
     state 객체는 Celery 직렬화에 부적합하므로 **스칼라 + file_id** 만 인자로 받는다.
-    데이터는 MinIO 에서 직접 로드한다 (``load_dataframe_from_state`` 와 동일 경로).
+    데이터는 파일 저장소 에서 직접 로드한다 (``load_dataframe_from_state`` 와 동일 경로).
 
     Returns
     -------
@@ -104,11 +89,11 @@ def train_model_task(
     publish_progress(job_id, "training_executor", f"{model_name} 학습 시작 (GPU 워커)")
 
     try:
-        # 1) 데이터 로드 — load_dataframe_from_state 와 동일한 MinIO 경로 규약.
+        # 1) 데이터 로드 — load_dataframe_from_state 와 동일한 저장소 키 규약.
         #    state.file_id 가 인자 file_id 와 동일하므로 가벼운 어댑터 사용.
-        from tools.minio_tool import get_minio_client
+        from tools.file_store import get_store
 
-        client = get_minio_client()
+        client = get_store()
         keys = client.list_objects(prefix=f"uploads/{file_id}/")
         if keys:
             object_name = keys[0]
@@ -128,29 +113,20 @@ def train_model_task(
             X_arr = df.select_dtypes(include=[np.number]).fillna(0).values
             y_arr = np.zeros(len(df))
 
-        # 3) train / val split — 시계열은 시간순
-        if category == "timeseries":
-            split = int(len(X_arr) * 0.8)
-            X_tr, X_val = X_arr[:split], X_arr[split:]
-            y_tr, y_val = y_arr[:split], y_arr[split:]
-        else:
-            from sklearn.model_selection import train_test_split
+        # 3) train / val split
+        from sklearn.model_selection import train_test_split
 
-            X_tr, X_val, y_tr, y_val = train_test_split(
-                X_arr,
-                y_arr,
-                test_size=0.2,
-                random_state=seed,
-                stratify=y_arr if category in ("tabular_ml", "tabular_dl") and len(set(y_arr.tolist())) <= 20 else None,
-            )
+        X_tr, X_val, y_tr, y_val = train_test_split(
+            X_arr,
+            y_arr,
+            test_size=0.2,
+            random_state=seed,
+            stratify=y_arr if len(set(y_arr.tolist())) <= 20 else None,
+        )
 
         # 4) 카테고리 task 결정
-        if category in ("tabular_ml", "tabular_dl") and len(set(y_arr.tolist())) <= 20:
+        if len(set(y_arr.tolist())) <= 20:
             task_kind = "classification"
-        elif category == "timeseries":
-            task_kind = "forecasting"
-        elif category == "anomaly_detection":
-            task_kind = "anomaly_detection"
         else:
             task_kind = "regression"
 
@@ -230,11 +206,11 @@ def train_model_task(
 
 
 # ---------------------------------------------------------------------------
-# ping — 학원 워커 헬스체크용 (toplogy B 가이드의 셋업 검증 단계)
+# ping — training 워커 헬스체크용
 # ---------------------------------------------------------------------------
 @celery_app.task(name="ada.training.ping", queue="training")
 def training_ping() -> str:
-    """학원 worker-training 가 task 를 실제로 수신하는지 확인용.
+    """worker-training 가 task 를 실제로 수신하는지 확인용.
 
     셋업 가이드:
         from orchestrator.training_tasks import training_ping

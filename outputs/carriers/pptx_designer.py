@@ -19,16 +19,13 @@ from outputs.architect.plan import ReportPlan, SlideSpec
 from outputs.carriers.design_hint_helpers import (
     check_and_log_miss,
     icon_name as design_icon_name,
-    photo_keyword,
 )
 from outputs.context.schema import ReportContext
 from outputs.style.visual_kit import (
     GLYPHS,
-    add_color_band,
     add_glyph,
     add_gradient_rect,
     add_horizontal_rule,
-    add_image_with_overlay,
     add_oval,
     add_rect,
     add_rounded_rect,
@@ -37,14 +34,11 @@ from outputs.style.visual_kit import (
     add_vertical_accent,
 )
 
-# HJ 2026-06-08 — 시각 품질 도구 (graceful import, 자산 없어도 동작)
+# 시각 품질 도구 (graceful import, 자산 없어도 동작)
 try:
     from tools.visual import (
-        get_cover_image,
         get_font_name,
         icon_for_slide,
-        illustration_for_slide,
-        recolor_undraw,
         svg_to_png_recolored,
     )
 
@@ -52,19 +46,10 @@ try:
 except ImportError:
     _VISUAL_TOOLS_AVAILABLE = False
 
-    def get_cover_image(*args, **kwargs):
-        return None
-
     def get_font_name(*args, **kwargs):
         return "Malgun Gothic"
 
     def icon_for_slide(*args, **kwargs):
-        return None
-
-    def illustration_for_slide(*args, **kwargs):
-        return None
-
-    def recolor_undraw(*args, **kwargs):
         return None
 
     def svg_to_png_recolored(*args, **kwargs):
@@ -118,7 +103,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
     cover_sl = next((s for s in raw_slides if s.layout == "cover"), None)
     agenda_sl = next((s for s in raw_slides if s.layout == "agenda"), None)
     exec_sl = next((s for s in raw_slides if s.id == "exec_summary"), None)
-    # jh 2026-06-12 — 인사이트 종합은 목차 *앞* (BLUF: 결론→종합 인사이트→목차→본문)
+    # 인사이트 종합은 목차 *앞* (BLUF: 결론→종합 인사이트→목차→본문)
     synth_sl = next((s for s in raw_slides if s.id == "insight_synthesis"), None)
 
     # ml_pitch (및 향후 카테고리별 skeleton) 가 hypothesis/insights_derived 슬라이드를
@@ -131,7 +116,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
     slides_flat = [s for s in (cover_sl, exec_sl, synth_sl, agenda_sl) if s is not None] + body
     # Force-rebuild Agenda's body_outline = exact list of body slide titles
     # (everything after Agenda except the very last closing slide).
-    # jh 2026-06-12 — 목표치 덱 스토리 아젠다: 슬라이드 id → 이야기 흐름 라벨.
+    # 목표치 덱 스토리 아젠다: 슬라이드 id → 이야기 흐름 라벨.
     # (Action Title 그대로 나열하면 목차가 아니라 결론 모음이 됨 — 목차는 *질문/주제* 톤)
     # EDA 4장은 데이터 기반 제목(title_ko)이 더 구체적이라 맵에서 제외.
     _AGENDA_STORY_LABELS = {
@@ -152,7 +137,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
     def _rebuild_agenda() -> None:
         """목차 항목 재구성 — 카피라이터 적용 *후* 호출해야 본문 제목과 일치.
 
-        jh 2026-06-12 — 초안 제목으로 목차를 굳혀 본문(카피라이터 제목)과
+        초안 제목으로 목차를 굳혀 본문(카피라이터 제목)과
         불일치하던 결함 수정 (스토리 라벨 우선, EDA 는 최종 제목).
         """
         if agenda_sl is None:
@@ -191,7 +176,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
     total = len(slides_flat)
     page_num = 0
 
-    # === LLM 카피라이팅 (Phase 3 — jh 2026-06-11) ===
+    # === LLM 카피라이팅 (Phase 3) ===
     # 템플릿 구성 (SlideSpec 슬롯) + ctx 데이터로 덱 전체 문장 1회 채움.
     # 실패 시 skeleton 초안 문장 유지.
     try:
@@ -203,7 +188,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
             "prefill_copy_failed_keep_draft: %s", _e, exc_info=True
         )
 
-    # jh 2026-06-12 — 카피라이터가 제목을 다듬은 뒤 목차를 최종 제목으로 재구성
+    # 카피라이터가 제목을 다듬은 뒤 목차를 최종 제목으로 재구성
     _rebuild_agenda()
 
     # === LLM 디자인 일괄 선택 (Step 6-3) ===
@@ -224,7 +209,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
     for sl in slides_flat:
         page_num += 1
         slide = prs.slides.add_slide(blank)
-        # jh 2026-06-14 — 슬라이드별 격리: 한 장의 draw 오류가 덱 전체 생성을 죽여
+        # 슬라이드별 격리: 한 장의 draw 오류가 덱 전체 생성을 죽여
         # "PPT 생성 실패" 가 나던 구조 방지. 실패 슬라이드는 로그 후 건너뛰고 계속.
         try:
             _draw_slide(slide, sl, ctx, primary, accent, secondary, ink, muted, light_bg, render_visual_to_png)
@@ -245,7 +230,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
             except Exception:
                 pass
 
-    # === 편집자 QA 패스 (4단계 v1 — jh 2026-06-12) ===
+    # === 편집자 QA 패스 (4단계 v1) ===
     # 덱 전체를 만들고 난 뒤 한 번 더 훑으며 텍스트 오버플로를 자동 교정.
     # (견본과의 격차 '반복 0회' 의 첫 반복 — 결정적 기하 검사라 토큰 비용 0)
     try:
@@ -264,7 +249,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
 
 
 # ==============================================================
-# 편집자 QA — 결정적 후처리 (jh 2026-06-12)
+# 편집자 QA — 결정적 후처리
 # ==============================================================
 
 
@@ -310,7 +295,7 @@ def _qa_shrink_overflow(prs) -> int:
             size = max(r.font.size.pt for r in runs)
             shrunk = False
             for _ in range(6):
-                # jh 2026-06-12 — 발표용 하한 11pt (9pt 까지 내려가 "글씨 작다" 지적)
+                # 발표용 하한 11pt (9pt 까지 내려가 "글씨 작다" 지적)
                 if size <= 11:
                     break
                 if _estimate_text_height_cm(text, size, box_w) <= box_h * 1.15:
@@ -333,7 +318,7 @@ def _qa_shrink_overflow(prs) -> int:
 def _display_intent(raw: str, max_len: int = 60) -> str:
     """user_intent 의 표시용 핵심 추출 — 게이트 태그 suffix 제거 + 길이 제한.
 
-    jh 2026-06-12 — cover 제목이 '분석 방향: A (주제: B) (방법론: C)...' 원문
+    cover 제목이 '분석 방향: A (주제: B) (방법론: C)...' 원문
     그대로 48pt 로 들어가 슬라이드 경계를 뚫던 결함 수정.
     """
     import re
@@ -355,7 +340,7 @@ def _display_intent(raw: str, max_len: int = 60) -> str:
 def _cover_title_size(text: str) -> int:
     """cover 제목 길이별 폰트 — 박스 (폭 ~12.2cm × 5cm) 안에 안전하게.
 
-    jh 2026-06-12 — 견본 실측 26pt 기준 재보정. 48pt 는 한글 16자가
+    견본 실측 26pt 기준 재보정. 48pt 는 한글 16자가
     3줄로 꺾여 구도를 깨던 결함 (12.2cm 박스 = 48pt 한글 약 7자/줄).
     """
     n = len(text)
@@ -369,60 +354,9 @@ def _cover_title_size(text: str) -> int:
 
 
 def _draw_cover(slide, sl: SlideSpec, ctx: ReportContext, primary: str, accent: str, secondary: str):
-    # HJ 2026-06-08 — Stock photo background 시도 → 실패 시 기존 grad 디자인 폴백
-    user_intent = getattr(ctx.meta, "user_intent", "") or ""
-    # Step 7-2 — LLM 의 photo_keyword 가 user_intent 보다 우선.
-    # LLMDesigner 가 데이터 신호 (도메인/카테고리/verdict) 보고 뽑은 영문 검색어를
-    # Unsplash/Pexels 키워드로 사용. 힌트 없으면 user_intent 폴백.
-    photo_kw = photo_keyword(sl, fallback="")
-    # jh 2026-06-12 — get_cover_image 는 항상 범용 base 키워드("abstract business" 류)
-    # 를 앞에 붙이고, 한글 intent 는 ASCII 필터로 소거돼 결국 무관한 비즈니스 인물
-    # 사진이 나오던 결함. LLM 의 도메인 키워드가 있으면 그것만으로 직접 검색.
-    cover_photo = None
-    if _VISUAL_TOOLS_AVAILABLE:
-        if photo_kw:
-            try:
-                from tools.visual.stock_image import fetch_stock_image
-
-                cover_photo = fetch_stock_image(photo_kw)
-            except Exception:  # noqa: BLE001
-                cover_photo = None
-        if cover_photo is None:
-            cover_photo = get_cover_image("cover", photo_kw or user_intent)
-
-    if cover_photo and cover_photo.exists():
-        # jh 2026-06-12 — 견본 구도: 사진은 좌측 55% 패널에만, 우측 45% 는 흰 배경.
-        # (풀블리드 + 70% overlay 가 제목을 사진 위에 얹어 가독성·구도를 깨던 결함)
-        try:
-            add_image_with_overlay(
-                slide,
-                0,
-                0,
-                SLIDE_W * 0.55,
-                SLIDE_H,
-                str(cover_photo),
-                overlay_color=primary,
-                # jh 2026-06-12 — 진한 사진에서 글자 침몰 방지: 오버레이 강화 (사용자 지시)
-                overlay_alpha_pct=68,
-            )
-            # 좌측 강조 색 band
-            add_color_band(slide, 0, 0, SLIDE_W * 0.02, SLIDE_H, accent)
-            # Right white area — 제목·메타는 항상 흰 패널 위 (견본 동일)
-            add_rect(slide, SLIDE_W * 0.55, 0, SLIDE_W * 0.45, SLIDE_H, "#FFFFFF")
-        except Exception as _e:  # noqa: BLE001
-            import logging
-
-            logging.getLogger("pptx_designer").warning(
-                "cover_stock_photo_failed",
-                extra={"error": f"{type(_e).__name__}: {_e}"},
-            )
-            cover_photo = None  # 그라데이션 폴백
-
-    if not cover_photo:
-        # 폴백: 기존 그라데이션 디자인
-        add_gradient_rect(slide, 0, 0, SLIDE_W * 0.55, SLIDE_H, primary, secondary, angle=135)
-        # Right white area
-        add_rect(slide, SLIDE_W * 0.55, 0, SLIDE_W * 0.45, SLIDE_H, "#FFFFFF")
+    # 좌측 그라데이션 패널 + 우측 흰 패널 (제목·메타는 흰 패널 위)
+    add_gradient_rect(slide, 0, 0, SLIDE_W * 0.55, SLIDE_H, primary, secondary, angle=135)
+    add_rect(slide, SLIDE_W * 0.55, 0, SLIDE_W * 0.45, SLIDE_H, "#FFFFFF")
     # Big decorative circles bottom-left for depth
     add_oval(slide, -4.0, SLIDE_H - 7.0, 10.0, 10.0, accent)
     # Smaller overlay circle
@@ -443,7 +377,7 @@ def _draw_cover(slide, sl: SlideSpec, ctx: ReportContext, primary: str, accent: 
         "ANALYSIS REPORT",
         size_pt=14,
         bold=True,
-        # jh 2026-06-12 — accent(연파랑)는 사진 위에서 침몰 — 흰색 고정 (가독성)
+        # accent(연파랑)는 사진 위에서 침몰 — 흰색 고정 (가독성)
         color_hex="#FFFFFF",
         align="left",
         vcenter=False,
@@ -463,7 +397,7 @@ def _draw_cover(slide, sl: SlideSpec, ctx: ReportContext, primary: str, accent: 
         vcenter=False,
     )
 
-    # Title (right side) — jh 2026-06-12: 태그 제거 표시용 제목 + 길이별 폰트
+    # Title (right side) — 태그 제거 표시용 제목 + 길이별 폰트
     intent = _display_intent(ctx.meta.user_intent, max_len=44)
     add_text_box(
         slide,
@@ -683,7 +617,7 @@ def _draw_slide(
 ):
     layout = sl.layout
 
-    # jh 2026-06-12 — palette_hint 비활성화 (사용자 지시: 덱 내 색상 통일).
+    # palette_hint 비활성화 (사용자 지시: 덱 내 색상 통일).
     # 슬라이드별 LLM palette_hint 가 장마다 초록/파랑/연두를 섞어 쓰던 결함.
     # 카테고리 기본 팔레트 하나로 덱 전체 고정 (SWOT 의 시맨틱 4색은 draw 내부 고정이라 유지).
     _overridden = {"primary": primary, "accent": accent, "secondary": secondary}
@@ -809,7 +743,7 @@ def _icon_name_for_sl(sl: SlideSpec) -> str:
 
 def _draw_header(slide, sl: SlideSpec, primary: str, ink: str, muted: str):
     """Top header band: left accent + Lucide icon (if available) + title + so-what."""
-    # jh 2026-06-11 — 멱등 가드. _draw_slide 진입부와 템플릿 draw 내부가 각자
+    # 멱등 가드. _draw_slide 진입부와 템플릿 draw 내부가 각자
     # 헤더를 호출해 같은 좌표에 5개 shape 가 이중으로 겹쳐 그려지던 버그 (probe 실측).
     if getattr(slide, "_ada_header_drawn", False):
         return
@@ -818,7 +752,7 @@ def _draw_header(slide, sl: SlideSpec, primary: str, ink: str, muted: str):
     # Left vertical accent bar
     add_vertical_accent(slide, 1.0, 1.0, 1.3, primary, w_cm=0.18)
 
-    # HJ 2026-06-08 — Lucide 아이콘 시도 (slide_id 기준), 실패 시 텍스트만
+    # Lucide 아이콘 시도 (slide_id 기준), 실패 시 텍스트만
     icon_offset = 0.0
     if _VISUAL_TOOLS_AVAILABLE:
         try:
@@ -1186,7 +1120,7 @@ def _draw_chart_callout(slide, sl, ctx, primary, accent, ink, muted, light_bg, r
         except Exception:
             pass
 
-    # jh 2026-06-12 — 차트 미배치 시 패널을 전폭으로 확장.
+    # 차트 미배치 시 패널을 전폭으로 확장.
     # (SHAP·CM 미적립 슬라이드에서 좌측 절반이 통째로 빈 화면으로 나가던 결함)
     if not chart_placed:
         callout_x = 1.5
@@ -1196,7 +1130,7 @@ def _draw_chart_callout(slide, sl, ctx, primary, accent, ink, muted, light_bg, r
     add_text_box(
         slide, callout_x + 0.5, 5.0, 0.6, 0.6, GLYPHS["bulb"], size_pt=18, color_hex=primary, align="left", vcenter=True
     )
-    # jh 2026-06-12 — 발표용 가독성: 라벨 11→13pt, 본문 11→14pt (사용자 지시)
+    # 발표용 가독성: 라벨 11→13pt, 본문 11→14pt (사용자 지시)
     add_text_box(
         slide,
         callout_x + 1.3,
@@ -1210,7 +1144,7 @@ def _draw_chart_callout(slide, sl, ctx, primary, accent, ink, muted, light_bg, r
         align="left",
         vcenter=True,
     )
-    # jh 2026-06-12 — 목표치 덱 페어 2줄 구조: "사실" 줄 + "→ 시사점" 강조 들여쓰기 줄.
+    # 목표치 덱 페어 2줄 구조: "사실" 줄 + "→ 시사점" 강조 들여쓰기 줄.
     # 카피라이터 페어 bullet("사실 — 시사점") 을 " — " 에서 분해해 2층으로 그림.
     _add_pair_bullets(
         slide, callout_x + 0.5, 6.2, callout_w - 1.0, SLIDE_H - 9.0,
@@ -1227,12 +1161,12 @@ def _add_pair_bullets(slide, x, y, w, h, bullets, ink, primary):
     tb = slide.shapes.add_textbox(Cm(x), Cm(y), Cm(w), Cm(h))
     tf = tb.text_frame
     tf.word_wrap = True
-    # jh 2026-06-12 — 세로 중앙 정렬 (글이 적어도 허전하지 않게, 사용자 지시)
+    # 세로 중앙 정렬 (글이 적어도 허전하지 않게, 사용자 지시)
     tf.vertical_anchor = MSO_ANCHOR.MIDDLE
     _ink = RGBColor.from_string(str(ink).lstrip("#"))
     _pri = RGBColor.from_string(str(primary).lstrip("#"))
     first = True
-    # jh 2026-06-12 — 빈 줄 단락 대신 space_after 로 간격 (deck_qa 가 줄 수를
+    # 빈 줄 단락 대신 space_after 로 간격 (deck_qa 가 줄 수를
     # 과대평가해 본문을 9pt 까지 축소하던 결함), bullet 상한 5→4.
     for b in list(bullets or [])[:4]:
         s = str(b).strip().lstrip("-").strip()
@@ -1302,7 +1236,7 @@ def _draw_agenda(slide, sl, primary, accent, ink, muted):
         "목차",
         size_pt=24,
         bold=True,
-        # jh 2026-06-12 — accent(연파랑)가 파랑 그라데이션 위에서 흐림 (사용자 재지적)
+        # accent(연파랑)가 파랑 그라데이션 위에서 흐림 (사용자 재지적)
         color_hex="#FFFFFF",
         align="left",
         vcenter=False,
@@ -1625,7 +1559,7 @@ def _draw_chevron_seq(slide, sl, ctx, primary, accent, ink, muted, light_bg):
             {"title": "Baseline", "caption": "기준 모델"},
             {"title": "Tree", "caption": "트리 기반"},
             {"title": "Ensemble", "caption": "앙상블"},
-            {"title": "DL", "caption": "딥러닝"},
+            {"title": "Boosting", "caption": "부스팅"},
             {"title": "Chosen", "caption": "최종 선정"},
         ]
     draw_chevron_strategies(slide, items, primary, accent, ink, muted, light_bg)
@@ -1776,7 +1710,7 @@ def _prepick_designs(slides_flat: list, ctx) -> None:
     designer = LLMDesigner()
     tasks: list = []
     task_slides: list = []
-    # jh 2026-06-12 — id 기반 디자인 고정 (직렬화 무관, preferred_template 소실 대응).
+    # id 기반 디자인 고정 (직렬화 무관, preferred_template 소실 대응).
     # 이 슬라이드들은 차트·전용 레이아웃이 *결정적*이라 LLM 변동성을 차단한다.
     # (EDA 의 'vs' 가 split_compare 를 부르고, CM 이 비차트로 새던 결함의 근본 차단)
     _DESIGN_LOCKED = {
@@ -1840,27 +1774,6 @@ def _prepick_designs(slides_flat: list, ctx) -> None:
             sl.preferred_template = chosen
         # 디자인 힌트 (palette/photo/icon) 도 attach — 후속 sub-step 에서 사용
         sl._design_hint = result
-
-    # jh 2026-06-12 — cover 는 prepick 스킵 대상이라 photo_keyword 힌트가 영영 없음
-    # → 본문 슬라이드 LLM 키워드 최빈값을 cover 에 전파 (도메인 사진 강제의 마지막 고리)
-    try:
-        from collections import Counter
-
-        _kws = [
-            str((getattr(s, "_design_hint", None) or {}).get("photo_keyword", "") or "").strip()
-            for s in slides_flat
-        ]
-        _kws = [k for k in _kws if k]
-        if _kws:
-            _top_kw = Counter(_kws).most_common(1)[0][0]
-            for s in slides_flat:
-                if getattr(s, "layout", "") == "cover":
-                    _hint = dict(getattr(s, "_design_hint", None) or {})
-                    if not _hint.get("photo_keyword"):
-                        _hint["photo_keyword"] = _top_kw
-                        s._design_hint = _hint
-    except Exception:  # noqa: BLE001
-        pass
 
     # 성공 요약 — 성공/실패 무관하게 흔적 1줄 (2026-06-11 침묵 사고 재발 방지)
     import logging

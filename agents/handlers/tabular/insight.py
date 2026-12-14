@@ -1,6 +1,6 @@
-"""agents.handlers.tabular.insight — 정형 인사이트 (jh 담당).
+"""agents.handlers.tabular.insight — 정형 인사이트.
 
-Day 11 (jh) — SYSTEM_PROMPT 풀 보강:
+Day 11 — SYSTEM_PROMPT 풀 보강:
     오늘 추가한 모든 메타데이터(model_scores, optimal_threshold, per-class F1,
     id-like/leakage 경고, mutual_info, 잔차, 다중 지표)를 LLM 이 산출물에
     인용할 수 있도록 prompt_payload 와 SYSTEM_PROMPT 를 보강.
@@ -33,7 +33,7 @@ SYSTEM_PROMPT = """당신은 정형 데이터 분석 인사이트 작성자입�
  10. val_residual_mean (회귀) 가 |0.1| 보다 크면 "예측에 편향 의심" 1문장
  11. class_imbalance_ratio >= 5 면 "클래스 불균형(N:1)" 사실 1문장
  12. archetype.primary 가 'clean_balanced' 가 아니면 그 archetype 특성을 1문장으로 설명
-     예: 'extreme_imbalance' → "극단 불균형이라 이상탐지 카테고리도 검토 권합니다"
+     예: 'extreme_imbalance' → "극단 불균형이라 결과 신뢰도가 낮습니다 (가중치·비용 기반 임계값 적용)"
      예: 'p_gg_n' → "피처가 행보다 많아 정규화 선형 모델 위주로 추천했습니다"
      예: 'multicollinear_heavy' → "수치형 피처 간 강한 상관 — VIF drop 적용"
  13. calibration.method 가 있고 ece_before > 0.02 면 "확률 캘리브레이션 X 방식으로
@@ -63,7 +63,7 @@ def _safe_get(obj: Any, *keys: str, default: Any = None) -> Any:
 def prompt_payload(state: Any) -> dict[str, Any]:
     """LLM 이 인용할 모든 메타데이터를 한 dict 에 노출.
 
-    Day 11 (jh) — 오늘 작업으로 추가된 메타데이터:
+    Day 11 — 오늘 작업으로 추가된 메타데이터:
       - cv_stats / baseline_cv_stats          (CV 통계)
       - improvement_over_baseline + lift_significant + baseline_used  (베이스라인 격차)
       - model_scores                          (selector 신호 점수 매트릭스)
@@ -129,16 +129,16 @@ def prompt_payload(state: Any) -> dict[str, Any]:
         # 누수 가드 사용 여부
         "leakage_safe_split_used": bool(cat_extras.get("leakage_safe_split")),
 
-        # Day 11+ (jh, decision-aware) — archetype 인용
+        # Day 11+ — archetype 인용
         # selector·proposer 와 동일한 ground truth 를 insight 도 인용 → 일관성 보장.
         "archetype": data_profile.get("archetype") or {},
 
-        # Day 11++ (jh) — 확률 캘리브레이션 결과 (ECE before/after, method).
+        # Day 11++ — 확률 캘리브레이션 결과 (ECE before/after, method).
         # output_extras.calibrate() 가 category_extras 에 저장. LLM 이 인용해
         # "확률 80% 가 진짜 80% 의미인가" 에 답할 수 있게 함.
         "calibration": cat_extras.get("calibration") or {},
 
-        # Day 11++ (jh) — Cost-sensitive 임계치 4 전략 결과.
+        # Day 11++ — Cost-sensitive 임계치 4 전략 결과.
         # cost_matrix 입력 시 expected_cost 정식 계산. 권고 전략 + 비교표.
         "threshold_strategies": cat_extras.get("threshold_strategies") or {},
     }
@@ -176,8 +176,8 @@ def _archetype_insight_line(archetype: dict[str, Any]) -> str | None:
         ratio_str = f"1:{int(ratio):,}" if ratio else "극단"
         verb = "수준일 가능성" if weak else "수준"
         return (
-            f"클래스 비율이 {ratio_str} {verb}이라 정형 분류 부적합 — "
-            f"이상탐지 카테고리 검토를 권합니다."
+            f"클래스 비율이 {ratio_str} {verb}인 극단 불균형이라 소수 클래스 결과 신뢰도가 낮습니다 — "
+            f"클래스 가중치와 비용 기반 임계값을 적용했습니다."
         )
 
     if primary == "p_gg_n":
@@ -251,7 +251,7 @@ def _archetype_insight_line(archetype: dict[str, Any]) -> str | None:
 def fallback(state: Any) -> str:
     """LLM 실패 시 결정적 인사이트 텍스트 생성.
 
-    Day 11 (jh) — 신규 메타데이터 조건부 인용:
+    Day 11 — 신규 메타데이터 조건부 인용:
       - cv_stats : "F1 0.83 ± 0.04" 형식
       - improvement_over_baseline + lift_significant : "Dummy 대비 +0.32 (유의)"
       - target_leakage_suspects : 경고 1문장

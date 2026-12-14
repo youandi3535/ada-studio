@@ -10,11 +10,11 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# 4 카테고리 — v2 스코프 (메모리 ada_scope_decision)
-CATEGORIES = ("tabular_ml", "tabular_dl", "timeseries", "anomaly_detection")
+# 분석 카테고리 — 정형 머신러닝 1종
+CATEGORIES = ("tabular_ml",)
 
-# 5 산출물 코드 (OUT-01/02/03/04/07)
-OUTPUT_CODES = ("OUT-01", "OUT-02", "OUT-03", "OUT-04", "OUT-07")
+# 산출물 코드 — PPT 1종
+OUTPUT_CODES = ("OUT-01",)
 
 # 5 게이트 (G1~G6 중 G1 의도 → G6 산출물)
 GATES = ("G1", "G2", "G3", "G4", "G5", "G6")
@@ -79,13 +79,12 @@ class PipelineState(BaseModel):
 
     # EDA
     eda_charts: list[str] = Field(default_factory=list)
-    # HJ-2 (2026-06-05) — 하위 호환 union. HJ EdaAgent 는 str (f-string 요약),
-    # CS handlers/timeseries 는 dict (구조화된 키-값 분석 결과) 로 사용.
+    # str (f-string 요약) 또는 dict (구조화된 키-값 분석 결과).
     # 소비측은 isinstance(eda_summary, dict) 가드 후 분기 처리 권장.
     eda_summary: Optional[dict[str, Any] | str] = None
 
-    # G2 방법론 후보 채택 — chosen_recipe 정식 필드 (HJ-5, 2026-06-05).
-    # methodology_proposer/supervisor 가 채움. CS·NY·jh 9 에이전트에서
+    # G2 방법론 후보 채택 — chosen_recipe 정식 필드.
+    # methodology_proposer/supervisor 가 채움. 카테고리 핸들러 9 에이전트에서
     # getattr(state, "chosen_recipe", None) 패턴으로 안전 접근 중이었으나
     # 본 필드 추가로 타입체커·IDE 지원 확보.
     chosen_recipe: Optional[dict[str, Any]] = None
@@ -110,10 +109,10 @@ class PipelineState(BaseModel):
     max_retries: int = 3
     re_loop_count: int = 0
     max_re_loop: int = 3
-    # HJ 2026-06-13 — 4단계(G4) baseline 미달 리루프 전용 카운터(5단계 re_loop_count 와 분리).
+    # 4단계(G4) baseline 미달 리루프 전용 카운터(5단계 re_loop_count 와 분리).
     baseline_re_loop_count: int = 0
     max_baseline_re_loop: int = 3
-    # HJ 2026-06-13 — 4단계 baseline 리루프 3회 소진 후에도 기준선 미달 → G5 에서 사용자에게
+    # 4단계 baseline 리루프 3회 소진 후에도 기준선 미달 → G5 에서 사용자에게
     #   "계속 진행(더미 제외 상위 2개 중 선택) vs 처음으로" 선택 팝업을 띄우기 위한 플래그.
     baseline_not_beaten: bool = False
     error: Optional[str] = None
@@ -131,7 +130,7 @@ class PipelineState(BaseModel):
     kb_citations: list[str] = Field(default_factory=list)
 
     # 카테고리별 격리 컨테이너 (Day 0 H0-4)
-    # 멤버 CS/NY/jh 가 자기 카테고리 키 안에만 쓰기 → 충돌 0건.
+    # 멤버 카테고리 핸들러 가 자기 카테고리 키 안에만 쓰기 → 충돌 0건.
     category_extras: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
     # ==========================================================
@@ -140,7 +139,7 @@ class PipelineState(BaseModel):
     # report_context : 분석 全단계의 메타 정보 (13묶음). outputs/context/schema.py
     #                  의 ReportContext dataclass 직렬화 형태.
     # report_plan    : ReportArchitect 가 만든 동적 목차 (Skeleton + SlideSpec[]).
-    # report_assets  : 생성된 비주얼·텍스트의 MinIO 경로 캐시 (slide_id → assets).
+    # report_assets  : 생성된 비주얼·텍스트의 저장소 키 캐시 (slide_id → assets).
     # report_citations: ref_id → source 색인 (CitationManager).
     # report_qa      : ReportQA 7축 채점 결과.
     # audience_profile: AudienceAdapter 가 추정한 청중 메타.

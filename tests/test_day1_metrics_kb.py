@@ -1,4 +1,4 @@
-"""Day 1 — Prometheus metrics + Supervisor ErrorKB 폴백 + SelfLearning 자동인덱스.
+"""Prometheus metrics + Supervisor ErrorKB 폴백 + SelfLearning 자동인덱스.
 
 DoD:
     - render_metrics() 가 ada_agent_duration_seconds 라벨을 노출
@@ -34,22 +34,6 @@ def test_metrics_exposes_agent_duration():
     assert "ada_agent_errors_total" in text
     # ada_jobs_active gauge
     assert "ada_jobs_active" in text
-
-
-# ----- 2) /metrics 엔드포인트가 정상 응답 -----------------------------------------
-def test_metrics_endpoint_returns_text():
-    pytest.importorskip("fastapi")
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    from api.routes.metrics import router
-
-    app = FastAPI()
-    app.include_router(router)
-    client = TestClient(app)
-    r = client.get("/metrics")
-    assert r.status_code == 200
-    assert b"ada_" in r.content or b"prometheus_client" in r.content  # 메트릭 또는 stub 메시지
 
 
 # ----- 3) Supervisor — retry>=1 + state.error 시 _lookup_error_kb 호출 ------------

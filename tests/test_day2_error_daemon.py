@@ -1,38 +1,15 @@
-"""Day 2 — AutoErrorHandler 데몬 + Vault 마이그 스크립트 검증.
+"""AutoErrorHandler 데몬 검증.
 
 DoD:
     - scan_new_failures_async 가 새 FailureLog 를 모아 AutoErrorHandler.handle 호출
     - 결과 dict 에 scanned/auto_kb_matched/patches_queued 포함
     - register_error_handler_beat 가 30초 스케줄을 반환
-    - vault_migrate_dev_to_raft.sh 가 dry-run 으로 안전하게 시작 가능
 """
 
 from __future__ import annotations
 
 import asyncio
-import os
-import platform
-import subprocess
 from typing import Any
-
-
-def _bash_exe() -> str:
-    """플랫폼별 bash 실행 파일 경로.
-
-    Windows: Git Bash 를 우선 사용 (WSL bash 는 ``/c/...`` 경로를 인식하지 못하고,
-    또 Windows 네이티브 경로도 못 받는 환경이 있어 호환성 최악).
-    Git Bash (MSYS2) 는 인자로 받은 Windows 경로를 자동으로 ``/c/...`` 로 변환.
-    """
-    if platform.system() != "Windows":
-        return "bash"
-    for cand in (
-        r"C:\Program Files\Git\bin\bash.exe",
-        r"C:\Program Files (x86)\Git\bin\bash.exe",
-        r"C:\Program Files\Git\usr\bin\bash.exe",
-    ):
-        if os.path.exists(cand):
-            return cand
-    return "bash"  # PATH fallback
 
 
 # ----- 1) scan_new_failures_async — handler 호출 흐름 -----------------------------
@@ -142,22 +119,3 @@ def test_beat_schedule_30s():
     assert "ada-error-handler-scan" in sched2
 
 
-# ----- 4) vault_migrate 스크립트 — dry-run 진입 가능 ----------------------------
-def test_vault_migrate_script_exists_and_dry_run():
-    repo = os.path.dirname(os.path.dirname(__file__))
-    path = os.path.join(repo, "scripts", "security", "vault_migrate_dev_to_raft.sh")
-    assert os.path.isfile(path), f"missing: {path}"
-    assert os.access(path, os.X_OK), f"not executable: {path}"
-    # bash -n 으로 syntax 검증.
-    # Windows: Git Bash 직접 호출 (Windows 경로 자동 변환됨). WSL bash 회피.
-    r = subprocess.run(
-        [_bash_exe(), "-n", path],
-        capture_output=True,
-        text=True,
-    )
-    assert r.returncode == 0, f"syntax error: {r.stderr}"
-    # 헤더에 dry-run 기본 표기
-    with open(path, encoding="utf-8") as f:
-        head = f.read(2000)
-    assert "DRY_RUN" in head or "dry-run" in head
-    assert "--apply" in head

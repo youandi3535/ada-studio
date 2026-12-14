@@ -15,7 +15,7 @@ from ada.core.config import settings
 from ada.db.models import Upload
 from ada.db.session import get_db
 from api.schemas.upload import ProfileResponse, UploadResponse
-from tools.minio_tool import get_minio_client
+from tools.file_store import get_store
 
 router = APIRouter()
 
@@ -78,13 +78,17 @@ async def upload_file(
         )
 
     file_id = str(uuid.uuid4())
-    object_name = f"uploads/{file_id}/{file.filename}"
-    mc = get_minio_client()
-    minio_path = mc.upload_bytes(content, object_name, content_type=file.content_type or "application/octet-stream")
+    # 파일 이름에서 폴더 부분을 잘라 낸다 — "../" 경로 조작 차단(저장소도 루트 밖 키를 거부).
+    safe_name = Path((file.filename or "").replace("\\", "/")).name or f"upload{ext}"
+    if len(safe_name.encode("utf-8")) > 150:  # 파일 시스템 이름 길이 한도(255바이트) 여유
+        safe_name = f"upload-{file_id[:8]}{ext}"
+    object_name = f"uploads/{file_id}/{safe_name}"
+    store = get_store()
+    minio_path = store.upload_bytes(content, object_name, content_type=file.content_type or "application/octet-stream")
 
     row = Upload(
         file_id=file_id,
-        filename=file.filename or "",
+        filename=safe_name,
         sha256=sha,
         size_bytes=len(content),
         minio_path=minio_path,
@@ -114,7 +118,7 @@ async def get_profile(file_id: str, db: AsyncSession = Depends(get_db)) -> Profi
 
 
 # ────────────────────────────────────────────────────────────
-# HJ 2026-06-09 G1 단축 Phase 4 — θ-B + UI 연장 endpoint
+# G1 단축 Phase 4 — θ-B + UI 연장 endpoint
 # ────────────────────────────────────────────────────────────
 # 파일 선택 시점 (정식 업로드 전) 에 frontend 가 헤더+sample 만 보냄.
 # 백엔드는 카테고리·자동 의도 LLM 미리 시작 → Redis 캐시.
@@ -180,54 +184,16 @@ async def prefetch_analyze(payload: dict) -> dict:
             import urllib.request as _ur
 
             _CATEGORY_PROMPT = (
-                "데이터셋을 한 카테고리로 분류:\n"
-                "- tabular_ml: 분류·회귀 정형\n"
-                "- tabular_dl: 딥러닝 필요 정형\n"
-                "- timeseries: 시간 차원 예측\n"
-                "- anomaly_detection: 이상치·이탈 탐지\n"
-                "예측 타겟 컬럼도 식별 (anomaly_detection 이면 null).\n"
+                "정형 데이터(분류·회귀) 분석. category 는 항상 tabular_ml.\n"
+                "예측 타겟 컬럼을 식별 (없으면 null).\n"
                 "한자·중국어 금지. reason 한국어 1문장.\n"
                 'JSON 만: {"category":"tabular_ml","target_column":"price","reason":"한국어 1문장"}'
             )
-            # CS 2026-06-11 — 4 카테고리 인지 신호 (강제 X, LLM 자체 판단 보조).
-            _date_signal = "none"
-            _anomaly_signal = "none"
-            try:
-                import re as _re
-
-                _date_pat = _re.compile(
-                    r"(date|time|ts|timestamp|datetime|year|month|week|day|period|"
-                    r"시점|날짜|일시|기간|연월|시간|일자|년월|연도|기준일|기준연월|년월일|ym|ymd|"
-                    r"^\d{4}[.\-_/년]?\s?\d{1,2}[월]?$|^\d{4}\s?Q[1-4]$)",
-                    _re.IGNORECASE,
-                )
-                _hits = [str(c) for c in columns if _date_pat.search(str(c))]
-                if not _hits:
-                    for _c, _dt in dtypes.items():
-                        if "datetime" in str(_dt).lower():
-                            _hits.append(str(_c))
-                            break
-                if _hits:
-                    _date_signal = _hits[0]
-                _anomaly_keywords = (
-                    "이상탐지", "이상 탐지", "anomaly", "outlier", "novelty",
-                    "사기", "fraud", "이탈", "비정상",
-                )
-                _intent_lc = (user_intent or "").lower()
-                _anomaly_hits = [k for k in _anomaly_keywords if k in _intent_lc or k in (user_intent or "")]
-                if _anomaly_hits:
-                    _anomaly_signal = ", ".join(_anomaly_hits[:3])
-            except Exception:
-                pass
-            _scale_signal = f"rows={len(sample)}+, cols={len(columns)}"
             user_prompt = (
                 f"columns: {columns}\n"
                 f"dtypes: {_json.dumps(dtypes, ensure_ascii=False)}\n"
                 f"sample_rows: {_json.dumps(sample[:3], ensure_ascii=False)[:2000]}\n"
-                f"user_intent: {user_intent or 'none'}\n"
-                f"date_column_detected: {_date_signal}\n"
-                f"anomaly_intent_keywords: {_anomaly_signal}\n"
-                f"data_scale: {_scale_signal}"
+                f"user_intent: {user_intent or 'none'}"
             )
             base_url = settings.ollama_base_url.rstrip("/")
             model = settings.ollama_model_analysis
@@ -258,16 +224,11 @@ async def prefetch_analyze(payload: dict) -> dict:
 
             text = await _aio2.to_thread(_sync_call)
             parsed = _json.loads(text) if text.strip().startswith("{") else {}
-            category = parsed.get("category") or "tabular_ml"
+            category = "tabular_ml"
             target_column = parsed.get("target_column") or None
             auto_intent = ""
-            if category and target_column:
-                if category == "tabular_ml":
-                    auto_intent = f"{target_column} 을 예측해 주세요"
-                elif category == "timeseries":
-                    auto_intent = f"{target_column} 의 미래 값을 예측해 주세요"
-                elif category == "anomaly_detection":
-                    auto_intent = "이상치를 찾아 주세요"
+            if target_column:
+                auto_intent = f"{target_column} 을 예측해 주세요"
             payload_out = {
                 "category": category,
                 "target_column": target_column,

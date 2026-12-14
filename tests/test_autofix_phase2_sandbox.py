@@ -96,38 +96,22 @@ def test_hj_allowed_dispatcher():
 def test_hj_allowed_outputs():
     from ada.error_handler.sandbox import check_scope_violations
 
-    assert check_scope_violations(["outputs/pdf.py"]) == []
-
-
-def test_violation_timeseries_handler():
-    """CS 영역 — HJ 가 건드리면 영역 위반."""
-    from ada.error_handler.sandbox import check_scope_violations
-
-    violations = check_scope_violations(["agents/handlers/timeseries/profiler.py"])
-    assert "agents/handlers/timeseries/profiler.py" in violations
-
-
-def test_violation_anomaly_handler():
-    """NY 영역."""
-    from ada.error_handler.sandbox import check_scope_violations
-
-    violations = check_scope_violations(["agents/handlers/anomaly/profiler.py"])
-    assert "agents/handlers/anomaly/profiler.py" in violations
+    assert check_scope_violations(["outputs/ppt.py"]) == []
 
 
 def test_violation_tabular_handler():
-    """jh 영역."""
+    """tabular 영역."""
     from ada.error_handler.sandbox import check_scope_violations
 
     violations = check_scope_violations(["agents/handlers/tabular/preprocessor.py"])
     assert "agents/handlers/tabular/preprocessor.py" in violations
 
 
-def test_violation_pipeline_timeseries():
+def test_violation_pipeline_tabular_ml():
     from ada.error_handler.sandbox import check_scope_violations
 
-    violations = check_scope_violations(["pipelines/timeseries/pipeline.py"])
-    assert "pipelines/timeseries/pipeline.py" in violations
+    violations = check_scope_violations(["pipelines/tabular_ml/pipeline.py"])
+    assert "pipelines/tabular_ml/pipeline.py" in violations
 
 
 def test_mixed_allowed_and_violations():
@@ -135,12 +119,12 @@ def test_mixed_allowed_and_violations():
 
     files = [
         "ada/core/state.py",  # OK
-        "agents/handlers/timeseries/profiler.py",  # 위반 (CS)
+        "agents/handlers/tabular/profiler.py",  # 위반
         "orchestrator/graph.py",  # OK
-        "agents/handlers/tabular/insight.py",  # 위반 (jh)
+        "agents/handlers/tabular/insight.py",  # 위반
     ]
     violations = check_scope_violations(files)
-    assert "agents/handlers/timeseries/profiler.py" in violations
+    assert "agents/handlers/tabular/profiler.py" in violations
     assert "agents/handlers/tabular/insight.py" in violations
     assert "ada/core/state.py" not in violations
     assert "orchestrator/graph.py" not in violations
@@ -218,8 +202,8 @@ def test_static_check_passes_for_hj_area_diff():
 def test_static_check_rejects_scope_violation():
     from ada.error_handler.sandbox import PatchValidator
 
-    diff = """--- a/agents/handlers/timeseries/profiler.py
-+++ b/agents/handlers/timeseries/profiler.py
+    diff = """--- a/agents/handlers/tabular/profiler.py
++++ b/agents/handlers/tabular/profiler.py
 @@ -1 +1 @@
 -old
 +evil patch
@@ -227,7 +211,7 @@ def test_static_check_rejects_scope_violation():
     result = PatchValidator(repo_root="/tmp").static_check(diff)
     assert result.passed is False
     assert "scope_violation" in result.reason
-    assert "agents/handlers/timeseries/profiler.py" in result.scope_violations
+    assert "agents/handlers/tabular/profiler.py" in result.scope_violations
 
 
 def test_static_check_rejects_forbidden_file():
@@ -274,15 +258,15 @@ def test_static_check_mixed_diff_caught():
 @@ -1 +1 @@
 -x
 +y
---- a/agents/handlers/anomaly/profiler.py
-+++ b/agents/handlers/anomaly/profiler.py
+--- a/agents/handlers/tabular/selector.py
++++ b/agents/handlers/tabular/selector.py
 @@ -1 +1 @@
 -a
 +b
 """
     result = PatchValidator(repo_root="/tmp").static_check(diff)
     assert result.passed is False
-    assert "agents/handlers/anomaly/profiler.py" in result.scope_violations
+    assert "agents/handlers/tabular/selector.py" in result.scope_violations
 
 
 # =============================================================================

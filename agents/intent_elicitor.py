@@ -9,8 +9,8 @@ SYSTEM_PROMPT = """You are an assistant that structures a user's analysis intent
 If user text is provided, use it directly. If not, infer from the given data context.
 
 {
-  "task_keyword": "prediction|classification|anomaly_detection|timeseries|clustering|other",
-  "target_kind": "numeric|categorical|timeseries|anomaly|unknown",
+  "task_keyword": "prediction|classification|other",
+  "target_kind": "numeric|categorical|unknown",
   "audience": "executive|practitioner|analyst|unknown",
   "deadline": "week|month|immediate|unknown",
   "free_form": "<original intent or inference rationale>"
@@ -19,19 +19,14 @@ If user text is provided, use it directly. If not, infer from the given data con
 Output only JSON. No markdown fences."""
 
 
-# HJ 2026-06-09 -- G1 short: category -> task_keyword direct mapping (no LLM).
+# - G1 short: category -> task_keyword direct mapping (no LLM).
 _CATEGORY_TO_TASK_KEYWORD: dict[str, str] = {
     "tabular_ml": "prediction",
-    "tabular_dl": "prediction",
-    "timeseries": "timeseries",
-    "anomaly_detection": "anomaly_detection",
 }
 
 _TASK_TO_KEYWORD: dict[str, str] = {
     "classification": "classification",
     "regression": "prediction",
-    "forecasting": "timeseries",
-    "anomaly_detection": "anomaly_detection",
 }
 
 
@@ -41,11 +36,7 @@ def _default_spec_from_state(state: PipelineState) -> dict:
     빈 입력 시 LLM 도 데이터 컨텍스트만 보고 답함. 룰과 동일 → LLM 1회(~40s) 절감.
     """
     keyword = _TASK_TO_KEYWORD.get(state.task or "") or _CATEGORY_TO_TASK_KEYWORD.get(state.category, "other")
-    if state.category == "timeseries":
-        target_kind = "timeseries"
-    elif state.category == "anomaly_detection":
-        target_kind = "anomaly"
-    elif state.task == "classification":
+    if state.task == "classification":
         target_kind = "categorical"
     elif state.task == "regression":
         target_kind = "numeric"
@@ -69,7 +60,7 @@ class IntentElicitorAgent(BaseAgent):
             user_text = (state.user_intent or state.user_question or "").strip()
 
             if not user_text:
-                # HJ 2026-06-09 G1 short: empty input -> skip LLM, use rule default.
+                # G1 short: empty input -> skip LLM, use rule default.
                 self.logger.info(
                     "intent_default_no_llm",
                     category=state.category,

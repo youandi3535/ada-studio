@@ -1,18 +1,13 @@
 # ============================================================
-# ADA v2 — Project & Tool Configuration
+# ADA — Project & Tool Configuration
 # ============================================================
-# 본 파일은 4명 병렬 작업의 도구 일관성을 보장합니다.
-# - ruff 룰 / 버전 통일
-# - 4명 PC 에서 동일한 lint 결과 산출
-# - 카테고리별 per-file-ignores 로 영역 격리
-#
-# 수정 권한: HJ 단독 (.github/CODEOWNERS 참조)
+# ruff 룰·버전을 통일해 모든 PC 와 CI 에서 같은 lint 결과를 낸다.
 # ============================================================
 
 [project]
 name = "ada-v2"
 version = "2.5.0"
-description = "Automated Data Analysis platform — 4 카테고리 (tabular_ml/tabular_dl/timeseries/anomaly_detection)"
+description = "Automated Data Analysis platform — 정형 머신러닝(tabular_ml) 분석 + PPT 보고서"
 requires-python = ">=3.10,<3.11"
 readme = "README.md"
 

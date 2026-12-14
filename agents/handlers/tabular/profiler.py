@@ -1,4 +1,4 @@
-"""agents.handlers.tabular.profiler — 정형 데이터 추가 프로파일 (jh 담당)."""
+"""agents.handlers.tabular.profiler — 정형 데이터 추가 프로파일."""
 
 from __future__ import annotations
 
@@ -142,7 +142,7 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
     except Exception as e:
         extra["tabular_warning"] = str(e)
 
-    # Day 11 (jh) — EDA 보강: id-like / target leakage / mutual_info
+    # Day 11 — EDA 보강: id-like / target leakage / mutual_info
     try:
         extra.update(_detect_id_like_and_leakage(df, target))
     except Exception as e:
@@ -193,7 +193,7 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
 
 
 # ───────────────────────────────────────────────────────────────────────────
-# Day 11 (jh) — EDA 보강 헬퍼
+# Day 11 — EDA 보강 헬퍼
 # ───────────────────────────────────────────────────────────────────────────
 
 

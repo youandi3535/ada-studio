@@ -1,4 +1,4 @@
-"""tests.handlers.tabular.test_robustness — 4 모듈 방어 테스트 (jh, Day 11++).
+"""tests.handlers.tabular.test_robustness — 4 모듈 방어 테스트.
 
 이번 세션에 추가한 archetype / explainability(SHAP) / calibration /
 threshold_optimizer 4 모듈이 다음 극단 상황에서 안 깨지는지 검증.
@@ -14,7 +14,7 @@ threshold_optimizer 4 모듈이 다음 극단 상황에서 안 깨지는지 검�
      → 예측 안정성 ≥ 70%, archetype 매칭 유지, SHAP top 의 신호 피처 보존
 
   4. Extreme imbalance 1:10000 — 메모리 폭주 가드
-     → archetype = extreme_imbalance, proposer 가 anomaly 권고,
+     → archetype = extreme_imbalance,
        preprocessing_should_not 에 smote_resample 포함, 30 초 내 완료
 
 이 4 종은 우리가 만든 시스템 자체의 회귀 보호. 회피하면 안 되는 극단 케이스에서
@@ -328,29 +328,6 @@ class TestExtremeImbalanceMemorySafety:
         assert arch["primary"] == "extreme_imbalance", (
             f"1:{int(ir)} imbalance 에서 archetype = '{arch['primary']}', "
             f"기대 'extreme_imbalance'"
-        )
-
-    def test_proposer_recommends_anomaly_for_extreme(self):
-        """extreme_imbalance archetype 시 proposer.g2 첫 항목 = anomaly_detection."""
-        state = _SimpleState(
-            target_column="y",
-            category="tabular_ml",
-            data_profile={
-                "rows": 20000,
-                "cols": 3,
-                "archetype": {
-                    "primary": "extreme_imbalance",
-                    "primary_confidence": 0.95,
-                    "matched": ["extreme_imbalance"],
-                    "signals": {"imbalance_ratio": 9999},
-                    "expected": archetype_mod.get_expected_decisions("extreme_imbalance"),
-                },
-            },
-        )
-        g2 = proposer_mod.g2(state)
-        assert g2 and g2[0].get("title") == "anomaly_detection", (
-            f"extreme_imbalance 에서 proposer.g2 첫 항목 = {g2[0].get('title') if g2 else None}, "
-            f"기대 'anomaly_detection'"
         )
 
     def test_expected_decisions_forbids_smote_for_extreme(self):

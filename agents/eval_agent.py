@@ -1,7 +1,6 @@
 """agents.eval_agent — Day 0 dispatcher 패턴.
 
 카테고리별 임계치는 ``handlers/{cat}/evaluator.evaluate(state)`` 가 담당.
-수정 권한: **HJ 단독** (dispatcher).
 """
 
 from __future__ import annotations
@@ -10,15 +9,13 @@ import asyncio
 import json
 from typing import Any
 
-import agents.handlers.anomaly  # noqa: F401
 import agents.handlers.tabular  # noqa: F401
-import agents.handlers.timeseries  # noqa: F401
 from ada.core.state import PipelineState
 from agents.base import BaseAgent
 from agents.handlers import get_handler
 
 
-# HJ 2026-06-11 — G5 모달 라이브 피드용. eda_agent.py 패턴 동일.
+# G5 모달 라이브 피드용. eda_agent.py 패턴 동일.
 def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
     if not job_id or not isinstance(partial, dict) or not partial:
         return
@@ -58,7 +55,7 @@ class EvalAgent(BaseAgent):
 
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
-            # HJ 2026-06-11 — G5 모달 라이브 피드: eval 시작 즉시 status publish.
+            # G5 모달 라이브 피드: eval 시작 즉시 status publish.
             _safe_publish_stage_partial(
                 state.job_id,
                 {
@@ -67,7 +64,7 @@ class EvalAgent(BaseAgent):
                 },
             )
 
-            # HJ 2026-06-14 — ③ explainability(SHAP, CPU)를 eval LLM(I/O)과 병렬 선계산.
+            # ③ explainability(SHAP, CPU)를 eval LLM(I/O)과 병렬 선계산.
             #   to_thread 기반이라 eval 의 LLM 대기시간에 SHAP 가 겹쳐 ~30s 절감(결과 비트 동일).
             #   passed/한도도달 → explainability 노드가 결과 재사용(재계산 스킵, publish 는 유지).
             #   재시도(미달) → task.cancel() 로 폐기(다음 best_model 로 재계산).
@@ -111,7 +108,7 @@ class EvalAgent(BaseAgent):
                     json_mode=True,
                 )
                 parsed = self._parse_json(raw)
-                # HJ 2026-06-14 — 사용자 지시: LLM 은 '설명(rationale)'만. passed/violations(재시도를
+                # 사용자 지시: LLM 은 '설명(rationale)'만. passed/violations(재시도를
                 #   유발하는 판정)은 규칙 기반(handler)으로 고정한다. 비결정적 LLM 이 규칙 통과를
                 #   미통과로 뒤집어 4·5단계가 끝없이 재시도(롤백)되던 문제를 제거한다.
                 _llm_comment = str(parsed.get("rationale") or "").strip()
@@ -120,7 +117,7 @@ class EvalAgent(BaseAgent):
             except Exception as e:
                 self.logger.warning("eval_llm_skip", error=str(e))
 
-            # HJ 2026-06-11 — G5 모달 라이브 피드: 평가 결과 자연어 인사이트 publish.
+            # G5 모달 라이브 피드: 평가 결과 자연어 인사이트 publish.
             # G2 의 eda_insights 패턴 — passed/메트릭/rationale/violations 자연어로.
             try:
                 _g5_eval_insights: list[str] = []
@@ -137,7 +134,7 @@ class EvalAgent(BaseAgent):
                         except (TypeError, ValueError):
                             _m_pairs.append(f"{k}={v}")
                     _g5_eval_insights.append(f"평가 메트릭: {', '.join(_m_pairs)}")
-                # HJ 2026-06-14 — 사용자 지시: 임계치는 고정값이 아니라 데이터·카테고리 적응형.
+                # 사용자 지시: 임계치는 고정값이 아니라 데이터·카테고리 적응형.
                 #   적응형 임계값과 지표 충족 여부(✓/✗)·산출 근거를 모달에 함께 표시해 비교 가능하게 한다.
                 _thr = eval_result.get("thresholds") or {}
                 if _thr:
@@ -160,7 +157,7 @@ class EvalAgent(BaseAgent):
                 if violations:
                     _vs = [str(v)[:100] for v in violations[:3]]
                     _g5_eval_insights.append(f"임계치 미달: {' / '.join(_vs)}")
-                # HJ 2026-06-13 — 윤색(규칙 기반 사실에 해석 한 문장)은 단순 작업이라 Ollama 로 전환
+                # 윤색(규칙 기반 사실에 해석 한 문장)은 단순 작업이라 Ollama 로 전환
                 #   (Claude 토큰 절약) + 백그라운드로(critical path 제거). 핵심 평가 판정·rationale 은
                 #   EvalAgent 본 LLM(Claude)이 이미 생성했고, 윤색은 publish 전용(state 무관)이라 품질 무영향.
                 self._spawn_insight_polish(
@@ -181,7 +178,7 @@ class EvalAgent(BaseAgent):
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("g5_eval_insights_publish_failed", error=str(e))
 
-            # 3) 분기 — HJ 2026-06-12 계층적 3단계 무인 자동 재시도.
+            # 3) 분기 — 계층적 3단계 무인 자동 재시도.
             #   1차 HP재튜닝 / 2차 피처재구성 / 3차 전처리재검토. 경로상 게이트는
             #   BaseGate 가 re_loop_count>0 동안 current_gate=None 으로 자동통과.
             _RELOOP_ENTRY = {
@@ -189,8 +186,8 @@ class EvalAgent(BaseAgent):
                 2: "feature_engineer",
                 3: "preprocessing_strategist",
             }
-            # HJ 2026-06-13 — baseline 이김 판정은 4단계(metrics_aggregator)로 이전. 5단계는 임계점(passed)만 본다.
-            # HJ 2026-06-13 — 롤백(무인 자동 재시도) 진행 상태를 모달에 발행. 사용자가 "왜 오래
+            # baseline 이김 판정은 4단계(metrics_aggregator)로 이전. 5단계는 임계점(passed)만 본다.
+            # 롤백(무인 자동 재시도) 진행 상태를 모달에 발행. 사용자가 "왜 오래
             #   걸리는지" 인지하도록 1·2·3차 롤백 단계·사유를 알린다. 통과/종료 시 active=False.
             _TIER_DESC = {
                 1: "1차 롤백 · 하이퍼파라미터 재튜닝",
@@ -199,7 +196,7 @@ class EvalAgent(BaseAgent):
             }
 
             def _publish_rollback(active: bool, tier: int = 0, desc: str = "", entry: str = "") -> None:
-                # HJ 2026-06-13 — 통합 롤백 배너 스키마(4·5단계 공용). 우하단 빨강 박스에 단계·차수·사유·예상시간.
+                # 통합 롤백 배너 스키마(4·5단계 공용). 우하단 빨강 박스에 단계·차수·사유·예상시간.
                 _viol = eval_result.get("threshold_violations") or []
                 _eta = {"hyperparameter_tuner": 240, "feature_engineer": 300, "preprocessing_strategist": 360}.get(
                     entry, 240
@@ -218,10 +215,10 @@ class EvalAgent(BaseAgent):
                 )
 
             if eval_result["passed"]:
-                # HJ 2026-06-13 — 통과 시 re_loop_count 리셋(중요). 안 하면 이후 gate_outputs(G6)가
+                # 통과 시 re_loop_count 리셋(중요). 안 하면 이후 gate_outputs(G6)가
                 #   _base_gate 의 re_loop_count>0 자동통과 분기에 걸려 산출물 선택을 안 띄우고 G7 로
                 #   점프(G6 건너뜀)한다. 통과=정상 전진이므로 0 으로 되돌려 G6 가 정상 인터럽트되게 한다.
-                # HJ 2026-06-14 — ③ 병렬 선계산한 SHAP 회수해 explainability 노드가 재사용하게 전달.
+                # ③ 병렬 선계산한 SHAP 회수해 explainability 노드가 재사용하게 전달.
                 _exp = await _consume_explain_task(explain_task)
                 _u: dict[str, Any] = {"eval_result": eval_result, "re_loop_count": 0, "next_agent": "explainability"}
                 if _exp:
@@ -234,7 +231,7 @@ class EvalAgent(BaseAgent):
                 if new_re_loop <= state.max_re_loop and entry is not None:
                     # 재시도: passed 미달 또는 baseline 미달 → 1차 HP재튜닝 / 2차 피처재구성 / 3차 전처리재검토.
                     #   누수 안전: feature_engineer 재실행도 leakage_safe_split(train fit→val transform) 경로 유지.
-                    # HJ 2026-06-14 — ③ 재시도 경로는 선계산 SHAP 폐기(다음 best_model 로 재계산).
+                    # ③ 재시도 경로는 선계산 SHAP 폐기(다음 best_model 로 재계산).
                     if explain_task is not None:
                         explain_task.cancel()
                     new_state = state.with_update(
@@ -245,7 +242,7 @@ class EvalAgent(BaseAgent):
                     _publish_rollback(True, new_re_loop, _TIER_DESC.get(new_re_loop, f"{new_re_loop}차 롤백"), entry)
                 else:
                     # 한도 도달 — 마지막 best 로 진행 (re_loop_count 리셋 → G6 정상 인터럽트, 자동통과 방지).
-                    # HJ 2026-06-14 — ③ explainability 진행 → 선계산 결과 재사용.
+                    # ③ explainability 진행 → 선계산 결과 재사용.
                     _exp2 = await _consume_explain_task(explain_task)
                     _u2: dict[str, Any] = {
                         "eval_result": eval_result,
@@ -292,9 +289,6 @@ def _contribute_evaluation_and_limitations(agent: Any, state: Any, eval_result: 
     category = getattr(state, "category", "") or ""
     preferred = {
         "tabular_ml": ["auc", "roc_auc", "f1", "accuracy", "rmse", "mae"],
-        "tabular_dl": ["auc", "f1", "accuracy", "rmse"],
-        "timeseries": ["smape", "mape", "rmse", "mae"],
-        "anomaly_detection": ["pr_auc", "f1", "precision", "recall"],
     }.get(category, [])
     primary_name = next((p for p in preferred if p in metrics_normalized), None)
     if not primary_name and metrics_normalized:

@@ -3,7 +3,7 @@
 영어 버전은 향후 추가 — 현재는 한국어만.
 
 모듈:
-    korean.py        — 종결어미 / 만·억 단위 / 날짜 / 통화
+    korean.py        — 조사 선택 / 만·억 단위 / 날짜 / 통화
     formatters.py    — 공통 숫자·퍼센트 포맷 (로케일 무관)
 """
 
@@ -13,7 +13,6 @@ from outputs.localization.formatters import (  # noqa: F401
     format_percent,
 )
 from outputs.localization.korean import (  # noqa: F401
-    enforce_ending_consistency,
     format_currency_ko,
     format_date_ko,
     format_datetime_ko,

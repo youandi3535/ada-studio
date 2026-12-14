@@ -1,1 +1,1 @@
-"""Integration tests (Day20). 실제 DB/Redis/MinIO 필요."""
+"""Integration tests (Day20). 실제 DB/Redis/파일 저장소 필요."""

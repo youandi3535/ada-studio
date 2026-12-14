@@ -1,28 +1,18 @@
 # ============================================================
-# ADA v2  -  docker-compose.yml  (재설계판)
-# 기반: work-orders/DOCKER_ENV_INVENTORY.md + LINUX_DOCKER_SETUP_GUIDE.md
+# ADA  -  docker-compose.yml
 #
 # 위치: <repo>/docker/docker-compose.yml
 # 빌드 컨텍스트: .. (repo root)
 # .env 위치: <repo>/.env  ← env_file: ../.env
 # .dockerignore 위치: <repo>/.dockerignore  (Docker 가 자동 인식)
 #
-# Profile 4분리:
-#   core : postgres redis minio mlflow api frontend
-#          worker-pipeline worker-harness nginx
-#   ml   : worker-training worker-output serving
-#   sec  : vault claude-cli-sidecar
-#   obs  : (예약 - 옵저버빌리티는 별도 compose 또는 추후)
+# Profile:
+#   core : postgres redis api frontend worker-pipeline worker-harness  (6개)
 #
-# 일상 기동:
-#   cd docker
-#   docker compose --profile core up -d                          # 개발 기본 (~8GB)
-#   docker compose --profile core --profile ml up -d             # 학습 단계 (~14GB)
-#   docker compose --profile core --profile ml --profile sec up -d   # Day16~17 보안
+# 파일 저장소 : Docker 볼륨 ada_files → /app/storage (api·worker-pipeline 만 연결)
+# 로컬 백업   : 저장소의 ../backups 폴더 → /app/backups (worker-pipeline 만 연결, 하루 1회 자동)
 #
-# GPU 사용:
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml \
-#     --profile core --profile ml up -d worker-training
+# 로컬 기동: README '로컬 실행' (docker-compose.local.yml 과 함께 사용)
 # ============================================================
 
 networks:
@@ -31,9 +21,7 @@ networks:
 
 volumes:
   postgres_data:
-  minio_data:
-  mlflow_data:
-  vault_data:
+  ada_files:           # 파일 저장소 (업로드·차트·모델·PPT). down -v 하면 지워진다 — 백업은 ../backups
   models_cache:        # HuggingFace 사전학습 가중치 캐시 (worker 전용)
   hf_model_cache:      # HuggingFace 모델 캐시 (api 컨테이너 전용, 재시작 시 재다운로드 방지)
 
@@ -43,7 +31,7 @@ services:
 
   postgres:
     profiles: ["core"]
-    image: pgvector/pgvector:pg16              # postgres:16-alpine 절대 X
+    image: pgvector/pgvector:pg16              # postgres:16-alpine 절대 X. 바꾸면 Dockerfile.worker 의 PG_IMAGE 도 함께
     container_name: ada-postgres
     restart: unless-stopped
     environment:
@@ -94,70 +82,6 @@ services:
           memory: 300M
     networks: [ada-net]
 
-  minio:
-    profiles: ["core"]
-    image: minio/minio:RELEASE.2024-04-06T05-26-02Z
-    container_name: ada-minio
-    restart: unless-stopped
-    command: server /data --console-address ":9001"
-    env_file: ../.env
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
-    ports:
-      - "127.0.0.1:9100:9000"   # S3 API
-      - "127.0.0.1:9101:9001"   # Console
-    volumes:
-      - minio_data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-    deploy:
-      resources:
-        limits:
-          memory: 500M
-    networks: [ada-net]
-
-  mlflow:
-    profiles: ["core"]
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.mlflow
-    image: ada/mlflow:v2.13.0
-    container_name: ada-mlflow
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:5000:5000"
-    environment:
-      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
-      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY}
-      AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY}
-    command: >
-      mlflow server
-      --backend-store-uri postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/mlflow
-      --default-artifact-root s3://${MINIO_BUCKET}/mlflow
-      --host 0.0.0.0
-      --port 5000
-    depends_on:
-      postgres:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-    healthcheck:
-      # mlflow 이미지(python 기반)에는 curl 이 없으므로 python 으로 /health 확인
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=5)"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    deploy:
-      resources:
-        limits:
-          memory: 1500M
-    networks: [ada-net]
-
   api:
     profiles: ["core"]
     build:
@@ -171,19 +95,19 @@ services:
     env_file: ../.env
     environment:
       PYTHONPATH: /app
+      TZ: UTC   # 코드가 시간대 없는 UTC 시각을 DB 에 쓴다 — .env 의 TZ 와 무관하게 UTC 고정
       CUDA_VISIBLE_DEVICES: ""
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"
       OLLAMA_CODER_MODEL: "qwen2.5-coder:7b"
-      MLFLOW_TRACKING_URI: "http://mlflow:5000"
+      MLFLOW_TRACKING_URI: "file:///app/models_cache/mlruns"   # MLflow 서버 없이 파일 기록 (R-201)
+      ADA_STORE_DIR: /app/storage
     extra_hosts:
       - "host.docker.internal:host-gateway"   # Linux 호환 (Windows/Mac은 자동)
     depends_on:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_healthy
-      minio:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -204,7 +128,8 @@ services:
       - ../tools:/app/tools
       - ../outputs:/app/outputs
       - ../assets:/app/assets
-      - ../scripts:/app/scripts
+      - models_cache:/app/models_cache
+      - ada_files:/app/storage
     deploy:
       resources:
         limits:
@@ -238,7 +163,7 @@ services:
       - /tmp
     volumes:
       - ../frontend:/app/frontend
-      # HJ 2026-06-12 — .streamlit/config.toml 도 라이브 마운트 (poll watcher 설정이 컨테이너에 반영되도록).
+      # .streamlit/config.toml 도 라이브 마운트 (poll watcher 설정이 컨테이너에 반영되도록).
       - ../.streamlit:/app/.streamlit:ro
     deploy:
       resources:
@@ -254,7 +179,7 @@ services:
     image: ghcr.io/youandi3535/ada-worker:latest
     container_name: ada-worker-pipeline
     restart: unless-stopped
-    # HJ 2026-06-19 — 동시성 2 → 1. 워커 메모리 예산(2500M)은 분석 task 1개 기준으로 설계됐는데
+    # 동시성 2 → 1. 워커 메모리 예산(2500M)은 분석 task 1개 기준으로 설계됐는데
     #   -c 2 라 데이터셋 2개 동시 로드·프로파일링 시 한도를 넘겨 OOM kill(exit 137) → 워커가 분석
     #   도중 사망·재시작 → 실행 중이던 job 이 고아가 되어 "running" 고착(팝업 글자 0) 되던 원인.
     #   1개씩 처리하면 단일 task 가 2.5GB 예산을 온전히 써 OOM 을 막는다(분석은 큐로 직렬화).
@@ -263,11 +188,14 @@ services:
     environment:
       CUDA_VISIBLE_DEVICES: ""
       PYTHONPATH: /app
-      # HJ 2026-06-17 — G1~G3 분석 LLM 을 이 워커에서 Ollama 로 호출(실시간 글=domain_partial 스트리밍).
+      TZ: UTC   # 코드가 시간대 없는 UTC 시각을 DB 에 쓴다 — .env 의 TZ 와 무관하게 UTC 고정
+      # G1~G3 분석 LLM 을 이 워커에서 Ollama 로 호출(실시간 글=domain_partial 스트리밍).
       #   .env 의 OLLAMA_BASE_URL 중복/불일치에 영향받지 않도록 api 와 동일하게 명시한다.
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"
       OLLAMA_CODER_MODEL: "qwen2.5-coder:7b"
+      ADA_STORE_DIR: /app/storage
+      ADA_BACKUP_DIR: /app/backups   # 로컬 백업 (orchestrator/backup_tasks.py, 이 워커에서만 실행)
     extra_hosts:
       - "host.docker.internal:host-gateway"   # Linux 호환 — worker 안 에이전트의 Ollama(host:11434) 호출용
     depends_on:
@@ -275,10 +203,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
-        condition: service_healthy
     volumes:
       - models_cache:/app/models_cache
+      - ada_files:/app/storage
+      - ../backups:/app/backups      # 호스트 폴더 — down -v 해도 남는다 (리눅스는 chown 1001 필요, README)
       - ../ada:/app/ada
       - ../agents:/app/agents
       - ../orchestrator:/app/orchestrator
@@ -300,7 +228,7 @@ services:
     image: ghcr.io/youandi3535/ada-worker:latest
     container_name: ada-worker-harness
     restart: unless-stopped
-    # HJ 2026-06-22 — 하네스 메모리 바운딩. 싱글톤(②, ada/harness/rag.py)으로 임베더 '반복적재' 래칫은
+    # 하네스 메모리 바운딩. 싱글톤(②, ada/harness/rag.py)으로 임베더 '반복적재' 래칫은
     #   제거했으나, 오류수정 경로(LLM 패치·sandbox 검증)에 task 당 수십 MB 의 실제 anon 누수가 남아 한
     #   자식 안에서 계속 누적된다(관측: 약 20 task 에 anon 0.4→1.57GiB, file 캐시 아님). 누수 자체의 근본
     #   수정 전까지, leaky 워커 표준 처리대로 자식 프로세스를 주기 재생성해 메모리를 OS 로 완전 반환·바운딩.
@@ -311,12 +239,16 @@ services:
     #       task 순간피크가 튀어도 OOM(exit137) 전에 회수한다(이전엔 밸브를 벽에 붙여 회수 여유가 없었음).
     #   --max-tasks-per-child=12 : 2차 바운드(카운트 기반·RSS 측정오차 무관). 재생성 시 싱글톤 모델 1회
     #       재로드(수초·무해).
-    command: celery -A orchestrator.runner worker -Q harness -c 1 -n harness@%h --max-memory-per-child=1100000 --max-tasks-per-child=12 --loglevel=info
+    # -B : Celery beat(주기 작업 트리거)를 이 워커 안에서 함께 돌린다(별도 beat 컨테이너 없음).
+    #   beat 는 풀 자식이 아닌 별도 프로세스라 자식 재생성의 영향을 받지 않는다.
+    #   일정 목록은 orchestrator/runner.py beat_schedule. 일정 파일은 /tmp 에 두어 /app 을 더럽히지 않는다.
+    command: celery -A orchestrator.runner worker -B -s /tmp/celerybeat-schedule -Q harness -c 1 -n harness@%h --max-memory-per-child=1100000 --max-tasks-per-child=12 --loglevel=info
     env_file: ../.env
     environment:
       CUDA_VISIBLE_DEVICES: ""
       PYTHONPATH: /app
-      # HJ 2026-06-17 — harness 워커(오류 자동수정)도 Ollama coder 호출 → .env 의존 대신 api 와 동일 명시.
+      TZ: UTC   # 코드가 시간대 없는 UTC 시각을 DB 에 쓴다 — .env 의 TZ 와 무관하게 UTC 고정
+      # harness 워커(오류 자동수정)도 Ollama coder 호출 → .env 의존 대신 api 와 동일 명시.
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"
       OLLAMA_CODER_MODEL: "qwen2.5-coder:7b"
@@ -338,237 +270,5 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2000M     # HJ 2026-06-22 — 누수 바운딩(자식 재생성) 피크 ~1.1GB 위로 transient 여유. 1800M(95% peg)→상향.
-    networks: [ada-net]
-
-  beat:
-    profiles: ["core"]
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.worker
-    image: ghcr.io/youandi3535/ada-worker:latest
-    container_name: ada-beat
-    restart: unless-stopped
-    # Celery Beat — orchestrator.runner.beat_schedule 의 4개 주기작업 트리거 전용.
-    # 이 프로세스가 없으면 다음이 "등록만 되고 아무도 실행하지 않는" 상태가 된다:
-    #   ada-error-handler-scan (30s)  — FailureLog 폴링 → 자동 오류 수정 승급
-    #   ada-kb-decay-daily     (24h)  — R-505 60일 미사용 KB confidence 감쇠
-    #   ada-kb-retract-daily   (24h)  — R-504 confidence<0.20 KB 철회
-    #   ada-fixer-promote-daily(24h)  — 검증된 fixer 를 generated_fixers 로 승급
-    # worker 와 달리 task 를 실행하지 않고 redis 로 트리거만 보내므로 메모리 최소.
-    # --schedule 을 /tmp 로 격리해 bind-mount 된 /app 루트를 더럽히지 않는다.
-    command: celery -A orchestrator.runner beat --loglevel=info --schedule /tmp/celerybeat-schedule
-    env_file: ../.env
-    environment:
-      CUDA_VISIBLE_DEVICES: ""
-      PYTHONPATH: /app
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # Linux 호환 — 워커들과 동일 설정 유지
-    depends_on:
-      redis:
-        condition: service_healthy
-    volumes:
-      - ../ada:/app/ada
-      - ../agents:/app/agents
-      - ../orchestrator:/app/orchestrator
-      - ../pipelines:/app/pipelines
-      - ../tools:/app/tools
-      - ../outputs:/app/outputs
-      - ../assets:/app/assets
-    deploy:
-      resources:
-        limits:
-          memory: 300M
-    networks: [ada-net]
-
-  nginx:
-    profiles: ["core"]
-    image: nginx:1.27-alpine
-    container_name: ada-nginx
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
-      - /etc/letsencrypt:/etc/letsencrypt:ro
-    depends_on:
-      - api
-      - frontend
-    deploy:
-      resources:
-        limits:
-          memory: 128M
-    networks: [ada-net]
-
-  # ============ ml profile (학습/산출/서빙) ============
-
-  worker-training:
-    profiles: ["ml"]
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.worker
-    image: ghcr.io/youandi3535/ada-worker:latest
-    container_name: ada-worker-training
-    restart: unless-stopped
-    command: celery -A orchestrator.runner worker -Q training -c 1 -n training@%h --loglevel=info
-    env_file: ../.env
-    # 학원 GPU 워커가 DL 학습 위임 받을 때 Tier 3 폴백/insight LLM 호출이 필요할 수 있어
-    # ANTHROPIC_API_KEY 명시. env_file 로 이미 들어오지만 명시해서 누락 방지.
-    environment:
-      PYTHONPATH: /app
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
-      ADA_FAILURELOG_ENC_KEY: ${ADA_FAILURELOG_ENC_KEY:-}
-      # HJ 2026-06-17 — Ollama 폴백/insight 호출용 명시 (docker-compose.gpu.yml 의 학원 워커와 동일).
-      OLLAMA_BASE_URL: "http://host.docker.internal:11434"
-      OLLAMA_MODEL: "qwen2.5:7b"
-      OLLAMA_CODER_MODEL: "qwen2.5-coder:7b"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # Linux 호환 — training_executor/explainability 윤색 Ollama 호출용
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-      mlflow:
-        condition: service_started
-    volumes:
-      - models_cache:/app/models_cache
-      - ../ada:/app/ada
-      - ../agents:/app/agents
-      - ../orchestrator:/app/orchestrator
-      - ../pipelines:/app/pipelines
-      - ../tools:/app/tools
-      - ../outputs:/app/outputs
-      - ../assets:/app/assets
-    deploy:
-      resources:
-        limits:
-          memory: 3000M
-    networks: [ada-net]
-
-  worker-output:
-    profiles: ["ml"]
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.worker
-    image: ghcr.io/youandi3535/ada-worker:latest
-    container_name: ada-worker-output
-    restart: unless-stopped
-    command: celery -A orchestrator.runner worker -Q output -c 2 -n output@%h --loglevel=info
-    env_file: ../.env
-    environment:
-      CUDA_VISIBLE_DEVICES: ""
-      PYTHONPATH: /app
-      # HJ 2026-06-17 — output 워커(insight/report 윤색)도 Ollama 호출 → .env 의존 대신 api 와 동일 명시.
-      OLLAMA_BASE_URL: "http://host.docker.internal:11434"
-      OLLAMA_MODEL: "qwen2.5:7b"
-      OLLAMA_CODER_MODEL: "qwen2.5-coder:7b"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # Linux 호환 — insight/report 윤색 Ollama 호출용
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-    volumes:
-      - ../ada:/app/ada
-      - ../agents:/app/agents
-      - ../orchestrator:/app/orchestrator
-      - ../pipelines:/app/pipelines
-      - ../tools:/app/tools
-      - ../outputs:/app/outputs
-      - ../assets:/app/assets
-    deploy:
-      resources:
-        limits:
-          memory: 1500M
-    networks: [ada-net]
-
-  serving:
-    profiles: ["ml"]
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile.serving
-    container_name: ada-serving
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8081:8080"
-    env_file: ../.env
-    environment:
-      CUDA_VISIBLE_DEVICES: ""
-    depends_on:
-      postgres:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-      mlflow:
-        condition: service_started
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    deploy:
-      resources:
-        limits:
-          memory: 1000M
-    networks: [ada-net]
-
-  # ============ sec profile (Vault + Claude CLI) ============
-
-  vault:
-    profiles: ["sec"]
-    image: hashicorp/vault:1.16
-    container_name: ada-vault
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8200:8200"
-    environment:
-      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_TOKEN}
-      VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
-    cap_add:
-      - IPC_LOCK
-    volumes:
-      - vault_data:/vault/data
-      - ../scripts:/scripts:ro
-    security_opt:
-      - no-new-privileges:true
-    deploy:
-      resources:
-        limits:
-          memory: 200M
-    networks: [ada-net]
-
-  claude-cli-sidecar:
-    profiles: ["sec"]
-    build:
-      context: ..
-      dockerfile: docker/claude-cli-sidecar.Dockerfile
-    image: ada/claude-cli-sidecar:latest
-    container_name: ada-claude-sidecar
-    restart: unless-stopped
-    # 사이드카는 idle 로 대기한다 → 오류 처리기가
-    #   docker exec ada-claude-sidecar claude -p "..." --allowed-tools Read,Grep,Glob
-    # 형태로 호출한다. 이미지 ENTRYPOINT=claude 는 TTY 없는 컨테이너에서 --print
-    # 모드로 전환→입력 없음→즉시 종료→restart 루프를 유발하므로 여기서 override.
-    entrypoint: ["sleep", "infinity"]
-    environment:
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-    volumes:
-      - ..:/workspace:ro
-      - ../error_handler/patches:/patches:rw
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    deploy:
-      resources:
-        limits:
-          memory: 300M
+          memory: 2000M     # 누수 바운딩(자식 재생성) 피크 ~1.1GB 위로 transient 여유. 1800M(95% peg)→상향.
     networks: [ada-net]

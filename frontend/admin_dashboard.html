@@ -175,7 +175,7 @@ a{color:inherit;}
 .fstage .fs-t{font-size:.62rem;color:var(--mut2);margin-top:2px;}
 .farrow{display:flex;align-items:center;color:var(--mut2);font-weight:800;flex:0 0 auto;}
 @media(max-width:1100px){.svc-row{grid-template-columns:repeat(2,1fr);}.cat-grid,.tr-grid{grid-template-columns:1fr;}.grandtotal{flex-direction:column;align-items:flex-start;}.ll-ti{max-width:130px;}.ll-w{display:none;}.cost-cards{grid-template-columns:repeat(2,1fr);}}
-/* 세션(토큰) 만료 → 재로그인 안내 오버레이 (HJ 영역 위임 작업, NY 2026-06-22) */
+/* 세션(토큰) 만료 → 재로그인 안내 오버레이 */
 .relogin-ov{position:fixed;inset:0;background:rgba(5,9,18,.82);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px;}
 .relogin-card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line2);border-radius:18px;padding:34px 38px;max-width:420px;width:100%;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.5);}
 .relogin-card .ic{font-size:2.6rem;line-height:1;}
@@ -207,7 +207,7 @@ var TOKEN="__TOKEN__";
 // flow HTML 과 동일하게 부모(Streamlit 페이지) location 으로 호스트를 잡는다(same-origin 허용).
 var API=(function(){var p='http:',h='localhost';try{p=window.parent.location.protocol;h=window.parent.location.hostname;}catch(e){}if(p!=='http:'&&p!=='https:')p='http:';if(!h)h='localhost';if(h==='localhost'||h==='127.0.0.1')return p+'//'+h+':8000';return p+'//'+h+'/api';})();
 var REFRESH_MS=15000, timer=null, countdown=REFRESH_MS/1000;
-var _expired=false;  // 세션(토큰) 만료 감지 시 폴링 중단 + 재로그인 유도 (중복 실행 방지, NY 2026-06-22)
+var _expired=false;  // 세션(토큰) 만료 감지 시 폴링 중단 + 재로그인 유도 (중복 실행 방지)
 
 function esc(x){return (''+x).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 function fb(n){if(n===null||n===undefined)return '—';if(n<1024)return Math.round(n)+' B';var u=['KB','MB','GB','TB'],i=-1,v=n;do{v/=1024;i++;}while(v>=1024&&i<u.length-1);return v.toFixed(1)+' '+u[i];}
@@ -215,15 +215,15 @@ function nf(n){if(n===null||n===undefined)return '—';return (''+n).replace(/\B
 function dot(s){return '<i class="dot '+(s||'down')+'"></i>';}
 function stWord(s){return s==='ok'?'정상':(s==='warn'?'경고':'위험');}
 function ago(iso){if(!iso)return '기록 없음';try{var d=new Date(iso.replace('Z','')+'Z');var m=Math.floor((Date.now()-d.getTime())/60000);if(m<1)return '방금';if(m<60)return m+'분 전';var h=Math.floor(m/60);if(h<48)return h+'시간 전';return Math.floor(h/24)+'일 전';}catch(e){return '—';}}
-// HJ 2026-06-19 — 활동 로그 시각 파싱. 백엔드 ts 가 tz-aware('+00:00')라 기존 ago() 가 'Z'를
+// 활동 로그 시각 파싱. 백엔드 ts 가 tz-aware('+00:00')라 기존 ago() 가 'Z'를
 //   덧붙여 '+00:00Z'(무효)→NaN 이 되던 버그 수정. 타임존 표기가 있으면 그대로, 없으면(naive) UTC 로 간주.
 function _parseTs(iso){if(!iso)return null;var s=String(iso);var d=(/[zZ]$|[+\-]\d{2}:?\d{2}$/.test(s))?new Date(s):new Date(s+'Z');return isNaN(d.getTime())?null:d;}
 function actTime(iso){var d=_parseTs(iso);if(!d)return '—';try{return d.toLocaleTimeString('ko-KR',{hour12:false,timeZone:'Asia/Seoul'});}catch(e){return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'+('0'+d.getSeconds()).slice(-2);}}
 function actWhen(iso){var d=_parseTs(iso);if(!d)return '';try{return d.toLocaleString('ko-KR',{hour12:false,timeZone:'Asia/Seoul'})+' ('+ago(iso)+')';}catch(e){return ago(iso);}}
 
-// HJ 2026-06-19 — 각 테이블(폴더)에 어떤 데이터가 들어가는지 한 줄 설명. 이름 옆/아래에 표기.
+// 각 테이블(폴더)에 어떤 데이터가 들어가는지 한 줄 설명. 이름 옆/아래에 표기.
 var TBL_DESC={
-  uploads:'업로드 원본 데이터셋 파일 메타(이름·크기·MinIO 경로)',
+  uploads:'업로드 원본 데이터셋 파일 메타(이름·크기·저장 경로)',
   dataset_embeddings:'데이터셋 의미 임베딩 벡터(유사 데이터 검색)',
   jobs:'분석 작업 1건의 상태·진행 단계·결과 요약',
   agent_runs:'에이전트별 1회 실행 기록·소요시간',
@@ -232,7 +232,7 @@ var TBL_DESC={
   decisions:'파이프라인 분기 결정 로그(무엇을 왜 선택)',
   interactive_sessions:'대화형 세션 상태(주제·의도 등)',
   intent_embeddings:'사용자 의도 문장 임베딩(유사 의도 매칭)',
-  outputs:'생성 산출물 메타(PPT/PDF/HTML 종류·MinIO 경로)',
+  outputs:'생성 산출물 메타(PPT·저장 경로)',
   artifacts:'산출물·중간 파일 아티팩트 인벤토리',
   output_recipes:'산출물 생성 레시피(재현용 설정)',
   models:'학습 완료 모델 메타(알고리즘·지표·버전)',
@@ -252,7 +252,7 @@ var TBL_DESC={
   users:'사용자 계정(이메일·역할·활성 여부)',
   oauth_accounts:'구글 OAuth 연동 계정 매핑',
   agent_registry:'에이전트 28종 등록·페르소나 버전',
-  backup_catalog:'백업 인벤토리 — DB 덤프 + MinIO 미러(시각·크기·SHA256·type)'
+  backup_catalog:'백업 인벤토리 — DB 덤프 + 파일 저장소 압축본(시각·크기·SHA256·type)'
 };
 function tdesc(n){return TBL_DESC[n]||'';}
 
@@ -292,8 +292,8 @@ setInterval(_actTick,1000);
 
 document.getElementById('refbtn').onclick=function(){load();};
 
-// 나가기 버튼은 부모(Streamlit) 공통 프로필 메뉴 옆(_profile_widget)으로 이동했다(HJ 2026-06-19).
-//   콘솔 iframe 밖 부모 레벨이라 <a href="?token=...&role=admin"> 로 로그인 유지한 채 랜딩 복귀.
+// 나가기 버튼은 부모(Streamlit) 공통 프로필 메뉴 옆(_profile_widget)으로 이동했다.
+//   콘솔 iframe 밖 부모 레벨이라 <a href="?token=..."> 로 로그인 유지한 채 랜딩 복귀.
 
 // 운영 콘솔 iframe 을 콘텐츠 높이에 맞춰 늘려 내부 스크롤바를 제거(브라우저 페이지 스크롤로 대체).
 // frameElement 접근 실패 시 아무것도 안 하므로 scrolling=True 폴백 — 콘텐츠는 항상 보임(깨지지 않음).
@@ -305,7 +305,7 @@ function fitHeight(){
 }
 window.addEventListener('resize',fitHeight);
 
-// ── 세션 만료(401) 처리 — 만료 토큰으로 무한 재시도 대신 재로그인으로 유도 (NY 2026-06-22) ──
+// ── 세션 만료(401) 처리 — 만료 토큰으로 무한 재시도 대신 재로그인으로 유도 ──
 function relogin(){
   // 부모(Streamlit)를 로그아웃 경로로 보낸다. app.py 의 ?logout=1 처리가
   // session_state + localStorage 의 만료 토큰까지 비워 랜딩(로그인 화면)으로 떨군다 →
@@ -363,14 +363,14 @@ function render(d){
 
   /* ── 1. 스토리지 연결 신호등 ── */
   var k0=d.kpis||{};
-  // 누적 총 데이터 = 영구 저장소(PostgreSQL + MinIO) 합계. 7일/1달 시간창이 아닌 '지금까지 전부'.
-  var ptot=(k0.persistent_total_bytes!=null)?k0.persistent_total_bytes:((k0.db_total_bytes||0)+(k0.minio_bytes||0));
+  // 누적 총 데이터 = 영구 저장소(PostgreSQL + 파일 저장소) 합계. 7일/1달 시간창이 아닌 '지금까지 전부'.
+  var ptot=(k0.persistent_total_bytes!=null)?k0.persistent_total_bytes:((k0.db_total_bytes||0)+(k0.files_bytes||0));
   h+='<div class="sect-t">💾 총 누적 데이터 · 스토리지 연결 상태</div>';
   h+='<div class="sect-d">ADA 가 지금까지 저장한 전체 데이터의 누적 총량과, 5개 저장소(원본 DB · 오브젝트 · 캐시 · 학습추적 · 백업)의 실시간 연결 상태입니다.</div>';
   h+='<div class="grandtotal"><div class="gt-l">'
     +'<div class="gt-cap">📊 지금까지 저장된 모든 데이터 · 누적 총량</div>'
     +'<div class="gt-n">'+fb(ptot)+'</div>'
-    +'<div class="gt-sub">PostgreSQL '+fb(k0.db_total_bytes)+' + MinIO '+fb(k0.minio_bytes)+' · 영구 저장소 합계 (Redis 캐시 제외)</div>'
+    +'<div class="gt-sub">PostgreSQL '+fb(k0.db_total_bytes)+' + 파일 '+fb(k0.files_bytes)+' · 영구 저장소 합계 (Redis 캐시 제외)</div>'
     +'</div><div class="gt-r">'
     +'<div class="chip"><div class="cv">'+nf(k0.total_rows)+'</div><div class="cl">DB 전체 레코드 · 30테이블</div></div>'
     +'<div class="chip"><div class="cv">'+fb(k0.uploads_bytes)+'</div><div class="cl">업로드 원본 누적</div></div>'
@@ -390,11 +390,11 @@ function render(d){
   h+='</div>';
   // 항목별 역할 + 저장 경로 (정적 설명 — 어디에 어떤 방식으로 저장되는지 한눈에)
   h+='<div class="item-guide"><div class="ig-hd">📂 항목별 역할 · 저장 경로</div>'
-    +igRow('🗄️ PostgreSQL','분석 작업기록 · KB · 카탈로그 · 사용자 등 구조화 데이터(영구).','사용자 요청 → <b>FastAPI(api)</b> → SQLAlchemy → <b>PostgreSQL</b>(VPS ada-postgres) 테이블에 영구 저장')
-    +igRow('📦 MinIO','업로드 원본 파일 · 산출물(PPT/PDF/HTML 등) · 모델 아티팩트(영구).','파일 업로드 → <b>FastAPI(/upload)</b> → <b>MinIO</b>(autoai-artifacts 버킷, VPS) 객체 저장 · 산출물은 워커가 적재')
+    +igRow('🗄️ PostgreSQL','분석 작업기록 · KB · 카탈로그 · 사용자 등 구조화 데이터(영구).','사용자 요청 → <b>FastAPI(api)</b> → SQLAlchemy → <b>PostgreSQL</b>(ada-postgres) 테이블에 영구 저장')
+    +igRow('📦 파일 저장소','업로드 원본 파일 · 차트 · 산출물(PPT) · 모델 아티팩트(영구).','파일 업로드 → <b>FastAPI(/upload)</b> → <b>로컬 폴더</b>(Docker 볼륨 ada_files) 저장 · 산출물은 워커가 적재')
     +igRow('⚡ Redis','Celery 작업 큐 · 진행상태 pub/sub · 임시 캐시(휘발성).','API 가 작업 enqueue → <b>Redis</b>(ada-redis) → 워커가 소비 · 진행률 publish (영구 저장 아님)')
-    +igRow('📊 MLflow','모델 학습 run · 메트릭 · 파라미터 추적.','워커 학습 → <b>MLflow</b>(mlflow:5000) 기록 · 모델 아티팩트는 MinIO 에 저장')
-    +igRow('💽 로컬 백업 서버','PostgreSQL 덤프 + MinIO 오브젝트(데이터셋·산출물·모델)의 원격 Pull 백업(영구 저장).','학원 Linux cron(03·12·18시) → SSH <b>pg_dump</b> + <b>mc mirror</b>(증분) → <b>/srv/backup/ada</b> 저장 · backup_catalog 기록')
+    +igRow('📊 MLflow','모델 학습 run · 메트릭 · 파라미터 추적.','워커 학습 → <b>MLflow</b>(models_cache/mlruns 파일) 기록 · 모델 아티팩트는 파일 저장소에 저장')
+    +igRow('💽 로컬 백업','PostgreSQL 덤프 + 파일 저장소 압축본, 하루 1회 · 최근 7개.','<b>pg_dump -Fc</b> + <b>tar.gz</b> → 저장소 backups/ 폴더 · SHA256 · backup_catalog 기록')
     +'</div>';
 
   /* ── 2. (구 '핵심 지표' 섹션은 스토리지 연결 상태 헤드라인으로 통합 — 중복 제거) ── */
@@ -402,10 +402,10 @@ function render(d){
   /* ── 3. 토폴로지 ── */
   var nodes=d.storage_nodes||[];
   h+='<div class="sect-t">🗺️ 저장 토폴로지 (원본 → 백업)</div>'
-    +'<div class="sect-d">원본 데이터(VPS)가 학원 백업 서버로 흘러가는 경로와, 1일 3회 Pull 백업 흐름을 보여줍니다.</div>'
+    +'<div class="sect-d">원본 데이터가 백업으로 흘러가는 경로를 보여줍니다.</div>'
     +'<div class="topo">';
   if(nodes[0]){h+=topoNode(nodes[0]);}
-  h+='<div class="arrow"><div class="x">⇒</div><div class="y">1일 3회 Pull<br>03·12·18시</div></div>';
+  h+='<div class="arrow"><div class="x">⇒</div><div class="y">백업</div></div>';
   if(nodes[1]){h+=topoNode(nodes[1]);}
   h+='</div>';
 
@@ -507,7 +507,7 @@ function render(d){
   var inf=co.infra||{}, infItems=co.infra_items||[], infMonth=infItems.reduce(function(a,x){return a+(x.usd||0);},0);
   h+='<div class="panel" style="margin-top:12px"><div style="font-size:.8rem;font-weight:800;color:var(--mut);margin-bottom:8px">🏗️ 인프라 고정비 (설정값 · 월 기준)</div>';
   if(infMonth<=0){
-    h+='<div class="muted" style="font-size:.78rem">인프라 고정비가 아직 입력되지 않았습니다(0). 실제 VPS·도메인·스토리지 월 금액을 설정하면 합산됩니다.</div>';
+    h+='<div class="muted" style="font-size:.78rem">인프라 고정비가 아직 입력되지 않았습니다(0). 실제 서버·스토리지 월 금액을 설정하면 합산됩니다.</div>';
   }
   h+='<div class="kpi" style="margin-top:8px">';
   infItems.forEach(function(x){ h+='<div class="it"><div class="v">$'+(x.usd||0).toFixed(2)+'<span style="font-size:.6rem"> /월</span></div><div class="l">'+esc(x.name)+'</div></div>'; });
@@ -601,7 +601,7 @@ function render(d){
   }
   h+='</div></div>';
 
-  h+='<div class="src">출처(실제 저장): PostgreSQL(jobs·agent_runs·outputs·models·self_learning_kb·error_kb·failure_logs·patch_applications·security_audit_log·conversation_logs·backup_catalog) · MinIO 저장경로 · MLflow experiments · 생성 '+esc(d.generated_at||'')+'</div>';
+  h+='<div class="src">출처(실제 저장): PostgreSQL(jobs·agent_runs·outputs·models·self_learning_kb·error_kb·failure_logs·patch_applications·security_audit_log·conversation_logs·backup_catalog) · 파일 저장소 경로 · MLflow experiments · 생성 '+esc(d.generated_at||'')+'</div>';
 
   document.getElementById('root').innerHTML=h;
   fitHeight(); setTimeout(fitHeight,80);

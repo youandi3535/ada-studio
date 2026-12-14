@@ -7,9 +7,9 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-Category = Literal["tabular_ml", "tabular_dl", "timeseries", "anomaly_detection"]
+Category = Literal["tabular_ml"]
 GateCode = Literal["G1", "G2", "G3", "G4", "G5", "G6"]
-OutputCode = Literal["OUT-01", "OUT-02", "OUT-03", "OUT-04", "OUT-07"]
+OutputCode = Literal["OUT-01"]
 
 
 class PipelineStartRequest(BaseModel):
@@ -61,20 +61,19 @@ class PipelineStatusResponse(BaseModel):
 
 # ----- /pipeline/result 응답 스키마 (Day 11 — 웹 대시보드 표시) -----
 class OutputItem(BaseModel):
-    """outputs 테이블 한 행 + presigned URL.
+    """outputs 테이블 한 행 + 다운로드 주소.
 
-    Frontend(Streamlit) 가 이 항목을 카드로 그려내고,
-    OUT-04 는 components.html 로 인라인 임베드, 나머지는 download_button 으로 처리.
+    Frontend 가 이 항목을 다운로드 카드로 그린다.
     """
 
-    code: str  # OUT-01..04, OUT-07
+    code: str  # OUT-01
     filename: str  # presentation.pptx 등
-    minio_path: str  # s3://bucket/outputs/...
+    minio_path: str  # 저장소 상대 키 (예: outputs/OUT-01/<job>/x.pptx). 컬럼 이름은 호환 유지
     size_bytes: Optional[int] = None
     generation_ms: Optional[int] = None
     status: str = "completed"
-    url: Optional[str] = None  # presigned (1h)
-    url_expires_in: int = 3600
+    url: Optional[str] = None  # /pipeline/download/{job_id}/{code}
+    url_expires_in: Optional[int] = None  # 만료 없음
 
 
 class PipelineResultResponse(BaseModel):

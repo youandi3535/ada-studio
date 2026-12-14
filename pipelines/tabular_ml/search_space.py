@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-# Day 11 (jh) — 베이스라인 모델은 HPO 탐색 의미 없음 (Dummy 는 학습 무관,
+# Day 11 — 베이스라인 모델은 HPO 탐색 의미 없음 (Dummy 는 학습 무관,
 # LR/Ridge 는 기본값이 합리적 baseline 역할). HyperparameterTunerAgent 가
 # 빈 dict 받으면 trial 생략하고 기본 파라미터로 학습.
 _BASELINE_MODELS_NO_HPO = ("Dummy", "LogisticRegression", "Ridge")

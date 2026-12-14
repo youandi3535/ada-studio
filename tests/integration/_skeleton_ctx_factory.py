@@ -1,16 +1,14 @@
-"""tests.integration._skeleton_ctx_factory — 4 카테고리 skeleton 회귀 테스트용 ctx 픽스처.
+"""tests.integration._skeleton_ctx_factory — skeleton 회귀 테스트용 ctx 픽스처.
 
-ml/dl/timeseries/anomaly 4 카테고리 skeleton 의 ``build()`` 회귀 테스트에서 단일
-진실원으로 사용할 ctx 생성 헬퍼.
+ml_pitch skeleton 의 ``build()`` 회귀 테스트에서 단일 진실원으로 사용할 ctx 생성 헬퍼.
 
 * ``make_empty_ctx(category)`` — 최소 필드만 가진 ctx (placeholder 빌더 경로 검증)
 * ``make_rich_ctx(category, verdict)`` — 풍부 ctx + verdict 분기 (어조 분기 검증)
 
 설계 원칙:
-    - 카테고리별 *고유* 파라미터 (timeseries 의 freq, anomaly 의 contamination 등) 는
-      ``_CATEGORY_DEFAULTS`` 에 캡슐화.
+    - 카테고리별 파라미터는 ``_CATEGORY_DEFAULTS`` 에 캡슐화.
     - verdict 는 evaluation.verdict 에만 영향 — 다른 필드는 동일.
-    - schema 변경 시 본 파일 한 곳만 손보면 4 카테고리 모두 자동 반영.
+    - schema 변경 시 본 파일 한 곳만 손보면 자동 반영.
 """
 
 from __future__ import annotations
@@ -56,45 +54,6 @@ _CATEGORY_DEFAULTS: dict[str, dict[str, Any]] = {
         "industry": "Telecom",
         "use_case": "Churn prediction",
     },
-    "tabular_dl": {
-        "chosen": {"name": "TabNet", "family": "DL"},
-        "primary_metric": {"name": "f1", "value": 0.79, "direction": "maximize", "ref_id": "pm_dl"},
-        "extra_metrics": {"accuracy": {"value": 0.85}, "roc_auc": {"value": 0.88}, "recall": {"value": 0.77}},
-        "hyperparameters": {
-            "n_layers": 6, "hidden_dim": 64, "n_heads": 4,
-            "embedding_dim": 32, "n_params": 142_000, "learning_rate": 0.001, "batch_size": 256,
-        },
-        "naive_baseline": {"name": "CatBoost ML Best", "score": 0.72},
-        "user_intent": "고차원 categorical 분류",
-        "industry": "FinTech",
-        "use_case": "Default risk classification",
-    },
-    "timeseries": {
-        "chosen": {"name": "Prophet", "family": "TS"},
-        "primary_metric": {"name": "mape", "value": 0.09, "direction": "minimize", "ref_id": "pm_ts"},
-        "extra_metrics": {"mae": {"value": 12.5}, "rmse": {"value": 18.3}, "coverage": {"value": 0.93}},
-        "hyperparameters": {"seasonality_mode": "multiplicative", "changepoint_prior_scale": 0.05},
-        "naive_baseline": {"name": "Seasonal Naive", "score": 0.18},
-        "user_intent": "월간 매출 예측",
-        "industry": "Retail",
-        "use_case": "Monthly sales forecasting",
-    },
-    "anomaly_detection": {
-        "chosen": {"name": "IsolationForest", "family": "Tree"},
-        "primary_metric": {"name": "pr_auc", "value": 0.82, "direction": "maximize", "ref_id": "pm_an"},
-        "extra_metrics": {"roc_auc": {"value": 0.97}, "recall_at_k": {"value": 0.78}, "precision_at_k": {"value": 0.66}},
-        "hyperparameters": {"n_estimators": 200, "max_samples": "auto", "contamination": 0.001},
-        "naive_baseline": {"name": "Z-score 룰", "score": 0.15},
-        "user_intent": "신용카드 사기 탐지",
-        "industry": "Finance",
-        "use_case": "Credit card fraud detection",
-        # anomaly 만 categorical_top (이상 비율 추출용) 추가
-        "categorical_top": {"Class": [{"value": 0, "count": 284315}, {"value": 1, "count": 492}]},
-        "calibration": {
-            "normal_peak": 0.05, "anomaly_peak": 0.72, "bhattacharyya": 0.84,
-            "thresholds": {"kde_crossing": 0.45, "cost_optimal": 0.42, "auto_block": 0.65},
-        },
-    },
 }
 
 
@@ -118,18 +77,18 @@ def make_rich_ctx(category: str, verdict: str = "adopt") -> ReportContext:
     """풍부 ctx — verdict 분기 + 모든 슬라이드의 동적 경로 검증.
 
     Args:
-        category: tabular_ml | tabular_dl | timeseries | anomaly_detection
+        category: tabular_ml
         verdict: adopt | iterate | reject
     """
     if category not in _CATEGORY_DEFAULTS:
         raise ValueError(f"unsupported category: {category}")
     cfg = _CATEGORY_DEFAULTS[category]
 
-    # Dataset (anomaly 만 categorical_top 채움)
+    # Dataset
     dataset = DatasetProfile(
         dataset_name=f"{category}_sample.csv",
         shape={"rows": 10_000, "cols": 12},
-        detected_target=("Class" if category == "anomaly_detection" else "target"),
+        detected_target="target",
         dtypes={f"feat_{i}": ("float64" if i % 2 == 0 else "object") for i in range(12)},
         cardinality={f"feat_{i}": (i + 1) * 100 for i in range(12)},
         numeric_stats={"feat_0": {"mean": 1.5, "std": 0.4}, "feat_2": {"mean": 8.0, "std": 2.1}},
@@ -254,11 +213,11 @@ def make_rich_ctx(category: str, verdict: str = "adopt") -> ReportContext:
             GlobalImportance(feature="feat_4", importance=0.08, method="shap"),
         ],
         local_examples=[
-            {"prediction": 1, "true": 1, "anomaly_score": 0.91,
+            {"prediction": 1, "true": 1, "score": 0.91,
              "contributions": [{"feature": "feat_0", "value": 1.2}]},
-            {"prediction": 0, "true": 0, "anomaly_score": 0.05,
+            {"prediction": 0, "true": 0, "score": 0.05,
              "contributions": [{"feature": "feat_2", "value": -0.4}]},
-            {"prediction": 1, "true": 0, "anomaly_score": 0.78,
+            {"prediction": 1, "true": 0, "score": 0.78,
              "contributions": [{"feature": "feat_ratio", "value": 0.9}]},
         ],
         per_feature_story={"feat_0": "feat_0 이 가장 강한 신호"},
@@ -304,12 +263,6 @@ def _category_env_packages(category: str) -> dict[str, str]:
     """카테고리별 핵심 패키지 버전 — Tech Stack 의 ``v{ver}`` 부착 검증용."""
     if category == "tabular_ml":
         return {"scikit-learn": "1.4.0", "catboost": "1.2.0"}
-    if category == "tabular_dl":
-        return {"pytorch": "2.1.0", "tabnet": "4.0.0"}
-    if category == "timeseries":
-        return {"statsmodels": "0.14.0", "prophet": "1.1.5"}
-    if category == "anomaly_detection":
-        return {"scikit-learn": "1.4.0", "pyod": "1.1.0"}
     return {}
 
 

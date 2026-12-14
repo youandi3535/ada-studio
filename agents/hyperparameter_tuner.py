@@ -16,7 +16,7 @@ from ada.core.state import PipelineState
 from agents.base import BaseAgent, reloop_seed
 
 
-# HJ 2026-06-11 — G4 모달 라이브 피드용. eda_agent.py 패턴 동일.
+# G4 모달 라이브 피드용. eda_agent.py 패턴 동일.
 def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
     if not job_id or not isinstance(partial, dict) or not partial:
         return
@@ -30,17 +30,10 @@ def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
 
 _SEARCH_SPACE_MODULES: dict[str, str] = {
     "tabular_ml": "pipelines.tabular_ml.search_space",
-    "tabular_dl": "pipelines.tabular_dl.search_space",
-    "timeseries": "pipelines.timeseries.search_space",
-    "anomaly_detection": "pipelines.anomaly.search_space",
 }
 
 
 def _resolve_task(category: str, y: Any) -> str:
-    if category == "timeseries":
-        return "forecasting"
-    if category == "anomaly_detection":
-        return "anomaly_detection"
     try:
         n_unique = len(set(y.tolist() if hasattr(y, "tolist") else list(y)))
     except Exception:
@@ -52,7 +45,7 @@ class HyperparameterTunerAgent(BaseAgent):
     """trial 별 실제 학습 + CV — Day 6 본구현."""
 
     uses_llm = False
-    # HJ 2026-06-16 — KB warm-start map 을 HPO 초기값에 반영. rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.
+    # KB warm-start map 을 HPO 초기값에 반영. rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.
     uses_db_session = True
     rag_reader = True
 
@@ -92,7 +85,7 @@ class HyperparameterTunerAgent(BaseAgent):
             best_params: dict[str, dict[str, Any]] = {}
             task = _resolve_task(state.category, y)
             n_models = len(state.model_candidates)
-            # HJ 2026-06-11 — G4 모달 라이브 피드: 튜닝 진입 시점 status + 모델별 진행 publish.
+            # G4 모달 라이브 피드: 튜닝 진입 시점 status + 모델별 진행 publish.
             _safe_publish_stage_partial(
                 state.job_id,
                 {
@@ -104,7 +97,7 @@ class HyperparameterTunerAgent(BaseAgent):
             )
             _g4_hpo_insights: list[str] = []
 
-            # HJ 2026-06-13 — 모델별 튜닝 병렬 + 실시간 publish.
+            # 모델별 튜닝 병렬 + 실시간 publish.
             #   각 Optuna study 는 독립(study_name 에 model_name 포함, TPESampler(seed=회차별))이라
             #   병렬 실행해도 결과가 직렬과 비트 동일 — 분석 품질 무손실(회차 내부는 결정적).
             #   _run_optuna 는 loop.run_in_executor 기반이라 gather 시 스레드로 동시 실행된다.
@@ -169,7 +162,7 @@ class HyperparameterTunerAgent(BaseAgent):
                 return_exceptions=True,
             )
 
-            # HJ 2026-06-13 — Claude 윤색은 백그라운드로(critical path 제거) → 학습 단계 즉시 전진.
+            # Claude 윤색은 백그라운드로(critical path 제거) → 학습 단계 즉시 전진.
             #   윤색 결과는 _dynamic_insights 가 job_id+key 로 직접 모달에 publish(교체)하며,
             #   미완분은 게이트 도달 직전 runner.drain_background_insights() 가 회수한다.
             self._spawn_insight_polish(
@@ -200,20 +193,11 @@ class HyperparameterTunerAgent(BaseAgent):
             from agents.handlers.common.shared import load_dataframe_from_state
             from agents.training_executor import (
                 _leakage_split_bounds,
-                _resolve_timeseries_target,
                 _split_xy,
             )
 
             df = load_dataframe_from_state(state)
-            # HJ 2026-06-14 — training_executor 와 동일하게 timeseries 타깃 미지정 방어.
-            #   y=np.zeros 폴백 시 CV improvement 가 전부 0 → best_params 가 무의미해진다.
             target_col = state.target_column
-            if state.category == "timeseries" and not (target_col and target_col in df.columns):
-                date_col = (state.data_profile or {}).get("date_col")
-                auto_t = _resolve_timeseries_target(df, date_col)
-                if auto_t:
-                    target_col = auto_t
-                    self.logger.info("hpo_ts_target_autoselected", target=target_col)
             X, y = _split_xy(df, target_col)
             bounds = _leakage_split_bounds(state)
             if bounds is not None:
@@ -261,7 +245,7 @@ class HyperparameterTunerAgent(BaseAgent):
                 self.logger.warning("optuna_missing", model=model_name)
                 return {}
 
-            # HJ 2026-06-14 — 재시도 회차별 시드. seed=42 고정이면 재시도해도 TPE 가
+            # 재시도 회차별 시드. seed=42 고정이면 재시도해도 TPE 가
             #   동일 경로를 탐색해 best_params·metric 이 안 변한다(사용자 보고). 회차마다
             #   다른 seed → 실제로 다른 하이퍼파라미터 영역 탐색 → 수치값 변동. 첫 실행은 42.
             study = optuna.create_study(
@@ -312,13 +296,6 @@ class HyperparameterTunerAgent(BaseAgent):
                         return float(metrics.get("val_f1", 0.0))
                     if task == "regression":
                         return float(metrics.get("val_r2", 0.0))
-                    if task == "anomaly_detection":
-                        # HJ 2026-06-16 — 버그 수정: 기존 next(iter(metrics.values()))는
-                        #   metrics 첫 키인 'threshold'를 maximize 해 무의미했다. AUC(점수 순위
-                        #   기반)로 튜닝하되, 레이블이 없으면(순수 비지도) val_auc=None →
-                        #   objective 정의 불가이므로 0(기본 파라미터로 귀결, 무해).
-                        _auc = metrics.get("val_auc")
-                        return float(_auc) if _auc is not None else 0.0
                     return float(next(iter(metrics.values())) if metrics else 0.0)
                 except Exception as e:
                     self.logger.warning("fit_failed", model=model_name, error=str(e))
@@ -334,10 +311,9 @@ class HyperparameterTunerAgent(BaseAgent):
                 )
                 if not study.best_trial:
                     return {}
-                # HJ 2026-06-13 — search_space 의 고정값(random_state·n_jobs·seed·eval_metric 등)은
+                # search_space 의 고정값(random_state·n_jobs·seed·eval_metric 등)은
                 #   trial.suggest_* 를 거치지 않아 study.best_params 에 누락된다. FixedTrial 로
                 #   search_space 를 1회 재실행해 고정값까지 포함한 완전한 파라미터로 복원한다.
-                #   (HJ 2026-06-13 복구: 직전 bind-mount 손상으로 끝부분 유실 → 동일 의도·시그니처로 재작성)
                 best = dict(study.best_params)
                 try:
                     _sfn = getattr(ss_module, "get_search_space", None)

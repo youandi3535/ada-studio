@@ -28,7 +28,7 @@ SLIDE_H = 19.05
 def _ws_cut(text, max_chars, suffix="…"):
     """단어/어절 경계 기준 안전 절단 — 영문 단어·한글 어절 중간을 자르지 않음.
 
-    jh 2026-06-13 — carrier 곳곳의 raw 슬라이스(str(...)[:N])가 'accur' 처럼
+    carrier 곳곳의 raw 슬라이스(str(...)[:N])가 'accur' 처럼
     단어 중간을 잘라 산출물에 그대로 노출되던 결함(S18 SWOT 등). 경계에서 끊고
     말줄임표(…)를 붙여 '잘리다 만' 인상을 제거한다.
     """
@@ -46,8 +46,8 @@ def _add_paragraphs(slide, x, y, w, h, lines, size_pt=12, color_hex="#0F172A",
                     bold=False, space_after_pt=8):
     """여러 줄을 단락 간격(space_after)과 함께 한 텍스트박스에 — 가독성용.
 
-    jh 2026-06-12 — 빽빽한 caption 을 문장 단위로 끊어 단락 간격 부여.
-    jh 2026-06-13 — 박스 높이(h) 초과 추정 시 폰트·간격 자동 축소 (잘림 방지).
+    빽빽한 caption 을 문장 단위로 끊어 단락 간격 부여.
+    박스 높이(h) 초과 추정 시 폰트·간격 자동 축소 (잘림 방지).
     """
     from pptx.dml.color import RGBColor
     from pptx.util import Cm, Pt
@@ -714,7 +714,7 @@ def draw_5step_alt_callouts(slide, steps, primary, accent, ink, muted, light_bg)
     margin_x = 2.5
     avail_w = SLIDE_W - 2 * margin_x
     step = avail_w / max(1, n - 1) if n > 1 else avail_w
-    # jh 2026-06-12 — 노드 행을 위로 올려 (10.0→6.8) 하단 WHY 카드 공간 확보,
+    # 노드 행을 위로 올려 (10.0→6.8) 하단 WHY 카드 공간 확보,
     # 캡션은 전부 노드 아래 단일 배치 (위/아래 교차 폐지 — 헤더 충돌·동선 혼란)
     y_node = 6.8
     # Horizontal connecting line
@@ -814,7 +814,7 @@ def draw_thank_you_closing(slide, ctx, primary, accent, ink, muted):
     )
     # Accent line
     add_rect(slide, SLIDE_W * 0.35, SLIDE_H * 0.66, 6.0, 0.15, accent)
-    # Footer info — jh 2026-06-12: 게이트 태그 suffix 제거 (S20 푸터가
+    # Footer info — 게이트 태그 suffix 제거 (S20 푸터가
     # "(주제: ... 데이터로 " 처럼 중간 절단되던 결함, cover 와 동일 규칙)
     import re as _re
 
@@ -1206,11 +1206,11 @@ def draw_big_stats(slide, items, primary, accent, ink, muted, light_bg):
         add_rect(slide, x, y, card_w, card_h, bg)
         # Top thin line
         add_rect(slide, x + 1.0, y + 1.5, card_w - 2.0, 0.06, accent if is_solid else primary)
-        # HUGE number — jh 2026-06-11: 길이별 자동 폰트.
+        # HUGE number — 길이별 자동 폰트.
         # 고정 128pt 는 "79%" 같은 3자도 카드 폭 초과 줄바꿈 (probe 실측) →
         # 카드 폭 (avail/n) 과 글자 수에서 안전 폰트 도출.
         _val = str(item.get("value", "0"))
-        # jh 2026-06-12 — 견본 실측 120pt(3자) 기준 상향.
+        # 견본 실측 120pt(3자) 기준 상향.
         _size = {1: 128, 2: 128, 3: 120, 4: 96, 5: 80, 6: 66}.get(len(_val), 56)
         add_text_box(
             slide,
@@ -2089,7 +2089,7 @@ def draw_swot_matrix(slide, items, primary, accent, ink, muted, light_bg):
             align="center",
             vcenter=True,
         )
-        # Bullets — jh 2026-06-12 견본 구조: 첫 항목은 16B 헤드라인, 나머지는 11pt 세부
+        # Bullets — 견본 구조: 첫 항목은 16B 헤드라인, 나머지는 11pt 세부
         import re as _re
 
         # 라벨 접두 제거 — "S ·", "S(강점) ·", "W · 약점(W) ·" 류 중복 방지 (2회 적용)
@@ -2104,7 +2104,7 @@ def draw_swot_matrix(slide, items, primary, accent, ink, muted, light_bg):
         # 페어 bullet 1개뿐이면 " — " 에서 분할해 헤드라인+세부 2층 구성
         if len(pts) == 1 and " — " in pts[0]:
             _head, _det = pts[0].split(" — ", 1)
-            # jh 2026-06-14 — _head 가 "강점(S)"·"약점(W)" 류 카테고리명이면 큰 글자(S)·
+            # _head 가 "강점(S)"·"약점(W)" 류 카테고리명이면 큰 글자(S)·
             # 이름(STRENGTHS)과 중복이므로 버리고, 세부를 헤드라인+상세로 다시 분할.
             if _re.match(r"^\s*(?:강점|약점|기회|위협)\s*\([SWOT]\)\s*$", _head.strip()):
                 _re_parts = _det.split(", ", 1)
@@ -2300,7 +2300,7 @@ def draw_price_compare_3(slide, items, primary, accent, ink, muted, light_bg):
         )
         # Accent line
         add_rect(slide, x + card_w / 2 - 1.5, y_card + 5.2, 3.0, 0.08, accent if is_highlight else primary)
-        # Caption lines — jh 2026-06-12: 4→5줄, 56자 (사례 설명 풍부화)
+        # Caption lines — 4→5줄, 56자 (사례 설명 풍부화)
         for j, ln in enumerate(item.get("lines", [])[:5]):
             add_text_box(
                 slide,
@@ -3512,7 +3512,7 @@ def draw_roadmap_with_upgrades(slide, phases, upgrades, primary, accent, ink, mu
     add_rect(slide, 1.5, 5.5, 3.0, 0.08, accent)
 
     phase_y = 6.0
-    # jh 2026-06-12 — 캡션이 chevron 밖으로 흘러 흰 글씨가 흰 배경에 묻히던 결함:
+    # 캡션이 chevron 밖으로 흘러 흰 글씨가 흰 배경에 묻히던 결함:
     # 캡션을 chevron *아래* ink 색으로 이동 (항상 가독), chevron 은 라벨+제목만.
     phase_h = 2.8
     margin_x = 1.5
@@ -3662,7 +3662,7 @@ def draw_roadmap_with_upgrades(slide, phases, upgrades, primary, accent, ink, mu
 def draw_roadmap_timeline(slide, phases, primary, accent, ink, muted, light_bg):
     """실행 로드맵 — 가로 타임라인 + 단계별 「기간·활동·게이트·산출물」 카드.
 
-    jh 2026-06-12 — '언제·무엇을·무엇이 되면 다음' 이 한눈에. 각 단계 하단에
+    '언제·무엇을·무엇이 되면 다음' 이 한눈에. 각 단계 하단에
     게이트(성공 기준) 강조 박스 — 다음 단계로 가는 조건.
     phases: [{period, title, action, gate, output}]
     """
@@ -3689,13 +3689,13 @@ def draw_roadmap_timeline(slide, phases, primary, accent, ink, muted, light_bg):
         add_text_box(slide, x, top_y + 1.5, cw, 0.7, str(p.get("period", "")), size_pt=13,
                      bold=True, color_hex=accent, align="center", vcenter=True)
 
-        # 카드 — jh 2026-06-14: 높이를 내용에 맞게 고정(8.8cm)해 중간 빈 공간 제거.
+        # 카드 — 높이를 내용에 맞게 고정(8.8cm)해 중간 빈 공간 제거.
         # (기존 SLIDE_H 기준 가변 높이는 활동 텍스트가 짧으면 활동↔게이트 사이가 크게
         #  비었음. 게이트·산출은 card_h 상대 위치라 card_h 만 줄이면 자동으로 위로 붙음.)
         card_y = top_y + 2.4
         card_h = 8.8
         add_rounded_rect(slide, x, card_y, cw, card_h, "#FFFFFF", line_hex=primary)
-        # 제목 (primary 헤더) — jh 2026-06-13: 가운데 정렬 (단계 헤더 통일)
+        # 제목 (primary 헤더) — 가운데 정렬 (단계 헤더 통일)
         add_rounded_rect(slide, x, card_y, cw, 1.2, primary)
         add_text_box(slide, x + 0.4, card_y, cw - 0.8, 1.2, str(p.get("title", "")), size_pt=16,
                      bold=True, color_hex="#FFFFFF", align="center", vcenter=True)
@@ -3725,14 +3725,14 @@ def draw_roadmap_timeline(slide, phases, primary, accent, ink, muted, light_bg):
 def draw_policy_decision(slide, badge, kpis, rules, primary, accent, ink, muted, light_bg):
     """S17 운영 도입 — 상단 판정 배지 + KPI / 하단 운영 룰 3 아이콘 카드.
 
-    jh 2026-06-12 — STEP 세로 카드 폐지 (가독성↓). '도입 결정' 이 한눈에 오게.
+    STEP 세로 카드 폐지 (가독성↓). '도입 결정' 이 한눈에 오게.
     badge=(라벨, 설명, kind), kpis=[(name,val)], rules=[{title,caption}]
     """
     label, desc, kind = badge
     badge_color = {"ok": "#16A34A", "warn": "#D97706", "no": "#DC2626"}.get(kind, primary)
     glyph = {"ok": GLYPHS["ok"], "warn": GLYPHS["warn"], "no": GLYPHS["no"]}.get(kind, GLYPHS["ok"])
 
-    # 상단 — 판정 배지 (좌) + KPI 스탯 (우). jh 2026-06-13 — 배지 높이 축소로
+    # 상단 — 판정 배지 (좌) + KPI 스탯 (우). 배지 높이 축소로
     # 하단 룰 카드 공간 확보 (룰 잘림 방지).
     by, bh = 4.5, 3.4
     add_rounded_rect(slide, 1.5, by, 11.0, bh, badge_color)
@@ -3772,16 +3772,16 @@ def draw_policy_decision(slide, badge, kpis, rules, primary, accent, ink, muted,
                      color_hex="#FFFFFF", align="center", vcenter=True)
         add_text_box(slide, x + 2.2, ry + 0.6, rw - 2.6, 1.3, str(r.get("title", ""))[:24],
                      size_pt=16, bold=True, color_hex=primary, align="left", vcenter=True)
-        # jh 2026-06-12 — 문장 단위 줄바꿈 + 단락 간격 (빽빽함·잘림 해소, 사용자 지적)
+        # 문장 단위 줄바꿈 + 단락 간격 (빽빽함·잘림 해소, 사용자 지적)
         _cap = str(r.get("caption", "")).strip()
         _sents = [s.strip() for s in _cap.replace(". ", ".\n").split("\n") if s.strip()]
-        # jh 2026-06-14 — 운영 룰에 데이터셋 설명문("이 데이터셋은 …")이 카피라이터 변환으로
+        # 운영 룰에 데이터셋 설명문("이 데이터셋은 …")이 카피라이터 변환으로
         # 섞여 들어오면 제거(행동 지침이 아니라 배경 설명이라 부적절).
         _sents = [
             s for s in _sents
             if not s.lstrip().startswith(("이 데이터셋", "본 데이터셋", "데이터셋은", "이 데이터"))
         ]
-        # jh 2026-06-13 — 문장이 카드 폭을 크게 넘으면 단어 경계 절단(…)으로 잘림면 방지
+        # 문장이 카드 폭을 크게 넘으면 단어 경계 절단(…)으로 잘림면 방지
         # + 최대 3문장으로 카드 높이 내 안착.
         _sents = [_ws_cut(s, 72) for s in _sents][:3]
         _add_paragraphs(slide, x + 0.5, ry + 2.3, rw - 1.0, rh - 2.6, _sents,
@@ -3791,7 +3791,7 @@ def draw_policy_decision(slide, badge, kpis, rules, primary, accent, ink, muted,
 def draw_background_brief(slide, purpose, questions, kpi_line, primary, accent, ink, muted, light_bg):
     """분석 배경 — 상단 목적 배너 / 중단 Q1~Q3 카드 / 하단 KPI 결과 스트립.
 
-    jh 2026-06-12 — '왜 이 분석인가(목적) + 핵심 질문 + KPI 결과' 도입부.
+    '왜 이 분석인가(목적) + 핵심 질문 + KPI 결과' 도입부.
     """
     # 상단 — 목적 배너 (primary 솔리드, 흰 글씨)
     add_rounded_rect(slide, 1.5, 4.5, SLIDE_W - 3.0, 2.4, primary)
@@ -3829,7 +3829,7 @@ def draw_insight_synthesis(slide, insights, applications, evidence, primary, acc
                            top_features=None):
     """발견 종합 — 좌 60% 인사이트(大, 번호뱃지+SHAP 미니바) / 우 40% 접목(단계) / 하단 근거.
 
-    jh 2026-06-12 — 데이터·패턴 균등 4열 폐지, 인사이트·접목 비중 확대 + 미니비주얼 (사용자 지시).
+    데이터·패턴 균등 4열 폐지, 인사이트·접목 비중 확대 + 미니비주얼 (사용자 지시).
     top_features: [(name, shap_importance), ...] — 좌측 하단 SHAP 미니바.
     """
     y0, h0 = 4.6, 11.2
@@ -3900,7 +3900,7 @@ def draw_insight_synthesis(slide, insights, applications, evidence, primary, acc
 
 
 def draw_exec_summary_v32(slide, findings, boxes, primary, accent, ink, muted, light_bg):
-    """Executive Summary v32 — 목표치 덱 S3 실측 이식 (jh 2026-06-12).
+    """Executive Summary v32 — 목표치 덱 S3 실측 이식.
 
     상단: 3 FINDING 카드 (라벨 10B / 빅수치 46B / 이름 14B+밑줄 / 세부 10pt 3줄)
     하단: METHOD·PERFORMANCE·LIMITATION 3박스 (라벨 10B / 핵심값 18B / 세부 11pt 3줄)
@@ -3972,7 +3972,7 @@ def draw_exec_summary_v32(slide, findings, boxes, primary, accent, ink, muted, l
 
 
 # ==============================================================
-# 2026-06-11 jh — 수작업 견본 덱 레이아웃 이식 3종 (카탈로그 보강)
+# 수작업 견본 덱 레이아웃 이식 3종 (카탈로그 보강)
 # 기하는 견본 (2026-06-10 수정본) 슬라이드에서 실측한 좌표.
 # ==============================================================
 
@@ -4063,6 +4063,6 @@ def draw_icon_columns(slide, items, primary, accent, ink, muted, light_bg):
         glyph = GLYPHS.get(str(it.get("glyph", "")), GLYPHS.get("data", "")) or ""
         add_text_box(slide, x, 8.0, col_w, 1.6, glyph, size_pt=28, color_hex=primary,
                      align="center", vcenter=True)
-        # jh 2026-06-12 — 본문 10→13pt + 세로 중앙 (인사이트 종합 글씨 작고 짧다 지적)
+        # 본문 10→13pt + 세로 중앙 (인사이트 종합 글씨 작고 짧다 지적)
         add_text_box(slide, x + 0.4, 10.0, col_w - 0.8, 6.7, str(it.get("text", ""))[:220],
                      size_pt=13, color_hex=ink, align="left", vcenter=True)

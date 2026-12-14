@@ -2,7 +2,7 @@
 
 v1 10 + v2 14 = 24 테이블 매핑.
 - pgvector 컬럼은 ``pgvector.sqlalchemy.Vector(768)`` 사용.
-- v2 스코프 축소(2026-05-18) 적용: image/NLP 카테고리, OUT-05/06/08-13 산출물 제거.
+- 분석은 tabular_ml, 산출물은 PPT(OUT-01) 1종.
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ class Upload(Base):
     sha256 = Column(String(64), nullable=False, index=True)
     size_bytes = Column(BigInteger, nullable=False)
     minio_path = Column(String(1024), nullable=False)
-    # 4 카테고리: tabular_ml / tabular_dl / timeseries / anomaly_detection
+    # 카테고리: tabular_ml
     category = Column(String(64))
     status = Column(String(32), default="uploaded")
     # v2 ALTER (§2)
@@ -122,7 +122,7 @@ class Job(Base):
     # v2 ALTER (§2)
     current_gate = Column(String(8))  # G1..G6
     auto_resolved = Column(Boolean, default=False)
-    requested_outputs = Column(JSONB, default=list)  # ["OUT-01","OUT-04",...]
+    requested_outputs = Column(JSONB, default=list)  # ["OUT-01"]
     user_intent = Column(Text)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -413,7 +413,7 @@ class Output(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     job_id = Column(UUID(as_uuid=True), ForeignKey("jobs.id", ondelete="CASCADE"))
-    output_code = Column(String(16), nullable=False)  # OUT-01..04, OUT-07
+    output_code = Column(String(16), nullable=False)  # OUT-01
     minio_path = Column(String(1024), nullable=False)
     file_size_bytes = Column(BigInteger)
     generation_ms = Column(Integer)
@@ -458,7 +458,7 @@ class OutputRecipe(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     intent_pattern = Column(Text)
-    recommended_outputs = Column(JSONB)  # ["OUT-01","OUT-04"]
+    recommended_outputs = Column(JSONB)  # ["OUT-01"]
     confidence = Column(Float, default=0.5)
     usage_count = Column(Integer, default=0)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
@@ -485,7 +485,7 @@ class BackupCatalog(Base):
     __tablename__ = "backup_catalog"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    backup_type = Column(String(32))  # db / data / vault
+    backup_type = Column(String(32))  # db / data
     minio_path = Column(String(1024))
     sha256 = Column(String(64))
     size_bytes = Column(BigInteger)

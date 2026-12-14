@@ -43,7 +43,7 @@ from agents.preprocessing_choice import PreprocessingChoiceAgent
 # C 전처리·EDA + 미니 게이트 (4)
 from agents.preprocessing_strategist import PreprocessingStrategistAgent
 
-# F 산출물 오케스트레이터 (2) — HJ 2026-06-08: ReportArchitectAgent 추가
+# F 산출물 오케스트레이터 (2) — ReportArchitectAgent 추가
 from agents.report_architect import ReportArchitectAgent
 from agents.report_composer import ReportComposerAgent
 from agents.schema_validator import SchemaValidatorAgent

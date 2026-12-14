@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import time as _time
+from html import escape as _html_escape
 
 # Day10 KPI 메트릭 레이블 — tab5: KPI 대시보드
 _KPI_LABELS: dict[str, str] = {
@@ -73,7 +74,7 @@ _FLOW_HTML = """
   html,body{margin:0;height:100%;}
   body{min-height:100%;background:linear-gradient(160deg,#2b4a6b 0%,#243f5c 58%,#1c3450 100%);
     font-family:'Pretendard','Inter',-apple-system,BlinkMacSystemFont,sans-serif;color:var(--ink);}
-  /* HJ 2026-06-12 — 1~7단계 flow 화면 크기 = 기존 0.75 의 90% → 0.675.
+  /* 1~7단계 flow 화면 크기 = 기존 0.75 의 90% → 0.675.
      (첫 시작화면=랜딩 은 Streamlit 위젯이라 .shell 을 안 써서 그대로 유지됨.) */
   .shell{width:100%;max-width:1440px;margin:0 auto;padding:34px 40px 48px;min-height:100%;
     display:flex;flex-direction:column;justify-content:center;zoom:0.675;}
@@ -111,12 +112,12 @@ _FLOW_HTML = """
   .databar b{color:#176a45;}
   .loadwrap{text-align:center;margin-top:24px;}
   .loadtxt{font-size:22px;color:#52647d;}
-  /* HJ 2026-06-16 — 진행바를 로딩 박스(.loadwrap)와 같은 카드 전체 너비로 확장(760px 제한 해제).
+  /* 진행바를 로딩 박스(.loadwrap)와 같은 카드 전체 너비로 확장(760px 제한 해제).
      각 칸(.ms-seg)이 넓어져 라벨이 3줄→2줄로 떨어진다. */
   .progbox{margin:28px auto 0;max-width:none;text-align:center;}
   .lbar{height:20px;border-radius:10px;background:#e6edf6;overflow:hidden;max-width:760px;margin:22px auto 0;position:relative;}
   .lfill{height:100%;border-radius:10px;background:linear-gradient(90deg,#3f5d7e,#1f3e5c);transition:width .6s ease;}
-  /* HJ 2026-06-16 — 진행/경과 메타 글씨 30px·진하게(700). */
+  /* 진행/경과 메타 글씨 30px·진하게(700). */
   .lmeta{font-size:30px;font-weight:700;color:#7e98ba;margin-top:16px;}
   .lmeta b{color:#3f5168;}
   .lagent{font-size:19px;color:#1f7a52;margin-top:8px;}
@@ -144,7 +145,7 @@ _FLOW_HTML = """
   .opt .rec{display:inline-block;margin-left:9px;font-size:13px;font-weight:700;color:#1f7a52;background:#e6f7ef;border:1px solid #b7e6cf;border-radius:999px;padding:3px 11px;vertical-align:middle;}
   .opt h3{font-size:25px;font-weight:800;color:var(--ink);margin:14px 0 8px;}
   .opt p{font-size:18px;color:#52647d;line-height:1.5;margin:0 0 14px;}
-  /* CS 2026-06-10 — 글머리표 위·아래 간격 가독성 */
+  /* 글머리표 위·아래 간격 가독성 */
   .opt .ratbody{margin:0 0 14px;}
   .opt .ratline{font-size:18px;color:#52647d;line-height:1.55;margin:10px 0;padding:2px 0;}
   .opt .ratline:first-child{margin-top:0;}
@@ -169,9 +170,9 @@ _FLOW_HTML = """
   .dlbtn:hover{background:#284e74;}
   .dlbtn.unavail{background:#c0cfe0;cursor:not-allowed;pointer-events:none;}
   .err{background:#fbeaea;border:1px solid #e7b7b7;color:#a33;border-radius:14px;padding:15px 20px;font-size:19px;margin:0 0 20px;}
-  /* CS 2026-06-10 — G2 Sub-1 (주제 선정) 팝업 모달 */
+  /* G2 Sub-1 (주제 선정) 팝업 모달 */
   .topicmodal{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(15,30,50,.45);display:flex;align-items:center;justify-content:center;z-index:9000;padding:20px;}
-  /* HJ 2026-06-12 — 전체 팝업(카드) 스크롤바 제거: overflow:hidden + flex 컬럼. 헤더/푸터 고정, OPTION 영역만 내부 스크롤. */
+  /* 전체 팝업(카드) 스크롤바 제거: overflow:hidden + flex 컬럼. 헤더/푸터 고정, OPTION 영역만 내부 스크롤. */
   .topicmodal-inner{position:relative;background:#fff;border-radius:24px;max-width:1100px;width:100%;max-height:90vh;overflow:hidden;display:flex;flex-direction:column;padding:40px;box-shadow:0 24px 64px rgba(0,0,0,.3);}
   .topichdr{text-align:center;flex:0 0 auto;}
   .topichdr h2{font-size:32px;font-weight:800;margin:0;color:var(--ink);}
@@ -186,12 +187,12 @@ _FLOW_HTML = """
   .topicrec .topicopt, .topiccust .topicopt{padding:20px 22px;}
   .topiccust .topicopt h3{margin-top:10px;}
   .topiccust textarea{width:100%;border:1px solid var(--line);border-radius:11px;padding:13px 15px;font-size:17px;font-family:inherit;color:var(--ink);min-height:200px;resize:vertical;margin-top:10px;}
-  /* CS 2026-06-10 — 팝업 박스 2개 (OPTION 1 + OPTION 2) + 라디오 input */
+  /* 팝업 박스 2개 (OPTION 1 + OPTION 2) + 라디오 input */
   .topicbox{border:2px solid #e3ecf7;border-radius:20px;background:#fff;padding:24px 26px;display:flex;flex-direction:column;min-height:0;}
   .topicbox.box-active{border-color:#1f3e5c;box-shadow:0 14px 34px rgba(31,62,92,.14);}
   .topicbox .onum{font-size:13px;letter-spacing:.13em;color:#9aa9bd;font-weight:700;}
   .topicbox h3{font-size:20px;font-weight:800;color:var(--ink);margin:8px 0 16px;}
-  /* HJ 2026-06-12 — 추천 주제 리스트(내용박스)만 세로 스크롤. 카드 전체는 안 넘침. */
+  /* 추천 주제 리스트(내용박스)만 세로 스크롤. 카드 전체는 안 넘침. */
   .topicradios{display:flex;flex-direction:column;gap:8px;flex:1 1 auto;min-height:0;overflow-y:auto;padding-right:6px;}
   .topicradio{display:flex;align-items:flex-start;gap:11px;padding:11px 13px;border-radius:11px;cursor:pointer;transition:.12s;border:1px solid transparent;}
   .topicradio:hover{background:#f5f8fc;}
@@ -219,31 +220,31 @@ _FLOW_HTML = """
     background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.28);color:#dce7f5;
     padding:7px 18px;margin-left:auto;margin-right:12px;white-space:nowrap;}
   .btn-new:hover{background:rgba(255,255,255,.20);}
-  /* HJ 2026-06-12 — 옆의 status(대기) 배지와 글자 크기(21px)·박스 높이(padding 9px) 통일. */
+  /* 옆의 status(대기) 배지와 글자 크기(21px)·박스 높이(padding 9px) 통일. */
   .btn-home{font-family:inherit;font-size:21px;font-weight:600;border-radius:999px;cursor:pointer;
     background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.28);color:#dce7f5;
     padding:9px 20px;margin-left:14px;margin-right:100px;white-space:nowrap;}
   .btn-home:hover{background:rgba(255,255,255,.20);}
-  /* HJ 2026-06-12 — '처음(시작화면)으로' 버튼: 기본 비활성(흐림), 정지(navUnlocked) 누르면 활성+흰색 채움. */
+  /* '처음(시작화면)으로' 버튼: 기본 비활성(흐림), 정지(navUnlocked) 누르면 활성+흰색 채움. */
   .btn-home:disabled{opacity:.4;cursor:default;}
   .btn-home.engaged{background:#fff;color:#1f3e5c;border-color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.18);}
   .btn-home.engaged:hover{background:#eef4fb;}
-  /* HJ 2026-06-10 G1 분석 팝업 (revision 2) — G1 진입부터 G2 proposals 도착 전까지 표시. 모달 2배+. */
+  /* G1 분석 팝업 (revision 2) — G1 진입부터 G2 proposals 도착 전까지 표시. 모달 2배+. */
   .modal-overlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(20,30,50,.42);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);}
-  /* HJ 2026-06-12 — 모달 팝업 60% 축소. zoom:.6 (백드롭 .modal-overlay 는 미적용 → 풀스크린 유지). */
-  /* HJ 2026-06-12 — 외부 스크롤바 제거(overflow:hidden) + flex 컬럼. 제목/현재작업/진행바는 고정,
+  /* 모달 팝업 60% 축소. zoom:.6 (백드롭 .modal-overlay 는 미적용 → 풀스크린 유지). */
+  /* 외부 스크롤바 제거(overflow:hidden) + flex 컬럼. 제목/현재작업/진행바는 고정,
      실시간 분석 영역(#modal-scroll)만 내부 스크롤. 최대 높이 = 화면의 90% (zoom .6 보정: 150vh×.6≈90vh). */
   .modal-card{position:relative;zoom:.6;display:flex;flex-direction:column;background:#fff;border-radius:32px;padding:56px 76px 48px;width:min(1300px,95%);max-height:150vh;overflow:hidden;box-shadow:0 40px 100px rgba(0,0,0,.55);animation:modalIn .42s cubic-bezier(.2,.85,.25,1.2);}
   .modal-card>#modal-body,.modal-card>#modal-pending-wrap,.modal-card>#modal-pb{flex:0 0 auto;}
   /* 실시간 분석 내용 박스 — 내용이 길어지면 이 영역만 세로 스크롤. 타자기 진행 시 자동 바닥 추적. */
-  /* HJ 2026-06-12 — 부드러운 자동추적: scroll-behavior:smooth 로 줄바뀜 시 미끄러지듯 이동.
+  /* 부드러운 자동추적: scroll-behavior:smooth 로 줄바뀜 시 미끄러지듯 이동.
      overflow-anchor:none 으로 브라우저 기본 스크롤 앵커링(내용 추가 시 자동 보정)이 끼어들어 튀는 현상 차단. */
   #modal-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;scroll-behavior:smooth;overflow-anchor:none;}
   #modal-scroll::-webkit-scrollbar{width:10px;}
   #modal-scroll::-webkit-scrollbar-thumb{background:#c7d2e0;border-radius:6px;}
   #modal-scroll::-webkit-scrollbar-thumb:hover{background:#aebccf;}
   #modal-scroll::-webkit-scrollbar-track{background:transparent;}
-  /* HJ 2026-06-10 — 모달 닫기 버튼 (분석은 백그라운드 유지, 팝업만 숨김) */
+  /* 모달 닫기 버튼 (분석은 백그라운드 유지, 팝업만 숨김) */
   .modal-close{position:absolute;top:18px;right:22px;width:44px;height:44px;border-radius:50%;border:none;background:rgba(31,62,92,.08);color:#1f3e5c;font-size:24px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .2s,transform .15s;z-index:5;}
   .modal-close:hover{background:rgba(31,62,92,.18);transform:scale(1.08);}
   .modal-close-hint{position:absolute;top:74px;right:22px;font-size:13px;color:#8aa0bd;font-style:italic;pointer-events:none;}
@@ -256,7 +257,7 @@ _FLOW_HTML = """
   .modal-pending .t{font-weight:700;color:#92400e;margin-bottom:8px;font-size:28px;}
   .modal-pending .s{font-size:22px;color:#7c5012;line-height:1.4;}
   .modal-placeholder{text-align:center;padding:36px 0;color:#52647d;font-size:26px;}
-  /* HJ 2026-06-10 — 모래시계 SVG (모던 디자인). 11초 사이클 = 10초 모래 떨어지기 + 1초 180° 회전.
+  /* 모래시계 SVG (모던 디자인). 11초 사이클 = 10초 모래 떨어지기 + 1초 180° 회전.
      대칭 모래시계라 180° 회전 끝상태 = 0° 시작상태 (visual 동일) → loop snap 없이 자연스러움.
      0~91% (10초): 위 모래 scaleY 1→0 drain, 아래 모래 scaleY 0→1 fill, stream 표시
      91~100% (1초): 180° 회전, sand reset (회전 중 자연스럽게 마스킹) */
@@ -270,16 +271,16 @@ _FLOW_HTML = """
   @keyframes hgFill{0%{transform:scaleY(0);}76%,100%{transform:scaleY(1);}}
   @keyframes hgStream{0%,3%{opacity:0;}6%,72%{opacity:1;}76%,100%{opacity:0;}}
   @keyframes cmIn{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:translateY(0);}}
-  /* HJ 2026-06-10 — 모달 텍스트 타자기 효과. 글자 단위 reveal. 분석 시간 흡수용. */
-  /* HJ 2026-06-14 — 긴 한 줄(공백 없는 긴 토큰: 컬럼명·경로·모델명·숫자·JSON 등)이 박스 폭을 넘어
+  /* 모달 텍스트 타자기 효과. 글자 단위 reveal. 분석 시간 흡수용. */
+  /* 긴 한 줄(공백 없는 긴 토큰: 컬럼명·경로·모델명·숫자·JSON 등)이 박스 폭을 넘어
      overflow-x:hidden 으로 잘려 "안 보이게 뒤로 작성"되던 문제 수정. pre-wrap 의 공백 줄바꿈에 더해
      overflow-wrap/word-break 로 박스 경계에서 강제 줄바꿈 → 항상 박스 안에서 줄바뀜. */
   .tw{display:inline;white-space:pre-wrap;overflow-wrap:break-word;word-break:break-word;}
   .twrow{overflow-wrap:break-word;word-break:break-word;}
   .tw-caret{display:inline-block;width:2px;height:1em;background:#1f3e5c;margin-left:2px;vertical-align:-2px;animation:twBlink 0.85s steps(2,start) infinite;opacity:.85;}
   @keyframes twBlink{to{visibility:hidden;}}
-  /* HJ 2026-06-10 — 마일스톤 세그먼트 바. 각 segment = 단계의 한 agent. 완료/현재/대기 색상 구분. */
-  /* HJ 2026-06-16 — 진행바 글씨 2배(13→26px)·긴 단어 2줄 자동 줄바꿈·2줄 들어가도록 바 높이 확대(48→96px).
+  /* 마일스톤 세그먼트 바. 각 segment = 단계의 한 agent. 완료/현재/대기 색상 구분. */
+  /* 진행바 글씨 2배(13→26px)·긴 단어 2줄 자동 줄바꿈·2줄 들어가도록 바 높이 확대(48→96px).
      min-height 는 floor 일 뿐 flex 가 내용에 맞춰 더 늘어나므로 3줄 이상 라벨도 잘리지 않음. */
   .ms-bar{display:flex;width:100%;min-height:96px;background:#eef2f8;border-radius:12px;overflow:hidden;border:1px solid #d8e3f2;max-width:none;margin:0 auto;}
   .ms-seg{flex:1;display:flex;align-items:center;justify-content:center;padding:8px 10px;font-size:26px;font-weight:600;color:#7e98ba;border-right:1px solid rgba(255,255,255,.6);transition:background .35s,color .35s;min-width:0;line-height:1.3;text-align:center;word-break:keep-all;overflow-wrap:break-word;}
@@ -289,7 +290,7 @@ _FLOW_HTML = """
   .ms-seg.active{background:linear-gradient(90deg,#1f3e5c,#2c5783);color:#fff;animation:msPulse 1.6s ease-in-out infinite;}
   .ms-seg.pending{background:#f7faff;color:#8aa0bd;}
   @keyframes msPulse{0%,100%{box-shadow:inset 0 0 0 0 rgba(255,255,255,0);}50%{box-shadow:inset 0 0 0 100px rgba(255,255,255,.10);}}
-  /* HJ 2026-06-16 — 팝업창 진행바: progbox 760px 제한 해제로 모달도 전체 너비로 확장됨.
+  /* 팝업창 진행바: progbox 760px 제한 해제로 모달도 전체 너비로 확장됨.
      모달은 zoom:.6 로 축소 렌더돼 칸당 실효 폭이 분석창보다 좁다(내용폭 약 1148px÷6칸).
      따라서 최장 라벨('하이퍼파라미터')도 2줄에 들어가도록 글씨 24px·패딩 축소로 맞춘다(3줄 방지). */
   .modal-card .ms-bar{min-height:96px;border-radius:14px;max-width:none;}
@@ -301,7 +302,7 @@ _FLOW_HTML = """
     z-index:9999;background:#dbe7f6;flex-direction:column;align-items:center;justify-content:center;
     overflow-y:auto;padding:40px 20px;font-family:'Pretendard','Inter',-apple-system,sans-serif;">
     <!-- 히어로 카드 (원본 ada_hero.png 대체 — Python fallback 과 동일한 스타일) -->
-    <!-- HJ 2026-06-12 — 랜딩 콘텐츠 60% 축소 (오버레이 백드롭은 풀스크린 유지). -->
+    <!-- 랜딩 콘텐츠 60% 축소 (오버레이 백드롭은 풀스크린 유지). -->
     <div style="zoom:.6;max-width:960px;width:100%;border-radius:34px;padding:80px 64px;
       background:linear-gradient(160deg,#2b4a6b 0%,#3f5d7e 100%);color:#e6eef8;text-align:center;
       box-shadow:0 32px 80px rgba(31,62,92,.34);margin-bottom:44px;">
@@ -332,18 +333,18 @@ _FLOW_HTML = """
       </div>
     </div>
   </div>
-  <!-- HJ 2026-06-10 G1→G2 전환 팝업 모달 — render() 가 inModalLoading() 기반으로 표시·숨김 제어. 배경 자동 blur. -->
+  <!-- G1→G2 전환 팝업 모달 — render() 가 inModalLoading() 기반으로 표시·숨김 제어. 배경 자동 blur. -->
   <div id="modalOverlay" class="modal-overlay" style="display:none">
     <div class="modal-card">
       <button class="modal-close" id="modalCloseBtn" title="팝업 닫기 (분석은 계속 진행)" onclick="dismissModal()">✕</button>
       <div id="modal-body"></div><div id="modal-scroll"><div id="modal-insight"></div></div><div id="modal-pending-wrap"></div><div id="modal-pb"></div>
     </div>
   </div>
-  <!-- HJ 2026-06-13 — G5 롤백(무인 자동 재시도) 안내 미니팝업. 우하단 고정 — 메인 모달 작성 글에 간섭 없음. -->
+  <!-- G5 롤백(무인 자동 재시도) 안내 미니팝업. 우하단 고정 — 메인 모달 작성 글에 간섭 없음. -->
   <div id="rollbackBanner" style="display:none;position:fixed;right:24px;bottom:24px;z-index:99999;max-width:344px;background:#fff5f5;border:2px solid #e23b3b;border-radius:14px;box-shadow:0 12px 34px rgba(180,30,30,.30);padding:16px 18px;font-family:'Pretendard','Inter',-apple-system,sans-serif;"></div>
-  <!-- HJ 2026-06-13 — G5 baseline 미달 선택 팝업: 화면 중앙 오버레이(백드롭 + 가운데 카드). -->
+  <!-- G5 baseline 미달 선택 팝업: 화면 중앙 오버레이(백드롭 + 가운데 카드). -->
   <div id="baselineChoiceOverlay" style="display:none;position:fixed;inset:0;z-index:100000;background:rgba(18,28,42,.62);align-items:center;justify-content:center;padding:24px;font-family:'Pretendard','Inter',-apple-system,sans-serif;"></div>
-  <!-- HJ 2026-06-11 — 모달 ✕ 닫은 후 화면 가운데에 표시되는 '다시 열기' 버튼. 1~6단계 모두 지원.
+  <!-- 모달 ✕ 닫은 후 화면 가운데에 표시되는 '다시 열기' 버튼. 1~6단계 모두 지원.
        render() 가 modalDismissed && _shouldModalBeShown() 시점에만 display:flex 토글.
        2026-06-11 수정 — 우측 하단 floating → 화면 가운데, 크기 2배 (눈에 띄는 큰 박스 버튼). -->
   <button id="reopenModalBtn" onclick="reopenModal()" style="display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%) scale(.6);z-index:500;
@@ -351,7 +352,7 @@ _FLOW_HTML = """
     cursor:pointer;box-shadow:0 20px 48px rgba(31,62,92,.4);align-items:center;justify-content:center;gap:16px;transition:transform .15s,box-shadow .2s">
     🔍 분석 모달 다시 열기
   </button>
-<!-- HJ 2026-06-09 G1 단축 Phase 4 — client-side 파일 파싱 (PapaParse: CSV, SheetJS: XLSX) -->
+<!-- G1 단축 Phase 4 — client-side 파일 파싱 (PapaParse: CSV, SheetJS: XLSX) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
@@ -371,7 +372,7 @@ const STAGE_RANGE=[
   [98, 100], // G6: report_composer → self_learning_dispatch
 ];
 const GATE_TITLE={G2:['어떤 방식으로 분석할까요?','Choose your analysis direction'],G3:['어떤 방법론으로 진행할까요?','Choose your methodology'],G4:['어떤 모델 전략을 쓸까요?','Choose your model strategy'],G5:['어떤 모델을 채택할까요?','Pick the best model'],G6:['어떤 산출물을 만들까요?','Choose your outputs']};
-// CS 2026-06-10 — 게이트 전환 구간 (proposals 도착 전) 사용자 친화 설명.
+// 게이트 전환 구간 (proposals 도착 전) 사용자 친화 설명.
 // 카드 보일 때 (proposals 도착) = 정적 GATE_TITLE. 그 외 로딩 = 동적.
 const STAGE_TRANSITION_DESC={
   1:{ko:'분석 방향 카드를 준비 중입니다',en:'Preparing analysis direction cards'},
@@ -381,87 +382,54 @@ const STAGE_TRANSITION_DESC={
   5:{ko:'평가·인사이트 분석 중입니다',en:'Running evaluation & insight analysis'},
   6:{ko:'산출물을 생성 중입니다',en:'Generating outputs'}
 };
-// CS 2026-06-10 — 카테고리별 헤더 매핑 (h2 + en + desc).
+// 카테고리별 헤더 매핑 (h2 + en + desc).
 // 우선 G2 정적(cur=1) + G2→G3 로딩(cur=2) 만 적용. 나머지 게이트는 본인 확인 후 일괄.
 const GATE_HEADER_BY_CATEGORY={
   static:{
     1:{
       tabular_ml:{h2:'어떤 정형 ML 데이터의 분석 방향으로 진행할까요?',en:'Choose your tabular ML analysis direction',desc:'분포·결측·도메인 등 정형 ML 데이터 파악을 마쳤습니다. 분석 방향을 선택해주세요.'},
-      tabular_dl:{h2:'어떤 정형 DL 데이터의 분석 방향으로 진행할까요?',en:'Choose your tabular DL analysis direction',desc:'고차원·피처 분포 등 정형 DL 데이터 파악을 마쳤습니다. 분석 방향을 선택해주세요.'},
-      timeseries:{h2:'어떤 시계열 데이터의 분석 방향으로 진행할까요?',en:'Choose your time series analysis direction',desc:'정상성·자기상관·계절성 등 시계열 데이터 파악을 마쳤습니다. 분석 방향을 선택해주세요.'},
-      anomaly_detection:{h2:'어떤 이상탐지 데이터의 분석 방향으로 진행할까요?',en:'Choose your anomaly detection analysis direction',desc:'분포·outlier 후보·tail 등 이상탐지 데이터 파악을 마쳤습니다. 분석 방향을 선택해주세요.'},
       _default:{h2:'어떤 데이터의 분석 방향으로 진행할까요?',en:'Choose your data analysis direction',desc:'데이터 특성 파악을 마쳤습니다. 분석 방향을 선택해주세요.'}
     },
     2:{
       tabular_ml:{h2:'어떤 정형 ML 데이터의 방법론으로 진행할까요?',en:'Choose your tabular ML methodology',desc:'분포·상관관계·도메인 등 정형 ML EDA 분석을 마쳤습니다. 진행할 방법론을 선택해주세요.'},
-      tabular_dl:{h2:'어떤 정형 DL 데이터의 방법론으로 진행할까요?',en:'Choose your tabular DL methodology',desc:'분포·상관관계·도메인 등 정형 DL EDA 분석을 마쳤습니다. 진행할 방법론을 선택해주세요.'},
-      timeseries:{h2:'어떤 시계열 데이터의 방법론으로 진행할까요?',en:'Choose your time series methodology',desc:'분포·상관관계·도메인 등 시계열 EDA 분석을 마쳤습니다. 진행할 방법론을 선택해주세요.'},
-      anomaly_detection:{h2:'어떤 이상탐지 데이터의 방법론으로 진행할까요?',en:'Choose your anomaly detection methodology',desc:'분포·상관관계·도메인 등 이상탐지 EDA 분석을 마쳤습니다. 진행할 방법론을 선택해주세요.'},
       _default:{h2:'어떤 데이터의 방법론으로 진행할까요?',en:'Choose your methodology',desc:'분포·상관관계·도메인 등 EDA 분석을 마쳤습니다. 진행할 방법론을 선택해주세요.'}
     },
     3:{
       tabular_ml:{h2:'어떤 정형 ML 데이터의 모델 전략으로 진행할까요?',en:'Choose your tabular ML model strategy',desc:'인코딩·스케일링·피처 생성 등 정형 ML 전처리·피처링을 마쳤습니다. 진행할 모델 전략을 선택해주세요.'},
-      tabular_dl:{h2:'어떤 정형 DL 데이터의 모델 전략으로 진행할까요?',en:'Choose your tabular DL model strategy',desc:'인코딩·스케일링·피처 생성 등 정형 DL 전처리·피처링을 마쳤습니다. 진행할 모델 전략을 선택해주세요.'},
-      timeseries:{h2:'어떤 시계열 데이터의 모델 전략으로 진행할까요?',en:'Choose your time series model strategy',desc:'인코딩·스케일링·피처 생성 등 시계열 전처리·피처링을 마쳤습니다. 진행할 모델 전략을 선택해주세요.'},
-      anomaly_detection:{h2:'어떤 이상탐지 데이터의 모델 전략으로 진행할까요?',en:'Choose your anomaly detection model strategy',desc:'인코딩·스케일링·피처 생성 등 이상탐지 전처리·피처링을 마쳤습니다. 진행할 모델 전략을 선택해주세요.'},
       _default:{h2:'어떤 데이터의 모델 전략으로 진행할까요?',en:'Choose your model strategy',desc:'인코딩·스케일링·피처 생성 등 전처리·피처링을 마쳤습니다. 진행할 모델 전략을 선택해주세요.'}
     },
     4:{
       tabular_ml:{h2:'어떤 정형 ML 데이터의 모델 선택으로 진행할까요?',en:'Choose your tabular ML model selection',desc:'후보 모델 학습·하이퍼파라미터 탐색 등 정형 ML 모델 학습을 마쳤습니다. 사용할 모델을 선택해주세요.'},
-      tabular_dl:{h2:'어떤 정형 DL 데이터의 모델 선택으로 진행할까요?',en:'Choose your tabular DL model selection',desc:'후보 모델 학습·하이퍼파라미터 탐색 등 정형 DL 모델 학습을 마쳤습니다. 사용할 모델을 선택해주세요.'},
-      timeseries:{h2:'어떤 시계열 데이터의 모델 선택으로 진행할까요?',en:'Choose your time series model selection',desc:'후보 모델 학습·하이퍼파라미터 탐색 등 시계열 모델 학습을 마쳤습니다. 사용할 모델을 선택해주세요.'},
-      anomaly_detection:{h2:'어떤 이상탐지 데이터의 모델 선택으로 진행할까요?',en:'Choose your anomaly detection model selection',desc:'후보 모델 학습·하이퍼파라미터 탐색 등 이상탐지 모델 학습을 마쳤습니다. 사용할 모델을 선택해주세요.'},
       _default:{h2:'어떤 데이터의 모델 선택으로 진행할까요?',en:'Choose your model selection',desc:'후보 모델 학습·하이퍼파라미터 탐색 등 모델 학습을 마쳤습니다. 사용할 모델을 선택해주세요.'}
     },
     5:{
       tabular_ml:{h2:'어떤 정형 ML 데이터의 산출물을 원하나요?',en:'Choose your tabular ML deliverables',desc:'교차검증·성능 비교 등 정형 ML 모델 튜닝·평가를 마쳤습니다. 원하는 산출물을 선택해주세요.'},
-      tabular_dl:{h2:'어떤 정형 DL 데이터의 산출물을 원하나요?',en:'Choose your tabular DL deliverables',desc:'교차검증·성능 비교 등 정형 DL 모델 튜닝·평가를 마쳤습니다. 원하는 산출물을 선택해주세요.'},
-      timeseries:{h2:'어떤 시계열 데이터의 산출물을 원하나요?',en:'Choose your time series deliverables',desc:'교차검증·성능 비교 등 시계열 모델 튜닝·평가를 마쳤습니다. 원하는 산출물을 선택해주세요.'},
-      anomaly_detection:{h2:'어떤 이상탐지 데이터의 산출물을 원하나요?',en:'Choose your anomaly detection deliverables',desc:'교차검증·성능 비교 등 이상탐지 모델 튜닝·평가를 마쳤습니다. 원하는 산출물을 선택해주세요.'},
       _default:{h2:'어떤 데이터의 산출물을 원하나요?',en:'Choose your deliverables',desc:'교차검증·성능 비교 등 모델 튜닝·평가를 마쳤습니다. 원하는 산출물을 선택해주세요.'}
     }
   },
   loading:{
     1:{
       tabular_ml:{h2:'정형 데이터의 EDA 작업 중입니다',en:'G2 — Tabular Data EDA',desc:'정형 ML 데이터에 맞는 EDA와 방법론 후보를 평가하는 중입니다. 끝나면 자동으로 방법론 추천이 표시됩니다.'},
-      tabular_dl:{h2:'정형 DL 데이터의 EDA 작업 중입니다',en:'G2 — Tabular DL Data EDA',desc:'정형 DL 데이터에 맞는 EDA와 방법론 후보를 평가하는 중입니다. 끝나면 자동으로 방법론 추천이 표시됩니다.'},
-      timeseries:{h2:'시계열 데이터의 EDA 작업 중입니다',en:'G2 — Time Series Data EDA',desc:'시계열 ML 데이터에 맞는 EDA와 방법론 후보를 평가하는 중입니다. 끝나면 자동으로 방법론 추천이 표시됩니다.'},
-      anomaly_detection:{h2:'이상탐지 데이터의 EDA 작업 중입니다',en:'G2 — Anomaly Detection Data EDA',desc:'이상탐지 ML 데이터에 맞는 EDA와 방법론 후보를 평가하는 중입니다. 끝나면 자동으로 방법론 추천이 표시됩니다.'},
       _default:{h2:'데이터의 EDA 작업 중입니다',en:'G2 — Data EDA',desc:'데이터에 맞는 EDA와 방법론 후보를 평가하는 중입니다. 끝나면 자동으로 방법론 추천이 표시됩니다.'}
     },
     2:{
       tabular_ml:{h2:'정형 ML 데이터의 EDA 분석 중입니다',en:'G2 - Tabular ML Data EDA',desc:'업로드하신 정형 ML 데이터에 대해 분포·결측·상관관계·클래스 균형 분석과 방법론 후보를 평가하는 중입니다. 끝나면 자동으로 방법론 추천이 표시됩니다.'},
-      tabular_dl:{h2:'정형 DL 데이터의 EDA 분석 중입니다',en:'G2 - Tabular DL Data EDA',desc:'업로드하신 정형 DL 데이터에 대해 고차원 시각화·피처 상호작용 분석과 방법론 후보를 평가하는 중입니다. 끝나면 자동으로 방법론 추천이 표시됩니다.'},
-      timeseries:{h2:'시계열 데이터의 EDA 분석 중입니다',en:'G2 - Time Series Data EDA',desc:'업로드하신 시계열 데이터에 대해 정상성 검정·자기상관·계절성 분해와 방법론 후보를 평가하는 중입니다. 끝나면 자동으로 방법론 추천이 표시됩니다.'},
-      anomaly_detection:{h2:'이상탐지 데이터의 EDA 분석 중입니다',en:'G2 - Anomaly Detection Data EDA',desc:'업로드하신 이상탐지 데이터에 대해 신호·contamination 추정·heavy-tail 분석과 방법론 후보를 평가하는 중입니다. 끝나면 자동으로 방법론 추천이 표시됩니다.'},
       _default:{h2:'데이터의 EDA 분석 중입니다',en:'G2 - Data EDA',desc:'업로드하신 데이터에 대해 EDA를 진행하고 방법론 후보를 평가하는 중입니다. 끝나면 자동으로 방법론 추천이 표시됩니다.'}
     },
     3:{
       tabular_ml:{h2:'정형 ML 데이터의 전처리 및 피처링 중입니다',en:'G3 - Tabular ML Data Preprocessing & Feature Engineering',desc:'업로드하신 정형 ML 데이터에 대해 인코딩·스케일링·결측치 처리·피처 생성을 진행하며 모델 전략 후보를 검토하는 중입니다. 검토가 끝나면 모델 전략 추천을 자동으로 보여드립니다.'},
-      tabular_dl:{h2:'정형 DL 데이터의 전처리 및 피처링 중입니다',en:'G3 - Tabular DL Data Preprocessing & Feature Engineering',desc:'업로드하신 정형 DL 데이터에 대해 임베딩·정규화·텐서 변환을 진행하며 모델 전략 후보를 검토하는 중입니다. 검토가 끝나면 모델 전략 추천을 자동으로 보여드립니다.'},
-      timeseries:{h2:'시계열 데이터의 전처리 및 피처링 중입니다',en:'G3 - Time Series Data Preprocessing & Feature Engineering',desc:'업로드하신 시계열 데이터에 대해 결측 보간·차분·시차(lag)·롤링 피처 생성을 진행하며 모델 전략 후보를 검토하는 중입니다. 검토가 끝나면 모델 전략 추천을 자동으로 보여드립니다.'},
-      anomaly_detection:{h2:'이상탐지 데이터의 전처리 및 피처링 중입니다',en:'G3 - Anomaly Detection Data Preprocessing & Feature Engineering',desc:'업로드하신 이상탐지 데이터에 대해 정규화·피처 스케일링·이상 점수 후보 피처 생성을 진행하며 모델 전략 후보를 검토하는 중입니다. 검토가 끝나면 모델 전략 추천을 자동으로 보여드립니다.'},
       _default:{h2:'데이터의 전처리 및 피처링 중입니다',en:'G3 - Data Preprocessing & Feature Engineering',desc:'업로드하신 데이터에 대해 전처리·피처 엔지니어링을 진행하며 모델 전략 후보를 검토하는 중입니다. 검토가 끝나면 모델 전략 추천을 자동으로 보여드립니다.'}
     },
     4:{
       tabular_ml:{h2:'정형 ML 데이터의 모델학습 및 하이퍼파라미터 작업을 진행 중입니다',en:'G4 - Tabular ML Model Training & Hyperparameter Tuning',desc:'업로드하신 정형 ML 데이터로 후보 모델 학습과 하이퍼파라미터 탐색을 진행하며 모델 후보를 비교하는 중입니다. 비교가 끝나면 모델 선택 추천을 자동으로 보여드립니다.'},
-      tabular_dl:{h2:'정형 DL 데이터의 모델학습 및 하이퍼파라미터 작업을 진행 중입니다',en:'G4 - Tabular DL Model Training & Hyperparameter Tuning',desc:'업로드하신 정형 DL 데이터로 신경망 후보 모델 학습과 하이퍼파라미터 탐색을 진행하며 모델 후보를 비교하는 중입니다. 비교가 끝나면 모델 선택 추천을 자동으로 보여드립니다.'},
-      timeseries:{h2:'시계열 데이터의 모델학습 및 하이퍼파라미터 작업을 진행 중입니다',en:'G4 - Time Series Model Training & Hyperparameter Tuning',desc:'업로드하신 시계열 데이터로 예측 모델 학습과 하이퍼파라미터 탐색을 진행하며 모델 후보를 비교하는 중입니다. 비교가 끝나면 모델 선택 추천을 자동으로 보여드립니다.'},
-      anomaly_detection:{h2:'이상탐지 데이터의 모델학습 및 하이퍼파라미터 작업을 진행 중입니다',en:'G4 - Anomaly Detection Model Training & Hyperparameter Tuning',desc:'업로드하신 이상탐지 데이터로 이상탐지 모델 학습과 하이퍼파라미터 탐색을 진행하며 모델 후보를 비교하는 중입니다. 비교가 끝나면 모델 선택 추천을 자동으로 보여드립니다.'},
       _default:{h2:'데이터의 모델학습 및 하이퍼파라미터 작업을 진행 중입니다',en:'G4 - Model Training & Hyperparameter Tuning',desc:'업로드하신 데이터로 모델 학습과 하이퍼파라미터 탐색을 진행하며 모델 후보를 비교하는 중입니다. 비교가 끝나면 모델 선택 추천을 자동으로 보여드립니다.'}
     },
     5:{
       tabular_ml:{h2:'정형 ML 데이터의 모델 튜닝 및 평가를 진행 중입니다',en:'G5 - Tabular ML Model Tuning & Evaluation',desc:'선택하신 정형 ML 모델로 교차검증·성능 비교·설명가능성 분석을 진행하며 산출물 후보를 준비하는 중입니다. 준비가 끝나면 산출물 선택지를 자동으로 보여드립니다.'},
-      tabular_dl:{h2:'정형 DL 데이터의 모델 튜닝 및 평가를 진행 중입니다',en:'G5 - Tabular DL Model Tuning & Evaluation',desc:'선택하신 정형 DL 모델로 검증 성능 비교·설명가능성 분석을 진행하며 산출물 후보를 준비하는 중입니다. 준비가 끝나면 산출물 선택지를 자동으로 보여드립니다.'},
-      timeseries:{h2:'시계열 데이터의 모델 튜닝 및 평가를 진행 중입니다',en:'G5 - Time Series Model Tuning & Evaluation',desc:'선택하신 시계열 모델로 교차검증·예측 성능 비교를 진행하며 산출물 후보를 준비하는 중입니다. 준비가 끝나면 산출물 선택지를 자동으로 보여드립니다.'},
-      anomaly_detection:{h2:'이상탐지 데이터의 모델 튜닝 및 평가를 진행 중입니다',en:'G5 - Anomaly Detection Model Tuning & Evaluation',desc:'선택하신 이상탐지 모델로 임계값 튜닝·탐지 성능 비교를 진행하며 산출물 후보를 준비하는 중입니다. 준비가 끝나면 산출물 선택지를 자동으로 보여드립니다.'},
       _default:{h2:'데이터의 모델 튜닝 및 평가를 진행 중입니다',en:'G5 - Model Tuning & Evaluation',desc:'선택하신 모델로 튜닝·평가를 진행하며 산출물 후보를 준비하는 중입니다. 준비가 끝나면 산출물 선택지를 자동으로 보여드립니다.'}
     },
     6:{
       tabular_ml:{h2:'정형 ML 데이터의 산출물 생성 중입니다',en:'G6 - Tabular ML Output Generation',desc:'선택하신 산출물을 바탕으로 정형 ML 분석 인사이트를 정리하는 중입니다. 정리가 끝나면 최종 산출물이 자동으로 생성됩니다.'},
-      tabular_dl:{h2:'정형 DL 데이터의 산출물 생성 중입니다',en:'G6 - Tabular DL Output Generation',desc:'선택하신 산출물을 바탕으로 정형 DL 분석 인사이트를 정리하는 중입니다. 정리가 끝나면 최종 산출물이 자동으로 생성됩니다.'},
-      timeseries:{h2:'시계열 데이터의 산출물 생성 중입니다',en:'G6 - Time Series Output Generation',desc:'선택하신 산출물을 바탕으로 시계열 분석 인사이트를 정리하는 중입니다. 정리가 끝나면 최종 산출물이 자동으로 생성됩니다.'},
-      anomaly_detection:{h2:'이상탐지 데이터의 산출물 생성 중입니다',en:'G6 - Anomaly Detection Output Generation',desc:'선택하신 산출물을 바탕으로 이상탐지 분석 인사이트를 정리하는 중입니다. 정리가 끝나면 최종 산출물이 자동으로 생성됩니다.'},
       _default:{h2:'데이터의 산출물 생성 중입니다',en:'G6 - Output Generation',desc:'선택하신 산출물을 바탕으로 분석 인사이트를 정리하는 중입니다. 정리가 끝나면 최종 산출물이 자동으로 생성됩니다.'}
     }
   }
@@ -469,7 +437,7 @@ const GATE_HEADER_BY_CATEGORY={
 const API=(function(){ let p='http:',h='localhost'; try{ p=window.parent.location.protocol; h=window.parent.location.hostname; }catch(e){} if(p!=='http:'&&p!=='https:')p='http:'; if(!h)h='localhost'; if(h==='localhost'||h==='127.0.0.1') return p+'//'+h+':8000'; return p+'//'+h+'/api'; })();
 // 로그인 유지용 — 서버에서 현재 세션 토큰·역할 주입(_flow_screen). '처음으로' reload 시 재인증에 사용.
 var AUTH_TOKEN="__AUTH_TOKEN__", AUTH_ROLE="__AUTH_ROLE__";
-// HJ 2026-06-17 — 로그인 유지(localStorage). bare F5 는 새 세션이라 AUTH_TOKEN 이 빈값("")으로 주입된다:
+// 로그인 유지(localStorage). bare F5 는 새 세션이라 AUTH_TOKEN 이 빈값("")으로 주입된다:
 //   ① 토큰 살아있으면 localStorage 에 보관(다음 F5 복원용)  ② 토큰 없고 보관분 있으면 flow·해시 유지한 채
 //   ?token= 로 재주입 reload → 라우팅이 세션 복원(분석 진행상태 그대로). 로그아웃은 localStorage 도 비운다.
 (function(){
@@ -493,11 +461,11 @@ var AUTH_TOKEN="__AUTH_TOKEN__", AUTH_ROLE="__AUTH_ROLE__";
   }catch(e){}
 })();
 let cur=0, frontier=0, maxReached=0, paused=false, follow=true, busy=false, polling=false, pollTimer=null;
-// HJ 2026-06-11 — 정지 토글: 눌림(navUnlocked=true) 상태에서만 이전/다음 단계 활성. 1~6단계(cur=0~5) 적용.
+// 정지 토글: 눌림(navUnlocked=true) 상태에서만 이전/다음 단계 활성. 1~6단계(cur=0~5) 적용.
 let navUnlocked=false;
 let _suppressG1Advance=false; // 사용자가 뒤로가기로 G1 으로 이동했을 때 자동 G1→G2 전환 억제
 let jobId=null, fileId=null, selectedFile=null, intentText='', status={}, errMsg='';
-// HJ 2026-06-09 G1 단축 Phase 4 — θ-B prefetch state.
+// G1 단축 Phase 4 — θ-B prefetch state.
 // 파일 선택 시점에 client-side 파싱 → 백엔드 /upload/prefetch → 카테고리 LLM 미리 시작.
 // G1 시작 전에 사용자가 의도 입력하는 ~10s 동안 카테고리 LLM (~15s) 흡수.
 let prefetchSig=null;                  // 현재 파일의 signature
@@ -505,43 +473,43 @@ let prefetchResult=null;               // {category, target_column, auto_intent,
 let prefetchPolling=false;             // /prefetch/{sig} polling 중복 방지
 let prefetchPreview=null;              // {rows, cols, columns} — UI 즉시 표시용
 let gateData={}, selId=null, selGate=null, customText='', analyzeStart=null, animatedGate=null;
-// CS 2026-06-10 — G2 Sub-1 (주제 선정 팝업) 상태 변수
+// G2 Sub-1 (주제 선정 팝업) 상태 변수
 let g2SubStage='topic';          // 'topic' (디폴트) → 'direction' (선택 완료 후)
 let selectedTopic={id:1};        // {id:1~5} 또는 {custom:"text"}
 let topicCustomText='';          // 직접 입력 textarea 값
 let g2DirectionsBusy=false;      // endpoint 호출 중 표시용
-let g2DirectionsStartedAt=null;  // HJ 2026-06-11 — busy 시작 시각(ms). 버튼 라벨에 경과초 표시용.
-let busyStartedAt=null, busyTimer=null;  // HJ 2026-06-13 — busy(… 처리 중) 경과초 표시용. startBusyTimer() 가 0.5초 주기로 라벨 갱신.
+let g2DirectionsStartedAt=null;  // busy 시작 시각(ms). 버튼 라벨에 경과초 표시용.
+let busyStartedAt=null, busyTimer=null;  // busy(… 처리 중) 경과초 표시용. startBusyTimer() 가 0.5초 주기로 라벨 갱신.
 let g2DirectionsReady=false;     // endpoint 응답 받았는지 (resume 가드)
-let _g2PrefetchedJob=null;       // HJ 2026-06-12 — 분석 방향 백그라운드 선생성을 job 당 1회만 발사하기 위한 가드.
+let _g2PrefetchedJob=null;       // 분석 방향 백그라운드 선생성을 job 당 1회만 발사하기 위한 가드.
 let lastSubmittedGate=null;  // resume 후 이 게이트가 사라질 때까지 계속 폴링
 let g5Checked={};  // G6 멀티선택 상태 {proposal_id: bool}
-let _g5ContinueChosen=false;  // HJ 2026-06-13 — G5 baseline 미달 선택 팝업에서 '계속 진행' 누름 여부
+let _g5ContinueChosen=false;  // G5 baseline 미달 선택 팝업에서 '계속 진행' 누름 여부
 let gateCache={};  // {G2: gateData, G3: gateData, ...} — 이전 단계 뒤로가기 시 재표시용
 let _sawAnalyzingAfterSubmit=false;  // resume 후 analyzing() 상태를 거쳤는지 — stale gate 차단
-// HJ 2026-06-15 — 완료된 job 재실행(예: 7→6 복귀 후 PDF 추가 생성) 가드. 제출 직후 직전 완료
+// 완료된 job 재실행(예: 7→6 복귀 후 재생성) 가드. 제출 직후 직전 완료
 //   status(stale 'completed')에 latch 돼 7단계로 점프·폴링중단·옛 산출물(PPT) 고착되던 버그 방지.
 //   값이 set 인 동안 isCompleted()=false 로 유지 → 모달·진행바 표시 + 폴링 지속. 백엔드가 새 실행을
-//   'running' 으로 전환(또는 안전 타임아웃)하면 해제되어 새 산출물(PDF) 완료를 정상 표시한다.
+//   'running' 으로 전환(또는 안전 타임아웃)하면 해제되어 새 산출물 완료를 정상 표시한다.
 let _awaitingResume=0;
-// HJ 2026-06-15 — 재제출 시각(ms). 재실행이 너무 빨리 끝나(캐시 히트 등) 프론트가 analyzing 을 한 번도
+// 재제출 시각(ms). 재실행이 너무 빨리 끝나(캐시 히트 등) 프론트가 analyzing 을 한 번도
 //   못 본 경우에도 lastSubmittedGate 가 영구히 안 비워져 로딩에 고착되지 않게 하는 안전망(폴백).
 //   정상 시엔 백엔드 resume_lock 로 analyzing 이 즉시 관측돼 _sawAnalyzingAfterSubmit 가 먼저 켜진다.
 let _resumeSubmitMs=0;
-// HJ 2026-06-10 — 모달 닫기 (사용자가 ✕ 누름). 같은 cur 동안만 유효, 다음 단계 진입 시 자동 reset.
+// 모달 닫기 (사용자가 ✕ 누름). 같은 cur 동안만 유효, 다음 단계 진입 시 자동 reset.
 let modalDismissed=false;
 let _modalDismissedCur=-1;     // dismissed 가 발생한 cur — cur 변경되면 자동 해제
 function dismissModal(){ modalDismissed=true; _modalDismissedCur=cur; try{render();}catch(e){} }
-// HJ 2026-06-11 — 분석 모달 ✕ 닫은 후 다시 열기. 1~6단계(cur=0~5) 모두 동일 동작.
+// 분석 모달 ✕ 닫은 후 다시 열기. 1~6단계(cur=0~5) 모두 동일 동작.
 //   사용자가 떠다니는 "🔍 분석 모달 다시 열기" 버튼 클릭 → modalDismissed=false → render → 모달 재표시.
 function reopenModal(){ modalDismissed=false; try{render();}catch(e){} }
-// HJ 2026-06-11 — 주제 선정 팝업 닫기 (사용자가 ✕ 누름). 같은 cur 동안만 유효, cur 변경 시 자동 reset.
+// 주제 선정 팝업 닫기 (사용자가 ✕ 누름). 같은 cur 동안만 유효, cur 변경 시 자동 reset.
 // 본문에 "🎯 주제 선정 다시 열기" 버튼이 노출되어 언제든 다시 띄울 수 있음.
 let topicDismissed=false;
 let _topicDismissedCur=-1;
 function dismissTopic(){ topicDismissed=true; _topicDismissedCur=cur; try{render();}catch(e){} }
 function reopenTopicPopup(){ topicDismissed=false; try{render();}catch(e){} }
-// HJ 2026-06-12 — G2 분석 방향 백그라운드 선(先)생성 트리거.
+// G2 분석 방향 백그라운드 선(先)생성 트리거.
 //   주제 팝업이 뜨는 순간, 5개 주제(추천이 배열 첫번째)를 prefetch 엔드포인트로 1회 발사(fire-and-forget).
 //   백엔드가 추천부터 순차 생성해 Redis 캐시에 저장 → 사용자가 '선택 완료' 누르면 즉시 응답(대기 0).
 //   직접 입력(custom)은 캐시에 없어 기존대로 그 자리에서 생성된다.
@@ -557,14 +525,14 @@ function _g2FirePrefetch(d){
     api('/pipeline/gate/G2/directions/prefetch/'+jobId,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topics:topics})}).catch(function(){});
   }catch(e){}
 }
-// HJ 2026-06-11 — 모달 표시 후 콘텐츠 작성 시작까지 최소 대기(ms).
+// 모달 표시 후 콘텐츠 작성 시작까지 최소 대기(ms).
 //   • 모달이 처음 떴을 때 잠시 "분석 중" placeholder 만 보여주고, 5초 후부터 실제 분석 내용을 작성한다.
 //   • 만약 5초 경과 시점에 데이터가 아직 도착 안 했으면 placeholder 유지 → 데이터 도착 즉시(다음 render 주기) 자동 작성.
 //   • cur 변경 / dismiss / 모달 닫힘 시 _modalOpenedAt 리셋되어 다음 단계에서 다시 0→5s 카운트.
 let _modalOpenedAt=null;
 let _modalOpenedCur=-1;
 const MODAL_CONTENT_DELAY_MS=5000;
-// HJ 2026-06-14 — 모달 노출 시간 폴백(ms). _shownPct 가 41% 에 못 미쳐도 분석이 이 시간만큼 진행되면 모달을 띄운다.
+// 모달 노출 시간 폴백(ms). _shownPct 가 41% 에 못 미쳐도 분석이 이 시간만큼 진행되면 모달을 띄운다.
 //   06-13 에 제거했던 시간 폴백 복원 — G4 병렬튜닝 등으로 단계가 빨라지자 41% 도달 전 다음 게이트가 도착해
 //   4·5단계(G4·G5) 모달이 통째로 스킵되던 문제를 해결한다. (41% 는 1차 빠른 조건으로 유지.)
 const MODAL_TIME_FALLBACK_MS=6000;
@@ -572,13 +540,13 @@ function _modalContentReady(){
   if(_modalOpenedAt==null) return false;
   return (Date.now()-_modalOpenedAt) >= MODAL_CONTENT_DELAY_MS;
 }
-// HJ 2026-06-11 — 타자기 작성 완료 후 다음 단계로 넘어가기까지 추가 hold 시간(ms).
+// 타자기 작성 완료 후 다음 단계로 넘어가기까지 추가 hold 시간(ms).
 //   • 모달 내 모든 타자기(_twAllDone) 가 끝난 시점부터 3초 동안 사용자가 내용을 읽을 시간 확보.
 //   • 그 동안 backend 분석이 끝나(proposals 도착) 도 cur 자동 전환 / 모달 닫힘은 대기.
 //   • 타자기에 새 콘텐츠가 추가되어 다시 미완료 상태가 되면 hold 카운트 리셋 → 다시 완료 후 3초.
 let _twAllDoneAt=null;
 const POST_TYPING_HOLD_MS=3000;
-// HJ 2026-06-19 — 모달 실시간 글 '조기 전환' fix (전 단계 공통).
+// 모달 실시간 글 '조기 전환' fix (전 단계 공통).
 //   #modal-insight 가 현재 gateData 기준 '최종 콘텐츠'를 이미 렌더했는지 검사한다. 아직이면
 //   (=render [A]블록이 곧 새 글로 교체 예정) 그 새 글을 타자기로 다 칠 때까지 전진을 보류해야 한다.
 //   증상: poll 의 전진 체크(_modalShouldBeActive, app.py:1385)가 render 의 콘텐츠 갱신([A])보다
@@ -600,7 +568,7 @@ function _typingHoldComplete(){
     if(_twAllDoneAt!=null) _twAllDoneAt=null;
     return false;
   }
-  // HJ 2026-06-11 버그픽스: _shownPct<100 가드 제거.
+  // 버그픽스: _shownPct<100 가드 제거.
   //   이 함수는 "다음 게이트 proposals 가 이미 도착한 후"에만 실질적으로 호출됨 → backend 추가 publish 없음.
   //   _shownPct<100 를 유지하면 G1 등에서 progress 가 100 에 도달하지 않는 엣지케이스(95% 고착 등)에서
   //   _twAllDoneAt 영구 리셋 → hold 영구 false → 11분 넘어도 다음 단계 불가 고착 버그.
@@ -611,7 +579,7 @@ function _typingHoldComplete(){
     // 정확한 3초 시점 재렌더 보장. 모달 닫힘 직후 cur 전진 + stale 해제를 즉시 수행 (다음 poll 2.5s 기다리지 않음).
     setTimeout(function(){
       try{
-        // HJ 2026-06-12 — 이 콜백은 '템플릿 타이핑 완료' 시점에 예약된다. 그 뒤 LLM 수정 내용이
+        // 이 콜백은 '템플릿 타이핑 완료' 시점에 예약된다. 그 뒤 LLM 수정 내용이
         //   추가 도착하면 _miEl 교체로 _twAllDone()=false → 다시 타이핑이 시작된다. 이때 예약 당시
         //   기준 3초가 지나도 타이핑은 미완이므로, 재확인 없이 전진하면 G3 분석 글 작성 도중 G4 로
         //   점프(화면 흔들림+조기 전환)하는 버그가 난다. → 콜백 발화 시점에 _typingHoldComplete() 를
@@ -629,7 +597,7 @@ function _typingHoldComplete(){
   }
   return (Date.now()-_twAllDoneAt) >= POST_TYPING_HOLD_MS;
 }
-// HJ 2026-06-11 — "다음 단계 진입" 판정: 제출한 게이트보다 '높은 번호' 게이트가 도착했는지.
+// "다음 단계 진입" 판정: 제출한 게이트보다 '높은 번호' 게이트가 도착했는지.
 //   backend 는 분석 중 일시적으로 stale 이전 게이트(예: G3 분석 중 G2)를 publish 할 수 있다(app.py:998 주석 참조).
 //   curGate()!==lastSubmittedGate 만으로 해제하면 그 stale G2 에 속아 모달이 분석 도중 사라지고
 //   3단계 선택화면(cur=2 본문)으로 빠지는 버그 발생. 번호 비교로 '진짜 다음 게이트(G4)'만 인정.
@@ -638,7 +606,7 @@ function _nextGateArrived(){
   if(!lastSubmittedGate || !g) return false;
   return parseInt(g.slice(1),10) > parseInt(lastSubmittedGate.slice(1),10);
 }
-// HJ 2026-06-12 — 6단계(G6) 완료 race fix.
+// 6단계(G6) 완료 race fix.
 //   G6 는 다음 게이트가 없어 isCompleted() 로 종료되는데, 팝업의 실시간 분석 타이핑이 끝나기 전에
 //   완료 신호가 오면 모달이 즉시 닫히고 7단계(완료 페이지)로 점프해버린다.
 //   다른 단계의 "_typingHoldComplete() 전까지 전진 금지" 원칙을 G6 완료에도 동일 적용한다.
@@ -662,7 +630,7 @@ function _stateRead(){
 function saveState(){
   if(!jobId) return;
   if(isFailed()){ clearState(); return; }  // 완료 시엔 유지 — F5 새로고침 후 결과 화면 복원
-  // CS 2026-06-10 — G2 Sub-1 (주제 팝업) 상태도 보존 (F5 새로고침 시 복원)
+  // G2 Sub-1 (주제 팝업) 상태도 보존 (F5 새로고침 시 복원)
   var d=JSON.stringify({jobId:jobId,fileId:fileId,cur:cur,maxReached:maxReached,
     g2SubStage:g2SubStage,selectedTopic:selectedTopic,topicCustomText:topicCustomText,g2DirectionsReady:g2DirectionsReady});
   try{
@@ -670,7 +638,7 @@ function saveState(){
     window.parent.history.replaceState({}, '', u.pathname+u.search+'#ada='+encodeURIComponent(d));
   }catch(e){}
   try{ window.parent.localStorage.setItem(_SK, d); }catch(e){}
-  // HJ 2026-06-15 — gateCache(이전 단계 옵션 카드) 별도 보존: F5 후에도 정지/완료 상태에서
+  // gateCache(이전 단계 옵션 카드) 별도 보존: F5 후에도 정지/완료 상태에서
   //   뒤로가기 시 그 단계 옵션 선택 화면이 떠야 한다(빈 캐시면 로딩 화면으로 잘못 뜸).
   //   URL 해시엔 넣지 않는다(용량 큼) — localStorage 전용. 카드 렌더 필수 필드만 트림.
   try{
@@ -696,11 +664,11 @@ function startFromLanding(){
   resetAll();
 }
 function goToStart(){
-  // HJ 2026-06-12 — '처음(시작화면)으로': 모든 단계에서 시작화면(랜딩)으로.
+  // '처음(시작화면)으로': 모든 단계에서 시작화면(랜딩)으로.
   //   부모 reload 만으로 충분 — Streamlit 은 페이지 reload 시 새 세션이라 session_state(studio_started) 가
   //   자동 초기화되고, clearState() 가 URL 을 pathname 으로(flow=1 제거) 바꾸므로 reload 후 랜딩이 뜬다.
   //   ※ 이전의 ?reset=1 + 서버 reset 처리(st.rerun) 는 reload 직후 'SessionInfo before initialized' 에러를 유발 → 제거.
-  // HJ 2026-06-17 — 로그인 유지: bare reload 는 새 세션이라 auth 가 사라져 랜딩이 '로그아웃' 상태로 떴다.
+  // 로그인 유지: bare reload 는 새 세션이라 auth 가 사라져 랜딩이 '로그아웃' 상태로 떴다.
   //   콘솔 진입과 동일하게 token·role 을 쿼리로 실어 랜딩으로 간다. 라우팅의 `if token` 블록이
   //   세션에 재주입(st.rerun 없이 — SessionInfo 에러 무관)하고 URL 에서 token/role 을 제거한다.
   //   flow=1 은 싣지 않으므로 랜딩(시작화면)이 로그인 유지된 채 표시된다.
@@ -711,7 +679,7 @@ function goToStart(){
     if(AUTH_TOKEN && AUTH_TOKEN.indexOf('__')!==0){
       // 샌드박스에서 location.replace(새URL) 는 막히므로 replaceState(주소변경)+reload 로 토큰 실어 이동.
       var base=window.parent.location.pathname;
-      window.parent.history.replaceState({}, '', base+'?token='+encodeURIComponent(AUTH_TOKEN)+'&role='+encodeURIComponent(AUTH_ROLE));
+      window.parent.history.replaceState({}, '', base+'?token='+encodeURIComponent(AUTH_TOKEN));
       window.parent.location.reload();
       return;
     }
@@ -732,7 +700,7 @@ function resetAll(){
   gateCache={}; lastSubmittedGate=null; selGate=null; g5Checked={}; _g5ContinueChosen=false;
   _progressKey=null; _shownPct=0; _sawAnalyzingAfterSubmit=false; _stageStart=null; _barFlowPct=0;
   _awaitingResume=0; _resumeSubmitMs=0;
-  // HJ 2026-06-15 — 전체 초기화 시에도 G2 주제 sub-stage 상태를 디폴트('topic')로 되돌려, 다음 분석이
+  // 전체 초기화 시에도 G2 주제 sub-stage 상태를 디폴트('topic')로 되돌려, 다음 분석이
   //   G2 도달 시 주제 선택 팝업부터 정상 표시되게 한다(주제 화면 → 옵션 화면 순서 복원).
   g2SubStage='topic'; selectedTopic={id:1}; topicCustomText=''; g2DirectionsReady=false;
   g2DirectionsBusy=false; topicDismissed=false; _topicDismissedCur=-1; window._g2_selectedTopicText=null;
@@ -742,7 +710,7 @@ function resetAll(){
 const AGENT_KO={supervisor:'작업 분류',intent_elicitor:'분석 의도 파악',data_profiler:'데이터 프로파일링',schema_validator:'스키마 검증',gate_direction:'분석 방향 제안 생성',eda_agent:'탐색적 분석(EDA)',gate_methodology:'방법론 제안',preprocessing_strategist:'전처리 전략',feature_engineer:'피처 엔지니어링',preprocessing_choice:'전처리 옵션 확정',gate_model_strategy:'모델 전략 제안',model_selection:'모델 선택',hyperparameter_tuner:'하이퍼파라미터 튜닝',training_executor:'모델 학습',training_monitor:'학습 모니터링',metrics_aggregator:'지표 집계',gate_best_model:'최적 모델 선정',fine_tune_executor:'파인튜닝 실행',eval_agent:'평가',explainability:'설명가능성',insight:'인사이트 생성',gate_outputs:'산출물 선택',report_composer:'리포트 생성',
   G2:'분석 방향 제안 완료',G3:'방법론 제안 완료',G4:'모델 전략 제안 완료',G5:'최적 모델 선정 완료',G6:'산출물 선택 완료',
   error_recovery:'오류 복구 중',self_learning_dispatch:'학습 결과 저장 중'};
-// HJ 2026-06-10 — 마일스톤 진행률 sub-step (단계별 5~7개 descriptive 라벨).
+// 마일스톤 진행률 sub-step (단계별 5~7개 descriptive 라벨).
 // backend agent 가 1~2개뿐인 단계도 내부적으로 여러 sub-task 거치므로 그걸 시각화.
 // active sub-step 은 backend progress_pct → STAGE_RANGE 매핑으로 결정 (current_agent 매칭 X).
 //   화면 단계 1 (cur=0, G1): 5 단계 — 데이터 파악
@@ -806,7 +774,7 @@ function _curAgentFlow(){
   const k=_curStageKey();
   return k?(STAGE_AGENT_FLOW[k]||[]):[];
 }
-// HJ 2026-06-10 — 단계별 추정 총 소요 시간 (초). backend progress_pct 가 publish 안 될 때 time-based fallback.
+// 단계별 추정 총 소요 시간 (초). backend progress_pct 가 publish 안 될 때 time-based fallback.
 // 실측 데이터 부족하면 보수적 추정. backend 신호가 있으면 그 값이 우선 (둘 중 max 사용).
 const STAGE_EST_SEC={G1:80,G2:75,G3:60,G4:240,G5:90,G6:30};
 // 마일스톤 active 인덱스 — _shownPct (이미 backend + time-based 결합값) 기반 균등 분할.
@@ -825,7 +793,7 @@ function _curAgentLabel(){
   if(idx<0||idx>=flow.length) return '';
   return flow[idx];
 }
-// HJ 2026-06-10 — 단계별 동적 로딩 메시지 6개씩. 10초마다 순환. 각 단계의 실제 작업 내용을 반영.
+// 단계별 동적 로딩 메시지 6개씩. 10초마다 순환. 각 단계의 실제 작업 내용을 반영.
 const STAGE_LOAD_MSGS={
   0:[  // 1단계 (G1 — 데이터 파악)
     '데이터의 도메인을 파악하는 중입니다',
@@ -903,7 +871,7 @@ const HOURGLASS_HTML='<svg class="hg-svg" width="30" height="46" viewBox="0 0 32
   +'</g></svg>';
 
 function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-// HJ 2026-06-10 — 모달 텍스트 타자기 효과. 사용자 요구: "한 글자 한 글자, 천천히 — 분석 시간은 충분".
+// 모달 텍스트 타자기 효과. 사용자 요구: "한 글자 한 글자, 천천히 — 분석 시간은 충분".
 // 사용법: twSpan(text, stableKey) 로 placeholder span 생성 → _twTick 이 글자 단위로 채움.
 // stableKey 가 같으면 innerHTML 재설정되어도 진행 상태(_twState) 유지 → 스트리밍 데이터 추가에 안전.
 function attrEsc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
@@ -913,14 +881,14 @@ function twSpan(text, key){
 }
 var _twState={};        // key -> {shown:N, target:'...'}
 var _twTimer=null;
-var _TW_STEP_MS=79;     // 글자당 ms. 약 12.7자/초. HJ 2026-06-16 — 사용자 요구로 기존 95ms 대비 20% 빠르게(95÷1.2≈79).
+var _TW_STEP_MS=79;     // 글자당 ms. 약 12.7자/초. 사용자 요구로 기존 95ms 대비 20% 빠르게(95÷1.2≈79).
 var _twDotsShownAt=0;   // 점 3개(⋮) 등장 시각 — 등장 후 ~800ms 정지하여 사용자가 점을 인지하게 함.
 var _TW_DOTS_PAUSE_MS=800;
-// HJ 2026-06-10 — 순차(sequential) 진행. DOM 순서대로 한 요소가 끝나야 다음 요소가 시작.
+// 순차(sequential) 진행. DOM 순서대로 한 요소가 끝나야 다음 요소가 시작.
 // 추가: 카드 도형 자체도 행(row) 단위로 등장. 그 행 카드의 타이핑이 시작될 때 도형 reveal.
 // 사용자 요구: "한 줄 한 줄 사람이 직접 쓰듯 — 위에서 아래로 순서대로. 도형도 미리 안 보이고 글자랑 같이 등장".
 function _twTick(){
-  if(paused) return;  // HJ 2026-06-12 — 일시정지 중에는 타자기도 멈춰 화면을 그대로 고정.
+  if(paused) return;  // 일시정지 중에는 타자기도 멈춰 화면을 그대로 고정.
   var els=document.querySelectorAll('span.tw[data-tw]');
   // [1차 패스] 상태 동기화 + 섹션 진행 분석 (상단 완료 / 하단 시작 여부)
   var hasTop=false, hasBot=false, topComplete=true, anyBotStarted=false;
@@ -1013,10 +981,10 @@ function _twTick(){
       if(rw._twrVis!==false){ rw._twrVis=false; rw.style.opacity='0'; rw.style.visibility='hidden'; }
     }
   }
-  // HJ 2026-06-12 — 타자기가 한 글자라도 전진하면 분석 박스를 바닥으로 추적 → '현재 작성 중인 줄'이 항상 보이게.
+  // 타자기가 한 글자라도 전진하면 분석 박스를 바닥으로 추적 → '현재 작성 중인 줄'이 항상 보이게.
   if(advanced) _modalScrollFollow();
 }
-// HJ 2026-06-12 — 실시간 분석 박스(#modal-scroll)가 '지금 써지고 있는 줄'을 따라가게 함.
+// 실시간 분석 박스(#modal-scroll)가 '지금 써지고 있는 줄'을 따라가게 함.
 //   [흔들림(jitter) 수정] 이전 구현은 매 글자(약 95ms)마다 caret.scrollIntoView({block:'end'}) 를 호출했다.
 //   캐럿(.tw-caret)은 깜빡이는 inline 요소라 글자 추가 reflow 마다 위치가 미세 재계산되고, scrollIntoView 는
 //   #modal-scroll 뿐 아니라 바깥 window 까지 스크롤시켜(게다가 .modal-card zoom:.6 와 상호작용) 위아래로 튀었다.
@@ -1053,8 +1021,8 @@ function _modalScrollFollow(){
   sc.scrollTop=(next>maxTop)?maxTop:next;      // CSS scroll-behavior:smooth 가 부드럽게 이동
 }
 function _twStart(){ if(_twTimer) return; _twTimer=setInterval(_twTick,_TW_STEP_MS); }
-// HJ 2026-06-10 — 모달 내 모든 타자기 요소가 완료됐는지 확인. 분석 완료여도 타이핑 끝나기 전엔 다음 단계로 못 넘어가도록.
-// HJ 2026-06-11 버그픽스: document 전체 querySelectorAll 사용 시 body(컬럼의미, 도메인카드 등)의 span 이 포함돼
+// 모달 내 모든 타자기 요소가 완료됐는지 확인. 분석 완료여도 타이핑 끝나기 전엔 다음 단계로 못 넘어가도록.
+// 버그픽스: document 전체 querySelectorAll 사용 시 body(컬럼의미, 도메인카드 등)의 span 이 포함돼
 //   body span 이 계속 새로 생성될 때 _twAllDone()=false 고착 → _twAllDoneAt 영구 리셋 → _typingHoldComplete()=false
 //   → 모달 영구 stuck. #modal-insight 범위로만 제한.
 function _twAllDone(){
@@ -1084,7 +1052,7 @@ function fmtTime(s){ s=Math.max(0,Math.round(s)); const m=Math.floor(s/60), ss=s
 function curGate(){
   const g=(gateData.gate)||(status.current_gate);
   if(!(g && /^G[2-6]$/.test(g))) return null;
-  // HJ 2026-06-16 — '1단계 분석중 → 2단계 분석중' 조기 전환 버그 수정.
+  // '1단계 분석중 → 2단계 분석중' 조기 전환 버그 수정.
   //   schema_validator(G1 마지막 에이전트)가 gate_direction(분석 방향 카드 생성, ~55초) 진입 직전
   //   gate_data 에 gate:"G2" + g2_pending=True + proposals:[] 를 미리 써둔다. 이 구간은 '실제론
   //   1단계 마무리(분석 방향 생성) 중'인데, curGate()가 'G2'를 반환하면 analyzing()=false·frontier=1
@@ -1098,7 +1066,7 @@ function curGate(){
 function hasResults(){ return !!((gateData.output_paths && Object.keys(gateData.output_paths).length) || gateData.insights || gateData.eval_result || gateData.best_model); }
 function isFailed(){ return (gateData.pipeline_status==='failed') || (status.status==='failed'); }
 function isCompleted(){
-  // HJ 2026-06-15 — 재실행 대기 중에는 직전 완료(stale)를 완료로 보지 않는다.
+  // 재실행 대기 중에는 직전 완료(stale)를 완료로 보지 않는다.
   //   (완료된 job 에서 6단계로 돌아와 산출물을 추가 생성할 때, 새 실행이 시작되기 전의
   //    옛 'completed' 에 latch 돼 7단계로 점프·옛 산출물 고착되던 버그 방지.)
   if(_awaitingResume) return false;
@@ -1110,7 +1078,7 @@ function isCompleted(){
   return false;
 }
 function analyzing(){ return !!(jobId && !curGate() && !isCompleted() && !isFailed()); }
-// HJ 2026-06-14 — 이전 단계(뒤로가기) 게이트 표시. 정지 후 prev 로 지난 단계로 가면
+// 이전 단계(뒤로가기) 게이트 표시. 정지 후 prev 로 지난 단계로 가면
 //   분석/로딩 화면이 아니라 그 단계의 옵션 카드(첫 화면)가 떠야 한다.
 //   기존엔 상위 단계 분석이 계속 도는 동안 analyzing()=true 라 캐시를 버리고 로딩을 띄웠다.
 //   → 캐시에 실제 proposals(또는 G2 topic_proposals)가 있으면 분석 중이어도 그 카드를 복원한다.
@@ -1129,7 +1097,7 @@ function _gateBack(tg){
 // 즉 frontier = parseInt(gate_code[1]) - 1.
 function computeFrontier(){
   if(isCompleted()){ frontier=LAST; return; }
-  // HJ 2026-06-15 — 재진행 직후 stale 가드(버그3 fix): 방금 제출한 게이트(lastSubmittedGate)가
+  // 재진행 직후 stale 가드(버그3 fix): 방금 제출한 게이트(lastSubmittedGate)가
   //   있고 아직 분석 시작(analyzing)을 확인하기 전이면, 백엔드가 직전 단계의 stale 게이트를
   //   잠깐 반환해도 frontier 를 올리지 않는다. (예: 2단계 재진행 후 백엔드가 직전 4단계 G5 를
   //   잠깐 publish → cur 가 4단계로 점프하며 멈춘 단계부터 이어지던 버그.)
@@ -1146,7 +1114,7 @@ async function api(path, opts){
   if(!r.ok) throw new Error('HTTP '+r.status+' '+txt.slice(0,180));
   return txt ? JSON.parse(txt) : {};
 }
-// HJ 2026-06-09 G1 단축 Phase 4 — client-side 파일 헤더+sample 파싱 + prefetch.
+// G1 단축 Phase 4 — client-side 파일 헤더+sample 파싱 + prefetch.
 // 파일 선택 시 즉시 실행 (fire-and-forget). 실패해도 정식 업로드는 정상 동작.
 async function startPrefetch(file){
   if(!file) return;
@@ -1253,7 +1221,7 @@ async function sha256(str){
   return Array.from(new Uint8Array(hash)).map(function(b){return b.toString(16).padStart(2,'0');}).join('');
 }
 
-// HJ 2026-06-13 — busy(… 처리 중) 동안 0.5초 주기로 render → 버튼의 경과초를 갱신.
+// busy(… 처리 중) 동안 0.5초 주기로 render → 버튼의 경과초를 갱신.
 //   busy=false 가 되면 타이머가 스스로 감지해 종료(busy=false 지점마다 정리 코드 불필요).
 function startBusyTimer(){
   busyStartedAt=Date.now();
@@ -1274,11 +1242,11 @@ async function doUpload(){
       body:JSON.stringify({file_id:fileId,user_intent:intentText||null,requested_outputs:[]})});
     // Phase 1 — G1 데이터 파악 단계 유지. cur=0 으로 두고 follow=false 로 자동 전환 방지.
     // G2 proposals 도착 시점에 poll() 안에서 명시적으로 cur=1 전환 + follow=true 부여.
-    // HJ 2026-06-09 G1 단축 fix — busy=false 직후 render() 로 G1 진행 화면 즉시 표시.
+    // G1 단축 fix — busy=false 직후 render() 로 G1 진행 화면 즉시 표시.
     // render() 없으면 첫 poll() 완료(~2.5s)까지 업로드 화면이 그대로 남는다.
     jobId=stt.job_id; follow=false; cur=0; frontier=0; maxReached=0; busy=false;
     gateData={}; analyzeStart=Date.now();
-    // HJ 2026-06-15 — 새 분석 시작 시 G2 주제 sub-stage 상태 초기화. 이전 분석에서 'direction' 으로
+    // 새 분석 시작 시 G2 주제 sub-stage 상태 초기화. 이전 분석에서 'direction' 으로
     //   넘어간 g2SubStage 가 남아 있으면 새 job 이 G2 에 도달할 때 주제 선택 팝업을 건너뛰고 바로
     //   방향 분석으로 빠지던 버그 방지(주제 화면 → 옵션 화면 순서 복원).
     g2SubStage='topic'; selectedTopic={id:1}; topicCustomText=''; g2DirectionsReady=false;
@@ -1295,8 +1263,8 @@ async function doResume(){
   // cur 기준으로 올바른 proposals 선택 (이전 단계 재진행 시 캐시 사용)
   const d=(ag===tg)?gateData:(gateCache[tg]||{});
   const props=(d.proposals)||[];
-  // CS 2026-06-10 — G2 가드: 주제 미선택 시 차단.
-  // HJ 2026-06-15 — 단, 분석 방향 proposals(주제 선택 후 생성)가 이미 있으면 = 주제 선택 완료 상태.
+  // G2 가드: 주제 미선택 시 차단.
+  // 단, 분석 방향 proposals(주제 선택 후 생성)가 이미 있으면 = 주제 선택 완료 상태.
   //   뒤로가기로 2단계 복귀 시 g2DirectionsReady=false 로 남아 있어도 분석 방향 카드가 떠 있으면
   //   재진행 허용(4단계→정지→2단계 복귀 후 옵션만 바꿔 재진행하는 케이스).
   if(tg==='G2' && !g2DirectionsReady && !props.filter(function(p){return !p.is_custom;}).length){
@@ -1314,7 +1282,7 @@ async function doResume(){
     choice={adopted_rank:0, custom_intent:customText};
   } else if(selId!=null){ choice={adopted_rank:selId}; }
   else { choice={adopted_rank:(props[0]&&props[0].id)||1}; }
-  // CS 2026-06-10 — G2 일 때 선택된 주제도 choice 에 포함
+  // G2 일 때 선택된 주제도 choice 에 포함
   if(tg==='G2' && window._g2_selectedTopicText){ choice.topic=window._g2_selectedTopicText; }
   const gate=tg;  // curGate() 대신 cur 기준 게이트 코드 사용
   errMsg=''; busy=true; startBusyTimer(); navUnlocked=false; paused=false; _pauseStart=null; render();  // 재진행 확정 → 정지 해제(정상 진행 복귀)
@@ -1322,23 +1290,23 @@ async function doResume(){
     await api('/pipeline/resume/'+jobId,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({gate:gate,choice:choice})});
     lastSubmittedGate=gate;
-    _awaitingResume=Date.now();  // HJ 2026-06-15 — 재실행 가드: 직전 완료 status(stale)에 latch 차단
-    _resumeSubmitMs=Date.now();  // HJ 2026-06-15 — 재실행 고착 방지 안전망(폴백) 기준 시각
+    _awaitingResume=Date.now();  // 재실행 가드: 직전 완료 status(stale)에 latch 차단
+    _resumeSubmitMs=Date.now();  // 재실행 고착 방지 안전망(폴백) 기준 시각
     // 제출 게이트 이후 캐시 삭제 — 현재 게이트(tg) 캐시는 유지(뒤로가기 복원용)
     var _tgNum=parseInt(tg[1],10);
     Object.keys(gateCache).forEach(function(k){
       if(parseInt(k.slice(1),10)>_tgNum) delete gateCache[k];
     });
-    // HJ 2026-06-11 — 재진행 확정 순간에만 하위 단계 진행 결과 폐기 (frontier·maxReached 를 현재 단계로).
+    // 재진행 확정 순간에만 하위 단계 진행 결과 폐기 (frontier·maxReached 를 현재 단계로).
     //   이전 단계 이동(prevBtn)만으로는 보존되고, 재진행을 눌러야 비로소 앞 단계가 무효화된다.
     //   (정상 진행 case 는 cur===frontier===maxReached 라 no-op.) 이후 재실행으로 자연스럽게 재구축.
     maxReached=cur; frontier=cur;
-    // HJ 2026-06-10 — cur 그대로 유지. 각 단계 N 화면에서 진행 누르면 그 자리에서 G(N+1) 분석 모달이 뜨고,
+    // cur 그대로 유지. 각 단계 N 화면에서 진행 누르면 그 자리에서 G(N+1) 분석 모달이 뜨고,
     // 다음 gate 의 proposals 가 도착하면 frontier 추적으로 자연스럽게 cur=N+1 로 advance.
     // (이전엔 cur=cur+1 즉시 점프 → "단계 2 분석"이 단계 3 화면에서 표시되는 오프셋 발생)
     follow=true; busy=false; gateData={}; analyzeStart=Date.now();
     _progressKey=null; _shownPct=0; _sawAnalyzingAfterSubmit=false; _stageStart=null; _barFlowPct=0;  // gate 제출 직후 리셋
-    // HJ 2026-06-15 — 재진행 시 모달 타자기/도트/hold 상태도 초기화. 이전 실행에서 끝까지 타이핑된
+    // 재진행 시 모달 타자기/도트/hold 상태도 초기화. 이전 실행에서 끝까지 타이핑된
     //   _twState 가 남아 있으면 같은 stableKey 의 새 콘텐츠가 0 부터 타이핑되지 않고 '이미 다 채워진'
     //   상태로 보이고 뒤에 글이 이어붙던 회귀 방지(재진행=그 단계 처음부터 재작성).
     _twState={}; _twAllDoneAt=null; _twDotsShownAt=0;
@@ -1351,15 +1319,15 @@ async function poll(){
   try{ status=await api('/pipeline/status/'+jobId,{}); }catch(e){ status={_err:e.message}; }
   try{ gateData=await api('/pipeline/gate/'+jobId,{}); }catch(e){ gateData={proposals:[], _err:e.message}; }
   // proposals 가 있는 게이트 응답은 캐시 — 이전 단계 뒤로가기 시 재사용
-  // HJ 2026-06-14 — G2 주제 선정은 proposals 없이 topic_proposals 만 있으므로 함께 캐시한다.
+  // G2 주제 선정은 proposals 없이 topic_proposals 만 있으므로 함께 캐시한다.
   //   (미캐싱 시 polling 중 gateData.gate 가 한 번이라도 비면 _gateBack 이 {} 를 반환 →
   //    d.topic_proposals 가 사라져 주제 팝업이 깜빡이며 없어지던 버그.)
   if(gateData.gate && ((gateData.proposals||[]).filter(function(p){return !p.is_custom;}).length || (gateData.topic_proposals||[]).length)){
     gateCache[gateData.gate]=gateData;
   }
-  // HJ 2026-06-15 — 재실행 가드 해제: 백엔드가 새 실행을 'running' 으로 전환했거나(=재실행 시작),
+  // 재실행 가드 해제: 백엔드가 새 실행을 'running' 으로 전환했거나(=재실행 시작),
   //   새 게이트가 떴거나, 안전 타임아웃(150s) 경과 시 해제. 그 전까지는 isCompleted()=false 가
-  //   유지돼 모달·진행바가 뜨고 폴링이 지속되며, 해제 후 새 산출물(PDF) 완료가 정상 표시된다.
+  //   유지돼 모달·진행바가 뜨고 폴링이 지속되며, 해제 후 새 산출물 완료가 정상 표시된다.
   if(_awaitingResume){
     if(status.status==='running' || gateData.pipeline_status==='running' || !!curGate()
        || (Date.now()-_awaitingResume > 150000)){
@@ -1375,7 +1343,7 @@ async function poll(){
   }
   // job이 failed 상태이고 업로드 화면(cur=0)에 머물고 있으면 자동 초기화.
   // 사용자가 F12 → localStorage 직접 지울 필요 없이 다음 폴링 시 자동 리셋.
-  // HJ 2026-06-22 — clearState()/jobId=null 만으론 메모리 status·gateData 의 failed 플래그가
+  // clearState()/jobId=null 만으론 메모리 status·gateData 의 failed 플래그가
   //   남아 isFailed()=true 가 고착(jobId=null → poll 조기 return 으로 영영 갱신 안 됨) → 새 파일을
   //   올려도 '⛔ 실패' 배지·배너가 안 사라지던 회귀 수정. 여기서 두 변수를 비워 잔상을 끊는다.
   //   이미 새 파일을 고른 상태면 '업로드해 주세요' 안내는 오히려 오해라 errMsg 를 비운다.
@@ -1387,31 +1355,31 @@ async function poll(){
     render(); return;
   }
   computeFrontier();
-  // HJ 2026-06-10 — 백엔드가 일시적으로 stale gate (예: 4단계 진행 중 G2 로 publish) 를 반환해도
+  // 백엔드가 일시적으로 stale gate (예: 4단계 진행 중 G2 로 publish) 를 반환해도
   // 사용자 진행 상태를 절대 regress 시키지 않도록 보호. maxReached 는 위로만 갱신.
   maxReached=Math.max(maxReached,frontier,cur);
   if(cur===0 && jobId && !_suppressG1Advance && curGate()==='G2'){
     const _g1Done=(gateData.proposals||[]).filter(function(p){return !p.is_custom;}).length;
-    // CS 2026-06-10 — Sub-1 흐름: topic_proposals 도착도 G1 종료 신호로 인정
+    // Sub-1 흐름: topic_proposals 도착도 G1 종료 신호로 인정
     const _topicReady=(gateData.topic_proposals||[]).length;
-    // HJ 2026-06-10 — proposals 도착해도 모달 타자기 끝까지 안 적혔으면 자동 cur 전환 차단.
-    // HJ 2026-06-11 — 타자기 완료 후 3초 추가 hold (사용자 읽을 시간) — _typingHoldComplete() 로 통합.
+    // proposals 도착해도 모달 타자기 끝까지 안 적혔으면 자동 cur 전환 차단.
+    // 타자기 완료 후 3초 추가 hold (사용자 읽을 시간) — _typingHoldComplete() 로 통합.
     if((_g1Done || _topicReady) && _typingHoldComplete()){ cur=1; follow=true; }
   }
   // follow=true 여도 cur 는 절대 자동 regress 안 함. 사용자 prev 버튼 클릭 으로만 내려갈 수 있음.
-  // HJ 2026-06-13 — 자동 전진은 _modalShouldBeActive()(논리 활성, dismiss 무관) 기준으로 차단.
+  // 자동 전진은 _modalShouldBeActive()(논리 활성, dismiss 무관) 기준으로 차단.
   //   inModalLoading() 은 modalDismissed(✕ 닫음) 시 false 라, 모달을 닫으면 글 작성이 안 끝났어도
   //   전진하던 문제가 있었다. 닫기/열기는 화면 시각 토글일 뿐 — 분석·글작성·전진조건에 영향 없어야 한다.
   //   전진 조건은 '타자기 글 작성 완료 + 3초'(=_modalShouldBeActive()=false) 단일 기준으로 통일(사용자 지시).
   //   (닫아도 위 [A] _active 경로가 모달 DOM 을 살려둬 타자기가 계속 → _typingHoldComplete() 정상 → 교착 없음)
-  // HJ 2026-06-22 — cur=0(1단계)→1(2단계) 전진은 위 전용 블록(_typingHoldComplete 가드 포함)으로만 한다.
+  // cur=0(1단계)→1(2단계) 전진은 위 전용 블록(_typingHoldComplete 가드 포함)으로만 한다.
   //   이 일반 follow 전진을 cur=0 에도 적용하면 버그: _modalShouldBeActive() 는 cur=0 에서 '진행률<41%'
-  //   (_modalGateReady()=false)만으로도 false 를 반환(타이핑 hold 무관)한다. 느린 VPS 에서 gate_direction
+  //   (_modalGateReady()=false)만으로도 false 를 반환(타이핑 hold 무관)한다. 느린 서버에서 gate_direction
   //   이 topic_proposals 를 만들어 curGate()='G2'(frontier=1)가 된 순간 진행바가 아직 41% 에 못 미치면,
   //   모달(1단계 분석중 + 라이브 인사이트)도 안 뜬 채 곧장 cur=1 로 점프 → "1단계 분석중인데 갑자기
   //   2단계 분석 화면으로 넘어감". cur>=1 단계는 _modalShouldBeActive() 가 타이핑 hold 를 반영하므로 안전.
   if(follow && !_modalShouldBeActive() && cur>=1) cur=Math.max(cur, frontier);
-  // HJ 2026-06-14 — G6(cur=LAST-1)에서 완료되면 follow 와 무관하게 완료페이지(LAST)로 전진.
+  // G6(cur=LAST-1)에서 완료되면 follow 와 무관하게 완료페이지(LAST)로 전진.
   //   산출물 선택 제출 후 follow=false 로 남으면 완료돼도 cur 이 6단계에 멈춰, 본문은 'G6 생성
   //   중' 모달인데 진행바만 7단계로 보이던 불일치 해소. 단 타이핑 hold 중에는 모달 유지(전진 보류).
   if(isCompleted() && !_g6TypingHold() && cur===LAST-1) cur=LAST;
@@ -1424,21 +1392,21 @@ async function poll(){
   // lastSubmittedGate 와 현재 게이트가 같으면 계속 폴링.
   // 분석 중(curGate=null)에는 유지 — 새 게이트 등장 시에만 클리어.
   // 실패·완료 시 stale 가드 즉시 해제 — 이전 단계 캐시 proposals 복원 가능하게
-  // HJ 2026-06-12 — G6 타이핑 hold 중에는 lastSubmittedGate 유지 (모달 활성 조건 보존).
+  // G6 타이핑 hold 중에는 lastSubmittedGate 유지 (모달 활성 조건 보존).
   if(isFailed()||(isCompleted()&&!_g6TypingHold())){ lastSubmittedGate=null; _sawAnalyzingAfterSubmit=false; }
   // resume 후 analyzing() 통과 확인 — staleRun(renderBody 의 이전 gate_data 무시) 보호용.
   if(lastSubmittedGate && analyzing()) _sawAnalyzingAfterSubmit=true;
-  // HJ 2026-06-19 — G6 는 다음 게이트가 없어, 생성 중 backend gate 가 'G6' 로 남으면 analyzing()=false
+  // G6 는 다음 게이트가 없어, 생성 중 backend gate 가 'G6' 로 남으면 analyzing()=false
   //   가 지속돼 위 줄이 _sawAnalyzingAfterSubmit 를 못 켠다 → 모달이 라이브 인사이트(g6_status/
   //   g6_output_insights) 대신 정적 플레이스홀더만 표시. G6 는 상위 stale 게이트가 없어 stale 위험이
   //   없으므로, 재실행 가드 해제(=새 실행 시작 확인) 후엔 켜서 실시간 생성 내용이 보이게 한다.
   if(lastSubmittedGate==='G6' && !_awaitingResume) _sawAnalyzingAfterSubmit=true;
-  // HJ 2026-06-11 버그픽스: 진행 완료(다음 단계 전진) 판정을 '게이트 번호 비교 + 모달 hold 완료' 로.
+  // 버그픽스: 진행 완료(다음 단계 전진) 판정을 '게이트 번호 비교 + 모달 hold 완료' 로.
   //   • _nextGateArrived(): 제출게이트보다 높은 번호(G3→G4)만 인정 → backend stale 이전 게이트(G2)에 안 속음.
   //     (구 `curGate()!==lastSubmittedGate` 는 stale G2 에 속아 모달이 분석 도중 사라지고 선택화면으로 빠짐)
   //   • _typingHoldComplete(): 모달의 실시간 분석 내용을 끝까지 작성 + 3초 hold 후에만 전진 (사용자 요구).
   //     hold 미완료면 lastSubmittedGate 유지 → inModalLoading()=true → 모달이 계속 내용 작성.
-  // HJ 2026-06-15 — _sawAnalyzingAfterSubmit 가드 추가: 이전 단계(예: G3에서 정지→G2 복귀) 재진행
+  // _sawAnalyzingAfterSubmit 가드 추가: 이전 단계(예: G3에서 정지→G2 복귀) 재진행
   //   직후 백엔드가 직전 실행의 stale 상위 게이트(G3)를 잠깐 반환하면 _nextGateArrived(G3>G2)에
   //   속아 lastSubmittedGate 를 조기 클리어 → frontier 가 G3로 올라가 cur 이 G3로 되튕기던 버그
   //   (재진행 첫 클릭이 분석으로 안 가고 화면만 깜박이며 '진행'으로 바뀜). 재제출 후 실제 분석
@@ -1462,14 +1430,14 @@ async function poll(){
 function startPolling(){ if(polling){ render(); return; } polling=true; clearTimeout(pollTimer); poll(); }
 
 // 0.5초 틱 — 진행률 보간용 render 트리거 (현재 agent 변경에 따라 마일스톤 갱신).
-// HJ 2026-06-10 — Z' 단축 제거 + cur=0→1 안전망. polling 일시 멈춤 사이에 proposals 도착 시
+// Z' 단축 제거 + cur=0→1 안전망. polling 일시 멈춤 사이에 proposals 도착 시
 // poll() 다음 cycle 까지 기다리지 않고 즉시 화면 전환.
 setInterval(function(){
   if(paused) return;
   if(cur===0 && jobId && !_suppressG1Advance && curGate()==='G2'){
     const _p=(gateData.proposals||[]).filter(function(p){return !p.is_custom;}).length;
-    // HJ 2026-06-10 — proposals 도착해도 모달 타자기 끝까지 안 적혔으면 자동 cur 전환 차단.
-    // HJ 2026-06-11 — 타자기 완료 후 3초 추가 hold — _typingHoldComplete() 로 통합.
+    // proposals 도착해도 모달 타자기 끝까지 안 적혔으면 자동 cur 전환 차단.
+    // 타자기 완료 후 3초 추가 hold — _typingHoldComplete() 로 통합.
     if(_p && _typingHoldComplete()){
       cur=1; follow=true;
       saveState();
@@ -1479,7 +1447,7 @@ setInterval(function(){
     }
   }
   if(!jobId && cur===0) return;  // 업로드 대기 화면 — textarea 포커스 보호
-  // HJ 2026-06-11 — g2DirectionsBusy 동안에도 render → "분석 방향 생성 중 (N초)" 라벨 1초 단위 갱신.
+  // g2DirectionsBusy 동안에도 render → "분석 방향 생성 중 (N초)" 라벨 1초 단위 갱신.
   if(analyzing() || _shownPct < 100 || (cur===0 && jobId) || g2DirectionsBusy) render();
 }, 500);
 
@@ -1496,8 +1464,8 @@ let _shownPct=0;
 let _progressKey=null;
 let _stageStart=null;
 let _barFlowPct=0;
-let _pauseStart=null;        // HJ 2026-06-12 — 정지(일시정지) 누른 시각(ms). 재시작 시 경과시간 보정용.
-// HJ 2026-06-12 — 일시정지 해제(재시작): 정지 동안 흐른 시간을 _stageStart 에 더해 진행률이 튀지 않고
+let _pauseStart=null;        // 정지(일시정지) 누른 시각(ms). 재시작 시 경과시간 보정용.
+// 일시정지 해제(재시작): 정지 동안 흐른 시간을 _stageStart 에 더해 진행률이 튀지 않고
 //   '정지한 시점부터' 자연스럽게 이어지게 한다. 폴링을 재가동해 백엔드 진행 상황을 다시 따라간다.
 function _resumeFromPause(){
   paused=false; navUnlocked=false;
@@ -1511,7 +1479,7 @@ let _completing=false;       // 완료 신호 수신 → 100% 애니메이션 �
 let _estimatedFromEta=false; // eta_sec 로 _estimatedTotal 설정됐으면 true (pct override 방지)
 
 function _stageProgress(){
-  // HJ 2026-06-12 — G6 타이핑 hold 중에는 진행키를 'G6' 로 유지 (DONE 전환 시 _shownPct 0 리셋 방지).
+  // G6 타이핑 hold 중에는 진행키를 'G6' 로 유지 (DONE 전환 시 _shownPct 0 리셋 방지).
   const key=(isFailed()?'FAIL':_g6TypingHold()?'G6':(isCompleted()||cur===LAST)?'DONE':'G'+(cur+1));
   if(_progressKey!==key){
     _progressKey=key;
@@ -1520,7 +1488,7 @@ function _stageProgress(){
     _estimatedTotal=null; _completing=false; _estimatedFromEta=false;
   }
   if(isFailed()){ _barFlowPct=0; return 0; }
-  // HJ 2026-06-12 — G6 타이핑 hold 중에는 100% 점프 금지 (아래 일반 경로에서 95% 고정 유지).
+  // G6 타이핑 hold 중에는 100% 점프 금지 (아래 일반 경로에서 95% 고정 유지).
   if((isCompleted()||cur===LAST)&&!_g6TypingHold()){ _shownPct=100; _barFlowPct=100; return 100; }
   if(cur===0&&!jobId){ _shownPct=0; _stageStart=null; _barFlowPct=0; return 0; }
   // jobId 도착(G1 분석 시작) 시 stageStart 기산점 — 항상 클라이언트 Date.now() 사용
@@ -1543,8 +1511,8 @@ function _stageProgress(){
   if(_completing){
     // 팝업 로딩 중(proposals 미도착) → 95% 억제. proposals 도착 시 modal 닫히고 그 때 100%.
     // 완료 = 2단계로 실제 전환되는 시점. modal 닫힌 후에만 100%/'완료' 표시.
-    // HJ 2026-06-12 — 모달 로딩 캡 99→95. 마지막 마일스톤이 active(진행중) 로 보이도록 일관화.
-    // HJ 2026-06-13 — dismiss 무관(_modalShouldBeActive). 닫기=화면 토글일 뿐이므로,
+    // 모달 로딩 캡 99→95. 마지막 마일스톤이 active(진행중) 로 보이도록 일관화.
+    // dismiss 무관(_modalShouldBeActive). 닫기=화면 토글일 뿐이므로,
     //   모달을 ✕로 닫아도 타이핑 완료+3초(=_modalShouldBeActive()=false) 전까지 95% 유지.
     const _cap=_modalShouldBeActive()?95:100;
     _shownPct=Math.min(_cap,_shownPct+10);
@@ -1552,7 +1520,7 @@ function _stageProgress(){
     return Math.round(_shownPct);
   }
 
-  // HJ 2026-06-10 — backend progress_pct 와 time-based baseline 중 max.
+  // backend progress_pct 와 time-based baseline 중 max.
   // backend 가 G2~G6 처럼 agent 수 적은 단계에서 publish 가 띄엄띄엄해도 시간 기반 fallback 이 진행을 보장.
   // 95% 캡 (마지막 5% 는 _completing 신호로 채워짐).
   let target=0;
@@ -1562,7 +1530,7 @@ function _stageProgress(){
     const totalSec=(STAGE_EST_SEC[stageKey]||60);
     target=Math.min(95, elSec/totalSec*100);
   }
-  // HJ 2026-06-15 — 재진행 직후(새 실행 analyzing 확인 전) 에는 직전 실행의 stale 글로벌 progress_pct 를
+  // 재진행 직후(새 실행 analyzing 확인 전) 에는 직전 실행의 stale 글로벌 progress_pct 를
   //   무시한다. (이전 단계 재진행 시 직전 실행의 높은 진행률이 현재 단계 STAGE_RANGE 를 넘겨 95% 로
   //   클램프 → 재진행이 0% 가 아니라 95% 부터 시작하던 버그.) 가드 해제 후엔 백엔드가 재개 시 덮어쓴
   //   신선한 progress_pct 를 따른다. 그 전까지는 시간 기반 baseline(_stageStart 0 부터) 만 사용.
@@ -1572,7 +1540,7 @@ function _stageProgress(){
     const rng=STAGE_RANGE[cur];
     if(rng){
       const stageProgress=(Number(rawP)-rng[0])/(rng[1]-rng[0]);
-      // HJ 2026-06-15 — 여기 도달 = _completing 아직 false(다음 게이트 proposals 미도착, 분석 진행 중).
+      // 여기 도달 = _completing 아직 false(다음 게이트 proposals 미도착, 분석 진행 중).
       //   이때 rawP 가 시간기반 추정(target)보다 15%p 넘게 앞서지 못하게 캡한다. 재진행 시 EDA 가
       //   캐시히트로 8초만에 끝나 rawP 가 단계 범위 꼭대기(=95%)로 즉시 치솟은 뒤, 뒤이은 방법론 생성
       //   (~55초) 동안 모달 진행바가 95% 에 고정되던 버그 방지. → rawP 는 시간기반 +15%p 이내에서만
@@ -1638,7 +1606,7 @@ function isGateLoading(){
   if(cur<1 || cur>5) return false;
   const tg='G'+(cur+1);
   const ag=curGate();
-  // HJ 2026-06-19 — contentGate 와 동일 가드(도메인 stale republish). 방금 제출한 게이트(tg)로 분석 중인데
+  // contentGate 와 동일 가드(도메인 stale republish). 방금 제출한 게이트(tg)로 분석 중인데
   //   백엔드가 tg 또는 그보다 낮은 stale 게이트를 잠깐 republish 하면 진행바를 '로딩' 으로 유지한다.
   //   !ag 만 보던 기존 조건은 ag===tg(동일 게이트 stale)를 못 잡아 진행바가 사라지고 선택카드로 regress.
   const _agStaleLow = !ag || (/^G[2-6]$/.test(ag) && parseInt(ag.slice(1),10) <= parseInt(tg.slice(1),10));
@@ -1648,7 +1616,7 @@ function isGateLoading(){
   const llmProps=(d.proposals||[]).filter(function(p){return !p.is_custom;});
   return !llmProps.length;
 }
-// HJ 2026-06-10 — 마일스톤 세그먼트 바 (기존 .lbar 진행바를 대체).
+// 마일스톤 세그먼트 바 (기존 .lbar 진행바를 대체).
 // 단계의 agent 마다 segment 하나. 완료=초록, 현재=파랑 펄스, 대기=회색.
 // 메타: "진행 N% · 경과 Y" — ETA(예상 남은 시간) 표시 제거 (사용자 요구).
 function progressBar(forceShow){
@@ -1656,7 +1624,7 @@ function progressBar(forceShow){
   if(cur===LAST && isCompleted()) return '';                       // G7 완료 페이지 (결과 표시) — 바 숨김
   if(cur===0 && !jobId) return '';                                 // 업로드 전
   if(cur>=1 && cur<=5 && !isGateLoading() && !forceShow) return '';  // proposals 표시 중 (모달 내부는 forceShow 로 항상 표시)
-  // CS 2026-06-10 — 본인 명시 "팝업에는 무조건 주제만". 팝업 활성 시 진행률 바 숨김.
+  // 본인 명시 "팝업에는 무조건 주제만". 팝업 활성 시 진행률 바 숨김.
   if(cur===1 && g2SubStage==='topic' && (gateData.topic_proposals||[]).length) return '';
   const p=_stageProgress();
   const stageEl=_stageStart?((Date.now()-_stageStart)/1000):0;
@@ -1668,9 +1636,9 @@ function progressBar(forceShow){
   // 마일스톤 세그먼트 — 단계의 agent 리스트가 곧 바의 구조.
   const flow=_curAgentFlow();
   let activeIdx=_curMilestoneIdx();
-  // HJ 2026-06-12 — 모달 로딩 중(95% hold)에는 마지막 칸을 active(파랑)로 유지.
+  // 모달 로딩 중(95% hold)에는 마지막 칸을 active(파랑)로 유지.
   //   실제 완료(모달 닫힘 후 p>=100) 시에만 전체 done(녹색).
-  // HJ 2026-06-13 — dismiss 무관(_modalShouldBeActive): 모달을 닫아도 타이핑 완료+3초 전엔 마지막 칸 active 유지.
+  // dismiss 무관(_modalShouldBeActive): 모달을 닫아도 타이핑 완료+3초 전엔 마지막 칸 active 유지.
   if(p>=100 || (_completing && !_modalShouldBeActive())) activeIdx=flow.length;
   let barHtml='';
   if(flow.length){
@@ -1699,20 +1667,20 @@ function progressBar(forceShow){
   return '<div class="progbox">'+barHtml+meta+'</div>';
 }
 function gateHeader(g){
-  // CS 2026-06-10 — 동적 헤더 + 카테고리별 매핑.
+  // 동적 헤더 + 카테고리별 매핑.
   //   1) GATE_HEADER_BY_CATEGORY[mode][cur][category] 우선 (G2/G2→G3 적용)
   //   2) 매핑 없으면 GATE_TITLE / STAGE_TRANSITION_DESC 폴백
   const tt=GATE_TITLE[g]||['추천을 검토하세요','Review the recommendation'];
   const cat=(gateData.category && gateData.category!=='pending')?('<span>카테고리 <b>'+esc(gateData.category)+'</b></span>'):'';
   const tgt=gateData.target_column?('<span>타깃 <b>'+esc(gateData.target_column)+'</b></span>'):'';
   const props=(gateData.proposals||[]).filter(function(p){return !p.is_custom;});
-  // HJ 2026-06-15 — G2(주제 선정)는 proposals 가 아니라 topic_proposals 를 쓴다.
+  // G2(주제 선정)는 proposals 가 아니라 topic_proposals 를 쓴다.
   //   topic 도착도 '카드/팝업 도착(=사용자 결정 시점)'으로 인정해야 한다. 그러지 않으면
   //   cur=1(2단계 주제 선정) 도착 시 props.length===0 이라 로딩 분기로 빠져
   //   loading[cur+1]=loading[2]('EDA 분석 중') 헤더가 떠 "2단계인데 EDA 화면" 버그가 난다.
   const cardsReady=props.length || (gateData.topic_proposals||[]).length;
   const stage=STAGE_TRANSITION_DESC[cur+1];
-  // CS 2026-06-11 — 본인 명시 "강제 X". frontend 휴리스틱 override 제거.
+  // 본인 명시 "강제 X". frontend 휴리스틱 override 제거.
   // backend 의 LLM 분류 결과를 그대로 신뢰. 미확정/빈값이면 _default 폴백.
   let catKey=gateData.category;
   let h2, en, desc;
@@ -1744,9 +1712,9 @@ function propCard(p, idx, recId){
   let extra='';
   if(p.models && p.models.length) extra='<div class="hint">🧩 모델: '+p.models.map(esc).join(', ')+'</div>';
   else if(p.metrics && typeof p.metrics==='object'){ const ks=Object.keys(p.metrics).slice(0,3); if(ks.length) extra='<div class="hint">📊 '+ks.map(function(k){return esc(k)+' '+esc(fmtNum(p.metrics[k]));}).join(' · ')+'</div>'; }
-  else if(p.outputs && p.outputs.length){ var OL={'OUT-01':'PPT','OUT-02':'PDF 보고서','OUT-03':'발표 대본','OUT-04':'HTML 대시보드','OUT-07':'인사이트 요약'}; extra='<div class="hint">📦 '+p.outputs.map(function(o){return esc(OL[o]||o);}).join(' · ')+'</div>'; }
+  else if(p.outputs && p.outputs.length){ var OL={'OUT-01':'PPT'}; extra='<div class="hint">📦 '+p.outputs.map(function(o){return esc(OL[o]||o);}).join(' · ')+'</div>'; }
   const score=(p.score!=null)?('<div class="time">⭐ 추천도 '+Math.round(p.score*100)+'%</div>'):'';
-  // CS 2026-06-10 — 글머리표 가독성: <br><br> → div 래핑 + margin (위·아래 간격)
+  // 글머리표 가독성: <br><br> → div 래핑 + margin (위·아래 간격)
   const ratLines = esc(p.rationale||'').split('\\n').filter(function(s){return s.trim();});
   const rat = ratLines.map(function(line){return '<div class="ratline">'+line+'</div>';}).join('');
   return '<div class="opt'+sel+'" data-pid="'+esc(p.id)+'"><div class="ck">✓</div><div class="onum">OPTION 0'+(idx+1)+rec+'</div><h3>'+esc(p.title||('제안 '+p.id))+'</h3><div class="ratbody">'+rat+'</div>'+extra+score+'</div>';
@@ -1754,7 +1722,7 @@ function propCard(p, idx, recId){
 function customCard(n){
   const sel=(selId==='custom')?' sel':'';
   const g=curGate()||('G'+(cur+1));  // 새 컨벤션: cur=1(분석방향)→G2 ... cur=5(산출물)→G6
-  const ph=g==='G6'?'예) PPT, 대시보드, 인사이트 요약 (선택: PPT · PDF 보고서 · 발표 대본 · 대시보드 · 인사이트)':'예) 1등석 여성 승객의 생존 요인을 집중 분석하고 싶어요';
+  const ph=g==='G6'?'예) PPT 로 정리해 주세요':'예) 1등석 여성 승객의 생존 요인을 집중 분석하고 싶어요';
   const title=g==='G6'?'직접 선택':'직접 입력';
   return '<div class="opt'+sel+'" data-pid="custom"><div class="ck">✓</div><div class="onum">OPTION 0'+(n+1)+'</div><h3>'+title+'</h3><div class="en2">Custom Direction</div>'
     +'<textarea id="cust" placeholder="'+ph+'"></textarea><div class="time">자유 입력</div></div>';
@@ -1789,7 +1757,7 @@ function g6ReportBlock(d){
   return parts;
 }
 
-// HJ 2026-06-09 G1 단축 Z' — G2 "주제 선정" 영역 렌더링.
+// G1 단축 Z' — G2 "주제 선정" 영역 렌더링.
 // schema_validator 가 _save_g2_screen_ready 로 도메인·column_meanings 사전 저장.
 // gate_direction LLM (~55s) 진행 동안 사용자가 도메인 보면서 주제 고민 → 시간 흡수.
 function g2TopicArea(d){
@@ -1819,7 +1787,7 @@ function g2TopicArea(d){
     +'</div>';
 }
 
-// CS 2026-06-10 — G2 Sub-1 (주제 선정) 팝업 모달 본문.
+// G2 Sub-1 (주제 선정) 팝업 모달 본문.
 // gateData.topic_proposals (백엔드 schema_validator 가 prefetch 한 5개) 렌더링.
 // 사용자가 카드 선택 후 "선택 완료" 클릭 → POST /pipeline/gate/G2/directions/{job_id}
 // 호출되어 분석 방향 LLM 이 호출되고 g2SubStage='direction' 으로 전환.
@@ -1831,7 +1799,7 @@ function g2TopicCards(d){
       +'<div style="text-align:center;padding:40px;font-size:18px;color:#8aa0bd">🔄 주제 후보 준비 중…</div>'
       +'</div></div>';
   }
-  // CS 2026-06-10 — 박스 2개 구조 (OPTION 1 = 5 라디오 그룹 / OPTION 2 = textarea).
+  // 박스 2개 구조 (OPTION 1 = 5 라디오 그룹 / OPTION 2 = textarea).
   // 표준 <input type=radio> 사용 → 브라우저 기본 클릭·키보드 동작 보장.
   const customSelected = (selectedTopic && selectedTopic.custom !== undefined);
   const radios = tps.slice(0, 5).map(function(t, i){
@@ -1845,7 +1813,7 @@ function g2TopicCards(d){
   const customChecked = customSelected ? ' checked' : '';
   const btnDisabled = g2DirectionsBusy
     || (customSelected && !topicCustomText.trim());
-  // HJ 2026-06-11 — busy 중 경과초 표시. render 500ms 주기로 자동 갱신.
+  // busy 중 경과초 표시. render 500ms 주기로 자동 갱신.
   const _gdSec = (g2DirectionsBusy && g2DirectionsStartedAt) ? Math.floor((Date.now()-g2DirectionsStartedAt)/1000) : 0;
   const btnLabel = g2DirectionsBusy ? ('… 분석 방향 생성 중 ('+_gdSec+'초)') : '선택 완료 ▶';
   return '<div class="topicmodal"><div class="topicmodal-inner">'
@@ -1879,39 +1847,39 @@ function g2TopicCards(d){
     +'</div></div>';
 }
 
-// HJ 2026-06-14 — 모달 노출 1차 게이트: 단계 진행률 41% 도달 OR 시간 폴백 경과.
+// 모달 노출 1차 게이트: 단계 진행률 41% 도달 OR 시간 폴백 경과.
 //   (G4/G5 처럼 빨라진 단계에서 41% 도달 전 다음 게이트가 와도 모달이 뜨도록 시간 폴백을 병행한다.)
 function _modalGateReady(){
   if(_shownPct>=41) return true;
   const _ana = analyzeStart ? (Date.now()-analyzeStart) : 0;
   return _ana>=MODAL_TIME_FALLBACK_MS;
 }
-// HJ 2026-06-11 — 모달의 "논리적 활성" 조건. modalDismissed 와 무관 — backend 분석이 진행 중이고
+// 모달의 "논리적 활성" 조건. modalDismissed 와 무관 — backend 분석이 진행 중이고
 //   모달이 원래 떠야 하는 상태이면 true. render 가 이 값으로 콘텐츠/타자기 백그라운드 갱신 결정.
 //   사용자 요구: "모달 ✕ 닫아도 글 작성은 계속 진행. 다시 열면 그동안 작성된 글이 보임."
 function _modalShouldBeActive(){
   if(!jobId) return false;
   if(isFailed()) return false;
-  // HJ 2026-06-14 — 정지 후 prev 로 G1(업로드 첫 화면)로 돌아온 경우엔 분석 모달을 띄우지 않는다.
+  // 정지 후 prev 로 G1(업로드 첫 화면)로 돌아온 경우엔 분석 모달을 띄우지 않는다.
   //   (업로드 드롭존을 모달이 덮어 새 분석을 못 하는 것을 방지.)
   if(cur===0 && _suppressG1Advance) return false;
-  // HJ 2026-06-12 — G6 는 완료돼도 팝업 타이핑이 끝나기 전이면 모달 유지 (조기 종료·7단계 점프 방지).
+  // G6 는 완료돼도 팝업 타이핑이 끝나기 전이면 모달 유지 (조기 종료·7단계 점프 방지).
   if(isCompleted() && !_g6TypingHold()) return false;
-  // HJ 2026-06-19 — G6 산출물 생성 중 '선택화면 리셋' 버그 수정.
-  //   G6 는 '다음 게이트'가 없어, 산출물 2종(PPT+PDF) 생성처럼 시간이 길어지면 backend gate_data 가
+  // G6 산출물 생성 중 '선택화면 리셋' 버그 수정.
+  //   G6 는 '다음 게이트'가 없어, 산출물 생성 시간이 길어지면 backend gate_data 가
   //   gate:'G6' 로 남아 curGate()='G6' → analyzing()=false → analyzeStart=null → _modalGateReady()
   //   (41% 진행률)가 충족되지 않아 아래 게이트에서 모달이 사라지고 G6 선택카드가 재노출되던 리셋.
   //   제출 직후(lastSubmittedGate==='G6')부터 완료/실패 전까지는 진행률·analyzing 과 무관하게 모달을
   //   강제 유지한다. 실제 완료(isCompleted)·실패(isFailed)는 위 두 분기가 먼저 잡아 결과/실패로 전환.
   if(cur===5 && lastSubmittedGate==='G6') return true;
-  // HJ 2026-06-13 — 모달 생성 기준은 '단계 진행률 41%' 단일 기준(사용자 지시).
+  // 모달 생성 기준은 '단계 진행률 41%' 단일 기준(사용자 지시).
   //   시간 기반(15초) 폴백 전면 제거 — 늦게 뜨든 일찍 뜨든 모든 단계
   //   (cur 0~5)에서 _shownPct 가 41% 에 도달해야만 모달 노출. 41% 미만에서는 본문 카드만 표시한다.
   //   (lastSubmittedGate 가드(아래 cur>=1 분기)는 유지되어 stale 단계로 새지 않는다.)
-  // HJ 2026-06-13 — 롤백(무인 자동 재시도) 중에는 41% 임계를 우회해 모달을 띄운다.
+  // 롤백(무인 자동 재시도) 중에는 41% 임계를 우회해 모달을 띄운다.
   //   진행이 길어지는 롤백 구간에서 사용자가 빈 화면만 보지 않도록(진행 상태 가시화).
   const _rbActive=!!(((gateData&&gateData.stage_partial)||{}).rollback_active);
-  // HJ 2026-06-14 — 41% 단일 하드게이트 → '41% OR 시간폴백'(_modalGateReady) 으로 완화. G4/G5 모달 스킵 fix.
+  // 41% 단일 하드게이트 → '41% OR 시간폴백'(_modalGateReady) 으로 완화. G4/G5 모달 스킵 fix.
   if(cur>=0 && cur<=5 && !_modalGateReady() && !_rbActive) return false;
   if(cur===0){
     const _p0=(gateData.proposals||[]).filter(function(p){return !p.is_custom;});
@@ -1930,14 +1898,14 @@ function _modalShouldBeActive(){
   }
   return false;
 }
-// HJ 2026-06-10 G1 분석 팝업 (revision 2) — G1 시작(jobId 셋)부터 G2 proposals 도착 전까지 모달 유지.
+// G1 분석 팝업 (revision 2) — G1 시작(jobId 셋)부터 G2 proposals 도착 전까지 모달 유지.
 // 진행 단계와 무관하게 분석 내용 표시 시점부터(=업로드 직후) 노출. 모달이 본문 내용을 대체.
-// HJ 2026-06-11 — 시각적 표시 여부 (modalDismissed=true 시 false). _modalShouldBeActive 와 분리.
+// 시각적 표시 여부 (modalDismissed=true 시 false). _modalShouldBeActive 와 분리.
 function inModalLoading(){
-  // HJ 2026-06-10 — 사용자가 ✕ 로 모달 닫음. 같은 cur 동안만 유효, cur 변경 시 자동 해제.
+  // 사용자가 ✕ 로 모달 닫음. 같은 cur 동안만 유효, cur 변경 시 자동 해제.
   if(modalDismissed && _modalDismissedCur===cur) return false;
   if(modalDismissed && _modalDismissedCur!==cur){
-    // HJ 2026-06-11 — cur 변경 → modalDismissed 해제 + 이전 단계 모달 상태 모두 리셋.
+    // cur 변경 → modalDismissed 해제 + 이전 단계 모달 상태 모두 리셋.
     //   dismiss 보존 로직이 새 단계로 새지 않도록 fresh start.
     modalDismissed=false;
     _twState={}; _twDotsShownAt=0;
@@ -1960,7 +1928,7 @@ function modalTopicArea(d){
   let cmHtml='';
   const cmAllKeys=Object.keys(cm);
   if(cmAllKeys.length){
-    // HJ 2026-06-10 — 컬럼 개수별 레이아웃 + 행 단위 순차 reveal:
+    // 컬럼 개수별 레이아웃 + 행 단위 순차 reveal:
     //   8개 이하: 전부 2x2 그리드. 각 행은 그 행 카드의 타이핑이 시작될 때 등장.
     //   9개 이상: 상단 4(첫 3 비타깃 + 타깃) — 중단 ⋮ — 하단 4. 도형도 행 단위로 순차 등장.
     // 카드는 초기 opacity:0;visibility:hidden 으로 숨김 → _twTick 이 data-cmrow 기반으로 reveal.
@@ -2000,9 +1968,9 @@ function modalTopicArea(d){
     +cmHtml
     +'</div>';
 }
-// HJ 2026-06-10 — 단계별 누적 인사이트 (모달 안 표시). 각 단계가 진행되면서 backend 가 publish 한 결과들을 모달에 노출.
+// 단계별 누적 인사이트 (모달 안 표시). 각 단계가 진행되면서 backend 가 publish 한 결과들을 모달에 노출.
 // 사용자가 분석 대기 중 지루하지 않도록 진행 과정의 결과를 실시간으로 확인.
-// HJ 2026-06-10 — 단계별 sub-step 진행 설명. 1단계 (G1) 처럼 milestone 진행에 따라 순차로 누적 표시.
+// 단계별 sub-step 진행 설명. 1단계 (G1) 처럼 milestone 진행에 따라 순차로 누적 표시.
 // 각 sub-step 의 작업 내용을 한 줄씩, 완료된 것은 ✓ 녹색, 현재 작업은 ● 파랑, 미래는 숨김 (순차 reveal).
 const STAGE_SUBSTEP_DESC={
   G2:[
@@ -2038,7 +2006,7 @@ const STAGE_SUBSTEP_DESC={
     '📥 분석 결과·모델·메트릭 데이터 수집',
     '✍️ AI 가 분석 보고서 본문 작성',
     '📊 차트·그래프·표 자동 생성',
-    '📁 PPT·PDF·HTML 등 산출물 파일 생성',
+    '📁 PPT 산출물 파일 생성',
     '💾 결과 DB 저장 및 자기 학습 데이터 업데이트'
   ]
 };
@@ -2070,7 +2038,7 @@ function modalSubstepProgress(){
 function _labelRow(label, value, opts){
   if(value==null||value==='') return '';
   opts=opts||{};
-  // HJ 2026-06-10 — 1단계 방식 통일: 행 전체 hidden → 차례에 reveal + 값 타이핑.
+  // 1단계 방식 통일: 행 전체 hidden → 차례에 reveal + 값 타이핑.
   //   라벨(span opacity:.7) 은 row 가 reveal 될 때 함께 등장.
   var key=opts.twk||('lr-'+cur+'-'+label);
   var v=twSpan(String(value),key);
@@ -2083,13 +2051,13 @@ function _labelRow(label, value, opts){
 function _stageBox(titleEmoji, titleText, rows){
   var body=(rows||[]).filter(function(s){return !!s;}).join('');
   if(!body) return '';
-  // HJ 2026-06-12 — 사용자 요구로 팝업 줄 수 제한 해제(제한 없음). 모든 row 를 그대로 렌더.
-  // HJ 2026-06-10 — 박스 제목도 twrow + twSpan 으로 — 가장 먼저 등장+타이핑되고 그 다음 row 들이 순차 reveal.
+  // 사용자 요구로 팝업 줄 수 제한 해제(제한 없음). 모든 row 를 그대로 렌더.
+  // 박스 제목도 twrow + twSpan 으로 — 가장 먼저 등장+타이핑되고 그 다음 row 들이 순차 reveal.
   return '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:30px 36px;margin-bottom:20px">'
     +'<div class="twrow" style="font-weight:700;color:#1f3e5c;margin-bottom:6px;font-size:32px;opacity:0;visibility:hidden;transition:opacity .3s ease">'+titleEmoji+' '+twSpan(titleText,'sbtitle-'+cur+'-'+titleText)+'</div>'
     +body+'</div>';
 }
-// HJ 2026-06-11 — G3~G6 모달 콘텐츠 공용 헬퍼.
+// G3~G6 모달 콘텐츠 공용 헬퍼.
 //   _toBullets(v, maxLen): 어떤 데이터 타입이든 (string/array/object) 불릿 항목 배열로 변환.
 //   _modalSection(emoji, title, items, opts): 섹션 헤더 + 들여쓴 불릿 묶음 HTML 반환 (G2 패턴과 동일).
 //   각 단계 분기에서 호출 → 글 내용은 backend 데이터 그대로, 배치만 가독성 좋게.
@@ -2127,7 +2095,7 @@ function _modalSection(emoji, title, items, opts){
   });
   return parts.join('');
 }
-// HJ 2026-06-11 — backend 인사이트 배열을 prefix("결측 처리:", "튜닝 결과:") 별 그룹화 → HTML 반환.
+// backend 인사이트 배열을 prefix("결측 처리:", "튜닝 결과:") 별 그룹화 → HTML 반환.
 // G2 의 eda_insights 와 동일 패턴을 G3~G6 모두 통일 적용. 입력: 인사이트 배열 + emoji 매핑.
 function _modalGroupedInsights(insights, emojiMap, twkPrefix, firstMt){
   if(!Array.isArray(insights) || !insights.length) return '';
@@ -2159,7 +2127,7 @@ function _modalGroupedInsights(insights, emojiMap, twkPrefix, firstMt){
   });
   return parts.join('');
 }
-// HJ 2026-06-12 — 5초 후 백엔드 실시간 글이 오기 전 '빈 시간'을 단계별 진행 안내 문구로 채운다.
+// 5초 후 백엔드 실시간 글이 오기 전 '빈 시간'을 단계별 진행 안내 문구로 채운다.
 //   백엔드 stage_partial 실시간 글이 도착하면 _stageHasLive()=true → 안내 문구 대신 실제 글이 표시된다.
 const STAGE_LIVE_HINTS={
   1:['데이터 분포와 기초 통계를 살펴보는 중입니다','결측치 비율과 패턴을 계산하는 중입니다','변수 간 상관관계를 분석하는 중입니다','클래스 균형(불균형)을 확인하는 중입니다','데이터에 맞는 방법론 후보를 평가하는 중입니다'],
@@ -2184,14 +2152,14 @@ function _stageHasLive(c, sp){
   return false;
 }
 function modalInsightArea(d){
-  // HJ 2026-06-11 — 모달 표시 후 5초 경과 전에는 콘텐츠 숨김 (호출처가 cur 별 placeholder 노출).
+  // 모달 표시 후 5초 경과 전에는 콘텐츠 숨김 (호출처가 cur 별 placeholder 노출).
   // 5초 경과 후 데이터 있으면 즉시 작성, 데이터 늦으면 도착한 render 주기에 자동 작성.
   if(!_modalContentReady()) return '';
   // 1단계 (G1, cur=0): 데이터 도메인 정보 — domain_partial streaming
   if(cur===0){
     var _g1=modalTopicArea(d);
     if(_g1) return _g1;
-    // HJ 2026-06-19 — domain_partial 도착 전(데이터 로드·카테고리 감지 구간)에도 G1 이 '빈 화면'처럼
+    // domain_partial 도착 전(데이터 로드·카테고리 감지 구간)에도 G1 이 '빈 화면'처럼
     //   보이지 않도록 G2~G6 과 동일한 '▶ 현재 작업' 라이브 상태줄(10초 회전 메시지)을 보장한다.
     //   (기존엔 modalTopicArea 가 ''를 반환해 정적 플레이스홀더만 떠 타이핑이 0 인 것처럼 보였다.)
     var _r=[]; var _sp=(d&&d.stage_partial)||{};
@@ -2203,7 +2171,7 @@ function modalInsightArea(d){
   }
   const dp=(d&&d.data_profile)||{};
   // 2단계 (G2 — EDA·방법론 분석)
-  // HJ 2026-06-10 — 사용자 요구: "1단계처럼 실시간 분석 내용이 들어가야". 상태 메시지(▶ ...) 위주에서
+  // 사용자 요구: "1단계처럼 실시간 분석 내용이 들어가야". 상태 메시지(▶ ...) 위주에서
   // 백엔드 eda_agent 가 publish 하는 stage_partial.eda_insights (결측·상관·클래스·skew 자연어 분석 4종)
   // + methodology_candidates[].rationale (각 방법론의 3줄 글머리 설명) 을 본격 노출.
   if(cur===1){
@@ -2218,12 +2186,12 @@ function modalInsightArea(d){
       if(ks.length) r.push(_labelRow('클래스 분포', ks.map(function(k){return k+': '+fmtNum(cd[k]);}).join(', '), {mt:8}));
     }
     const sp=(d&&d.stage_partial)||{};
-    // HJ 2026-06-11 — EDA 현재 상태(✨ 2차 분석 업그레이드 멘트 포함)를 인사이트 위에 항상 표시.
+    // EDA 현재 상태(✨ 2차 분석 업그레이드 멘트 포함)를 인사이트 위에 항상 표시.
     //   구버그: eda_insights(템플릿) 채워지면 eda_status 가 숨겨져 '✨…업그레이드하는 중…' 멘트가 영영 안 떴음.
     //   G3(g3_status 무조건 상단 표시)와 동일 패턴으로 통일.
     if(sp.eda_status) r.push(_labelRow('▶ 현재 작업', sp.eda_status, {fs:22, mt:8, twk:'eda-status'}));
     // === EDA 인사이트 — prefix("결측 분석:", "상관관계:" 등) 별 그룹화 ===
-    // HJ 2026-06-11 — 사용자 요구: 같은 주제끼리 묶고 다른 주제로 넘어갈 때 한 칸 띄움.
+    // 사용자 요구: 같은 주제끼리 묶고 다른 주제로 넘어갈 때 한 칸 띄움.
     //   섹션 헤더(굵게) + 들여쓴 불릿 항목 구조. 글 내용 자체는 변경 없음 (배치만 가독성 개선).
     if(Array.isArray(sp.eda_insights)&&sp.eda_insights.length){
       var _groups={}; var _order=[];
@@ -2284,13 +2252,13 @@ function modalInsightArea(d){
     return _stageBox('📊','EDA · 방법론 분석', r);
   }
   // 3단계 (G3 — 전처리·피처 분석)
-  // HJ 2026-06-11 — G2 패턴(섹션 헤더 + 들여쓴 불릿) 으로 통일. 글 내용 동일, 배치만 가독성 개선.
-  // HJ 2026-06-11 — 🌱 파생 피처 생성 라이브 피드 추가 (backend feature_engineer 가 publish 하는 fe_* 필드).
+  // G2 패턴(섹션 헤더 + 들여쓴 불릿) 으로 통일. 글 내용 동일, 배치만 가독성 개선.
+  // 🌱 파생 피처 생성 라이브 피드 추가 (backend feature_engineer 가 publish 하는 fe_* 필드).
   if(cur===2){
     const r=[];
     const sp=(d&&d.stage_partial)||{};
     // === ▶ 라이브 진행 상태 (G2 와 동일 — 5초 게이트 통과 시 즉시 보이도록 무조건 1줄 보장) ===
-    // HJ 2026-06-11 — backend g3_status 가 있으면 그걸, 없으면 일반 안내. state 필드 미도착 시에도 빈 placeholder 회피.
+    // backend g3_status 가 있으면 그걸, 없으면 일반 안내. state 필드 미도착 시에도 빈 placeholder 회피.
     if(sp.g3_status){
       r.push(_labelRow('▶ 현재 작업', sp.g3_status, {fs:22, mt:8, twk:'g3-status'}));
     } else {
@@ -2301,7 +2269,7 @@ function modalInsightArea(d){
     if(d.chosen_recipe&&d.chosen_recipe.title) r.push(_labelRow('선택한 방법론', d.chosen_recipe.title, {bold:true, mt:8}));
     if(d.user_intent) r.push(_labelRow('분석 의도', String(d.user_intent).slice(0,200), {fs:22, mt:8}));
     // === 🔬 전처리 인사이트 — prefix("결측 처리:", "스케일링:", "인코딩:" 등) 별 그룹화 ===
-    // HJ 2026-06-11 — G2 의 eda_insights 와 완전 동일 패턴 (공용 헬퍼 _modalGroupedInsights 사용).
+    // G2 의 eda_insights 와 완전 동일 패턴 (공용 헬퍼 _modalGroupedInsights 사용).
     if(Array.isArray(sp.g3_insights)&&sp.g3_insights.length){
       var _g3emoji={'결측 처리':'📭','스케일링':'⚖️','인코딩':'🏷️','이상치 처리':'🚨','분포 변환':'📈','파생 피처':'🌿','구간화':'📊','컬럼 제거':'🗑️','행 제거':'🗑️','전처리':'🔧'};
       r.push(_modalGroupedInsights(sp.g3_insights, _g3emoji, 'g3-ins', 36));
@@ -2352,7 +2320,7 @@ function modalInsightArea(d){
     return _stageBox('🧪','전처리 · 피처 분석', r);
   }
   // 4단계 (G4 — 모델 학습)
-  // HJ 2026-06-11 — G2 패턴(섹션 헤더 + 들여쓴 불릿). agent 가 끝나는 순서대로 필드 채워짐:
+  // G2 패턴(섹션 헤더 + 들여쓴 불릿). agent 가 끝나는 순서대로 필드 채워짐:
   //   model_selection → candidate_models / hyperparameter_tuner → best_params /
   //   training_executor → best_model / metrics_aggregator → metrics
   if(cur===3){
@@ -2410,7 +2378,7 @@ function modalInsightArea(d){
     return _stageBox('🏋️','모델 학습', r);
   }
   // 5단계 (G5 — 평가·인사이트)
-  // HJ 2026-06-11 — G2 패턴(섹션 헤더 + 들여쓴 불릿). agent 끝나는 순서:
+  // G2 패턴(섹션 헤더 + 들여쓴 불릿). agent 끝나는 순서:
   //   fine_tune → best_model 갱신 / eval_agent → eval_result / explainability / insight → insights
   if(cur===4){
     const r=[];
@@ -2430,7 +2398,7 @@ function modalInsightArea(d){
     }
     // === 🔍 SHAP 인사이트 (상위 피처) ===
     if(Array.isArray(sp.g5_shap_insights)&&sp.g5_shap_insights.length){
-      var _g5sEmoji={'SHAP 상위 피처':'🔍','SHAP 계산 실패':'⚠️','시계열 분해':'📉'};
+      var _g5sEmoji={'SHAP 상위 피처':'🔍','SHAP 계산 실패':'⚠️'};
       r.push(_modalGroupedInsights(sp.g5_shap_insights, _g5sEmoji, 'g5-shap', 28));
     }
     // === 📝 최종 인사이트 (LLM 한국어 3~5문장 분리) ===
@@ -2438,7 +2406,7 @@ function modalInsightArea(d){
       var _g5fEmoji={'인사이트':'📝'};
       r.push(_modalGroupedInsights(sp.g5_final_insights, _g5fEmoji, 'g5-final', 28));
     }
-    // === 📊 평가 메트릭 (HJ 2026-06-14 — 적응형 임계값 비교 표시: "지표: 값 (임계 thr ✓/✗)") ===
+    // === 📊 평가 메트릭 (적응형 임계값 비교 표시: "지표: 값 (임계 thr ✓/✗)") ===
     if(d.eval_result&&d.eval_result.metrics&&typeof d.eval_result.metrics==='object'){
       const m=d.eval_result.metrics, ks=Object.keys(m).slice(0,6);
       const _thr=(d.eval_result.thresholds&&typeof d.eval_result.thresholds==='object')?d.eval_result.thresholds:{};
@@ -2474,12 +2442,12 @@ function modalInsightArea(d){
     return _stageBox('📈','평가 · 인사이트', r);
   }
   // 6단계 (G6 — 리포트·산출물)
-  // HJ 2026-06-11 — G2 패턴(섹션 헤더 + 들여쓴 불릿). agent 끝나는 순서:
+  // G2 패턴(섹션 헤더 + 들여쓴 불릿). agent 끝나는 순서:
   //   report_composer → output_paths 누적 / self_learning_dispatch → 마무리
   if(cur===5){
     const r=[];
     const sp=(d&&d.stage_partial)||{};
-    const OL={'OUT-01':'PPT','OUT-02':'PDF 보고서','OUT-03':'발표 대본','OUT-04':'HTML 대시보드','OUT-07':'인사이트 요약'};
+    const OL={'OUT-01':'PPT'};
     // === ▶ 라이브 진행 상태 (G2 와 동일 — 무조건 1줄 보장) ===
     if(sp.g6_status){
       r.push(_labelRow('▶ 현재 작업', sp.g6_status, {fs:22, mt:8, twk:'g6-status'}));
@@ -2525,7 +2493,7 @@ function modalHtml(){
   const stepNum=cur+1;
   let body='';
   if(errMsg) body+='<div class="err">⚠ '+esc(errMsg)+'</div>';
-  // CS 2026-06-11 — modal 헤더 동기화.
+  // modal 헤더 동기화.
   //   cur=0 (G1→G2 팝업, 주제 나오기 전) = G1 인라인 헤더와 동일 (단일 표현)
   //   cur=2 (G2→G3 팝업) = cur=2 loading 헤더와 동기화 (카테고리별)
   //   그 외 cur (1/3/4/5) = 기존 'N단계 분석 중'
@@ -2534,7 +2502,7 @@ function modalHtml(){
     body+='<div class="modal-en">G1 — Data Understanding</div>';
     body+='<div class="desc" style="text-align:center;font-size:20px;color:#6b7c95;margin:14px 0 0;line-height:1.5">출처·스키마·도메인 의미·데이터 품질·카테고리 판정·PII 점검까지 마치는 중입니다. 끝나면 자동으로 분석 방향 추천이 표시됩니다.</div>';
   } else {
-    // HJ 2026-06-13 — 단계별 동기화 수정. cur(화면 N단계)의 "분석 중"은 G(cur+1) 작업이므로
+    // 단계별 동기화 수정. cur(화면 N단계)의 "분석 중"은 G(cur+1) 작업이므로
     //   loading[cur+1] 헤더를 쓴다(cur=1→G2 EDA, 2→G3 전처리, 3→G4 학습, 4→G5 평가, 5→G6 산출물).
     //   이전엔 cur=1·2 를 모두 loading[2](EDA)로 묶고 cur=3~5 는 제네릭 폴백이라 3단계부터 한 칸씩 어긋났다.
     var _mc=(GATE_HEADER_BY_CATEGORY.loading&&GATE_HEADER_BY_CATEGORY.loading[cur+1])||{};
@@ -2550,7 +2518,7 @@ function modalHtml(){
   }
   return body;
 }
-// HJ 2026-06-13 — G5 baseline 미달 선택 팝업(화면 중앙 오버레이 #baselineChoiceOverlay 내부 카드).
+// G5 baseline 미달 선택 팝업(화면 중앙 오버레이 #baselineChoiceOverlay 내부 카드).
 //   4단계 baseline 리루프 3회 소진 후에도 진짜 모델이 기준선(Dummy)을 못 이긴 경우,
 //   두 갈래(계속/처음으로)를 빨강 강조로 제시. updateBaselineChoice() 가 표시·숨김 제어.
 function updateBaselineChoice(){
@@ -2582,14 +2550,14 @@ function baselineChoicePopup(llmProps){
 function contentGate(){
   const tg='G'+(cur+1);           // 사용자가 보고 싶은 게이트 (cur 기준). cur=1→G2 ... cur=5→G6
   const ag=curGate();             // 백엔드 현재 게이트
-  // HJ 2026-06-10 — 모달 활성 시 카드 본문은 헤더만. 모달이 분석 내용을 보여주므로 중복 제거.
+  // 모달 활성 시 카드 본문은 헤더만. 모달이 분석 내용을 보여주므로 중복 제거.
   if(inModalLoading()) return gateHeader(tg);
   // 방금 제출한 게이트이고 다음 게이트 미도착(분석 중) → 캐시 proposals 재표시 방지
-  // HJ 2026-06-12 — G3 진행 시 G3 선택카드로 regress 하는 버그 fix.
+  // G3 진행 시 G3 선택카드로 regress 하는 버그 fix.
   //   resume 재실행 중 backend(schema_validator)가 stale 이전 게이트 'G2' 를 publish 하면 ag='G2'.
   //   cur=2(tg='G3') 에선 ag='G2'<'G3' 라 기존 `!ag` 가드를 못 타고 d=gateCache['G3'] → G3 카드 regress.
   //   제출한 게이트(tg)로 분석 중인데 ag 가 그와 같거나(stale republish) 더 낮은 stale 게이트면 카드 대신 로딩 표시.
-  // HJ 2026-06-19 — 도메인(프록시) 한정 '선택화면 되돌아옴' 버그 핵심 수정: '<' → '<='.
+  // 도메인(프록시) 한정 '선택화면 되돌아옴' 버그 핵심 수정: '<' → '<='.
   //   증상: 도메인(localhost 아님)에서 2·3·4단계 옵션 제출 후 분석 도중 같은 단계 옵션 카드로 회귀.
   //   원인: 백엔드가 다음 단계 분석 중 '방금 제출한 게이트(tg)'를 stale 로 잠깐 republish(ag===tg).
   //     이때 analyzing()=false → analyzeStart=null → _modalGateReady(41%/6s) 미충족 → inModalLoading=false
@@ -2605,20 +2573,20 @@ function contentGate(){
   const _staleRun=!!(lastSubmittedGate&&!_sawAnalyzingAfterSubmit);
   let d=_staleRun?{}:((ag===tg)?gateData:_gateBack(tg));
   const g=tg;
-  // HJ 2026-06-14 — G2 주제 단계에서 transient gateData(gate 빈값)로 topic_proposals 가
+  // G2 주제 단계에서 transient gateData(gate 빈값)로 topic_proposals 가
   //   사라져 모달이 깜빡이며 없어지는 것을 방지: 캐시에 보존된 topic_proposals 로 폴백.
   if(g==='G2' && g2SubStage==='topic' && !(d.topic_proposals||[]).length){
     var _c2=gateCache['G2'];
     if(_c2 && (_c2.topic_proposals||[]).length) d=_c2;
   }
   const props=(d.proposals)||[];
-  // CS 2026-06-10 — G2 Sub-1 (주제 선정 팝업).
+  // G2 Sub-1 (주제 선정 팝업).
   // g2SubStage='topic' + topic_proposals 도착했을 때만 팝업 모달 표시.
   // topic_proposals 없으면 (백그라운드 prefetch 미완료) → G1 모달 / 로딩 유지.
   if(g==='G2' && g2SubStage==='topic' && (d.topic_proposals||[]).length){
-    // HJ 2026-06-12 — 팝업 표시 즉시 5개 분석 방향 백그라운드 선생성 1회 발사(추천부터).
+    // 팝업 표시 즉시 5개 분석 방향 백그라운드 선생성 1회 발사(추천부터).
     _g2FirePrefetch(d);
-    // HJ 2026-06-11 — cur 변경 시 topicDismissed 자동 해제 (modalDismissed 와 동일 패턴).
+    // cur 변경 시 topicDismissed 자동 해제 (modalDismissed 와 동일 패턴).
     if(topicDismissed && _topicDismissedCur!==cur){ topicDismissed=false; }
     // 사용자가 ✕ 로 팝업 닫음 — 본문에 "다시 열기" 버튼만 표시. 주제 선택은 필수이므로 진행 불가 안내.
     if(topicDismissed && _topicDismissedCur===cur){
@@ -2628,14 +2596,14 @@ function contentGate(){
         +'<button class="topicbtn" onclick="reopenTopicPopup()">주제 선정 다시 열기 ▶</button>'
         +'</div>';
     }
-    // CS 2026-06-10 — 본인 명시 "팝업에는 무조건 주제만". gateHeader 제외.
+    // 본인 명시 "팝업에는 무조건 주제만". gateHeader 제외.
     return g2TopicCards(d);
   }
-  // HJ 2026-06-09 G1 단축 Z' — G2 에서 proposals 없을 때 (gate_direction 진행 중)
+  // G1 단축 Z' — G2 에서 proposals 없을 때 (gate_direction 진행 중)
   // "주제 선정" 영역 먼저 표시 + 분석 방향 영역엔 spinner.
   if(g==='G2' && !props.length && d.g2_pending){
     // 팝업(inModalLoading)이 활성일 때는 팝업에서만 표시 — 인라인 중복 제거.
-    // HJ 2026-06-10: G1 도메인 박스(g2TopicArea) 는 단계 2 인라인에 노출 금지 — 사용자 명시 요구.
+    // G1 도메인 박스(g2TopicArea) 는 단계 2 인라인에 노출 금지 — 사용자 명시 요구.
     if(inModalLoading()) return gateHeader(g)+loadingBlock();
     return gateHeader(g)
       +'<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:14px 16px;margin-bottom:10px">'
@@ -2648,7 +2616,7 @@ function contentGate(){
   // filter out backend-injected custom placeholder — customCard is added separately below
   const llmProps=props.filter(function(p){ return !p.is_custom; });
   if(!llmProps.length){ return gateHeader(g)+loadingBlock(); }
-  // HJ 2026-06-13 — G5 baseline 미달 선택은 화면 중앙 오버레이(#baselineChoiceOverlay)로
+  // G5 baseline 미달 선택은 화면 중앙 오버레이(#baselineChoiceOverlay)로
   //   표시(updateBaselineChoice). 여기 본문은 G5 카드를 그대로 깔아두고 오버레이가 그 위를 덮는다.
   let recId=llmProps.reduce(function(a,b){ return (b.score||0)>(a.score||0)?b:a; }, llmProps[0]).id;
   if(selId===null || selGate!==g){ selId=recId; selGate=g; }
@@ -2656,7 +2624,7 @@ function contentGate(){
   if(g==='G2'||g==='G3'||g==='G4'||g==='G5') cards+=customCard(llmProps.length);
   let pop='';
   if(animatedGate!==g){ pop=' popin'; animatedGate=g; if(g==='G6') g5Checked={}; setTimeout(function(){ try{ window.scrollTo({top:0,behavior:'smooth'}); }catch(e){} }, 30); }
-  // HJ 2026-06-10: G2 인라인에서도 G1 도메인 박스(g2TopicArea) 제거 — 단계별 콘텐츠 분리 요구.
+  // G2 인라인에서도 G1 도메인 박스(g2TopicArea) 제거 — 단계별 콘텐츠 분리 요구.
   // G6 (산출물 선택) 화면은 산출물 카드만 표시 — 최적 모델·평가 결과 박스 숨김
   return gateHeader(g)+'<div class="opts'+pop+'">'+cards+'</div>';
 }
@@ -2678,17 +2646,17 @@ function contentResult(){
   }
   if(g.insights) panels+=rcard('인사이트','<p class="rtext">'+esc(g.insights)+'</p>');
   const reqOuts=g.requested_outputs||[];
-  const OL={'OUT-01':'PPT 프레젠테이션','OUT-02':'PDF 보고서','OUT-03':'발표 대본','OUT-04':'HTML 대시보드','OUT-07':'인사이트 요약'};
+  const OL={'OUT-01':'PPT 프레젠테이션'};
   const outputPaths=g.output_paths||{};
   const dlKeys=Object.keys(outputPaths);
   if(reqOuts.length||dlKeys.length){
     const allOuts=reqOuts.length?reqOuts:dlKeys;
-    const EXT={'OUT-01':'pptx','OUT-02':'pdf','OUT-03':'txt','OUT-04':'html','OUT-07':'md'};
-    const ICON={'OUT-01':'📊','OUT-02':'📄','OUT-03':'🎙️','OUT-04':'🖥️','OUT-07':'💡'};
+    const EXT={'OUT-01':'pptx'};
+    const ICON={'OUT-01':'📊'};
     const dlHtml=allOuts.map(function(o){
       if(outputPaths[o]){
         const url=API+'/pipeline/download/'+jobId+'/'+encodeURIComponent(o);
-        // HJ 2026-06-19 — download 파일명에 점(.)+확장자를 명시. 이전엔 'ada_pptx'(확장자 없음)라
+        // download 파일명에 점(.)+확장자를 명시. 이전엔 'ada_pptx'(확장자 없음)라
         //   동일출처 다운로드가 실패 응답(JSON)을 받으면 브라우저가 ada_pptx.json 으로 저장하던 버그.
         return '<a href="'+esc(url)+'" download="ada.'+esc(EXT[o]||'bin')+'" class="dlbtn">'+esc(ICON[o]||'📦')+' '+esc(OL[o]||o)+'<span style="font-size:13px;opacity:.75;margin-left:4px">다운로드</span></a>';
       }
@@ -2705,17 +2673,17 @@ function content(i){
     //   (a) jobId 없음 → 파일 선택·의도 입력 화면(기존)
     //   (b) jobId 있음 + 분석 중 → 데이터 파악 진행 화면(15단계 백엔드 작업).
     //       이 화면을 끝까지 보여주다 G2 proposals 도착 시 poll() 이 cur=1 로 전환.
-    // HJ 2026-06-14 — 정지 후 prev 로 G1 복귀(_suppressG1Advance) 시엔 분석 화면이 아니라
+    // 정지 후 prev 로 G1 복귀(_suppressG1Advance) 시엔 분석 화면이 아니라
     //   업로드 첫 화면(드롭존)을 띄운다. 사용자가 다른 파일·의도로 새로 분석할 수 있게.
     //   (라이브 G1 분석 중에는 _suppressG1Advance=false 라 기존 분석 화면 유지.)
     if(jobId && !_suppressG1Advance){
-      // HJ 2026-06-10 — 모달 활성 시 카드 본문은 헤더만 (모달이 partial domain·loadingBlock 모두 표시).
+      // 모달 활성 시 카드 본문은 헤더만 (모달이 partial domain·loadingBlock 모두 표시).
       if(inModalLoading()){
         return '<div class="ahdr" style="opacity:.55"><h2>데이터를 파악하는 중입니다</h2>'
           +'<div class="en">G1 — Data Understanding</div></div>';
       }
       // 모달 미활성 (실패 등 폴백) — 기존 인라인 표시 유지
-      // HJ 2026-06-09 G1 단축 γ — partial domain 점진 표시.
+      // G1 단축 γ — partial domain 점진 표시.
       // 도메인 LLM 의 streaming 콜백이 첫 필드 도착 시점부터 partial 값을 보냄.
       // 사용자가 71초를 빈 화면으로 보내지 않고 "도메인: 이커머스 ★" 같이 점진 확인.
       const dp=gateData.domain_partial||{};
@@ -2739,7 +2707,7 @@ function content(i){
     }
     const has=!!selectedFile;
     const t=has?('선택됨: '+esc(selectedFile.name)):'파일을 끌어다 놓거나 선택';
-    // HJ 2026-06-09 G1 단축 Phase 4 — 사전 분석 UI (사용자 자연 연장).
+    // G1 단축 Phase 4 — 사전 분석 UI (사용자 자연 연장).
     let prefetchUi='';
     if(has && prefetchPreview){
       let pvHtml='';
@@ -2783,12 +2751,12 @@ function primaryLabel(){
   if(paused) return '▶ 재시작';
   if(cur===0) return '⬆ 업로드';
   if(cur===LAST) return '📥 완료';
-  // HJ 2026-06-11 — 정지(navUnlocked) 눌림 중에는 어느 단계든 '재진행' 표기.
+  // 정지(navUnlocked) 눌림 중에는 어느 단계든 '재진행' 표기.
   //   누르면 그 단계를 현재 선택 카드로 재실행(doResume). cur<frontier(지난 단계)도 동일.
   if(cur>=1 && cur<=5 && (navUnlocked || cur<frontier)) return '🔄 재진행 ▸';
   return '진행 ▸';
 }
-// HJ 2026-06-13 — 자동 리루프(4·5단계) 진행 배너 갱신. stage_partial.rollback_active 기반(통합 스키마).
+// 자동 리루프(4·5단계) 진행 배너 갱신. stage_partial.rollback_active 기반(통합 스키마).
 //   우하단 고정 — 메인 모달 본문에 간섭하지 않고 1·2·3차 롤백 단계·사유를 빨강 강조로 안내한다.
 function updateRollbackBanner(){
   const el=document.getElementById('rollbackBanner');
@@ -2822,7 +2790,7 @@ function updateRollbackBanner(){
   el.style.display='block';
 }
 function render(){
-  // CS 2026-06-10 — 모든 textarea/input 포커스 보존 (polling render 시 포커스·커서 잃지 않게)
+  // 모든 textarea/input 포커스 보존 (polling render 시 포커스·커서 잃지 않게)
   // 주제 팝업 textarea (topiccust-ta), 분석 방향 직접 입력 (cust), G1 의도 입력 (intentInput) 등
   const _activeEl = document.activeElement;
   const _activeId = (_activeEl && _activeEl.id) || null;
@@ -2835,12 +2803,12 @@ function render(){
     }
   }catch(e){}
   const sc=document.getElementById('steps');
-  // HJ 2026-06-14 — 완료표시·진행바는 단조증가 prog(=max(frontier,maxReached)) 기준으로 그린다.
+  // 완료표시·진행바는 단조증가 prog(=max(frontier,maxReached)) 기준으로 그린다.
   //   backend 가 다음 단계 분석 초기에 stale 이전 게이트를 잠깐 publish 하면 computeFrontier 가
   //   frontier 를 낮춰(예: 4단계(G4) 분석 시작 시 G2 publish → frontier=1) 이미 완료된 3단계 ✓ 가
   //   풀려 원래 상태로 되돌아가던 버그를 수정. maxReached 는 절대 내려가지 않아 완료 단계가 유지된다.
   let prog=Math.max(frontier,maxReached);
-  // HJ 2026-06-14 — 완료 신호가 와도 본문이 완료페이지(cur=LAST)로 전진하기 전(G6 산출물
+  // 완료 신호가 와도 본문이 완료페이지(cur=LAST)로 전진하기 전(G6 산출물
   //   생성·타이핑 hold 중)에는 마지막 7단계를 미리 done 처리하지 않는다.
   //   (computeFrontier 가 isCompleted 시 frontier=LAST 로 점프 → 6단계 진행 중인데 7단계가
   //    완료로 표시돼 "6단계 건너뛰고 7단계로 넘어간 것처럼" 보이던 버그.)
@@ -2871,7 +2839,7 @@ function render(){
   if(_lmEl) _lmEl.textContent=loadMsg()+'…';
   var _laEl=document.getElementById('lagent');
   if(_laEl){var _agl2=_curAgentLabel();if(_agl2&&!(lastSubmittedGate&&!_sawAnalyzingAfterSubmit)){_laEl.innerHTML='현재 작업: <b>'+esc(_agl2)+'</b>';}else{_laEl.textContent='';}}
-  // HJ 2026-06-14 — 상단 'prog-meta'(현재 단계·진행률 문구) 제거(사용자 요구). 관련 DOM 갱신도 삭제.
+  // 상단 'prog-meta'(현재 단계·진행률 문구) 제거(사용자 요구). 관련 DOM 갱신도 삭제.
   const stt=document.getElementById('status');
   if(paused){ stt.textContent='⏸ 일시정지됨'; stt.className='status paused'; }
   else if(isFailed()){ stt.textContent='⛔ 실패'; stt.className='status failed'; }
@@ -2884,7 +2852,7 @@ function render(){
           br=document.getElementById('browseBtn'), it=document.getElementById('intentInput');
     if(br&&fi) br.onclick=function(e){ e.stopPropagation(); fi.click(); };
     if(dz&&fi) dz.onclick=function(){ fi.click(); };
-    // HJ 2026-06-09 G1 단축 Phase 4 — 파일 선택 즉시 client 파싱 + prefetch.
+    // G1 단축 Phase 4 — 파일 선택 즉시 client 파싱 + prefetch.
     if(fi) fi.onchange=function(){ if(fi.files[0]){ selectedFile=fi.files[0]; render(); startPrefetch(fi.files[0]); } };
     if(dz){ dz.ondragover=function(e){ e.preventDefault(); }; dz.ondrop=function(e){ e.preventDefault(); if(e.dataTransfer.files[0]){ selectedFile=e.dataTransfer.files[0]; render(); startPrefetch(e.dataTransfer.files[0]); } }; }
     if(it){
@@ -2897,7 +2865,7 @@ function render(){
     }
   }
   if(cur>=1 && cur<=5){
-    // HJ 2026-06-16 — 산출물 재진행 버그 핵심 수정.
+    // 산출물 재진행 버그 핵심 수정.
     //   기존 isG5=curGate()==='G6' 는 '7단계 완료 후 6단계로 되돌아온' 경우 curGate()=null
     //   (완료 시 gate 제거)이라 false 가 되어, 산출물 카드 클릭이 g5Checked 에 반영되지 않고
     //   selId 만 바뀌었다. 그 결과 doResume 이 stale 한 '첫 선택' g5Checked 를 그대로 보내
@@ -2913,7 +2881,7 @@ function render(){
       tc.onfocus=function(){ selId='custom'; document.querySelectorAll('.opt').forEach(function(el){ el.classList.toggle('sel', el.dataset.pid==='custom'); }); };
       tc.oninput=function(){ customText=tc.value; }; }
   }
-  // CS 2026-06-10 — 주제 팝업 표준 라디오 onchange 핸들러
+  // 주제 팝업 표준 라디오 onchange 핸들러
   document.querySelectorAll('input[type=radio][name=topicchoice]').forEach(function(r){
     r.onchange=function(){
       if(r.value==='custom'){ selectedTopic={custom:topicCustomText}; }
@@ -2942,7 +2910,7 @@ function render(){
   if(sb){
     sb.onclick=async function(){
       if(sb.disabled) return;
-      // HJ 2026-06-14 — 뒤로가기로 G2 주제 화면에 돌아온 경우 gateData 가 비어있을 수 있어
+      // 뒤로가기로 G2 주제 화면에 돌아온 경우 gateData 가 비어있을 수 있어
       //   캐시(gateCache['G2'])를 폴백으로 써 주제 후보를 항상 확보(라이브 땐 gateData 우선).
       var d=(gateData&&(gateData.topic_proposals||[]).length)?gateData:(gateCache['G2']||gateData);
       var tps=(d&&d.topic_proposals)||[];
@@ -2956,7 +2924,7 @@ function render(){
         window._g2_selectedTopicText=topicText;
         g2DirectionsReady=true;
         g2SubStage='direction';
-        // HJ 2026-06-14 — 재생성된 분석 방향을 캐시에 즉시 반영. 뒤로가기(폴링 정지) 상태에서도
+        // 재생성된 분석 방향을 캐시에 즉시 반영. 뒤로가기(폴링 정지) 상태에서도
         //   새 방향 카드가 곧바로 보인다. (폴링 재시작은 백엔드 상위 단계로 끌려가므로 하지 않음.)
         if(_resp && (_resp.proposals||[]).length){
           var _g2c=gateCache['G2']||{}; _g2c.gate='G2'; _g2c.proposals=_resp.proposals; gateCache['G2']=_g2c;
@@ -2967,7 +2935,7 @@ function render(){
     };
   }
 
-  // CS 2026-06-10 — 활성 textarea/input 포커스 + 커서 위치 복원 (render 후)
+  // 활성 textarea/input 포커스 + 커서 위치 복원 (render 후)
   // generic: id 있는 모든 textarea/input 에 적용
   if(_activeId && (_activeTag === 'TEXTAREA' || _activeTag === 'INPUT')){
     const _newEl = document.getElementById(_activeId);
@@ -2980,11 +2948,11 @@ function render(){
   const prev=document.getElementById('prevBtn'), next=document.getElementById('nextBtn'),
         stop=document.getElementById('stopBtn'), prim=document.getElementById('primaryBtn');
   prev.innerHTML=(cur===0)?'← 시작 화면':'← 이전 단계';
-  // HJ 2026-06-11 — 정지 토글 기반 네비게이션 게이트. 1~6단계(cur=0~5)에서 정지(navUnlocked)가
+  // 정지 토글 기반 네비게이션 게이트. 1~6단계(cur=0~5)에서 정지(navUnlocked)가
   //   눌려 있어야만 이전/다음 단계 활성. 기본은 잠금(비활성). 정지 버튼은 진행 옆에 항상 노출.
   stop.style.display='inline-flex';
   stop.classList.toggle('engaged', navUnlocked);
-  // HJ 2026-06-12 — '처음(시작화면)으로' 버튼도 정지(navUnlocked) 연동: 기본 비활성, 정지 누르면 활성+흰색 채움.
+  // '처음(시작화면)으로' 버튼도 정지(navUnlocked) 연동: 기본 비활성, 정지 누르면 활성+흰색 채움.
   var home=document.getElementById('homeBtn');
   if(home){ home.disabled=!navUnlocked; home.classList.toggle('engaged', navUnlocked); }
   if(cur>=0 && cur<=5){
@@ -3001,7 +2969,7 @@ function render(){
   const atPastGate=(cur<frontier)&&cur>=1&&cur<=5&&_llmCount(_cd)>0;
   // 실패 후 이전 단계로 돌아온 경우: curGate()=null 이어도 캐시 proposals 있으면 진행 허용
   const atFailedRetry=isFailed()&&cur>=1&&cur<=5&&(_llmCount(_cd)>0||_llmCount(gateData)>0);
-  // HJ 2026-06-19 — '카드는 보이는데 진행 버튼이 안 켜짐' fix (도메인 느린 LLM 구간).
+  // '카드는 보이는데 진행 버튼이 안 켜짐' fix (도메인 느린 LLM 구간).
   //   느린 Ollama 로 백엔드가 잠깐 stale·낮은 게이트(또는 null)를 publish 하면 frontier 가 cur 과
   //   어긋나, contentGate 는 캐시 proposals 로 G3 카드를 그리는데 atCurrentGate(cur===frontier)·
   //   atPastGate(cur<frontier)는 둘 다 false 가 되어 버튼만 죽었다. → contentGate 와 '동일한
@@ -3013,7 +2981,7 @@ function render(){
   const atDisplayedGate=cur>=1&&cur<=5&&!inModalLoading()&&_llmCount(_dispD)>0;
   const atGate=atCurrentGate||atPastGate||atFailedRetry||atDisplayedGate;
   const g5ok=curGate()!=='G6'||Object.keys(g5Checked).some(function(k){return g5Checked[k];});
-  // HJ 2026-06-15 — 진행(resume) 직후 분석이 도는 동안 진행 버튼 잠금.
+  // 진행(resume) 직후 분석이 도는 동안 진행 버튼 잠금.
   //   doResume() 가 resume 성공 후 busy=false 로 풀기 때문에, 분석 중(제출 후~다음 게이트 도착 전)
   //   에 stale gate_data 로 atGate=true 가 되어 진행 버튼이 다시 활성화되던 버그.
   //   contentGate 가 loadingBlock(분석 중)을 띄우는 조건과 동일 신호로 버튼도 잠가 일관성 확보.
@@ -3029,7 +2997,7 @@ function render(){
   else if(cur===LAST) prim.disabled=true;
   else if(_submitAnalyzing) prim.disabled=true;
   else prim.disabled=!atGate||!g5ok;
-  // HJ 2026-06-11 — 모달 토글 로직 재구성: 콘텐츠 갱신과 시각 표시 분리.
+  // 모달 토글 로직 재구성: 콘텐츠 갱신과 시각 표시 분리.
   //   _active = _modalShouldBeActive() : backend 분석 진행 중 + 모달 단계 = 콘텐츠 백그라운드 갱신 계속
   //   _show   = inModalLoading()       : 실제 화면에 모달 visible 여부 (modalDismissed 시 false)
   //   사용자 요구: "모달 ✕ 닫아도 글 작성은 계속 진행. 다시 열면 그동안 작성된 글이 그대로 보임."
@@ -3045,7 +3013,7 @@ function render(){
         _modalOpenedCur=cur;
         setTimeout(function(){ if(_modalShouldBeActive()) try{render();}catch(_e){} }, MODAL_CONTENT_DELAY_MS+50);
       }
-      // HJ 2026-06-14 — 콘텐츠 생성([1]~[5])을 try 로 감싼다. 시계열·고열수(예: 738열) 등에서 한 호출이
+      // 콘텐츠 생성([1]~[5])을 try 로 감싼다. 고열수(예: 738열) 데이터 등에서 한 호출이
       //   예외를 던지면 아래 [B] 시각 표시 토글까지 건너뛰어 '진행률은 도는데 모달이 안 뜨는' 버그가 났다.
       //   예외가 나도 모달은 띄우고(아래 [B]), 다음 render 주기에 콘텐츠를 재시도한다.
       try{
@@ -3054,7 +3022,7 @@ function render(){
       if(_mb._last!==_mh){_mb._last=_mh;_mb.innerHTML=_mh;}
       // [2] 진행바
       var _pbEl=document.getElementById('modal-pb');
-      if(_pbEl) _pbEl.innerHTML=progressBar(true);  // HJ 2026-06-11 — 모달 내부 진행바는 isGateLoading 무관 항상 표시(사라짐 버그 fix)
+      if(_pbEl) _pbEl.innerHTML=progressBar(true);  // 모달 내부 진행바는 isGateLoading 무관 항상 표시(사라짐 버그 fix)
       // [3] insight 영역 — modalInsightArea 가 모달 콘텐츠 생성. modalDismissed 와 무관하게 새 데이터 도착 시 갱신.
       var _miEl=document.getElementById('modal-insight');
       if(_miEl){var _MPH={0:'📊 데이터 도메인을 분석하는 중입니다…',1:'📊 EDA · 방법론 후보를 분석하는 중입니다…',2:'🧪 전처리 · 피처 엔지니어링 전략을 수립하는 중입니다…',3:'🏋️ 모델 선택 · 학습 · 하이퍼파라미터 튜닝을 진행하는 중입니다…',4:'📈 모델 평가 · 설명 · 인사이트를 생성하는 중입니다…',5:'📦 리포트 · 산출물을 합성하는 중입니다…'};var _miStale=!!(lastSubmittedGate&&!_sawAnalyzingAfterSubmit);var _iHtml=modalInsightArea(_miStale?{}:gateData)||(_MPH[cur]?'<div class="modal-placeholder">'+_MPH[cur]+'</div>':'');if(_miEl._last!==_iHtml){var _msc=document.getElementById('modal-scroll');var _mst=_msc?_msc.scrollTop:0;_miEl._last=_iHtml;_miEl.innerHTML=_iHtml;if(_msc)_msc.scrollTop=_mst;_twTick();}}
@@ -3077,7 +3045,7 @@ function render(){
     } else {
       _modalOv.style.display='none';
       // 자연 닫힘 (사용자 dismiss 아님 + 더 이상 active 아님) 시 _modalOpenedAt 만 리셋.
-      // HJ 2026-06-11 버그픽스: _twState/_twAllDoneAt 를 여기서 지우면 _typingHoldComplete()=false 로 되돌아가
+      // 버그픽스: _twState/_twAllDoneAt 를 여기서 지우면 _typingHoldComplete()=false 로 되돌아가
       //   → inModalLoading()=true 재반전 → 모달 재표시 → 재타자 → 완료 → reset → 무한루프 → cur 전진 불가.
       //   _twState/_twAllDoneAt 는 _typingHoldComplete() 가 자체 관리. 여기선 건드리지 않음.
       //   다음 단계 모달이 열릴 때 새 span 키 등장 → _twAllDone()=false → _twAllDoneAt 자동 리셋.
@@ -3086,7 +3054,7 @@ function render(){
       }
     }
   }
-  // HJ 2026-06-11 — "분석 모달 다시 열기" floating 버튼 토글.
+  // "분석 모달 다시 열기" floating 버튼 토글.
   //   조건: ① modalDismissed=true (사용자가 ✕ 로 닫음) AND ② 같은 cur 안에 있음 AND ③ 모달이 원래 떠야 하는 상태
   //   ③ = jobId 있음 + 실패·완료 아님 + 41% 도달 + cur=0~5 + 다음 게이트 proposals 미도착
   const _reBtn=document.getElementById('reopenModalBtn');
@@ -3119,11 +3087,11 @@ document.getElementById('prevBtn').onclick=function(){
     if(ov){ ov.style.display='flex'; }
     return;
   }
-  // HJ 2026-06-14 — G2 는 2단 화면(주제 선정 → 분석 방향). 뒤로가기는 하위 화면부터 역순으로.
+  // G2 는 2단 화면(주제 선정 → 분석 방향). 뒤로가기는 하위 화면부터 역순으로.
   //   분석 방향 카드에서 prev → 같은 G2 의 주제 선정 화면으로(cur 유지). 주제 선정에서 한 번 더 prev →
   //   아래 cur>0 분기로 G1 업로드 화면. 주제를 다시 고를 수 있게 g2DirectionsReady 도 리셋.
   if(cur===1 && g2SubStage==='direction'){
-    // HJ 2026-06-15 — 주제 화면 복귀 시 topicDismissed 리셋. 같은 cur(=1)에서 서브스테이지만
+    // 주제 화면 복귀 시 topicDismissed 리셋. 같은 cur(=1)에서 서브스테이지만
     //   바뀌므로 cur 변경 기반 자동 리셋(2452)이 안 걸려, 이전에 닫힌 상태가 남아 주제 팝업
     //   대신 '주제 선정 팝업이 닫혔습니다' 폴백이 뜨던 버그 수정.
     g2SubStage='topic'; g2DirectionsReady=false; topicDismissed=false; paused=false; follow=false; render();
@@ -3133,25 +3101,25 @@ document.getElementById('prevBtn').onclick=function(){
     const goTo=cur-1;
     if(goTo===0) _suppressG1Advance=true;  // G1 화면에서 자동 G2 전환 억제
     if(goTo===1) g2SubStage='direction';   // G3→G2 복귀 시 분석 방향 카드부터 노출
-    // HJ 2026-06-16 — 7단계(완료)→6단계 복귀 시 산출물 멀티선택 상태 초기화.
+    // 7단계(완료)→6단계 복귀 시 산출물 멀티선택 상태 초기화.
     //   stale 한 '첫 선택'이 남아 있으면 새로 고른 산출물과 섞이거나(둘 다 생성),
     //   isG5 미동작 시 첫 선택만 재전송되던 버그의 잔존 경로를 차단(새 선택만 깨끗이 전송).
     if(goTo===5) g5Checked={};
-    // HJ 2026-06-11 — 이전 단계로 가도 앞 단계 진행 결과(캐시·frontier·maxReached) 보존.
+    // 이전 단계로 가도 앞 단계 진행 결과(캐시·frontier·maxReached) 보존.
     //   다시 next 로 돌아와 이어서 진행할 수 있게. 하위 단계 폐기는 '재진행(doResume)' 누르는 순간에만 수행.
-    // HJ 2026-06-14 — paused 해제: 지난 단계 옵션 카드를 볼 땐 일시정지 상태가 아니라 선택 가능 상태.
+    // paused 해제: 지난 단계 옵션 카드를 볼 땐 일시정지 상태가 아니라 선택 가능 상태.
     cur=goTo; follow=false; paused=false; render();
   }
 };
 document.getElementById('nextBtn').onclick=function(){
   _suppressG1Advance=false;
-  // HJ 2026-06-14 — G2 2단 화면: 주제 선정 → 분석 방향 으로 한 칸 전진(cur 유지). prev 와 대칭.
+  // G2 2단 화면: 주제 선정 → 분석 방향 으로 한 칸 전진(cur 유지). prev 와 대칭.
   if(cur===1 && g2SubStage==='topic'){ g2SubStage='direction'; render(); return; }
   if(cur<maxReached){ cur++; if(cur>=frontier) follow=true; render(); }
 };
 document.getElementById('stopBtn').onclick=function(){
   navUnlocked=!navUnlocked;
-  // HJ 2026-06-12 — 분석 진행(로딩) 중 정지 → 화면 일시정지(폴링·타자기 정지, 진행 표시 고정).
+  // 분석 진행(로딩) 중 정지 → 화면 일시정지(폴링·타자기 정지, 진행 표시 고정).
   //   게이트(카드 선택) 화면에선 기존처럼 네비게이션 토글만. 다시 누르면 해제(재시작).
   var loading=analyzing()||!!lastSubmittedGate;
   if(navUnlocked && loading){
@@ -3164,12 +3132,12 @@ document.getElementById('stopBtn').onclick=function(){
 };
 document.getElementById('primaryBtn').onclick=function(){
   if(busy) return;
-  // HJ 2026-06-15 [resume-always-doResume] — '재진행' 버튼은 정지(paused) 상태여도 항상 doResume 로 보낸다.
+  // [resume-always-doResume] — '재진행' 버튼은 정지(paused) 상태여도 항상 doResume 로 보낸다.
   //   doResume 가 _shownPct=0·_barFlowPct=0·하위단계 폐기까지 수행 → 재진행은 언제나 0% 부터 재분석.
   //   이전엔 paused 면 _resumeFromPause(직전 진행률 그대로 이어하기)로 가로채, 정지 시점 진행률(예 95%)
   //   이 모달에 그대로 이어지던 버그(=재진행인데 95% 로 시작). 정지 후 '같은 진행률 이어하기' 는 정지
   //   버튼(stopBtn) 재토글이 담당하므로 기능 손실 없음. (doResume 1242줄에서 paused·_pauseStart 도 해제)
-  // HJ 2026-06-15 — 누르는 즉시 비활성화(시각 피드백). 2단계+ 는 doResume 가 busy=true 직후
+  // 누르는 즉시 비활성화(시각 피드백). 2단계+ 는 doResume 가 busy=true 직후
   //   무거운 render(모달·카드·타자기 빌드)를 같은 task 에서 동기 실행해 브라우저 repaint 가 막혀
   //   비활성화가 몇 초 늦게 보였다(1단계는 render 가 가벼워 즉시). → 여기서 동기로 먼저 비활성화하고
   //   실제 작업은 setTimeout(0) 으로 한 틱 미뤄 브라우저가 비활성화를 먼저 그리게 한다.
@@ -3193,12 +3161,12 @@ document.getElementById('primaryBtn').onclick=function(){
     if(s && s.jobId){
       jobId=s.jobId; fileId=s.fileId||null;
       cur=s.cur||1; maxReached=s.maxReached||cur; frontier=cur;
-      // CS 2026-06-10 — G2 Sub-1 (주제 팝업) 상태 복원
+      // G2 Sub-1 (주제 팝업) 상태 복원
       if(s.g2SubStage) g2SubStage=s.g2SubStage;
       if(s.selectedTopic) selectedTopic=s.selectedTopic;
       if(typeof s.topicCustomText==='string') topicCustomText=s.topicCustomText;
       if(s.g2DirectionsReady) g2DirectionsReady=s.g2DirectionsReady;
-      // HJ 2026-06-15 — gateCache 복원: F5 후 이전 단계 옵션 카드(정지/완료 상태)가 로딩 대신 뜨도록.
+      // gateCache 복원: F5 후 이전 단계 옵션 카드(정지/완료 상태)가 로딩 대신 뜨도록.
       try{ var _gcRaw=window.parent.localStorage.getItem(_SK+'_gc'); if(_gcRaw){ var _gcObj=JSON.parse(_gcRaw); if(_gcObj&&typeof _gcObj==='object') gateCache=_gcObj; } }catch(e){}
       render();  // 폴링 완료 전에 로딩 상태 즉시 렌더링
       startPolling(); return;
@@ -3231,8 +3199,13 @@ def _flow_screen() -> None:
     fresh = bool(st.session_state.pop("_fresh_start", False))
     flow_html = _FLOW_HTML.replace("__NONCE__", _FLOW_NONCE)
     # 로그인 유지 — '처음으로' reload 시 재인증에 쓸 토큰·역할 주입 (goToStart 가 쿼리로 실어 보냄).
-    flow_html = flow_html.replace("__AUTH_TOKEN__", st.session_state.get("auth_token", ""))
-    flow_html = flow_html.replace("__AUTH_ROLE__", st.session_state.get("auth_role", "analyst"))
+    import json as _json
+
+    def _js_str(v: str) -> str:  # JS 문자열 안에 안전하게 넣기
+        return _json.dumps(v)[1:-1].replace("</", "<\\/")
+
+    flow_html = flow_html.replace("__AUTH_TOKEN__", _js_str(st.session_state.get("auth_token", "")))
+    flow_html = flow_html.replace("__AUTH_ROLE__", _js_str(st.session_state.get("auth_role", "analyst")))
     if fresh:
         flow_html = flow_html.replace(
             "var _FRESH_START=false;// __FRESH_START_INJECT__",
@@ -3247,8 +3220,10 @@ def _render_agent_board() -> None:
 
     # ?board=0 닫기도 전체 reload 라 새 세션이 되어 로그인이 풀린다 → 토큰을 쿼리로 실어
     # 라우팅(if token)이 세션을 복원하게 한다(콘솔 열기/닫기와 동일). 미로그인이면 빈 문자열.
+    from urllib.parse import quote as _q
+
     _btok = st.session_state.get("auth_token", "")
-    _bqs = f"&token={_btok}&role={st.session_state.get('auth_role', 'analyst')}" if _btok else ""
+    _bqs = f"&amp;token={_q(_btok, safe='')}" if _btok else ""
     st.markdown(
         """
         <style>
@@ -3279,6 +3254,29 @@ def _render_agent_board() -> None:
     components.html(_rdf("agent_engines_flow.html"), height=715, scrolling=False)
 
 
+def _verify_token(token: str) -> dict | None:
+    """JWT 를 API /auth/me 로 검증 → 사용자 정보(dict) 또는 None.
+
+    frontend 컨테이너에서 api 컨테이너로 직접 묻는다(ADA_API_INTERNAL_URL, 기본 http://api:8000).
+    """
+    import json as _json
+    import urllib.error
+    import urllib.request
+
+    if not token or len(token) > 4096:
+        return None
+    base = os.environ.get("ADA_API_INTERNAL_URL", "http://api:8000").rstrip("/")
+    req = urllib.request.Request(base + "/auth/me", headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310 — 내부 고정 주소
+            data = _json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return None
+    if not isinstance(data, dict) or not data.get("is_active", True):
+        return None
+    return data
+
+
 def _admin_screen() -> None:
     """관리자 전용 데이터 현황 — admin 역할만 진입(라우팅에서 재확인)."""
     from pathlib import Path
@@ -3292,11 +3290,15 @@ def _admin_screen() -> None:
         _h = (Path(__file__).parent / "admin_dashboard.html").read_text(encoding="utf-8")
     except Exception:  # noqa: BLE001
         _h = "<p style='color:#fff'>admin_dashboard.html 누락</p>"
-    components.html(_h.replace("__TOKEN__", _token), height=950, scrolling=True)
+    # 토큰은 JS 문자열 안에 들어간다 → JSON 이스케이프 후 바깥 따옴표만 떼어 넣고 '</' 를 끊는다.
+    import json as _json
+
+    _safe_tok = _json.dumps(_token)[1:-1].replace("</", "<\\/")
+    components.html(_h.replace("__TOKEN__", _safe_tok), height=950, scrolling=True)
 
 
 def _profile_widget() -> str:
-    """우측 상단 공통 프로필 메뉴 HTML (HJ 2026-06-19).
+    """우측 상단 공통 프로필 메뉴 HTML.
 
     부모(Streamlit) 문서 레벨 position:fixed → 랜딩·에이전트 소개·운영 콘솔·분석 단계(전부 풀스크린
     iframe) 위에 공통 오버레이된다(보드 닫기 버튼이 동일 방식으로 iframe 위에 뜨는 것으로 검증됨).
@@ -3313,13 +3315,13 @@ def _profile_widget() -> str:
     ini = _htmlmod.escape(initial)
     rl = _htmlmod.escape(role_label)
     # 운영 콘솔(?admin=1)일 때만 '나가기'를 계정 아이콘 왼쪽에 노출. 부모 레벨이라 <a href> 로
-    # 로그인 유지(?token=&role=)한 채 랜딩 복귀 — iframe 샌드박스 우회 불필요(HJ 2026-06-19).
+    # 로그인 유지(?token=)한 채 랜딩 복귀 — iframe 샌드박스 우회 불필요.
     from urllib.parse import quote as _q
 
     _exit_btn = ""
     if st.query_params.get("admin") == "1":
         _token = st.session_state.get("auth_token", "")
-        _ehref = "?token=" + _q(_token, safe="") + "&amp;role=" + _q(role, safe="")
+        _ehref = "?token=" + _q(_token, safe="")
         _exit_btn = (
             f"<a class='ada-prof-exit' href='{_ehref}' target='_self' title='운영 콘솔 나가기'>✕&nbsp;나가기</a>"
         )
@@ -3398,9 +3400,8 @@ def _login_dialog() -> None:
     #      내비게이션(?board·?admin·닫기)도 모두 동일한 _self 앵커 패턴을 쓴다. 클릭하면 현재 탭이
     #      그대로 /auth/google → 구글 동의화면 → /?token= 으로 전환된다(top-level 전체 페이지
     #      이동이라 iframe/팝업 제약도 없다). 외형은 기존 primary 버튼(#FF4B4B)과 동일하게 유지.
-    #   링크 URL 은 .env 의 GOOGLE_REDIRECT_URI 에서 base 를 추출(로컬/운영 자동 대응):
+    #   링크 URL 은 .env 의 GOOGLE_REDIRECT_URI 에서 base 를 추출(로컬 기준):
     #     로컬 http://localhost:8000/auth/google/callback     → http://localhost:8000/auth/google
-    #     운영 https://ada-aiagent.com/api/auth/google/callback → https://ada-aiagent.com/api/auth/google
     import os
 
     _redirect = os.environ.get("GOOGLE_REDIRECT_URI", "http://localhost:8000/auth/google/callback")
@@ -3426,32 +3427,45 @@ def _login_dialog() -> None:
 # F5 새로고침 시 URL 쿼리 파라미터로 flow 상태 복원
 # ── 처음으로 버튼 — 전체 세션 초기화 후 랜딩 복귀 ──
 if st.query_params.get("reset") == "1":
-    # HJ 2026-06-12 — 하위호환(혹시 남은 ?reset=1 URL). st.rerun() 제거:
+    # 하위호환(혹시 남은 ?reset=1 URL). st.rerun() 제거:
     #   reload 직후 rerun 은 'SessionInfo before initialized' 에러를 유발한다.
     #   세션·쿼리만 정리하면 그대로 진행되어 studio_started 없음 → 아래에서 랜딩이 렌더된다.
     for k in list(st.session_state.keys()):
         del st.session_state[k]
     st.query_params.clear()
 
-# ── 구글 OAuth 콜백 복귀 처리 (STEP 6) ──
-#   백엔드 콜백이 {FRONTEND_URL}/?token=<JWT>&role=&email= 로 돌려보낸다.
-#   토큰을 세션에 저장 → URL 에서 즉시 제거(노출 최소화) → 바로 스튜디오 진입.
-#   ※ 여기서 st.rerun() 은 호출하지 않는다(구글에서 막 돌아온 reload 직후라
-#     rerun 시 'SessionInfo before initialized' 위험 — reset 처리 주석과 동일 이유).
+# ── 구글 OAuth 콜백 복귀·화면 이동 시 토큰 처리 ──
+#   백엔드 콜백이 {FRONTEND_URL}/?token=<JWT> 로 돌려보내고, 화면 이동 링크도 ?token= 을 싣는다.
+#   토큰은 반드시 API(/auth/me)로 검증한다. 권한(role)·이메일은 서버 응답 값만 쓰고
+#   쿼리의 role=·email= 은 무시한다(위조 role=admin 으로 운영 콘솔이 열리던 문제 차단).
+#   검증에 실패하면 세션·브라우저 보관 토큰을 모두 비운다(보관 토큰 재주입 무한 새로고침 방지).
+#   ※ 여기서 st.rerun() 은 호출하지 않는다(reload 직후 rerun 시 'SessionInfo before initialized' 위험).
 if st.query_params.get("token"):
-    st.session_state["auth_token"] = st.query_params.get("token")
-    st.session_state["auth_role"] = st.query_params.get("role", "analyst")
-    st.session_state["auth_email"] = st.query_params.get("email", "")
-    # HJ — 로그인 직후 1단계 직행 대신 랜딩 유지. '분석 시작하기' 버튼으로 진입.
-    st.session_state.pop("_show_login", None)
-    st.session_state.pop("_auth_error", None)
+    _me = _verify_token(st.query_params.get("token", ""))
+    if _me:
+        st.session_state["auth_token"] = st.query_params.get("token")
+        st.session_state["auth_role"] = _me.get("role", "analyst")
+        st.session_state["auth_email"] = _me.get("email", "")
+        # 로그인 직후 1단계 직행 대신 랜딩 유지. '분석 시작하기' 버튼으로 진입.
+        st.session_state.pop("_show_login", None)
+        st.session_state.pop("_auth_error", None)
+    else:
+        for _k in ("auth_token", "auth_role", "auth_email", "studio_started", "_fresh_start"):
+            st.session_state.pop(_k, None)
+        st.session_state["_just_logged_out"] = True
+        # flow=1 이 남으면 랜딩 분기(보관 토큰 비우기)를 건너뛰고 플로우 화면이 보관 토큰을 다시 넣어
+        # 새로고침이 반복된다. 검증 실패 때는 flow 도 지워 랜딩으로 보낸다.
+        try:
+            del st.query_params["flow"]
+        except Exception:  # noqa: BLE001
+            pass
     for _k in ("token", "role", "email"):
         try:
             del st.query_params[_k]
         except Exception:  # noqa: BLE001
             pass
 
-# ── 로그아웃 (프로필 메뉴 → ?logout=1) — 어디서든 시작화면(로그인 전)으로 전환 (HJ 2026-06-19) ──
+# ── 로그아웃 (프로필 메뉴 → ?logout=1) — 어디서든 시작화면(로그인 전)으로 전환 ──
 #   세션 인증/진행상태를 모두 비우고 _just_logged_out 를 세운다(랜딩에서 localStorage 보관 토큰·
 #   플로우 상태까지 비워 자동 재로그인/복원을 막는다). 쿼리를 비워 깨끗한 랜딩 URL 로 떨어진다.
 if st.query_params.get("logout") == "1":
@@ -3477,7 +3491,7 @@ if st.session_state.get("auth_token"):
     st.markdown(_profile_widget(), unsafe_allow_html=True)
 
 if not st.session_state.get("studio_started"):
-    # ── 로그인 유지(localStorage) — bare F5/강력새로고침에도 세션 복원 (HJ 2026-06-17) ──
+    # ── 로그인 유지(localStorage) — bare F5/강력새로고침에도 세션 복원 ──
     #   session_state 는 reload 시 사라진다. 내부 화면(콘솔/플로우)은 URL 에 토큰을 실어 복원하지만
     #   랜딩은 복원 소스가 없어 F5 하면 로그아웃됐다. → JWT 를 localStorage 에 보관해 두고, 토큰 없는
     #   로그아웃 상태로 로드되면 한 번 ?token= 으로 재주입(reload)해 라우팅이 세션을 복원하게 한다.
@@ -3509,7 +3523,7 @@ if not st.session_state.get("studio_started"):
             "}catch(e){}})();</script>",
             height=0,
         )
-    # HJ 2026-06-15 — '에이전트 소개'(우측 상단 아이콘) 클릭 → ?board=1 시 현황판 모달
+    # '에이전트 소개'(우측 상단 아이콘) 클릭 → ?board=1 시 현황판 모달
     if st.query_params.get("board") == "1":
         _render_agent_board()
         st.stop()
@@ -3520,7 +3534,7 @@ if not st.session_state.get("studio_started"):
     # F5 복원은 saveState() 가 URL 해시(#ada=…)에 상태를 기록하고,
     # F5 후 ?flow=1 이 URL 에 남아 Python 이 자동으로 플로우 화면을 보여주는 방식으로 처리.
     # (height=0 redirect iframe 제거 → Streamlit iframe 경고 감소)
-    # HJ 2026-06-12 — 스플릿 대시보드 랜딩 (밝은 배경 · 모노크롬 A · 좌 텍스트 / 우 분석 대시보드).
+    # 스플릿 대시보드 랜딩 (밝은 배경 · 모노크롬 A · 좌 텍스트 / 우 분석 대시보드).
     st.markdown(
         """
         <style>
@@ -3528,7 +3542,7 @@ if not st.session_state.get("studio_started"):
         [data-testid="stHeader"]{background:transparent;pointer-events:none;}
         .block-container{min-height:calc(100vh - 4rem);max-width:1060px;
             display:flex;flex-direction:column;justify-content:center;}
-        /* HJ 2026-06-12 — st.columns(vertical_alignment=) 는 1.36+ 전용. 1.35 호환 위해 CSS 로 세로 중앙 정렬. */
+        /* st.columns(vertical_alignment=) 는 1.36+ 전용. 1.35 호환 위해 CSS 로 세로 중앙 정렬. */
         [data-testid="stHorizontalBlock"]{align-items:center;}
         div.stButton > button{background:#2f6fed;color:#ffffff;border:none;border-radius:11px;
             font-weight:600;font-size:1.02rem;padding:.72rem 0;width:100%;
@@ -3551,7 +3565,7 @@ if not st.session_state.get("studio_started"):
                 <span style="font-size:1.7rem;font-weight:700;color:#15273d;">ada <span style="color:#2f6fed;">studio</span></span>
                 <span style="background:#e8f1fe;color:#1d5fd6;font-size:.8rem;font-weight:600;letter-spacing:.06em;padding:5px 14px;border-radius:999px;">AI 데이터 분석 에이전트</span>
               </div>
-              <div style="color:#64718a;font-size:1rem;margin-top:22px;line-height:1.6;">정제되지 않고 막막한, 알지도 못하는 복잡한 데이터도,<br>여러 팀원이 몇 주, 몇 달씩 붙잡히던 분석도,<br>산더미 같던 PPT, PDF 등 보고서 작업도 —</div>
+              <div style="color:#64718a;font-size:1rem;margin-top:22px;line-height:1.6;">정제되지 않고 막막한, 알지도 못하는 복잡한 데이터도,<br>여러 팀원이 몇 주, 몇 달씩 붙잡히던 분석도,<br>산더미 같던 PPT 보고서 작업도 —</div>
               <div style="color:#2f6fed;font-size:1.2rem;font-weight:700;margin-top:18px;">이제, 끝났습니다!</div>
               <div style="font-size:2.45rem;font-weight:800;color:#15273d;line-height:1.24;margin-top:6px;">3명이,<br>3주 걸릴 프로젝트를,<br><span style="color:#2f6fed;">30분</span> 만에.</div>
               <div style="color:#6b7787;font-size:1.04rem;margin-top:14px;">몇 번의 선택이면, 원본 데이터가 <span style="color:#2f6fed;font-weight:700;">&ldquo;전문가 인사이트&rdquo;</span>로 바뀝니다.</div>
@@ -3563,8 +3577,10 @@ if not st.session_state.get("studio_started"):
         )
     with _R:
         # '에이전트 소개'(?board=1) 진입도 전체 reload 라 로그인이 풀린다 → 토큰 실어 유지(닫기와 짝).
+        from urllib.parse import quote as _q
+
         _btok = st.session_state.get("auth_token", "")
-        _bqs = f"&token={_btok}&role={st.session_state.get('auth_role', 'analyst')}" if _btok else ""
+        _bqs = f"&amp;token={_q(_btok, safe='')}" if _btok else ""
         st.markdown(
             """
             <div style="background:#ffffff;border:1px solid #e6ebf3;border-radius:18px;padding:22px;box-shadow:0 18px 44px rgba(31,55,99,.10);position:relative;">
@@ -3627,11 +3643,12 @@ if not st.session_state.get("studio_started"):
             # 해결: OAuth 콜백과 동일하게 token·role 을 쿼리로 실어 보낸다. 라우팅의 `if token`
             # 블록이 즉시 세션에 재주입하고 URL 에서 token/role 을 제거(노출 최소화)하므로,
             # 로그인이 유지된 채 운영 콘솔이 열린다(닫기 링크도 dashboard 에서 동일 처리).
-            _atok = st.session_state.get("auth_token", "")
-            _arole = st.session_state.get("auth_role", "admin")
+            from urllib.parse import quote as _q
+
+            _atok = _q(st.session_state.get("auth_token", ""), safe="")
             st.markdown(
                 f'<div style="display:flex;justify-content:flex-end;align-items:center;min-height:44px;position:relative;top:-8px;">'
-                f'<a href="?admin=1&amp;token={_atok}&amp;role={_arole}" target="_self" style="display:inline-flex;align-items:center;gap:7px;background:#1f3e5c;color:#fff;padding:10px 18px;border-radius:999px;font-weight:700;font-size:.84rem;text-decoration:none;box-shadow:0 8px 20px rgba(31,62,92,.3);">운영 콘솔</a></div>'
+                f'<a href="?admin=1&amp;token={_atok}" target="_self" style="display:inline-flex;align-items:center;gap:7px;background:#1f3e5c;color:#fff;padding:10px 18px;border-radius:999px;font-weight:700;font-size:.84rem;text-decoration:none;box-shadow:0 8px 20px rgba(31,62,92,.3);">운영 콘솔</a></div>'
                 "<div style='text-align:center;color:transparent;font-size:.82rem;margin-top:-6px;'>&nbsp;</div>",
                 unsafe_allow_html=True,
             )
@@ -3652,11 +3669,12 @@ else:
     # ── 로그인 사용자 표시 + 로그아웃 (사이드바, STEP 6) ──
     if st.session_state.get("auth_token"):
         with st.sidebar:
-            _who = st.session_state.get("auth_email") or "로그인됨"
+            _who = _html_escape(st.session_state.get("auth_email") or "로그인됨")
+            _role = _html_escape(st.session_state.get("auth_role", "analyst"))
             st.markdown(
                 f"<div style='font-size:.84rem;color:#5a7596;'>👤 <b>{_who}</b><br>"
                 f"<span style='font-size:.76rem;color:#9aa6b5;'>"
-                f"{st.session_state.get('auth_role', 'analyst')} 권한</span></div>",
+                f"{_role} 권한</span></div>",
                 unsafe_allow_html=True,
             )
             if st.button("로그아웃", use_container_width=True):

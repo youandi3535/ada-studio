@@ -2,20 +2,13 @@
 # pip 표준에는 인터프리터 버전을 핀하는 문법이 없어 주석 + .python-version 으로 명시.
 
 # =============================================================
-# worker.txt  -  Celery 워커용 (가장 무거움, 4 카테고리 공통)
-# torch(cu121, Pascal GTX 1060 호환)는 requirements/torch-cu121.txt 로 분리 → Dockerfile.worker 가 선설치
-#
-# 카테고리별 의존성은 handlers-{cat}.txt 로 분리됨:
-#   - handlers-timeseries.txt  (CS 단독)
-#   - handlers-anomaly.txt     (NY 단독)
-#   - handlers-tabular.txt     (jh 단독)
-# 본 파일에는 모든 카테고리가 공통으로 쓰는 것만 유지.
+# worker.txt  -  Celery 워커용 (정형 ML 분석 + PPT 생성)
+# torch 는 requirements/torch-*.txt 로 분리 → Dockerfile.worker 가 선설치 (TORCH_REQ 빌드 인자)
+# 정형 ML 모델 라이브러리는 handlers-tabular.txt.
 # =============================================================
 -r base.txt
 
-# 카테고리별 의존성 자동 포함 (CODEOWNERS 로 단독 수정 강제)
--r handlers-timeseries.txt
--r handlers-anomaly.txt
+# 정형 ML 모델 라이브러리
 -r handlers-tabular.txt
 
 # 오케스트레이션
@@ -42,14 +35,11 @@ scikit-learn==1.5.0          # RandomForest / LogReg / IsolationForest / OneClas
 optuna==3.6.1                # HPO 공통 백엔드
 shap==0.45.1                 # 설명가능성 — 모든 카테고리 공통
 
-# 딥러닝 / 트랜스포머 (timeseries DL + tabular DL 공통)
+# 트랜스포머 / 임베딩 (하네스 RAG 임베딩 등)
 # torch/torchvision/torchaudio(cu121) 는 requirements/torch-cu121.txt 로 분리하여
 # Dockerfile.worker 가 먼저 설치한다. 여기에는 순수 PyPI 패키지만 남긴다.
 # (--extra-index-url 를 전역에 두면 모든 패키지가 느린 pytorch 인덱스를 조회 → 빌드 지연)
 transformers==4.41.0
-accelerate==0.30.1
-peft==0.11.0                 # LoRA (Day12)
-datasets==2.19.1
 sentence-transformers==2.7.0 # 임베딩 (Day19 RAG)
 sentencepiece==0.2.0
 tokenizers==0.19.1
@@ -76,17 +66,18 @@ soundfile==0.12.1
 # 보안/PII (Day05/Day17)
 presidio-analyzer==2.2.354
 presidio-anonymizer==2.2.354
-spacy==3.7.5   # 로컬 단일 venv(dev.txt)에서 fastapi-cli(typer>=0.12.3) 와 공존하려면 3.7.5 필요(3.7.4 는 typer<0.10 고정). 도커는 api/worker 분리라 3.7.4 도 무방 — HJ 검토 요청.
+spacy==3.7.5   # 로컬 단일 venv(dev.txt)에서 fastapi-cli(typer>=0.12.3) 와 공존하려면 3.7.5 필요(3.7.4 는 typer<0.10 고정). 도커는 api/worker 분리라 3.7.4 도 무방
 # 한국어 NER 모델은 시작 시 별도 다운로드:
 #   python -m spacy download ko_core_news_sm
 # 차트/EDA (Day10) — 시각화·통계 분석
-# matplotlib 는 handlers-anomaly.txt 에서 인입 (-r 으로 transitively 포함).
+matplotlib>=3.7.0,<4         # EDA·평가 차트 (outputs/visuals/render.py)
 
 # 산출물 carrier (outputs/*.py) — Day12 산출물 생성용 핵심 패키지
 # 도커 외부에서 호스트 venv 에 따로 설치하면 worker 컨테이너에서 또 실패하므로
 # 반드시 본 파일에 핀하여 모든 팀원·운영 환경에 동일 적용.
 python-pptx==0.6.23          # OUT-01  PPT 발표자료     (outputs/ppt.py)
-reportlab==4.2.0             # OUT-02  PDF 리포트       (outputs/pdf.py)
-cairosvg==2.7.1              # HJ 2026-06-08 — Lucide·unDraw SVG → PNG (tools/visual/svg_tool.py)
-pymupdf==1.27.2.3            # NY 2026-06-12 — outputs/dev_golden.py 비주얼 골든(표지·목차 픽셀 회귀)용 PDF 래스터라이저
+cairosvg==2.7.1              # Lucide SVG 아이콘 → PNG (tools/visual/svg_tool.py)
 # Stock image API 는 stdlib (urllib) 만 사용 — 추가 의존성 0
+
+# 시스템 자원 측정 (agents/handlers/tabular/profiler.py, agents/training_monitor.py)
+psutil==7.2.2

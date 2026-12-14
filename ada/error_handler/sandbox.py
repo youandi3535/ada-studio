@@ -14,7 +14,7 @@ LLM 이 생성한 diff 를 본 시스템에 직접 적용하는 건 자살 행�
     git worktree add → 별도 디렉토리 + 별도 브랜치
     → 패치 적용 → 테스트 → 결과 수집 → worktree 제거
 
-운영 환경 (VPS) 안전 추가 고려:
+운영 환경 안전 추가 고려:
     - sandbox 컨테이너 안에서 실행 (별도 Docker 네트워크, --cpus, --memory)
     - sandbox 내부 sqlite 사용 (운영 Postgres 접근 금지)
     - DRY_RUN 환경 변수 지원 (실제 적용 안 함, 검증 결과만)

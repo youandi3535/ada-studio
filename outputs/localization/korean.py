@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Iterable
 
 # ==============================================================
 # 숫자 단위
@@ -133,15 +132,35 @@ def detect_ending_style(text: str) -> str | None:
     return max(counts.keys(), key=lambda g: counts[g])
 
 
-def enforce_ending_consistency(texts: Iterable[str], target: str) -> list[str]:
-    """여러 텍스트의 종결어미를 target 으로 일관 통일.
+def josa(word: str, kind: str) -> str:
+    """받침 판정 후 조사 자동 선택 — kind: subj(은/는)·nom(이/가)·obj(을/를)·and(와/과)·with(로/으로).
 
-    수동 변환은 tone_calibrator.calibrate_endings 를 사용; 본 함수는
-    *감지·일관성 보고용*. 변환된 리스트 반환.
+    한글 종성 / 숫자 발음 / 영문은 마지막 글자 발음(l·m·n만 받침, 나머지는 '으'발음 무받침)으로 추정.
+    확신 없으면 무받침(보수적). 'CatBoost'→무받침→'를', '계약 유형'→받침→'은'.
     """
-    from outputs.content.tone_calibrator import calibrate_endings
-
-    return [calibrate_endings(t, target) for t in texts]
+    no = {"subj": "는", "nom": "가", "obj": "를", "and": "와", "with": "로"}
+    yes = {"subj": "은", "nom": "이", "obj": "을", "and": "과", "with": "으로"}
+    w = (word or "").strip().strip("'\"")
+    if not w:
+        return no.get(kind, "")
+    last = w[-1]
+    code = ord(last) - 0xAC00
+    has, rieul = False, False
+    if 0 <= code <= 11171:  # 한글
+        jong = code % 28
+        has, rieul = (jong != 0), (jong == 8)
+    elif last.isdigit():  # 숫자 발음 (영·일·삼·육·칠·팔=받침)
+        has = last in {"0", "1", "3", "6", "7", "8"}
+        rieul = last == "1"
+    else:  # 영문/기타 — l·m·n 만 받침(폴/김/캔), 그 외 트/스/AUC 등 무받침
+        ll = last.lower()
+        has = ll in "lmn"
+        rieul = ll == "l"
+    if not has:
+        return no.get(kind, "")
+    if kind == "with":
+        return "로" if rieul else "으로"
+    return yes.get(kind, "")
 
 
 # ==============================================================

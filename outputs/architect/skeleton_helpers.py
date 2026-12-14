@@ -1,7 +1,6 @@
-"""outputs.architect.skeleton_helpers — 카테고리 무관 공통 슬라이드 헬퍼.
+"""outputs.architect.skeleton_helpers — 공통 슬라이드 헬퍼.
 
-ml_pitch / dl_pitch / timeseries_pitch / anomaly_pitch 4개 skeleton 이
-공통으로 사용하는 generic 빌더·포매터·텍스트 헬퍼 모음.
+ml_pitch skeleton 이 사용하는 generic 빌더·포매터·텍스트 헬퍼 모음.
 
 * 카테고리 자동 적응 — substitution_manifest 의 resolve_slide / resolve_tech_stack /
   resolve_verdict_tone 를 호출하여 카테고리별 변형은 모두 매니페스트에서 흡수.
@@ -208,7 +207,7 @@ def build_eda_slide_from_chart(
     variant = resolve_slide(role_key, category)
 
     feature = getattr(chart, "x", None) or getattr(chart, "title_ko", "") or f"Feature {slide_index}"
-    # 2026-06-11 jh — 핸들러 meta 의 구체 제목 (예: "결측률 상위 피처") 이 있으면
+    # 핸들러 meta 의 구체 제목 (예: "결측률 상위 피처") 이 있으면
     # manifest 의 generic 제목 ("EDA · 주요 변수 N") 보다 우선.
     _chart_title = getattr(chart, "title_ko", "") or ""
     title_ko = (
@@ -250,14 +249,14 @@ def build_eda_slide_from_chart(
             },
         ),
         speaker_notes_hint=(
-            # jh 2026-06-13 — 노트 라벨을 chart.x(예: 상관 슬라이드의 "SibSp") 대신
+            # 노트 라벨을 chart.x(예: 상관 슬라이드의 "SibSp") 대신
             # 서술적 title_ko 우선으로 (상관·관계 슬라이드에서 단일 변수명 오기 방지).
             f"EDA #{slide_index} — {(getattr(chart, 'title_ko', '') or feature)}. "
             f"finding: {finding[:80]}. "
             "KEY INSIGHTS 는 callouts → numbers → finding 순서로 자동 채워짐."
         ),
     )
-    # jh 2026-06-12 — EDA 슬라이드는 차트+KEY INSIGHTS 고정 (LLM 디자이너가
+    # EDA 슬라이드는 차트+KEY INSIGHTS 고정 (LLM 디자이너가
     # body 의 "74.2% vs 18.9%" 의 'vs' 를 보고 split_compare 로 가로채던 결함 차단).
     sp.preferred_template = "chart_key_insights"
     return sp
@@ -391,12 +390,12 @@ def build_method_steps(ctx: ReportContext) -> list[dict[str, str]]:
     """분석 방법 흐름의 5 단계 — 좌측 미니 흐름도 입력."""
     steps: list[dict[str, str]] = []
     pp_steps = list(ctx.preprocessing.applied_steps or [])
-    # jh 2026-06-14 — 각 노드에 caption 직접 부여(빈 노드·코드값 'impute_numeric'
+    # 각 노드에 caption 직접 부여(빈 노드·코드값 'impute_numeric'
     # 노출 방지). t_method_5step 은 step.caption 을 최우선 사용한다.
     if pp_steps:
         steps.append({"label": f"전처리 ({len(pp_steps)}단계)", "kind": "preprocessing",
                       "caption": "결측 보정·인코딩·스케일 등 전처리 적용"})
-    # jh 2026-06-12 — created 리스트가 비고 개수(final_feature_count)만 적립되는
+    # created 리스트가 비고 개수(final_feature_count)만 적립되는
     # 실제 파이프라인 케이스 폴백 (S7 단계 2 누락·번호 1·3·4 점프 결함)
     feats = list(ctx.features.created or [])
     _n_feat = len(feats) or (ctx.features.final_feature_count or 0)
@@ -524,7 +523,7 @@ def build_method_whys(ctx: ReportContext) -> list[dict[str, str]]:
             "result": result or "Baseline 비교 완료",
         })
 
-    # jh 2026-06-12 — placeholder 카드 제거 (실데이터 단계만 표시, "ctx 적립 후" 노출 방지)
+    # placeholder 카드 제거 (실데이터 단계만 표시, "ctx 적립 후" 노출 방지)
     return cards[:4]
 
 

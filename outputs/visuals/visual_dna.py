@@ -23,21 +23,6 @@ _CATEGORY_PALETTE: dict[str, dict[str, str]] = {
         "accent": "#93c5fd",
         "secondary": "#1e40af",
     },
-    "tabular_dl": {
-        "primary": "#0891b2",
-        "accent": "#67e8f9",
-        "secondary": "#155e75",
-    },
-    "timeseries": {
-        "primary": "#16a34a",
-        "accent": "#86efac",
-        "secondary": "#15803d",
-    },
-    "anomaly_detection": {
-        "primary": "#dc2626",
-        "accent": "#fca5a5",
-        "secondary": "#991b1b",
-    },
 }
 
 # 의미 컬러 (전 카테고리 공통)

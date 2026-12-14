@@ -1,4 +1,4 @@
-"""agents.gates.output_type_selector — G6 5종 산출물 전체 제시 (멀티선택)."""
+"""agents.gates.output_type_selector — G6 산출물 선택 (PPT 1종)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 from ada.core.state import PipelineState
 from agents.gates._base_gate import BaseGate
 
-ALL_OUTPUTS = ["OUT-01", "OUT-02", "OUT-03", "OUT-04", "OUT-07"]
+ALL_OUTPUTS = ["OUT-01"]
 
 _FIXED_PROPOSALS: list[dict[str, Any]] = [
     {
@@ -17,41 +17,13 @@ _FIXED_PROPOSALS: list[dict[str, Any]] = [
         "rationale": "핵심 분석 결과를 슬라이드로 요약 — 발표·공유에 최적.",
         "score": None,
     },
-    {
-        "id": 2,
-        "title": "PDF 보고서",
-        "outputs": ["OUT-02"],
-        "rationale": "방법론·결과를 완전한 문서로 정리 — 인쇄·보관에 최적.",
-        "score": None,
-    },
-    {
-        "id": 3,
-        "title": "발표 대본",
-        "outputs": ["OUT-03"],
-        "rationale": "슬라이드와 병행할 발표 해설 스크립트 제공.",
-        "score": None,
-    },
-    {
-        "id": 4,
-        "title": "HTML 대시보드",
-        "outputs": ["OUT-04"],
-        "rationale": "인터랙티브 차트·필터 기반 웹 페이지 — 브라우저에서 바로 탐색.",
-        "score": None,
-    },
-    {
-        "id": 5,
-        "title": "인사이트 요약",
-        "outputs": ["OUT-07"],
-        "rationale": "핵심 시사점을 Markdown 문서로 간결하게 정리.",
-        "score": None,
-    },
 ]
 
 
 class OutputTypeSelectorAgent(BaseGate):
     gate_code = "G6"
     uses_llm = False
-    n_proposals = 5
+    n_proposals = 1
 
     async def _propose(self, state: PipelineState) -> list[dict[str, Any]]:
         return list(_FIXED_PROPOSALS)
@@ -79,4 +51,4 @@ class OutputTypeSelectorAgent(BaseGate):
             if chosen and chosen.get("outputs"):
                 return state.with_update(requested_outputs=chosen["outputs"])
 
-        return state.with_update(requested_outputs=["OUT-04", "OUT-07"])
+        return state.with_update(requested_outputs=list(ALL_OUTPUTS))

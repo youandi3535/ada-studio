@@ -1,4 +1,4 @@
-"""E2E 스모크 — Titanic 데이터로 4 카테고리 중 tabular_ml 만 빠르게."""
+"""E2E 스모크 — 모듈 임포트 무결성 + Titanic tabular_ml."""
 
 from __future__ import annotations
 
@@ -15,11 +15,6 @@ def test_smoke_imports():
     from pipelines.factory import PipelineFactory
 
     assert len(ALL_AGENT_CLASSES) == 28
-    assert PipelineFactory.supported_categories() == [
-        "tabular_ml",
-        "tabular_dl",
-        "timeseries",
-        "anomaly_detection",
-    ]
-    assert set(GENERATORS) == {"OUT-01", "OUT-02", "OUT-03", "OUT-04", "OUT-07"}
+    assert PipelineFactory.supported_categories() == ["tabular_ml"]
+    assert set(GENERATORS) == {"OUT-01"}
     assert celery_app.conf.task_routes["ada.pipeline.run"]["queue"] == "pipeline"

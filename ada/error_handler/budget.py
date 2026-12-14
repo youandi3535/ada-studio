@@ -206,7 +206,7 @@ class BudgetManager:
     def _today_key(self) -> str:
         """UTC 기준 오늘 날짜 (YYYY-MM-DD).
 
-        UTC 사용 이유: 다중 인스턴스 (VPS + 백업) 가 같은 키 공유.
+        UTC 사용 이유: 다중 인스턴스가 같은 키 공유.
         """
         return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 

@@ -1,4 +1,4 @@
-"""tests.handlers.tabular.test_decision_quality — Decision audit (jh 담당, Day 11+).
+"""tests.handlers.tabular.test_decision_quality — Decision audit.
 
 목적
 ====
@@ -52,7 +52,7 @@ def _gen_clean_balanced(seed: int = 42) -> tuple[pd.DataFrame, str]:
 
 
 def _gen_extreme_imbalance(seed: int = 42) -> tuple[pd.DataFrame, str]:
-    """1:1500 극단 불균형 → anomaly 권고 기대."""
+    """1:1500 극단 불균형 데이터."""
     rng = np.random.default_rng(seed)
     n_neg, n_pos = 6000, 4  # ratio ≈ 1500
     df_neg = pd.DataFrame({
@@ -326,15 +326,6 @@ def test_no_false_positive_on_clean_data(decision_audit_results: dict[str, Any])
     }
     assert primary not in forbidden, (
         f"clean_balanced 데이터에 archetype='{primary}' 잘못 매칭 — false positive 발생"
-    )
-
-
-def test_extreme_imbalance_routes_to_anomaly(decision_audit_results: dict[str, Any]) -> None:
-    """1:1500 데이터는 proposer.g2 가 anomaly_detection 을 1 순위로 권고해야 함."""
-    r = decision_audit_results["extreme_imbalance"]
-    assert r["decisions"]["proposer_g2_top"] == "anomaly_detection", (
-        f"극단 불균형이지만 proposer 가 anomaly 를 권고하지 않음: "
-        f"{r['decisions']['proposer_g2_top']}"
     )
 
 

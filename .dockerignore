@@ -62,16 +62,16 @@ dist
 build
 *.egg-info
 
-# --- 문서·작업지시서 (런타임 불필요) ---
-docs
-work-orders
-README.md
+# --- 문서 (런타임 불필요) ---
 *.md
-!requirements/*.md
 
 # --- Jupyter ---
 .ipynb_checkpoints
 *.ipynb
 
-# --- Claude 로컬 설정 ---
+# --- Claude 로컬 설정·토론 기록 ---
 .claude
+.debate
+
+# 로컬 백업
+backups/

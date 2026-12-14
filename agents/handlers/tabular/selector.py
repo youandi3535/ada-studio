@@ -1,4 +1,4 @@
-"""agents.handlers.tabular.selector — 정형 ML/DL 모델 추천 (jh 담당)."""
+"""agents.handlers.tabular.selector — 정형 ML/DL 모델 추천."""
 
 from __future__ import annotations
 
@@ -28,13 +28,10 @@ def _infer_task_type(state: Any) -> str:
 def _baselines_for(state: Any) -> list[str]:
     """task 유형별 베이스라인 모델 목록.
 
-    Day 11 (jh) — Dummy + 선형 베이스라인을 항상 비교군에 포함.
+    Day 11 — Dummy + 선형 베이스라인을 항상 비교군에 포함.
     "강모델이 더미보다 얼마나 나은가" 격차가 모델 가치를 정의함.
 
-    tabular_dl 은 베이스라인 비교 대상 외 (DL 끼리 비교 의도) → 빈 리스트.
     """
-    if state.category == "tabular_dl":
-        return []
     task = _infer_task_type(state)
     if task == "classification":
         return ["Dummy", "LogisticRegression"]
@@ -44,7 +41,7 @@ def _baselines_for(state: Any) -> list[str]:
 def _extract_signals(state: Any) -> dict[str, Any]:
     """data_profile 에서 모델 추천에 쓸 신호 4개 추출.
 
-    Day 11 (jh) — 단순 if-else 룰 대신 신호 기반 점수 매트릭스로 전환.
+    Day 11 — 단순 if-else 룰 대신 신호 기반 점수 매트릭스로 전환.
 
     신호:
         n_rows : 행 수
@@ -235,9 +232,9 @@ def score(state: Any, recipes: list[dict[str, Any]]) -> dict[str, Any]:
         archetype : profile["archetype"] 의 primary/matched/expected 요약 (insight·
                     output_extras 가 동일 ground truth 사용)
 
-    Day 11 (jh) — 단순 if-else 룰 → 신호 기반 점수 매트릭스 전환.
+    Day 11 — 단순 if-else 룰 → 신호 기반 점수 매트릭스 전환.
 
-    Day 11+ (jh, decision-aware) — 신호 4개 → archetype 분류 → 점수 보정 추가.
+    Day 11+ — 신호 4개 → archetype 분류 → 점수 보정 추가.
         예: target_leakage_suspected → 보수적 모델(RF/LR/Ridge/Dummy) 가산, GBDT 배제.
         예: p_gg_n → 정규화 선형(LR/Ridge/Lasso) 가산, 트리/DL 배제.
         archetype 매칭 안 되면 (clean_balanced) 기존 점수 그대로.
@@ -246,33 +243,27 @@ def score(state: Any, recipes: list[dict[str, Any]]) -> dict[str, Any]:
     profile = getattr(state, "data_profile", None) or {}
     archetype_info = profile.get("archetype") or {"primary": None, "matched": [], "expected": {}}
 
-    if state.category == "tabular_dl":
-        # DL 카테고리는 archetype 영향 받지 않음 (트랜스포머 3 종 비교가 의도)
-        top3 = ["FTTransformer", "TabTransformer", "TabPFN"]
-        rationale = "DL 카테고리 — 트랜스포머 3종 비교"
-        model_scores: dict[str, float] = {}
+    signals = _extract_signals(state)
+    model_scores = _score_ml_models(signals)
+    # 점수 내림차순 + 동점 시 모델명 알파벳 순 (결정적)
+    ranked = sorted(model_scores.items(), key=lambda kv: (-kv[1], kv[0]))
+
+    # archetype 보정 — 데이터 archetype 에 맞는 모델 강제·배제
+    ranked_after, adjust_notes = _apply_archetype_constraints(ranked, archetype_info)
+
+    top3 = [name for name, _ in ranked_after[:3]]
+    base_rationale = _build_rationale(signals, top3)
+
+    # archetype 매칭 결과를 사용자 가시 rationale 에 1 줄 추가
+    primary = archetype_info.get("primary")
+    if primary and primary != "clean_balanced" and adjust_notes:
+        rationale = (
+            f"{base_rationale} 데이터 archetype='{primary}' 으로 추가 보정: "
+            + "; ".join(adjust_notes)
+            + "."
+        )
     else:
-        signals = _extract_signals(state)
-        model_scores = _score_ml_models(signals)
-        # 점수 내림차순 + 동점 시 모델명 알파벳 순 (결정적)
-        ranked = sorted(model_scores.items(), key=lambda kv: (-kv[1], kv[0]))
-
-        # archetype 보정 — 데이터 archetype 에 맞는 모델 강제·배제
-        ranked_after, adjust_notes = _apply_archetype_constraints(ranked, archetype_info)
-
-        top3 = [name for name, _ in ranked_after[:3]]
-        base_rationale = _build_rationale(signals, top3)
-
-        # archetype 매칭 결과를 사용자 가시 rationale 에 1 줄 추가
-        primary = archetype_info.get("primary")
-        if primary and primary != "clean_balanced" and adjust_notes:
-            rationale = (
-                f"{base_rationale} 데이터 archetype='{primary}' 으로 추가 보정: "
-                + "; ".join(adjust_notes)
-                + "."
-            )
-        else:
-            rationale = base_rationale
+        rationale = base_rationale
 
     citations = [r["hash"] for r in recipes[:3] if r.get("hash")]
     baselines = _baselines_for(state)

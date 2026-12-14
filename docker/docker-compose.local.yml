@@ -1,0 +1,48 @@
+# =============================================================
+# docker-compose.local.yml — 로컬(localhost) 실행용 덮어쓰기 파일
+#
+# 사용법 (저장소 루트에서 cp .env.example .env 한 뒤):
+#   cd docker
+#   docker compose --env-file ../.env -f docker-compose.yml -f docker-compose.local.yml \
+#     --profile core up -d --build
+#   → http://localhost:8501
+#
+# 바꾸는 것
+#   - name: ada-local          → 볼륨·네트워크 이름을 ada-local 로 고정
+#   - image: ada-local/*:dev   → ghcr.io 이미지를 내려받지 않고 로컬에서 빌드
+#   - TORCH_REQ                → 맥 arm64 에서도 설치되는 CPU torch
+# ports 는 여기서 다시 쓰지 않는다 (compose 는 ports 를 덮어쓰지 않고 이어 붙임).
+# =============================================================
+name: ada-local
+
+x-local-worker: &local-worker
+  build:
+    args:
+      TORCH_REQ: requirements/torch-cpu-local.txt
+  image: ada-local/ada-worker:dev
+  environment:
+    MLFLOW_TRACKING_URI: "file:///app/models_cache/mlruns"
+    HF_HUB_OFFLINE: "1"
+
+services:
+  api:
+    build:
+      args:
+        TORCH_REQ: requirements/torch-cpu-local.txt
+    image: ada-local/ada-api:dev
+    environment:
+      MLFLOW_TRACKING_URI: "file:///app/models_cache/mlruns"
+      HF_HUB_OFFLINE: "1"
+
+  frontend:
+    image: ada-local/ada-frontend:dev
+
+  worker-pipeline:
+    <<: *local-worker
+    deploy:
+      resources:
+        limits:
+          memory: 2500M
+
+  worker-harness:
+    <<: *local-worker

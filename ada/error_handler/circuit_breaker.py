@@ -6,7 +6,7 @@
 
 기존 `ada/core/breaker.py` (pybreaker) 와 차이:
     - pybreaker = in-memory, 프로세스 1개 안에서만 상태 공유
-    - 본 모듈   = Redis 공유, 다중 worker / 다중 인스턴스 (VPS+백업) 상태 동기화
+    - 본 모듈   = Redis 공유, 다중 worker / 다중 인스턴스 상태 동기화
 
 상태 전이:
     CLOSED → (failure_threshold 회 연속 실패) → OPEN

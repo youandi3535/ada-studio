@@ -1,24 +1,21 @@
 """agents.feature_engineer — Day 0 dispatcher 패턴.
 
 카테고리별 step 적용은 ``handlers/{cat}/preprocessor.apply(df, plan, state)`` 가 담당.
-수정 권한: **HJ 단독** (dispatcher).
 """
 
 from __future__ import annotations
 
 import uuid
 
-import agents.handlers.anomaly  # noqa: F401
 import agents.handlers.tabular  # noqa: F401
-import agents.handlers.timeseries  # noqa: F401
 from ada.core.state import PipelineState
 from agents.base import BaseAgent
 from agents.handlers import get_handler
 from agents.handlers.common.shared import load_dataframe_from_state
-from tools.minio_tool import get_minio_client
+from tools.file_store import get_store
 
 
-# HJ 2026-06-11 — frontend G3 모달 라이브 피드용. before/after 컬럼 비교 + plan step 명을 Redis 에 publish.
+# frontend G3 모달 라이브 피드용. before/after 컬럼 비교 + plan step 명을 Redis 에 publish.
 # eda_agent.py 의 패턴 그대로. Redis 실패해도 본 흐름 영향 없음.
 def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
     if not job_id or not isinstance(partial, dict) or not partial:
@@ -31,7 +28,7 @@ def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
         pass
 
 
-# HJ 2026-06-11 — 전처리 plan step 이름 → 사용자 친화 한국어 라벨.
+# 전처리 plan step 이름 → 사용자 친화 한국어 라벨.
 # 매핑되지 않은 step 명은 원문 그대로 노출.
 _STEP_KO: dict[str, str] = {
     "polynomial_features": "다항 피처 (x², xy)",
@@ -58,7 +55,7 @@ _STEP_KO: dict[str, str] = {
 
 
 def _leakage_safe_fallback(df, plan, state):
-    """HJ 2026-06-15 — Fix 4: apply_split 예외 시 누수 있는 full apply() 대신 인라인 안전 분할.
+    """Fix 4: apply_split 예외 시 누수 있는 full apply() 대신 인라인 안전 분할.
 
     위치 기반 train/val 분할 → train 으로만 apply()(fit) → val 은 카테고리 transform-only.
     성공 시 (df_concat, new_state) 반환(leakage_safe_split 경계 기록 → training 위치분할 소비).
@@ -144,11 +141,10 @@ def _leakage_safe_fallback(df, plan, state):
         return None
 
 
-# ── 자동 피처선택 (P1-2, HJ 2026-06-16) ──────────────────────────
+# ── 자동 피처선택 (P1-2) ──────────────────────────
 # 고차원·중복 피처를 에이전트가 스스로 정리(사용자 개입 0). 회귀 위험을 최소화하기 위해
 # 무감독·누수0·보수적으로만 한다:
 #   · 타깃과 무관한 상수(분산 0)·완전중복(|corr|≥0.99)만 제거 → 타깃 기반 선택의 누수 없음.
-#   · tabular 만 적용(timeseries 는 lag 자기상관, anomaly 는 PCA 로 이미 차원관리).
 #   · 수치 피처 20개 미만이면 skip(선택 의미 없음), 50% 초과 제거는 위험으로 보고 skip.
 #   · 어떤 예외든 원본 df 반환(graceful) → "오늘보다 나쁠 수 없음".
 _FS_MIN_FEATURES = 20
@@ -214,7 +210,7 @@ class FeatureEngineerAgent(BaseAgent):
             except Exception as e:
                 return state.with_update(error=f"데이터 로딩 실패: {e}", next_agent="error_recovery")
 
-            # HJ 2026-06-11 — 파생 피처 추적: handler 실행 전 원본 컬럼 캡처.
+            # 파생 피처 추적: handler 실행 전 원본 컬럼 캡처.
             # frontend G3 모달이 before/after 비교로 신규 컬럼·증가량 노출.
             _before_cols: list[str] = []
             try:
@@ -230,7 +226,7 @@ class FeatureEngineerAgent(BaseAgent):
             except Exception as e:  # noqa: BLE001
                 self.logger.debug("fe_before_capture_failed", error=str(e))
 
-            # Day 11 (jh) — leakage-safe 진입점 우선 시도.
+            # Day 11 — leakage-safe 진입점 우선 시도.
             # apply_split 이 등록돼 있으면 split-first → train fit → val transform
             # 흐름으로 fitted statistics 가 train 에만 갇히도록 강제.
             # 미등록이면 기존 apply 폴백 (회귀 방지).
@@ -277,7 +273,7 @@ class FeatureEngineerAgent(BaseAgent):
                             cat_extras = dict(extras.get(cat_key, {}))
                             split_meta = dict(cat_extras.get("leakage_safe_split") or {})
                             split_meta["train_row_count_for_reorder"] = n_tr
-                            # HJ 2026-06-15 — Fix 1: val_row_count 도 기록해야 _leakage_split_bounds 가
+                            # Fix 1: val_row_count 도 기록해야 _leakage_split_bounds 가
                             #   경계를 완성(둘 다 필요)한다. 누락 시 None → 무작위 재분할 누수 폴백.
                             split_meta["val_row_count"] = n_val
                             cat_extras["leakage_safe_split"] = split_meta
@@ -301,7 +297,7 @@ class FeatureEngineerAgent(BaseAgent):
                     used_leakage_safe = False
 
             if not used_leakage_safe and handler is not None:
-                # HJ 2026-06-15 — Fix 4: full apply()(전체 fit_transform=누수) 직전, 인라인 안전 분할
+                # Fix 4: full apply()(전체 fit_transform=누수) 직전, 인라인 안전 분할
                 #   폴백을 먼저 시도. 성공 시 누수 없이 진행, 실패(None)면 기존 full apply()로 폴백.
                 _safe = _leakage_safe_fallback(df, state.preprocessing_plan or [], state)
                 if _safe is not None:
@@ -331,14 +327,14 @@ class FeatureEngineerAgent(BaseAgent):
                         n_dup=_fs_meta.get("n_dup"),
                     )
 
-            # HJ 2026-06-11 — handler 적용 후 신규 컬럼 추출 + plan step 명 한국어 매핑 → publish.
+            # handler 적용 후 신규 컬럼 추출 + plan step 명 한국어 매핑 → publish.
             # 사용자가 G3 모달에서 어떤 파생 피처가 어떻게 생성됐는지 라이브로 확인.
             try:
                 _after_cols = [str(c) for c in df.columns]
                 _before_set = set(_before_cols)
                 _after_set = set(_after_cols)
                 _new_cols = [c for c in _after_cols if c not in _before_set]
-                # HJ 2026-06-22 — 제거 컬럼도 추적. 피처 엔지니어링은 신규 추가 + 일부 제거(인코딩 원본·
+                # 제거 컬럼도 추적. 피처 엔지니어링은 신규 추가 + 일부 제거(인코딩 원본·
                 #   상수·중복)를 동시에 하므로 net 증감(원본→최종)은 '신규 - 제거'다. 제거 개수를 표시하지
                 #   않으면 "원본 12 → 13 (신규 3)" 처럼 산수가 안 맞아 보여(실제론 12-2+3=13) 사용자가
                 #   수치를 의심하게 된다 → 제거 개수/목록을 함께 publish 해 일관성·신뢰성 확보.
@@ -372,7 +368,7 @@ class FeatureEngineerAgent(BaseAgent):
                 self.logger.warning("fe_partial_publish_failed", error=str(e))
 
             object_name = f"processed/{state.job_id}/{uuid.uuid4().hex}.parquet"
-            get_minio_client().save_dataframe(df, object_name, fmt="parquet")
+            get_store().save_dataframe(df, object_name, fmt="parquet")
             new_state = state.with_update(preprocessed_data_id=object_name, next_agent="gate_model_strategy")
 
             # Phase 1.4 — ReportContext ④ features 적립.

@@ -73,59 +73,11 @@ _FALLBACK_DEFAULTS: dict[str, list[dict[str, Any]]] = {
             "score": 0.75,
         },
     ],
-    "tabular_dl": [
-        {
-            "id": 1,
-            "title": "Transformer 계열 비교",
-            "models": ["FTTransformer", "TabTransformer", "TabPFN"],
-            "rationale": "어텐션 기반 3종 모델로 피처 간 복잡한 상호작용을 학습하고 최적 아키텍처를 자동 선정합니다.",
-            "score": 0.8,
-        },
-        {
-            "id": 2,
-            "title": "MLP 경량 딥러닝",
-            "models": ["ResNet", "MLP", "TabPFN"],
-            "rationale": "Transformer 대비 빠른 학습 속도와 간단한 튜닝으로 안정적인 예측 성능을 제공합니다.",
-            "score": 0.7,
-        },
-    ],
-    "timeseries": [
-        {
-            "id": 1,
-            "title": "통계 + 딥러닝 혼합",
-            "models": ["SARIMA", "Prophet", "TFT"],
-            "rationale": "해석 가능한 통계 모델과 딥러닝을 결합해 단기·중기 예측 모두에서 균형 잡힌 성능을 냅니다.",
-            "score": 0.85,
-        },
-        {
-            "id": 2,
-            "title": "딥러닝 장기 예측",
-            "models": ["TFT", "PatchTST", "Informer"],
-            "rationale": "Transformer 계열로 긴 시계열 의존성을 학습해 장기 예측에서 높은 정확도를 기대할 수 있습니다.",
-            "score": 0.7,
-        },
-    ],
-    "anomaly_detection": [
-        {
-            "id": 1,
-            "title": "고전 이상탐지 앙상블",
-            "models": ["IsolationForest", "LOF", "OneClassSVM"],
-            "rationale": "3종 모델의 이상 점수를 앙상블해 오탐률을 낮추고 라벨 없이도 임계값을 자동 설정합니다.",
-            "score": 0.85,
-        },
-        {
-            "id": 2,
-            "title": "딥러닝 재구성 탐지",
-            "models": ["AutoEncoder", "TranAD", "AnomalyTransformer"],
-            "rationale": "정상 패턴을 학습한 AutoEncoder로 재구성 오차가 큰 샘플을 이상치로 판별합니다.",
-            "score": 0.7,
-        },
-    ],
 }
 
 
 class ModelStrategyProposerAgent(BaseGate):
-    """G4 — 모델 전략 (예: '경량 ML 3종 비교' vs '트랜스포머 1종 강화')."""
+    """G4 — 모델 전략 (예: '경량 ML 3종 비교' vs '부스팅 강화')."""
 
     gate_code = "G4"
     model_name = "claude-opus-4-6"
@@ -212,7 +164,7 @@ class ModelStrategyProposerAgent(BaseGate):
         chosen: dict[str, Any] | None = None
         if isinstance(custom, str) and custom.strip():
             chosen = {"title": custom.strip(), "models": [], "is_custom": True}
-            # HJ 2026-06-11 (jh 대행) — 멱등 부착 (resume 누적 오염 수정)
+            # 멱등 부착 (resume 누적 오염 수정)
             from agents.gates._intent import append_intent_tag
 
             updates["user_intent"] = append_intent_tag(state.user_intent, "모델 전략", custom)

@@ -15,7 +15,6 @@ LLM 한테 *어떤 카탈로그 디자인이 이 데이터·분석방향에 가�
       → LLMDesigner().pick_design(slide, ctx, candidates)  # LLM 1개 선택
       → 선택된 TemplateSpec.draw(...) 호출
 
-HJ 영역. carrier 측 LLM 진입점.
 """
 
 from __future__ import annotations

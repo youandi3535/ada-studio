@@ -1,14 +1,11 @@
 """agents.eda_agent — Day 0 dispatcher 패턴.
 
 카테고리별 차트 생성은 ``handlers/{cat}/eda.charts(df, state)`` 가 담당.
-수정 권한: **HJ 단독** (dispatcher).
 """
 
 from __future__ import annotations
 
-import agents.handlers.anomaly  # noqa: F401
 import agents.handlers.tabular  # noqa: F401
-import agents.handlers.timeseries  # noqa: F401
 from ada.core.state import PipelineState
 from agents.base import BaseAgent
 from agents.handlers import get_handler
@@ -16,7 +13,7 @@ from agents.handlers.common.shared import load_dataframe_from_state
 
 
 def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
-    """HJ 2026-06-10 — orchestrator.runner.publish_stage_partial 로 안전 위임.
+    """orchestrator.runner.publish_stage_partial 로 안전 위임.
 
     import 실패·Redis 실패 어떤 경우에도 본 agent 흐름에 영향 주지 않음.
     """
@@ -30,7 +27,7 @@ def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
         pass
 
 
-# HJ 2026-06-12 — C′-1: EDA 규칙 인사이트 계산을 모듈 함수로 추출(노드 + prefetch 선계산 공유).
+# C′-1: EDA 규칙 인사이트 계산을 모듈 함수로 추출(노드 + prefetch 선계산 공유).
 #   df + target_column 만 의존(주제·방향 무관) → 2단계 주제 선택 중 백그라운드 선계산 가능.
 def compute_eda_rule_insights(df, target_column) -> list[str]:
     """EDA 규칙 기반 인사이트(결측·상관·클래스분포·분포비대칭 4축) → 자연어 문장 리스트."""
@@ -186,7 +183,7 @@ def _eda_insights_cache_set(job_id, category, target_column, insights) -> None:
 
 class EDAAgent(BaseAgent):
     uses_llm = False
-    # HJ 2026-06-16 — KB eda_template 재사용(분석 윤색 컨텍스트). rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.
+    # KB eda_template 재사용(분석 윤색 컨텍스트). rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.
     uses_db_session = True
     rag_reader = True
 
@@ -214,7 +211,7 @@ class EDAAgent(BaseAgent):
                 },
             )
 
-            # HJ 2026-06-12 (마스터 지시) — 조기 발행: 차트(병목)·LLM 윤색(120~160초) 을 기다리지 않고,
+            # (마스터 지시) — 조기 발행: 차트(병목)·LLM 윤색(120~160초) 을 기다리지 않고,
             #   df 기반 규칙 인사이트(결측·상관·클래스·skew)를 즉시 publish → 모달 5초 후 실제 분석 글 표시.
             #   이후 아래에서 차트/LLM 윤색이 끝나면 정밀 인사이트로 교체 publish 한다(무중단).
             try:
@@ -236,7 +233,7 @@ class EDAAgent(BaseAgent):
             if handler is not None:
                 try:
                     result = handler(df, state) or []
-                    # HJ 2026-06-11 (jh 대행) — (paths, meta) 튜플 반환 허용.
+                    # (paths, meta) 튜플 반환 허용.
                     # meta: list[dict] (EDAChart 필드 — x/finding/numbers/title_ko 등).
                     # 기존 핸들러 (paths 만 반환) 는 그대로 호환.
                     if isinstance(result, tuple) and len(result) == 2:
@@ -259,7 +256,7 @@ class EDAAgent(BaseAgent):
                 },
             )
 
-            # HJ 2026-06-10 — EDA 데이터 인사이트 추출 (1단계 도메인 분석처럼 사용자에게 의미 설명).
+            # EDA 데이터 인사이트 추출 (1단계 도메인 분석처럼 사용자에게 의미 설명).
             # 결측·상관·클래스 분포·분포 비대칭 4개 축으로 quick analysis → 자연어 문장 N개 생성.
             # eda_template KB — 동일 카테고리 과거 EDA 템플릿 재사용(best-effort, 인용 카운트).
             _eda_ctx = f"G2 EDA·{state.category}"
@@ -276,7 +273,7 @@ class EDAAgent(BaseAgent):
                 pass
             insights = compute_eda_rule_insights(df, state.target_column)
             if insights:
-                # HJ 2026-06-12 — C′-1: prefetch 가 주제 선택 중 미리 만든 EDA 윤색 인사이트가 있으면 LLM 스킵.
+                # C′-1: prefetch 가 주제 선택 중 미리 만든 EDA 윤색 인사이트가 있으면 LLM 스킵.
                 #   EDA 인사이트는 방향/주제와 무관(df+category+target만 의존) → resume 전 선계산 → 120~160초 절감.
                 #   캐시 miss(미완·카테고리 변경)면 기존대로 그 자리에서 LLM 윤색(폴백).
                 cached = _eda_insights_cache_get(state.job_id, state.category, state.target_column)
@@ -314,7 +311,7 @@ class EDAAgent(BaseAgent):
             )
 
             # Phase 1.4 — ReportContext ⑤ eda 적립.
-            # HJ 2026-06-11 (jh 대행) — 핸들러가 meta 를 주면 그대로 사용 (path 기준 매칭),
+            # 핸들러가 meta 를 주면 그대로 사용 (path 기준 매칭),
             # 없으면 기존처럼 빈 메타. (구주석의 ChartAnnotator 는 미구현 — meta 채널로 대체)
             try:
                 _meta_by_path = {str(m.get("path", "")): m for m in charts_meta if isinstance(m, dict)}

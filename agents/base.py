@@ -29,7 +29,7 @@ from agents.personas import get_persona
 def _ollama_num_thread() -> int:
     """Ollama num_thread 를 실제 가용 코어 수로 상한 건 값.
 
-    HJ 2026-06-22 — 설정값(settings.ollama_num_thread, 기본 14)을 그대로 쓰면 저코어 VPS
+    설정값(settings.ollama_num_thread, 기본 14)을 그대로 쓰면 저코어 서버
     (예: 2~4 vCPU)에서 코어보다 많은 스레드가 떠 oversubscription(컨텍스트 스위칭·캐시 thrash)
     으로 추론이 오히려 느려진다. 가용 코어 수보다 크면 (1 코어는 OS/다른 컨테이너 여유로 남겨)
     상한을 건다. dev 16T 머신에선 min(14, 16-1)=14 로 불변(회귀 없음).
@@ -45,7 +45,7 @@ def _ollama_num_thread() -> int:
 def _mark_analysis_active(ttl: int = 300) -> None:
     """Ollama 호출 직전 'ada:analysis_active'(ttl 초) 를 set → harness 데몬이 RAM 을 분석에 양보(스캔 스킵).
 
-    HJ 2026-06-22 — 양보 신호를 워커 publish_progress 한 곳에만 두면, API 컨테이너에서 도는 Ollama 호출
+    양보 신호를 워커 publish_progress 한 곳에만 두면, API 컨테이너에서 도는 Ollama 호출
     (G2 분석방향 endpoint·G3 prefetch 등)이 플래그를 못 켜 harness 가 양보하지 않고 경합 → 모델 swap →
     타임아웃 나던 갭이 생긴다. 모든 Ollama 진입점(_call_llm_ollama*)에서 set 하므로 worker·api 어느
     컨테이너가 모델을 쓰든 일관 적용된다. ttl 은 호출 간격보다 길게 둬(연속 호출이 갱신) 분석 중 만료를
@@ -58,7 +58,7 @@ def _mark_analysis_active(ttl: int = 300) -> None:
         pass
 
 
-# HJ 2026-06-09 G1 단축 T — module-level stop 토큰 (Ollama 호출 공통).
+# G1 단축 T — module-level stop 토큰 (Ollama 호출 공통).
 # γ streaming 호출에서도 동일 사용.
 _OLLAMA_STOP_TOKENS: list[str] = [
     "```",  # markdown fence
@@ -72,7 +72,7 @@ _OLLAMA_STOP_TOKENS: list[str] = [
 
 
 # ---------------------------------------------------------------------------
-# HJ 2026-06-14 — 재시도(rollback) 회차별 시드 — "재시도해도 수치값이 안 변함" 버그 수정.
+# 재시도(rollback) 회차별 시드 — "재시도해도 수치값이 안 변함" 버그 수정.
 # ---------------------------------------------------------------------------
 # 4단계(baseline 미달) / 5단계(임계 미달) 자동 롤백은 전처리·피처·HPO 를 다시 돌리지만,
 # 코드 전반이 seed=42 / random_state=42 로 고정돼 있어 동일 데이터에서 HPO 탐색·train/val
@@ -88,7 +88,7 @@ def reloop_seed(state: Any, base: int = 42) -> int:
 
 
 # ---------------------------------------------------------------------------
-# HJ 2026-06-13 — 백그라운드 인사이트 윤색 (critical path 제거).
+# 백그라운드 인사이트 윤색 (critical path 제거).
 # ---------------------------------------------------------------------------
 # G4 등에서 _dynamic_insights(Claude 윤색)를 `await` 하면 다음 agent 전진이
 # 윤색(최대 30초)만큼 막힌다. 윤색 결과는 모달 표시 전용(job_id+key 주면
@@ -115,7 +115,7 @@ async def drain_background_insights(timeout: float = 25.0) -> None:
         pass
 
 
-# HJ 2026-06-16 — agent_runs 감사 로그(세션 미주입 경로) 전용 회로차단기.
+# agent_runs 감사 로그(세션 미주입 경로) 전용 회로차단기.
 #   _persist_agent_run_isolated 는 그래프 노드(self.session=None)마다 전용 단명 세션으로 DB 에 연결한다.
 #   DB 가 닿지 않는 환경(로컬 테스트·오프라인·일시 장애)에서 매 에이전트가 느린 연결을 반복하면 파이프라인이
 #   체감상 멈춘다. → 1회 시도에 타임아웃을 두고, 실패하면 일정 시간(쿨다운) 동안 시도를 건너뛴다.
@@ -133,7 +133,7 @@ class BaseAgent(abc.ABC):
     # True 로 설정한 에이전트는 use_ollama_for_analysis 설정과 무관하게
     # Anthropic API 를 우선 사용한다 (G4 모델 전략 이후 단계).
     use_anthropic_api: bool = False
-    # HJ 2026-06-16 — self.session 주입 대상 표시(safe_node 가 보고 세션을 꽂아줌).
+    # self.session 주입 대상 표시(safe_node 가 보고 세션을 꽂아줌).
     #   uses_db_session=True: 그래프 실행 시 전용 DB 세션을 주입받아 self.session 으로 DB 읽기/쓰기 가능.
     #     (data_profiler=Job 영속, self_learning=distillation/KB 성장 — 분석 동작 무변경·additive)
     #   rag_reader=True: self.session 으로 KB/RAG 를 읽어 '분석 결과 자체'를 바꾸는 에이전트.
@@ -283,7 +283,7 @@ class BaseAgent(abc.ABC):
         start = time.perf_counter()
         run_id = uuid.uuid4()
         if self.session is not None:
-            # HJ 2026-06-16 — 주입 세션의 audit INSERT 는 best-effort. DB 일시 장애로 분석이
+            # 주입 세션의 audit INSERT 는 best-effort. DB 일시 장애로 분석이
             #   실패 처리되지 않도록 try/except 로 감싼다(감사 로그 < 분석 성공).
             try:
                 self.session.add(
@@ -353,7 +353,7 @@ class BaseAgent(abc.ABC):
             # Day 11 — per-agent KB 인용 횟수 (KP9 정확도)
             kb_count = get_kb_citation_count()
             if self.session is not None:
-                # HJ 2026-06-16 — 주입 세션의 audit UPDATE 도 best-effort(분석 성공 우선).
+                # 주입 세션의 audit UPDATE 도 best-effort(분석 성공 우선).
                 try:
                     row = await self.session.get(AgentRun, run_id)
                     if row is not None:
@@ -374,7 +374,7 @@ class BaseAgent(abc.ABC):
                 except Exception as e:  # noqa: BLE001
                     self.logger.debug("agent_run_end_update_failed", error=str(e))
             else:
-                # HJ 2026-06-16 — 세션 미주입(그래프 노드는 self.session=None)이어도 agent_runs
+                # 세션 미주입(그래프 노드는 self.session=None)이어도 agent_runs
                 #   감사 로그는 남긴다. 분석용 self.session(주입 시 RAG/KB·다른 DB 쓰기까지 활성화됨)과
                 #   완전히 분리된 전용 단명 세션으로 '완료 1행'만 commit → RAG/KB/models/outputs 등
                 #   다른 self.session 게이트 코드에는 일절 영향 없음(누수 0, audit 전용).
@@ -479,7 +479,7 @@ class BaseAgent(abc.ABC):
         temperature: float = 0.2,
         model_name: Optional[str] = None,
         json_mode: bool = False,
-        # HJ 2026-06-14 — json_mode 시 Ollama format=json 강제 여부. False 면 미강제 →
+        # json_mode 시 Ollama format=json 강제 여부. False 면 미강제 →
         #   모델이 '5개 생성' 지시를 더 잘 따름(format=json 의 조기 종료 회피). 펜스제거·한국어가드는 유지.
         force_json: bool = True,
         on_partial: Any = None,  # Callable[[str], None] — Ollama streaming 시만 활용
@@ -509,7 +509,7 @@ class BaseAgent(abc.ABC):
         #   2. use_ollama_for_analysis=True 면 Ollama (qwen2.5:7b 기본 — 서버 성능 한계)
         #   3. anthropic_api_key 있으면 Anthropic API
         #   4. fallback: Claude CLI
-        # HJ 2026-06-11 — force_backend 로 단계별 백엔드 강제 (G1~3 Ollama / G4~6 Claude).
+        # force_backend 로 단계별 백엔드 강제 (G1~3 Ollama / G4~6 Claude).
         if force_backend == "ollama":
             use_ollama = True
         elif force_backend == "anthropic":
@@ -519,7 +519,7 @@ class BaseAgent(abc.ABC):
             use_ollama = getattr(settings, "use_ollama_for_analysis", False) and not force_anthropic
         try:
             if use_ollama:
-                # HJ 2026-06-09 G1 단축 γ — on_partial 콜백이 있으면 streaming 사용
+                # G1 단축 γ — on_partial 콜백이 있으면 streaming 사용
                 if on_partial is not None:
                     text = await self._call_llm_ollama_streaming(
                         system_prompt=full_system,
@@ -569,7 +569,7 @@ class BaseAgent(abc.ABC):
 
         if json_mode:
             text = self._strip_md_fence(text)
-        # HJ 2026-06-09 — 한국어 강제 가드 (응답 수신 후 한자 자동 제거).
+        # 한국어 강제 가드 (응답 수신 후 한자 자동 제거).
         # with_korean_guard (system prompt) + 응답 단계 strip 의 이중 안전망.
         # qwen2.5:7b 가 가끔 한자 섞어 응답하는 경우 (영문 컬럼명 입력 등) 대응.
         # 한자 발견 시: 로그 경고 + strip_cjk_han 으로 한자만 제거 (한국어 문장 보존).
@@ -731,11 +731,11 @@ class BaseAgent(abc.ABC):
         import urllib.error as _ue
         import urllib.request as _ur
 
-        _mark_analysis_active()  # HJ 2026-06-22 — Ollama 사용 신호 → harness RAM 양보(worker·api 공통)
+        _mark_analysis_active()  # Ollama 사용 신호 → harness RAM 양보(worker·api 공통)
         base_url = settings.ollama_base_url.rstrip("/")
         model = settings.ollama_model_analysis
 
-        # HJ 2026-06-09 — G1 단축 T: stop 토큰은 module-level _OLLAMA_STOP_TOKENS 사용.
+        # G1 단축 T: stop 토큰은 module-level _OLLAMA_STOP_TOKENS 사용.
         _body: dict[str, Any] = {
             "model": model,
             "messages": [
@@ -743,7 +743,7 @@ class BaseAgent(abc.ABC):
                 {"role": "user", "content": user_prompt},
             ],
             "stream": False,
-            # HJ 2026-06-11 — 모델을 30분 메모리 상주시켜 G1→G2→G3 간 재로드(콜드스타트) 방지.
+            # 모델을 30분 메모리 상주시켜 G1→G2→G3 간 재로드(콜드스타트) 방지.
             #   콜드스타트가 G2 재작성 타임아웃의 주원인 → 워밍 유지로 후속 호출 대폭 단축.
             "keep_alive": "30m",
             "options": {
@@ -755,7 +755,7 @@ class BaseAgent(abc.ABC):
                 "stop": _OLLAMA_STOP_TOKENS,
             },
         }
-        # HJ 2026-06-14 — json_mode 면 Ollama 네이티브 JSON 강제(format=json).
+        # json_mode 면 Ollama 네이티브 JSON 강제(format=json).
         #   qwen2.5:7b 가 JSON 앞뒤로 설명·markdown 을 섞어 _parse_json 실패→정적 폴백(1줄)으로
         #   떨어지던 문제를 차단. 모델이 유효 JSON 완성까지 생성하도록 보장.
         #   단 force_json=False 면 미강제 — format=json 이 'valid JSON 이면 조기 종료'를 유발해
@@ -776,7 +776,7 @@ class BaseAgent(abc.ABC):
             try:
                 with _ur.urlopen(req, timeout=settings.ollama_timeout_sec) as resp:
                     data = _json.loads(resp.read())
-                # HJ 2026-06-12 — Ollama 네이티브 타이밍 메트릭 로깅 (병목 진단).
+                # Ollama 네이티브 타이밍 메트릭 로깅 (병목 진단).
                 #   load=콜드스타트(모델 로딩), prompt_eval=입력 처리, eval=토큰 생성.
                 #   나노초→밀리초 환산. 어느 구간이 wall-clock 을 먹는지 식별용.
                 try:
@@ -847,7 +847,7 @@ class BaseAgent(abc.ABC):
         max_tokens: int = 4096,
         temperature: float = 0.2,
     ) -> str:
-        """HJ 2026-06-09 G1 단축 γ — Ollama streaming 호출 + partial 콜백.
+        """G1 단축 γ — Ollama streaming 호출 + partial 콜백.
 
         Ollama /api/chat 의 stream=true 로 토큰 단위 응답 받음. 매 chunk 도착 시점에
         on_partial(누적 텍스트) 호출. 호출자는 누적 텍스트에서 필드 등장 시점을 감지해
@@ -863,7 +863,7 @@ class BaseAgent(abc.ABC):
         import urllib.error as _ue
         import urllib.request as _ur
 
-        _mark_analysis_active()  # HJ 2026-06-22 — Ollama 사용 신호 → harness RAM 양보(worker·api 공통)
+        _mark_analysis_active()  # Ollama 사용 신호 → harness RAM 양보(worker·api 공통)
         base_url = settings.ollama_base_url.rstrip("/")
         model = settings.ollama_model_analysis
         payload = _json.dumps(
@@ -874,7 +874,7 @@ class BaseAgent(abc.ABC):
                     {"role": "user", "content": user_prompt},
                 ],
                 "stream": True,
-                # HJ 2026-06-15 — non-streaming 과 동일하게 모델 30분 상주(콜드스타트 방지).
+                # non-streaming 과 동일하게 모델 30분 상주(콜드스타트 방지).
                 #   _dynamic_insights 가 streaming 으로 전환되며 단계 간 재로드가 생기지 않게 유지.
                 "keep_alive": "30m",
                 "options": {
@@ -1011,7 +1011,7 @@ class BaseAgent(abc.ABC):
             return json.loads(text)
         except Exception:
             pass
-        # HJ 2026-06-14 — Ollama 가 JSON 앞뒤로 설명을 붙이는 경우 복구:
+        # Ollama 가 JSON 앞뒤로 설명을 붙이는 경우 복구:
         #   본문에서 배열([...]) → 객체({...}) 순으로 최외곽 substring 을 추출해 재파싱.
         #   format=json 이 1차 방어, 이 복구가 2차 방어. 기존 성공 케이스는 위에서 이미 반환.
         for opener, closer in (("[", "]"), ("{", "}")):
@@ -1033,7 +1033,7 @@ class BaseAgent(abc.ABC):
         job_id: str | None = None,
         key: str | None = None,
     ) -> None:
-        """HJ 2026-06-13 — `_dynamic_insights` 를 백그라운드로 실행(critical path 제거).
+        """`_dynamic_insights` 를 백그라운드로 실행(critical path 제거).
 
         규칙 기반 lines 의 즉시 발행 + Claude 윤색 후 교체 발행은 모두
         `_dynamic_insights` 가 job_id+key 로 수행하므로, 본 헬퍼는 그 코루틴을
@@ -1061,7 +1061,7 @@ class BaseAgent(abc.ABC):
         key: str | None = None,
         timeout_s: float | None = None,
     ) -> list[str]:
-        """규칙 기반 인사이트를 LLM 으로 항목별 동적 재작성 (HJ 2026-06-11 v2).
+        """규칙 기반 인사이트를 LLM 으로 항목별 동적 재작성.
 
         사실 헤더(라벨·컬럼·수치)는 보존, "—" 뒤 해석부만 항목별로 새로 생성.
         job_id+key 가 있으면 (1) 템플릿 즉시 발행(모달 빈칸 방지) → (2) LLM 재작성 →
@@ -1125,16 +1125,16 @@ class BaseAgent(abc.ABC):
             if fb == "anthropic":
                 timeout_s = 30.0
             else:
-                # HJ 2026-06-15 — ollama(qwen 7B·CPU, ~5 tok/s) 실측: EDA 8항목 윤색 total ~161s
+                # ollama(qwen 7B·CPU, ~5 tok/s) 실측: EDA 8항목 윤색 total ~161s
                 #   (prompt_eval 20~60s 고정비 + eval). 기존 상한 165s/공식 n*20 이 1~2초 차이로
                 #   wait_for 타임아웃 → dynamic_insights_llm_failed(error="") → 전 항목 템플릿 폴백.
                 #   prompt_eval 고정비 흡수 위해 base 120s, 항목 비례 n*22.
-                # HJ 2026-06-22 — 상한을 urlopen 타임아웃(settings.ollama_timeout_sec) 안쪽으로 동적 연동.
-                #   기존 하드코딩 210s 가 저성능 VPS 에서 윤색을 조기 절단(부분 템플릿 폴백)하던 것을 완화.
+                # 상한을 urlopen 타임아웃(settings.ollama_timeout_sec) 안쪽으로 동적 연동.
+                #   기존 하드코딩 210s 가 저성능 서버에서 윤색을 조기 절단(부분 템플릿 폴백)하던 것을 완화.
                 _cap = max(120.0, float(settings.ollama_timeout_sec) - 10.0)
                 timeout_s = min(_cap, max(120.0, len(prompt_items) * 22.0))
 
-        # HJ 2026-06-15 — 부분 성공 보존(전 단계 공통, 모두 ollama 윤색):
+        # 부분 성공 보존(전 단계 공통, 모두 ollama 윤색):
         #   ollama 를 streaming 으로 받아 on_partial 로 누적분을 보관 → 타임아웃/중단 시 그 시점까지
         #   완성된 `번호|해석` 줄만 LLM 글로 채택하고, 못 받은 항목은 아래 머지에서 템플릿 유지.
         #   끊긴 마지막 줄은 제거해 중간에 끊긴 문장이 노출되지 않게 한다(사용자 요구).

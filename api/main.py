@@ -23,7 +23,7 @@ log = get_logger("api")
 
 
 async def _ollama_warmup() -> None:
-    """HJ 2026-06-09 — G1 단축: Ollama 모델 사전 로드.
+    """G1 단축: Ollama 모델 사전 로드.
 
     qwen2.5:7b 첫 호출은 모델 가중치 로드로 +10~20s 비용. KEEP_ALIVE=30m 이라 두 번째부터는
     무료. 서버 시작 직후 짧은 ping 한 번으로 첫 사용자의 cold start 부담 제거.
@@ -73,13 +73,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     import asyncio as _asyncio
 
     log.info("api_startup", env=settings.environment)
-    # DB 초기화는 Alembic 책임. MinIO 버킷만 보장.
+    # DB 초기화는 Alembic 책임. 파일 저장소 폴더만 확인.
     try:
-        from tools.minio_tool import get_minio_client
+        from tools.file_store import get_store
 
-        get_minio_client()  # _ensure_bucket
+        get_store()  # ADA_STORE_DIR 확인 + 폴더 생성
     except Exception as e:
-        log.warning("minio_init_failed", error=str(e))
+        log.warning("file_store_init_failed", error=str(e))
     # G1 단축 — Ollama 모델 사전 로드 (fire-and-forget, startup 차단 안 함)
     _asyncio.create_task(_ollama_warmup())
     yield
@@ -96,14 +96,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="ADA v2 API",
     version="0.2.0",
-    description="Adaptive AutoAI Pipeline Agent — 27 에이전트 / 5게이트 HITL / 5종 산출물",
+    description="ADA — 정형 머신러닝 분석 에이전트 (게이트 HITL · PPT 산출물)",
     lifespan=lifespan,
 )
 
 # --- 미들웨어 -----------------------------------------------------------------
+# 이 API 를 부를 수 있는 화면 주소. 브라우저 요청은 Origin 헤더로 출처를 알린다.
+_ALLOWED_ORIGINS = sorted(
+    {
+        settings.frontend_url.rstrip("/"),
+        "http://localhost:8501",
+        "http://127.0.0.1:8501",
+        "http://localhost:8000",  # /docs (Swagger) 화면
+        "http://127.0.0.1:8000",
+    }
+)
+_UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:8501", "http://localhost:8000", "http://frontend:8501"],
+    allow_origins=_ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -120,6 +132,20 @@ app.add_middleware(
     same_site="lax",
     https_only=(settings.environment == "production"),
 )
+
+
+@app.middleware("http")
+async def origin_check_middleware(request: Request, call_next: Any) -> Any:
+    """다른 사이트가 사용자 브라우저로 몰래 보내는 쓰기 요청(CSRF)을 거부한다.
+
+    업로드·분석 시작은 로그인 없이 열려 있어, 아무 웹페이지나 localhost:8000 에 multipart
+    POST 를 보낼 수 있다(브라우저 사전 확인 없음). Origin 이 있는데 허용 목록에 없으면 403.
+    Origin 이 없는 요청(curl·서버 간 호출)은 브라우저 위조가 아니므로 통과시킨다.
+    """
+    origin = request.headers.get("origin")
+    if request.method in _UNSAFE_METHODS and origin and origin.rstrip("/") not in _ALLOWED_ORIGINS:
+        return JSONResponse(status_code=403, content={"error": "origin_not_allowed", "origin": origin[:200]})
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -177,53 +203,19 @@ async def generic_exc(request: Request, exc: Exception) -> JSONResponse:
 
 
 # --- 라우터 ------------------------------------------------------------------
+from api.routes import (  # noqa: E402
+    admin as admin_routes,
+    auth as auth_routes,
+    error_dashboard as error_dashboard_routes,
+)
+
 app.include_router(upload_routes.router, prefix="/upload", tags=["Upload"])
 app.include_router(pipeline_routes.router, prefix="/pipeline", tags=["Pipeline"])
-
-# SSE 진행률 (Day13)
-from api.routes import stream as stream_routes  # noqa: E402
-
-app.include_router(stream_routes.router, prefix="/stream", tags=["Stream"])
-
-# 인증/JWT (Day17)
-from api.routes import auth as auth_routes  # noqa: E402
-
 app.include_router(auth_routes.router, prefix="/auth", tags=["Auth"])
-
-# 자체학습 KB (Day19)
-from api.routes import kb as kb_routes  # noqa: E402
-
-app.include_router(kb_routes.router, prefix="/kb", tags=["KB"])
-
-# Prometheus metrics (Day 1)
-from api.routes import metrics as metrics_routes  # noqa: E402
-
-app.include_router(metrics_routes.router, tags=["Metrics"])
-
-# Admin audit + observability (Day 3)
-from api.routes import admin as admin_routes  # noqa: E402
-
+# 관리자 — 저장소 현황 (admin_dashboard.html)
 app.include_router(admin_routes.router, tags=["Admin"])
-
-# KPI 측정 — Day 10 (HJ)
-from api.routes import observability as observability_routes  # noqa: E402
-
-app.include_router(observability_routes.router)
-
-# 오류 자동처리 & KB 모니터링 대시보드
-from api.routes import error_dashboard as error_dashboard_routes  # noqa: E402
-
+# 하네스 — 오류 자동처리 패치 승인·KB 모니터링
 app.include_router(error_dashboard_routes.router)
-
-# 팀 Q&A 수집 & 조회 (KB 학습 원천)
-from api.routes import conversation_kb as conversation_kb_routes  # noqa: E402
-
-app.include_router(conversation_kb_routes.router)
-
-# 팀 Q&A KB 검색 (1순위 KB, 2순위 Claude 폴백)
-from api.routes import kb_search as kb_search_routes  # noqa: E402
-
-app.include_router(kb_search_routes.router)
 
 
 # --- 메타 ---------------------------------------------------------------------
@@ -241,8 +233,8 @@ async def version() -> dict[str, str]:
 async def root() -> dict[str, Any]:
     return {
         "name": "ADA v2",
-        "categories": ["tabular_ml", "tabular_dl", "timeseries", "anomaly_detection"],
-        "outputs": ["OUT-01", "OUT-02", "OUT-03", "OUT-04", "OUT-07"],
+        "categories": ["tabular_ml"],
+        "outputs": ["OUT-01"],
         "gates": ["G1", "G2", "G3", "G4", "G5", "G6"],
         "agents": 27,
     }

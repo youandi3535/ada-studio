@@ -45,24 +45,6 @@ CATEGORY_THEME: dict[str, dict[str, Any]] = {
         "accent_rgb": (147, 197, 253),
         "primary_hex": "#2563eb",
     },
-    "tabular_dl": {
-        "label_ko": "정형 DL",
-        "primary_rgb": (8, 145, 178),
-        "accent_rgb": (103, 232, 249),
-        "primary_hex": "#0891b2",
-    },
-    "timeseries": {
-        "label_ko": "시계열",
-        "primary_rgb": (22, 163, 74),
-        "accent_rgb": (134, 239, 172),
-        "primary_hex": "#16a34a",
-    },
-    "anomaly_detection": {
-        "label_ko": "이상 탐지",
-        "primary_rgb": (220, 38, 38),
-        "accent_rgb": (252, 165, 165),
-        "primary_hex": "#dc2626",
-    },
 }
 
 DEFAULT_THEME: dict[str, Any] = {
@@ -102,12 +84,12 @@ class OutputGenerator(abc.ABC):
         user_intent: str,
         eval_result: dict[str, Any] | None,
     ) -> str:
-        """생성 후 MinIO 경로 반환."""
+        """생성 후 저장소 키 반환."""
 
     def _upload(self, local_path: str) -> str:
-        from tools.minio_tool import get_minio_client
+        from tools.file_store import get_store
 
-        return get_minio_client().save_artifact(local_path, f"outputs/{self.output_code}", self.job_id)
+        return get_store().save_artifact(local_path, f"outputs/{self.output_code}", self.job_id)
 
     def _tmp(self) -> str:
         return tempfile.NamedTemporaryFile(
@@ -161,13 +143,13 @@ class OutputGenerator(abc.ABC):
             return {}
 
     def _download_chart(self, chart_path: str) -> str | None:
-        """MinIO/S3 경로의 차트를 로컬 PNG 로 받아 임시 파일 경로 반환."""
+        """저장소 키의 차트를 로컬 PNG 로 받아 임시 파일 경로 반환."""
         try:
-            from tools.minio_tool import get_minio_client
+            from tools.file_store import get_store
 
-            mc = get_minio_client()
-            key = mc.object_key(chart_path)
-            body = mc.download_bytes(key)
+            store = get_store()
+            key = store.object_key(chart_path)
+            body = store.download_bytes(key)
             tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png").name
             with open(tmp, "wb") as f:
                 f.write(body)
@@ -176,10 +158,10 @@ class OutputGenerator(abc.ABC):
             return None
 
     # ==============================================================
-    # HJ — 차트 다운로드 병렬화 헬퍼 (Method B)
+    # 차트 다운로드 병렬화 헬퍼 (Method B)
     # ==============================================================
     # 슬라이드 append/이미지 임베드 자체는 ms 단위이지만,
-    # MinIO 왕복 다운로드는 차트당 100~500ms 가 누적된다.
+    # 저장소 파일 읽기는 차트당 100~500ms 가 누적된다.
     # ThreadPoolExecutor 로 N 개 차트 다운로드를 동시에 수행하고,
     # 그 결과를 carrier 가 순차로 소비(슬라이드 append)하도록 분리.
     #
@@ -209,13 +191,13 @@ class OutputGenerator(abc.ABC):
             return list(ex.map(self._download_chart, chart_paths))
 
     def _download_chart_bytes(self, chart_path: str) -> bytes | None:
-        """MinIO/S3 경로의 차트를 raw bytes 로 반환 (HTML inline base64 용)."""
+        """저장소 키의 차트를 raw bytes 로 반환 (HTML inline base64 용)."""
         try:
-            from tools.minio_tool import get_minio_client
+            from tools.file_store import get_store
 
-            mc = get_minio_client()
-            key = mc.object_key(chart_path)
-            return mc.download_bytes(key)
+            store = get_store()
+            key = store.object_key(chart_path)
+            return store.download_bytes(key)
         except Exception:
             return None
 

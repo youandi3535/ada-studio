@@ -194,7 +194,7 @@ def insight_must_cite(
     """Day 8 guard — (a) numeric, (b) top feature, (c) 3-5 sentences, (d) Korean.
 
     Contract (Day 8): keyword-only default 인자만 추가 허용. 위치 인자 / 반환 키
-    변경 금지 (CS/NY/jh 핸들러 호환성 보호).
+    변경 금지 (카테고리 핸들러 핸들러 호환성 보호).
 
     Args:
         require_metric_keyword: True 면 "수치는 있으나 metric_names 와 무관한 숫자"

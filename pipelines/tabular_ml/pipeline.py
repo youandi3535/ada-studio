@@ -25,7 +25,7 @@ def _is_classification(y: Any) -> bool:
 
 
 def _build_model(model_name: str, task: str, params: dict[str, Any]) -> Any:
-    # Day 11 (jh) — 베이스라인 3종: Dummy / LogisticRegression / Ridge.
+    # Day 11 — 베이스라인 3종: Dummy / LogisticRegression / Ridge.
     # "강모델이 더미보다 얼마나 나은가" 격차가 모델 가치를 정의.
     if model_name == "Dummy":
         if task == "classification":
@@ -73,7 +73,7 @@ def _build_model(model_name: str, task: str, params: dict[str, Any]) -> Any:
     raise ValueError(f"Unknown model: {model_name}")
 
 
-# Day 11 (jh) — 베이스라인 식별 헬퍼. evaluator / insight 가 격차 계산 시 사용.
+# Day 11 — 베이스라인 식별 헬퍼. evaluator / insight 가 격차 계산 시 사용.
 BASELINE_MODELS: frozenset[str] = frozenset({"Dummy", "LogisticRegression", "Ridge"})
 
 
@@ -85,7 +85,7 @@ def is_baseline_model(model_name: str) -> bool:
 class TabularMLPipeline(BasePipeline):
     experiment_name = "ada-tabular-ml"
 
-    # Day 11 (jh) — 베이스라인 3종 추가. 학습 비용 거의 0, 비교 가치 큼.
+    # Day 11 — 베이스라인 3종 추가. 학습 비용 거의 0, 비교 가치 큼.
     SUPPORTED_MODELS = (
         "Dummy",
         "LogisticRegression",
@@ -212,7 +212,7 @@ class TabularMLPipeline(BasePipeline):
             return raw_positive
 
     def evaluate(self, model: Any, X_val: Any, y_val: Any, task: str) -> dict[str, float]:
-        """val 평가 — Day 11 (jh) 다중 지표 보강.
+        """val 평가 — Day 11 다중 지표 보강.
 
         분류 추가 지표:
           - val_pr_auc      : 불균형에 ROC AUC 보다 더 적합한 PR AUC
@@ -335,10 +335,10 @@ class TabularMLPipeline(BasePipeline):
         return metrics
 
     def save_model(self, model: Any, job_id: str, model_name: str) -> dict[str, str]:
-        """MinIO 저장 + MLflow 로깅 + SHA256."""
+        """파일 저장소 저장 + MLflow 로깅 + SHA256."""
         import joblib  # noqa: WPS433
 
-        from tools.minio_tool import get_minio_client
+        from tools.file_store import get_store
 
         with tempfile.NamedTemporaryFile(delete=False, suffix=".joblib") as f:
             joblib.dump(model, f.name)
@@ -347,7 +347,7 @@ class TabularMLPipeline(BasePipeline):
             with open(tmp, "rb") as fp:
                 sha = hashlib.sha256(fp.read()).hexdigest()  # R-704
             object_name = f"models/{job_id}/{model_name}.joblib"
-            minio_path = get_minio_client().upload_file(tmp, object_name)
+            minio_path = get_store().upload_file(tmp, object_name)
             try:
                 import mlflow.sklearn  # noqa: WPS433
 
@@ -379,7 +379,7 @@ class TabularMLPipeline(BasePipeline):
             scores.append(float(m.get(key, 0.0)))
         return {"fold_scores": scores, "mean": float(np.mean(scores)), "std": float(np.std(scores))}
 
-    # Day 11 (jh) — fold 별 모든 metric + mean + std 반환.
+    # Day 11 — fold 별 모든 metric + mean + std 반환.
     # train_with_cv 는 단일 primary metric mean 만 (Optuna HPO 용). evaluate_with_cv 는
     # evaluator 가 best_model 의 신뢰구간을 보고하기 위해 모든 metric 의 fold 통계 노출.
     def evaluate_with_cv(

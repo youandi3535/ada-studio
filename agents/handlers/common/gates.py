@@ -1,7 +1,7 @@
-"""agents.handlers.common.gates — 카테고리 무관 평가 게이트 원시도구 (HJ 단독).
+"""agents.handlers.common.gates — 평가 게이트 원시도구.
 
 단일 고정 임계의 한계를 보완하는 "상대·유의성" 기준의 공통 표준.
-각 카테고리 evaluator (tabular/timeseries/anomaly) 가 자기 지표·trivial baseline 에
+evaluator 가 자기 지표·trivial baseline 에
 맞춰 호출한다. 데이터마다 다른 trivial baseline(Dummy/naïve 등)을 그 변동성 기준으로
 "유의하게" 이겼는지 판정함으로써, 절대 임계가 데이터 형태(불균형·스케일·클래스수)에
 휘둘리는 문제를 보완한다.

@@ -1,6 +1,6 @@
 """agents.explainability — ExplainabilityAgent (Day11).
 
-v2 — GradCAM/Attention 제거. SHAP + 시계열 분해만 사용.
+SHAP 기반 설명가능성.
 SHAP 층화 샘플링(R-501) — 큰 데이터에서 stratified sample 1000 row.
 """
 
@@ -16,7 +16,7 @@ from ada.core.state import PipelineState
 from agents.base import BaseAgent
 
 
-# HJ 2026-06-11 — G5 모달 라이브 피드용.
+# G5 모달 라이브 피드용.
 def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
     if not job_id or not isinstance(partial, dict) or not partial:
         return
@@ -34,7 +34,7 @@ class ExplainabilityAgent(BaseAgent):
 
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
-            # HJ 2026-06-11 — G5 모달 라이브 피드: SHAP/시계열분해 시작 status publish.
+            # G5 모달 라이브 피드: SHAP 시작 status publish.
             _safe_publish_stage_partial(
                 state.job_id,
                 {
@@ -42,7 +42,7 @@ class ExplainabilityAgent(BaseAgent):
                     "g5_status": "SHAP·설명가능성 계산 중…",
                 },
             )
-            # HJ 2026-06-14 — ③ eval 단계에서 SHAP 를 eval LLM 과 병렬 선계산했으면
+            # ③ eval 단계에서 SHAP 를 eval LLM 과 병렬 선계산했으면
             #   (state.explanations) 재계산을 건너뛰고 publish 만 수행. 결과 비트 동일, ~30s 절감.
             _pre = getattr(state, "explanations", None)
             if isinstance(_pre, dict) and _pre:
@@ -50,12 +50,12 @@ class ExplainabilityAgent(BaseAgent):
             else:
                 artifacts = await self._compute_artifacts(state)
 
-            # HJ 2026-06-11 — G5 SHAP 상위 피처 자연어 인사이트 publish.
+            # G5 SHAP 상위 피처 자연어 인사이트 publish.
             # G2 의 eda_insights 패턴 — "SHAP 상위 피처: 'Age' (importance 0.32)" 형식.
             try:
                 _g5_shap_insights: list[str] = []
                 top = artifacts.get("shap_top_features") or []
-                # HJ 2026-06-15 — self-healing 서사: 1차 실패 → 자동 진단·복구 결과를 함께 보고.
+                # self-healing 서사: 1차 실패 → 자동 진단·복구 결과를 함께 보고.
                 _rec = artifacts.get("shap_recovery") or {}
                 if isinstance(top, list) and top:
                     if _rec.get("recovered"):
@@ -81,23 +81,7 @@ class ExplainabilityAgent(BaseAgent):
                     )
                     if _rec.get("root_cause"):
                         _g5_shap_insights.append(f"근본원인 진단: {_rec.get('root_cause')}")
-                # HJ 2026-06-16 — 키 정합 버그 수정: _timeseries_decompose 는 실제로
-                #   timeseries_decompose_path/period 를 반환하는데, 여기서 부재 키
-                #   (decomposition_path/seasonality_period)를 읽어 분해 메시지가 한 번도
-                #   안 뜨던 문제. 실제 키를 읽되 기존 별칭도 하위호환으로 함께 인정한다.
-                elif (
-                    artifacts.get("timeseries_decompose_path")
-                    or artifacts.get("period") is not None
-                    or artifacts.get("decomposition_path")
-                    or artifacts.get("seasonality_period") is not None
-                ):
-                    period = artifacts.get("period")
-                    if period is None:
-                        period = artifacts.get("seasonality_period")
-                    _g5_shap_insights.append(f"시계열 분해: 계절성 주기 {period} (추세·계절·잔차 분해 완료)")
-                elif artifacts.get("timeseries_decompose_error"):
-                    _g5_shap_insights.append(f"시계열 분해 실패: {str(artifacts['timeseries_decompose_error'])[:150]}")
-                # HJ 2026-06-13 — 윤색은 단순 작업이라 Ollama+백그라운드로 (토큰 절약 + critical path 제거).
+                # 윤색은 단순 작업이라 Ollama+백그라운드로 (토큰 절약 + critical path 제거).
                 #   SHAP 계산 자체는 코드(_shap)가 수행, 윤색은 상위 피처에 해석 한 문장 붙이는 보조라 품질 무영향.
                 self._spawn_insight_polish(
                     list(_g5_shap_insights),
@@ -121,23 +105,21 @@ class ExplainabilityAgent(BaseAgent):
 
     # ------------------------------------------------------------------
     async def _compute_artifacts(self, state: PipelineState) -> dict[str, Any]:
-        """SHAP(비시계열) 또는 시계열 분해 — CPU 작업을 to_thread 로 워커 스레드에서 수행.
+        """SHAP — CPU 작업을 to_thread 로 워커 스레드에서 수행.
 
         eval 단계의 병렬 선계산과 이 노드 양쪽에서 공용. to_thread 라 호출자(eval)의
         LLM I/O 대기와 진짜 병렬로 겹친다(SHAP 내부는 동기 numpy/shap C 레벨, GIL 해제).
         """
-        if state.category == "timeseries":
-            return await asyncio.to_thread(self._timeseries_decompose, state)
         return await asyncio.to_thread(self._shap, state)
 
     # ------------------------------------------------------------------
     def _shap(self, state: PipelineState) -> dict[str, Any]:
         """SHAP 산출 — '어떤 데이터가 와도 실패가 안 뜨도록' 다중 방어.
 
-        HJ 2026-06-16 — 근본 원인 수정:
-          (1) tabular_ml/tabular_dl 은 jh 의 검증된 본구현(handlers.tabular.explain)에
-              위임. 전처리 피처공간 일치·explainer 라우팅·멀티클래스·graceful skip 포함.
-          (2) 그 외(anomaly) 또는 위임 빈손 시 자체 견고화 경로(_shap_robust):
+        근본 원인 수정:
+          (1) tabular_ml 은 handlers.tabular.explain 본구현에 위임.
+              전처리 피처공간 일치·explainer 라우팅·멀티클래스·graceful skip 포함.
+          (2) 위임 빈손 시 자체 견고화 경로(_shap_robust):
               · 학습과 동일한 전처리 데이터 로드(file_id raw → preprocessed_data_id)
               · 모델 feature_names_in_/n_features_in_ 로 X 피처공간 정렬(불일치 차단)
               · explainer 모델명 라우팅 + KernelExplainer 최종 폴백
@@ -149,7 +131,7 @@ class ExplainabilityAgent(BaseAgent):
 
         # 회귀 안전 — 내부 예외는 절대 에이전트 흐름으로 전파하지 않고 dict 로 귀결.
         try:
-            # (1) tabular → jh 본구현 위임 (전처리 피처공간 일치가 보장된 경로)
+            # (1) tabular → tabular 본구현 위임 (전처리 피처공간 일치가 보장된 경로)
             if str(getattr(state, "category", "")).startswith("tabular"):
                 adapted = self._shap_via_tabular_handler(state)
                 if adapted and adapted.get("shap_top_features"):
@@ -164,7 +146,7 @@ class ExplainabilityAgent(BaseAgent):
 
     # ------------------------------------------------------------------
     def _shap_via_tabular_handler(self, state: PipelineState) -> dict[str, Any] | None:
-        """jh 의 tabular SHAP 본구현 결과를 G5/insight 가 읽는 키로 매핑.
+        """tabular SHAP 본구현 결과를 G5/insight 가 읽는 키로 매핑.
 
         반환 키 정합: 팝업은 shap_top_features[].importance, insight 는 top_features(이름)를
         읽으므로 둘 다 채운다. 빈손이면 None → 자체 경로로 폴백.
@@ -208,12 +190,12 @@ class ExplainabilityAgent(BaseAgent):
         """자체 SHAP 경로 — 전처리 데이터·피처 정렬·explainer 라우팅·중요도 폴백."""
         import shap  # type: ignore
 
-        from tools.minio_tool import get_minio_client
+        from tools.file_store import get_store
 
-        mc = get_minio_client()
+        store = get_store()
 
         # ── 1) 모델 로드 (self-healing: 1차 실패 시 자동 진단·복구·재시도) ──────────
-        model, recovery = self._load_model_self_heal(state, mc, best)
+        model, recovery = self._load_model_self_heal(state, store, best)
 
         # ── 2) 데이터 로드 — 학습과 동일한 전처리 데이터 우선(피처공간 일치의 핵심) ──
         df = None
@@ -224,7 +206,7 @@ class ExplainabilityAgent(BaseAgent):
         except Exception as e:  # noqa: BLE001
             self.logger.warning("preprocessed_load_failed_raw_fallback", error=str(e))
             try:
-                df = mc.load_dataframe(state.file_id, fmt=state.file_id.rsplit(".", 1)[-1].lower())
+                df = store.load_dataframe(state.file_id, fmt=state.file_id.rsplit(".", 1)[-1].lower())
             except Exception as e2:
                 return {"shap_error": f"설명용 데이터 로드 실패: {e2}", "shap_recovery": recovery}
 
@@ -261,7 +243,7 @@ class ExplainabilityAgent(BaseAgent):
 
         # ── 5) SHAP 계산 (실패 시 중요도 폴백) ──────────────────────────────────────
         try:
-            result = self._compute_shap(shap, model, X, state, mc)
+            result = self._compute_shap(shap, model, X, state, store)
             if recovery.get("recovered") or recovery.get("surrogate"):
                 result["shap_recovery"] = recovery  # 복구 흔적 → 리포트 정직 표기용
             return result
@@ -292,7 +274,7 @@ class ExplainabilityAgent(BaseAgent):
         return X
 
     # ------------------------------------------------------------------
-    def _compute_shap(self, shap: Any, model: Any, X: Any, state: PipelineState, mc: Any) -> dict[str, Any]:
+    def _compute_shap(self, shap: Any, model: Any, X: Any, state: PipelineState, store: Any) -> dict[str, Any]:
         """explainer 라우팅 → top features + summary plot."""
         model_name = str((state.best_model or {}).get("model_name", ""))
         values, sv_obj = self._build_explainer(shap, model, X, model_name)
@@ -302,7 +284,7 @@ class ExplainabilityAgent(BaseAgent):
         mean_abs = np.asarray(mean_abs[:n], dtype=float)
         order = np.argsort(-mean_abs)
         ranking = [{"feature": str(cols[i]), "importance": float(mean_abs[i])} for i in order[:20]]
-        summary_path = self._save_summary_plot(shap, sv_obj, values, X, state, mc)
+        summary_path = self._save_summary_plot(shap, sv_obj, values, X, state, store)
         out: dict[str, Any] = {
             "shap_top_features": ranking,
             "top_features": [r["feature"] for r in ranking],
@@ -360,7 +342,7 @@ class ExplainabilityAgent(BaseAgent):
         return np.abs(arr).reshape(arr.shape[0], -1).mean(axis=0)
 
     def _save_summary_plot(
-        self, shap: Any, sv_obj: Any, values: Any, X: Any, state: PipelineState, mc: Any
+        self, shap: Any, sv_obj: Any, values: Any, X: Any, state: PipelineState, store: Any
     ) -> str | None:
         try:
             import matplotlib  # noqa: WPS433
@@ -383,7 +365,7 @@ class ExplainabilityAgent(BaseAgent):
             tmpf.close()
             plt.savefig(tmpf.name, dpi=120, bbox_inches="tight")
             plt.close()
-            return mc.save_artifact(tmpf.name, "explanations/shap", state.job_id)
+            return store.save_artifact(tmpf.name, "explanations/shap", state.job_id)
         except Exception as e:  # noqa: BLE001
             self.logger.warning("shap_summary_plot_failed", error=str(e))
             return None
@@ -430,11 +412,11 @@ class ExplainabilityAgent(BaseAgent):
 
     # ------------------------------------------------------------------
     # self-healing 보조 — 모델 아티팩트 로드 실패의 근본원인 진단·복구·재학습
-    # HJ 2026-06-15 — "SHAP 계산 실패(모델 데이터 누락)" 한 줄 보고로 끝나던 것을,
+    # "SHAP 계산 실패(모델 데이터 누락)" 한 줄 보고로 끝나던 것을,
     #   1차 실패 → 자동 진단 → 경로 복구·재시도 → (그래도 없으면) 동일 설정 재학습
     #   까지 도는 진짜 자동화 루프로 전환. 모든 단계는 G5 라이브 모달에 publish.
     # ------------------------------------------------------------------
-    def _load_model_self_heal(self, state: PipelineState, mc: Any, best: dict) -> tuple[Any, dict[str, Any]]:
+    def _load_model_self_heal(self, state: PipelineState, store: Any, best: dict) -> tuple[Any, dict[str, Any]]:
         """모델 로드 — 1차 실패 시 자동 진단·복구·재시도. 반환: (model_or_None, recovery_info)."""
         import joblib  # noqa: WPS433
 
@@ -442,10 +424,10 @@ class ExplainabilityAgent(BaseAgent):
             tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".joblib")
             tmp.close()
             with open(tmp.name, "wb") as f:
-                f.write(mc.download_bytes(k))
+                f.write(store.download_bytes(k))
             return joblib.load(tmp.name)
 
-        key = mc.object_key(str(best["minio_path"]))
+        key = store.object_key(str(best["minio_path"]))
 
         # 1차 시도
         try:
@@ -464,7 +446,7 @@ class ExplainabilityAgent(BaseAgent):
             },
         )
 
-        diag = self._diagnose_model_artifact(mc, key, state)
+        diag = self._diagnose_model_artifact(store, key, state)
 
         # 복구 후보(실제 저장된 키)가 있으면 2차 시도
         cand = diag.get("recovered_key")
@@ -501,20 +483,17 @@ class ExplainabilityAgent(BaseAgent):
         }
 
     @staticmethod
-    def _diagnose_model_artifact(mc: Any, key: str, state: PipelineState) -> dict[str, Any]:
+    def _diagnose_model_artifact(store: Any, key: str, state: PipelineState) -> dict[str, Any]:
         """NoSuchKey 근본원인 분류 + 복구 후보 탐색.
 
         root_cause:
-          - ``bucket_prefix_left``  : key 에 ``s3://`` 가 남음(버킷 접두 제거 실패)
           - ``exists_but_unreadable``: 키는 존재하나 다운로드 실패(권한/손상) — 재시도 후보
           - ``recovered_in_job``    : ``models/{job_id}/`` 에서 실제 객체 발견 → 복구 가능
           - ``no_model_in_storage`` : 해당 job 의 모델이 스토리지에 없음(학습 저장 누락)
         """
         diag: dict[str, Any] = {"checked_key": key}
         try:
-            if key.startswith("s3://"):
-                diag["root_cause"] = "bucket_prefix_left"
-            if mc.object_exists(key):
+            if store.object_exists(key):
                 diag["root_cause"] = "exists_but_unreadable"
                 diag["recovered_key"] = key  # 재시도로 회복 가능성
                 return diag
@@ -526,7 +505,7 @@ class ExplainabilityAgent(BaseAgent):
         candidates: list[str] = []
         if job_id:
             try:
-                candidates = [k for k in mc.list_objects(prefix=f"models/{job_id}/") if k.endswith(".joblib")]
+                candidates = [k for k in store.list_objects(prefix=f"models/{job_id}/") if k.endswith(".joblib")]
             except Exception as e:  # noqa: BLE001
                 diag["list_error"] = str(e)
         diag["job_candidates"] = candidates
@@ -546,12 +525,10 @@ class ExplainabilityAgent(BaseAgent):
         rc = diag.get("root_cause")
         if rc == "no_model_in_storage":
             return (
-                "모델 아티팩트가 오브젝트 스토리지에 존재하지 않습니다 — "
+                "모델 아티팩트가 파일 저장소에 존재하지 않습니다 — "
                 "학습 단계의 모델 저장(save_model)이 누락/실패했을 가능성이 높습니다 "
                 f"(키 '{diag.get('checked_key', '')}' 및 job prefix 모두 객체 없음)."
             )
-        if rc == "bucket_prefix_left":
-            return f"키에서 s3:// 버킷 접두가 제거되지 않았습니다(버킷명 불일치): {diag.get('checked_key')}"
         if rc == "exists_but_unreadable":
             return f"키는 존재하나 다운로드에 실패했습니다(권한/손상 가능): {first_err}"
         return f"SHAP 모델 로드 실패: {first_err}"
@@ -601,30 +578,3 @@ class ExplainabilityAgent(BaseAgent):
             recovery["surrogate_error"] = str(e)
             self.logger.warning("shap_surrogate_refit_failed", error=str(e))
             return None, recovery
-
-    # ------------------------------------------------------------------
-    def _timeseries_decompose(self, state: PipelineState) -> dict[str, Any]:
-        import matplotlib  # noqa: WPS433
-
-        from tools.minio_tool import get_minio_client
-
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt  # noqa: WPS433
-        from statsmodels.tsa.seasonal import seasonal_decompose
-
-        mc = get_minio_client()
-        try:
-            df = mc.load_dataframe(state.file_id, fmt=state.file_id.rsplit(".", 1)[-1].lower())
-            y = df[state.target_column].dropna().astype(float)
-            period = 7 if len(y) >= 60 else max(2, len(y) // 4)
-            dec = seasonal_decompose(y, model="additive", period=period)
-            fig = dec.plot()
-            fig.set_size_inches(10, 6)
-            tmpf = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-            tmpf.close()
-            fig.savefig(tmpf.name, dpi=120)
-            plt.close(fig)
-            path = mc.save_artifact(tmpf.name, "explanations/ts_decompose", state.job_id)
-            return {"timeseries_decompose_path": path, "period": period}
-        except Exception as e:
-            return {"timeseries_decompose_error": str(e)}

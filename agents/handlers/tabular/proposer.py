@@ -1,8 +1,8 @@
-"""agents.handlers.tabular.proposer — G2/G3 fallback (jh 담당).
+"""agents.handlers.tabular.proposer — G2/G3 fallback.
 
-Day 11+ (jh, decision-aware):
+Day 11+:
     archetype 분류 결과를 G1/G2 제안에 반영.
-    - extreme_imbalance → G2 에 anomaly_detection 카테고리 권고 (정형 분류 부적합 신호)
+    - extreme_imbalance → G2 에 비용 기반 임계값·클래스 가중치 안 + 신뢰도 경고
     - p_gg_n → G1 에 "차원 축소·피처 선택" 옵션 가산
 """
 
@@ -38,35 +38,24 @@ def g2(state: Any) -> list[dict[str, Any]]:
     """G2 — 분석 방법론 fallback 제안.
 
     decision-aware:
-      - extreme_imbalance (>=1000:1) -> tabular_ml 부적합 -> anomaly_detection 최우선 권고
-      - n_rows >= 5000 + tabular_ml -> tabular_dl 비교 옵션
+      - extreme_imbalance (>=1000:1) -> 비용 기반 임계값 + 클래스 가중치 안 우선, 신뢰도 경고
     """
-    profile = state.data_profile or {}
-    n_rows = int(profile.get("rows", 0))
     primary = _archetype_primary(state)
 
     if primary == "extreme_imbalance":
         return [
             {
                 "id": 1,
-                "title": "anomaly_detection",
-                "rationale": (
-                    "클래스 비율 1:1000 이상 — 정형 분류 보다 이상탐지 모델이 적합. "
-                    "SMOTE 도 메모리 폭주 위험."
-                ),
-                "score": 0.95,
-            },
-            {
-                "id": 2,
                 "title": state.category,
-                "rationale": "참고용 — 현재 카테고리 유지 시 cost-sensitive 임계치 필수",
-                "score": 0.45,
+                "rationale": (
+                    "클래스 비율 1:1000 이상 — 클래스 가중치 + 비용 기반 임계값 필수. "
+                    "SMOTE 는 메모리 폭주 위험으로 제외. 소수 클래스 표본이 적어 결과 신뢰도 낮음."
+                ),
+                "score": 0.9,
             },
         ]
 
     base = [
         {"id": 1, "title": state.category, "rationale": "현재 카테고리 유지", "score": 0.9},
     ]
-    if n_rows >= 5000 and state.category == "tabular_ml":
-        base.append({"id": 2, "title": "tabular_dl", "rationale": "데이터 충분 — DL 비교 권장", "score": 0.7})
     return base

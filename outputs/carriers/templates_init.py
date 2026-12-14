@@ -81,7 +81,7 @@ def t_big_stats(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         vs = f"{v * 100:.0f}%" if isinstance(v, float) and v < 1 else str(v)
         items.append({"value": vs, "label": pm.get("name", "").upper(), "caption": "대표 평가 지표"})
     items.append({"value": f"{ctx.dataset.shape.get('rows', 0):,}", "label": "DATA POINTS", "caption": "분석 규모"})
-    # jh 2026-06-11 — confidence=low 인 휴리스틱 KPI 는 Exec Summary 대형 숫자로
+    # confidence=low 인 휴리스틱 KPI 는 Exec Summary 대형 숫자로
     # 부적합 (창작 수치 노출 위험). high/medium 만 채택.
     _solid_kpis = [k for k in (ctx.evaluation.business_kpi or []) if k.confidence != "low"]
     if _solid_kpis:
@@ -113,7 +113,7 @@ def t_cube_3d(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         default=[
             {"title": "Python", "caption": "런타임"},
             {"title": "ML libs", "caption": "분석"},
-            {"title": "MinIO", "caption": "스토리지"},
+            {"title": "LangGraph", "caption": "파이프라인"},
             {"title": "MLflow", "caption": "실험 추적"},
         ],
     )
@@ -121,7 +121,7 @@ def t_cube_3d(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 
 
 def _clip_sentence(s: str, limit: int = 80) -> str:
-    """문장·구 경계에서 절단 — '데이터 ar' 식 단어 중간 절단 방지 (jh 2026-06-12)."""
+    """문장·구 경계에서 절단 — '데이터 ar' 식 단어 중간 절단 방지."""
     s = str(s or "").strip()
     if len(s) <= limit:
         return s
@@ -136,7 +136,7 @@ def _clip_sentence(s: str, limit: int = 80) -> str:
 def t_chevron_5(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     cands = ctx.model_selection.candidates or []
     caps = [str(getattr(c, "why_tried", "") or "") for c in cands[:5]]
-    # jh 2026-06-12 — 후보 전원이 동일한 전역 선정 사유를 공유하면 (운영 실측)
+    # 후보 전원이 동일한 전역 선정 사유를 공유하면 (운영 실측)
     # 같은 문장 N회 반복 대신 후보 고유 정보 (family·score) 로 캡션 구성.
     if cands and len(set(caps)) <= 1:
         items = []
@@ -246,7 +246,7 @@ def t_mini_stats(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 
 
 def t_swot(slide, sl, ctx, primary, accent, ink, muted, light_bg):
-    # jh 2026-06-12 — [:60] 절단 제거: 카피라이터 페어 bullet 이 draw 의
+    # [:60] 절단 제거: 카피라이터 페어 bullet 이 draw 의
     # 2층(헤드라인 46 + 세부 70) 분할에 닿기 전에 잘려 "다중 지표 임" 류
     # 토막 문장이 나오던 결함. 길이 제어는 draw_swot_matrix 가 담당.
     items = []
@@ -303,7 +303,7 @@ def t_team_4(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 
 
 def t_split_compare(slide, sl, ctx, primary, accent, ink, muted, light_bg):
-    # jh 2026-06-12 — "ADA 자동화" 영업 디폴트 제거 (S8 에 홍보 문구가 끼던 결함).
+    # "ADA 자동화" 영업 디폴트 제거 (S8 에 홍보 문구가 끼던 결함).
     # 분석 보고서 톤의 중립 라벨 + 재료 없으면 정직 표기.
     half = len(sl.body_outline) // 2 or 2
     left = {
@@ -424,7 +424,7 @@ def init_registry() -> None:
     # ---- Comparison ----
     REGISTRY.register("as_is_to_be", t_as_is_to_be, fit=has_layout("comparison_before_after"), tags=["compare"])
     def fit_split_compare(sl, c):
-        # jh 2026-06-12 — evidence(EDA·해석) 슬라이드 제외 + 제목에 명시적 대비어만
+        # evidence(EDA·해석) 슬라이드 제외 + 제목에 명시적 대비어만
         if getattr(sl, "role", "") == "evidence":
             return 0.0
         title = getattr(sl, "title_ko", "") or ""
@@ -500,7 +500,7 @@ def init_registry() -> None:
         register_phase10()
     except Exception:
         pass
-    # jh 2026-06-12 — register_phase11 은 정의가 없는 좀비 호출이었음 (NameError 를
+    # register_phase11 은 정의가 없는 좀비 호출이었음 (NameError 를
     # except 가 삼켜 roadmap_with_upgrades 등이 영영 미등록). phase12 에서 정식 등록.
     # Curate to exactly 30 — drop redundant/near-duplicate templates
     for redundant in (
@@ -518,7 +518,7 @@ def init_registry() -> None:
     ):
         REGISTRY._specs.pop(redundant, None)
 
-    # Phase 12 — 수작업 견본 덱 레이아웃 이식 (2026-06-11 jh, 카탈로그 보강)
+    # Phase 12 — 수작업 견본 덱 레이아웃 이식 (카탈로그 보강)
     try:
         register_phase12()
     except Exception:
@@ -553,14 +553,14 @@ def t_five_why(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 
 
 def t_hyp_evidence_insight(slide, sl, ctx, primary, accent, ink, muted, light_bg):
-    """jh 2026-06-12 — 하드코딩 보일러플레이트("Last 30-day 활동 변수" 등 데이터와
+    """하드코딩 보일러플레이트("Last 30-day 활동 변수" 등 데이터와
     무관한 문구가 S4 에 그대로 출력) 제거. 카피라이터 재료(body_outline) 우선,
     없으면 실데이터(SHAP·primary_metric) 기반 폴백."""
     import re
 
     items = []
     for line in (sl.body_outline or [])[:3]:
-        # jh 2026-06-12 — "H1 · 제목 · 문장" 형식에서 가설 칸에 "H1" 만 들어가던 결함:
+        # "H1 · 제목 · 문장" 형식에서 가설 칸에 "H1" 만 들어가던 결함:
         # H1/01 류 라벨 토큰을 먼저 제거하고, 3분할 실패 시 2분할(제목 · 문장—결과) 처리.
         s = re.sub(r"^[-\s]*[HQ]?\d+\s*[·.:]\s*", "", str(line)).strip()
         parts = [p.strip() for p in re.split(r"\s+—\s+", s, maxsplit=2)]
@@ -738,7 +738,7 @@ def register_phase10() -> None:
     REGISTRY.register(
         "stats_with_delta",
         t_stats_with_delta,
-        # jh 2026-06-12 — has_metrics(2) 단독이 모든 슬라이드에서 60점을 줘
+        # has_metrics(2) 단독이 모든 슬라이드에서 60점을 줘
         # EDA 슬라이드 (S8) 까지 후보에 올라 제목↔본문 불일치 유발 → 성능 슬라이드 한정
         fit=combine(
             has_id("i1_kpi", "e4_performance", "model_perf", "reason_perf"),
@@ -757,7 +757,7 @@ def register_phase10() -> None:
 def register_phase11():
     from outputs.carriers.template_registry import REGISTRY, has_id
 
-    # jh 2026-06-12 — roadmap_upgrades 정의·등록은 register_phase12 로 일원화 (F811 중복 제거).
+    # roadmap_upgrades 정의·등록은 register_phase12 로 일원화 (F811 중복 제거).
     # register_phase11 은 호출되지 않는 좀비지만 (init_registry 미참조), 향후 재활성화 시
     # 잔여 tightening 만 유효하도록 roadmap 잔재만 걷어냄.
     # Tighten horizontal_progress so it doesn't grab roadmap
@@ -779,7 +779,7 @@ def register_phase11():
 
 
 # ==============================================================
-# Phase 12 — 수작업 견본 덱 레이아웃 이식 (2026-06-11 jh)
+# Phase 12 — 수작업 견본 덱 레이아웃 이식
 # 견본: 2026-06-10 수정본 20장. 기하는 실측 좌표 기반 (pptx_infographics).
 # ==============================================================
 
@@ -804,7 +804,7 @@ def t_chart_key_insights(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     from outputs.carriers.pptx_designer import _draw_chart_callout
     from outputs.visuals.render import render_visual_to_png
 
-    # jh 2026-06-13 — 세그먼트 슬라이드 타이밍 보정 (carrier-body-우선).
+    # 세그먼트 슬라이드 타이밍 보정 (carrier-body-우선).
     # per_segment 는 tabular output_extras 가 carrier 단계에서 채우므로, skeleton 시점엔
     # 비어 body 가 "미적립" 폴백으로 굳는다(제목은 carrier 시점 보강돼 실수치 → 제목↔본문
     # 모순). 폴백이 남아 있고 실데이터가 있으면 carrier 시점에 KEY INSIGHTS 를 재구성한다.
@@ -844,7 +844,7 @@ def t_solution_overview(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         steps.append({"label": lab, "text": (match or {}).get("text", "")[:70]})
 
     chosen = ctx.model_selection.chosen or {}
-    # jh 2026-06-12 — so_what 은 헤더 부제로 이미 출력됨. caption 재사용 시
+    # so_what 은 헤더 부제로 이미 출력됨. caption 재사용 시
     # 같은 문장이 두 번 찍히던 결함 (S6) → 견본의 고정 파이프라인 캡션 사용.
     caption = f"Solution Pipeline — 입력 → {chosen.get('name', '모델')} → 출력"
     I.draw_solution_overview(slide, caption[:60], steps, specs, primary, accent, ink, muted, light_bg)
@@ -853,7 +853,7 @@ def t_solution_overview(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def t_lineage_2col(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """견본 S9 — 좌: lineage 단계 바 4 / 우: 보충 카드 3.
 
-    jh 2026-06-12 — p1_market(데이터·도구 병합) 은 visual_spec.spec 에서 직접
+    p1_market(데이터·도구 병합) 은 visual_spec.spec 에서 직접
     재료를 가져옴: 카피라이터가 body 를 4줄로 줄여도 (bullet 상한) 좌 4단 +
     우 3카드가 항상 채워지도록 (S6 텅 비던 결함).
     """
@@ -890,7 +890,7 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     vs = getattr(sl, "visual_spec", None)
     spec = dict(getattr(vs, "spec", None) or {})
     findings = spec.get("findings") or []
-    # jh 2026-06-12 — skeleton 빌드 시점에 interpretation 이 비어 findings 가
+    # skeleton 빌드 시점에 interpretation 이 비어 findings 가
     # placeholder("-") 로 굳던 결함 → carrier 시점 ctx 에서 재구성 (안전망)
     _placeholder = (not findings) or all(
         str((f or {}).get("big", "-")) in ("-", "") for f in findings
@@ -898,7 +898,7 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     if _placeholder:
         gi = list(ctx.interpretation.global_importance or [])[:3]
         if gi:
-            # jh 2026-06-12 — 인사이트 중심 (사용자 지시): 순위 나열 대신
+            # 인사이트 중심 (사용자 지시): 순위 나열 대신
             # 비교 맥락(점유율·배수)과 의미를 담은 sub 구성.
             _tot = sum(float(g.importance) for g in gi) or 1.0
             findings = []
@@ -930,7 +930,7 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     limitation_items = list(spec.get("limitation_items") or [])
 
     def _lines(pairs):
-        # jh 2026-06-12 — 소제목 누락("53개 추가"만 남던 결함) → "소제목 · 내용" 형식
+        # 소제목 누락("53개 추가"만 남던 결함) → "소제목 · 내용" 형식
         out = []
         for p in pairs[:3]:
             try:
@@ -946,7 +946,7 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 
     method_head = (ctx.model_selection.chosen or {}).get("name", "선정 모델")
 
-    # jh 2026-06-12 — LIMITATION 이 "추가 분석 필요"×3 placeholder 로 나가던 결함:
+    # LIMITATION 이 "추가 분석 필요"×3 placeholder 로 나가던 결함:
     # ctx.limitations 미적립 시 실데이터(취약 세그먼트·FN·결측)로 자동 구성.
     _lim_placeholder = (not limitation_items) or all(
         "추가 분석" in str(p) for p in limitation_items
@@ -1003,7 +1003,7 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def t_method_5step(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """S7 분석 방법 — 5단계 노드 + 캡션 (목표치 S7 구성).
 
-    jh 2026-06-12 — v28_method_flow spec 은 렌더러가 없어 chevron(모델 3장 껍데기)
+    v28_method_flow spec 은 렌더러가 없어 chevron(모델 3장 껍데기)
     으로 새던 결함. spec.steps/whys 재료를 5step 노드로 직접 배치.
     """
     vs = getattr(sl, "visual_spec", None)
@@ -1041,13 +1041,13 @@ def t_method_5step(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         items = _items_from_body(sl, 5)
     I.draw_5step_alt_callouts(slide, items, primary, accent, ink, muted, light_bg)
 
-    # jh 2026-06-12 — S6 에서 이관된 데이터·도구 한 줄 (헤더 부제 아래)
+    # S6 에서 이관된 데이터·도구 한 줄 (헤더 부제 아래)
     _dt = str(spec.get("data_tools_line") or "")
     if _dt:
         I.add_text_box(slide, 1.5, 3.95, I.SLIDE_W - 3.0, 0.7, _dt,
                        size_pt=12, bold=True, color_hex=muted, align="left", vcenter=True)
 
-    # jh 2026-06-12 — "시각자료·설명 부족" (사용자): 하단에 WHY 카드 3개 추가
+    # "시각자료·설명 부족" (사용자): 하단에 WHY 카드 3개 추가
     # (단계별 무엇을/왜/결과 — 목표치 S7 의 단계 상세 카드 이식)
     _cards = []
     for w in whys[:3]:
@@ -1076,7 +1076,7 @@ def t_method_5step(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def t_background_questions(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """S6 — 분석 배경: 목적(왜) + Q1~Q3 + KPI 결과.
 
-    jh 2026-06-12 — "이 PPT 를 왜 만들었나(목적)·KPI·분석 접근이 초반에 와야"
+    "이 PPT 를 왜 만들었나(목적)·KPI·분석 접근이 초반에 와야"
     (사용자). 상단 목적 배너 + 중단 질문 3 + 하단 KPI 결과 스트립.
     """
     vs = getattr(sl, "visual_spec", None)
@@ -1095,13 +1095,13 @@ def t_background_questions(slide, sl, ctx, primary, accent, ink, muted, light_bg
 def t_insight_synthesis_panel(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """S3 발견 종합 — 인사이트(좌 大)·접목(우)·근거(하단 한 줄).
 
-    jh 2026-06-12 — 데이터/패턴 균등 4열 대신 인사이트·접목 비중 확대 (사용자 지시).
+    데이터/패턴 균등 4열 대신 인사이트·접목 비중 확대 (사용자 지시).
     """
     vs = getattr(sl, "visual_spec", None)
     spec = dict(getattr(vs, "spec", None) or {})
     applications = [str(a) for a in (spec.get("applications") or []) if str(a).strip()][:4]
     evidence = str(spec.get("evidence") or "")
-    # jh 2026-06-12 — 카피라이터가 도메인 함의로 다듬은 body_outline 우선 (규칙 12-3).
+    # 카피라이터가 도메인 함의로 다듬은 body_outline 우선 (규칙 12-3).
     # body 의 처음 2줄(현실 함의)을 insights 로, spec.insights 는 폴백.
     insights = []
     for b in (sl.body_outline or [])[:2]:
@@ -1126,7 +1126,7 @@ def t_insight_synthesis_panel(slide, sl, ctx, primary, accent, ink, muted, light
 
 
 def t_case_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
-    """S14 개별 예측 사례 3건 — 3열 카드 시각화 (jh 2026-06-12).
+    """S14 개별 예측 사례 3건 — 3열 카드 시각화.
 
     텍스트 페어만 있던 S14 에 시각 구조 부여: 사례 유형(TN/FN/FP) 빅라벨 +
     실제→예측 + 사례별 SHAP 기여 상위 3. 가운데(FN) 카드 강조.
@@ -1160,7 +1160,7 @@ def t_case_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
                     lines.append(f"{tf_.get('feature', '?')} {float(tf_.get('shap', 0)):+.2f}")
                 except Exception:
                     continue
-        # jh 2026-06-12 — S15(집계)와 차별화: 개별 승객의 '이야기' 라벨 + 해석 줄
+        # S15(집계)와 차별화: 개별 승객의 '이야기' 라벨 + 해석 줄
         _story = {
             "TN": ("정확히 걸러냄", "비생존 신호가 일관되게 작동"),
             "TP": ("정확히 살림", "생존 신호가 일관되게 작동"),
@@ -1194,14 +1194,14 @@ def t_case_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def t_policy_steps(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """S17 도입 정책 — 정책 항목 세로 카드 (운영임계/모니터링/Owner...).
 
-    jh 2026-06-12 — 정책 재료가 멀쩡한데 percentage_grid(같은 달성률 4번)가
+    정책 재료가 멀쩡한데 percentage_grid(같은 달성률 4번)가
     가로채던 결함. policy_items 를 step 카드로 직접 배치.
     """
     vs = getattr(sl, "visual_spec", None)
     spec = dict(getattr(vs, "spec", None) or {})
     pairs = list(spec.get("policy_items") or [])
 
-    # jh 2026-06-13 — S3·S19 처럼 카피라이터가 다듬은 body_outline("{제목} · {내용}")
+    # S3·S19 처럼 카피라이터가 다듬은 body_outline("{제목} · {내용}")
     # 우선 파싱 (LLM 도메인 변환본). 실패 시 spec.policy_items 폴백.
     _cw_pairs = []
     for b in (getattr(sl, "body_outline", None) or []):
@@ -1213,7 +1213,7 @@ def t_policy_steps(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     if len(_cw_pairs) >= 2:
         pairs = _cw_pairs
 
-    # jh 2026-06-12 — "S17 인사이트 적다" 지적: 빈약한 캡션을 ctx 실데이터로 보강
+    # "S17 인사이트 적다" 지적: 빈약한 캡션을 ctx 실데이터로 보강
     pm = ctx.evaluation.primary_metric or {}
     _pm_v = pm.get("value")
     _opt_thr = None
@@ -1238,7 +1238,7 @@ def t_policy_steps(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     except Exception:
         pass
 
-    # jh 2026-06-12 — carrier 시점 실데이터로 룰 보강 (skeleton 시점엔 CM·세그먼트가
+    # carrier 시점 실데이터로 룰 보강 (skeleton 시점엔 CM·세그먼트가
     # 비어 골격이 짧은 폴백으로 굳음 — S17 내용 부족의 진짜 원인).
     _gi = list(ctx.interpretation.global_importance or [])
     _top_feat = getattr(_gi[0], "feature", "") if _gi else ""
@@ -1285,7 +1285,7 @@ def t_policy_steps(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     if not items:
         items = _items_from_body(sl, 4)
 
-    # jh 2026-06-12 — 세로 카드 나열 폐지 (사용자: 가독성↓·결정이 안 와닿음).
+    # 세로 카드 나열 폐지 (사용자: 가독성↓·결정이 안 와닿음).
     # 상단 판정 배지(ADOPT ✓ + 핵심 수치) + 하단 운영 룰 3 아이콘 카드로 재설계.
     verdict = (ctx.evaluation.verdict or "").lower()
     _badge = {
@@ -1308,14 +1308,14 @@ def t_policy_steps(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def t_roadmap_upgrades(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """S19 실행 로드맵 — 3단계 「기간·활동·게이트·산출물」 타임라인.
 
-    jh 2026-06-12 — "뭘 할거다가 안 느껴진다"(사용자) → 측정 가능한 게이트 +
+    "뭘 할거다가 안 느껴진다"(사용자) → 측정 가능한 게이트 +
     구체 산출물 4박자 구조. skeleton 의 phases(dict) 를 직접 소비.
     """
     vs = getattr(sl, "visual_spec", None)
     spec = dict(getattr(vs, "spec", None) or {})
     raw = list(spec.get("phases") or [])
 
-    # jh 2026-06-12 — skeleton 시점에 global_importance 가 비어 action 이 "핵심 발견"
+    # skeleton 시점에 global_importance 가 비어 action 이 "핵심 발견"
     # 폴백으로 굳음 → carrier 시점 실제 top_feat 로 치환 (S19 내용 부족 보강)
     _gi = list(ctx.interpretation.global_importance or [])
     _top_feat = getattr(_gi[0], "feature", "") if _gi else ""
@@ -1326,7 +1326,7 @@ def t_roadmap_upgrades(slide, sl, ctx, primary, accent, ink, muted, light_bg):
             txt = txt.replace("핵심 발견 등", f"{_top_feat} 등")
         return txt
 
-    # jh 2026-06-13 — S3 처럼 카피라이터가 다듬은 body_outline 을 action 으로 우선.
+    # S3 처럼 카피라이터가 다듬은 body_outline 을 action 으로 우선.
     # (skeleton spec.phases 는 period/title/gate/output 구조만 제공, action 은 LLM 변환본)
     _cw_body = [str(b).strip() for b in (getattr(sl, "body_outline", None) or []) if str(b).strip()]
     phases = []
@@ -1376,7 +1376,7 @@ def register_phase12() -> None:
         # 차트 (visual_spec) 가 있어야 의미 있는 레이아웃
         if not getattr(sl, "visual_spec", None):
             return 0.0
-        # jh 2026-06-12 — 고정 라우팅 확대: preferred_template 이 게이트 직렬화에서
+        # 고정 라우팅 확대: preferred_template 이 게이트 직렬화에서
         # 소실돼 (probe 는 통과, 실분석은 소실) EDA 에 split_compare 가 끼고
         # S12 가 percentage_grid 로 새던 결함 — id 기반은 직렬화와 무관.
         _fixed_ids = (
@@ -1427,7 +1427,7 @@ def register_phase12() -> None:
         tags=["architecture", "flow"],
     )
     def fit_icon_columns(sl, c):
-        # jh 2026-06-12 — 인사이트 종합 장은 고정 라우팅
+        # 인사이트 종합 장은 고정 라우팅
         if getattr(sl, "id", "") == "insight_synthesis":
             return 96.0
         base = combine(
@@ -1445,7 +1445,7 @@ def register_phase12() -> None:
         tags=["insight", "summary", "columns"],
     )
 
-    # jh 2026-06-12 — 목표치 덱 S3 이식: Executive Summary 전용 레이아웃.
+    # 목표치 덱 S3 이식: Executive Summary 전용 레이아웃.
     # skeleton 이 exec_summary_v32 visual_spec (findings/method/perf/limitation)
     # 을 만들고 있었으나 carrier 템플릿이 없어 big_stats 로 폴백되던 결함.
     def fit_exec_summary(sl, c):
@@ -1464,7 +1464,7 @@ def register_phase12() -> None:
         tags=["summary", "executive"],
     )
 
-    # jh 2026-06-12 — 재료는 있는데 잘못된 템플릿이 가로채던 3장 (S7·S17·S19)
+    # 재료는 있는데 잘못된 템플릿이 가로채던 3장 (S7·S17·S19)
     # 슬라이드 id 고정 매칭으로 결정적 라우팅 (디자이너 LLM 변동성 차단).
     REGISTRY.register(
         "method_5step",
@@ -1488,7 +1488,7 @@ def register_phase12() -> None:
         tags=["cases", "interpretation"],
     )
 
-    # jh 2026-06-12 (2차 개편) — 배경·질문 / 인사이트 종합 패널 고정 라우팅 (97 > 96)
+    # (2차 개편) — 배경·질문 / 인사이트 종합 패널 고정 라우팅 (97 > 96)
     def fit_background(sl, c):
         return 97.0 if getattr(sl, "id", "") == "p1_market" else 0.0
 

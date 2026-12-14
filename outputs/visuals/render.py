@@ -42,7 +42,7 @@ def _ensure_matplotlib() -> Optional[Any]:
             import matplotlib.font_manager as fm
 
             ko_candidates = (
-                "Pretendard",  # HJ 2026-06-08: worker 도 Dockerfile fc-cache 등록 후 1순위
+                "Pretendard",  # worker 도 Dockerfile fc-cache 등록 후 1순위
                 "NanumGothic",
                 "Noto Sans CJK KR",
                 "Noto Sans KR",
@@ -90,7 +90,7 @@ def render_visual_to_png(vs: VisualSpec, ctx: ReportContext, *, slide: SlideSpec
     accent = palette["accent"]
     secondary = palette["secondary"]
 
-    # jh 2026-06-12 — 실제 분석 차트 PNG (MinIO) 최우선.
+    # 실제 분석 차트 PNG (파일 저장소) 최우선.
     # 운영 결함: EDA 슬라이드 spec 의 chart_path 가 무시되고 _render_bar 가
     # evaluation.metrics 로 폴백 → 결측 슬라이드에 메트릭 차트가 그려졌음.
     # (v2) fetch 가 예외를 던지면 함수 전체가 죽어 히트맵 분기에 못 가던 결함 — try 보호.
@@ -136,7 +136,7 @@ def render_visual_to_png(vs: VisualSpec, ctx: ReportContext, *, slide: SlideSpec
             return _render_kpi_single(vs, ctx, primary, plt, slide)
         if vtype == "risk_matrix":
             return _render_risk_matrix(vs, ctx, primary, plt)
-        # jh 2026-06-14 — 세그먼트 차트는 CM belt 보다 *먼저* 처리한다.
+        # 세그먼트 차트는 CM belt 보다 *먼저* 처리한다.
         # (segment_perf_table 타입이 아래 CM belt 의 `or _cm_ctx` 조건에 가로채여
         #  S16 이 S15 와 동일한 혼동행렬로 그려지던 버그 — 차트 중복의 진짜 원인.)
         if vtype == "segment_perf_table":
@@ -151,7 +151,7 @@ def render_visual_to_png(vs: VisualSpec, ctx: ReportContext, *, slide: SlideSpec
             if _items:
                 vs.spec = {**(vs.spec or {}), "items": _items}
                 return _render_hbar(vs, ctx, primary, accent, plt)
-        # jh 2026-06-12 — CM 수치 기반 히트맵 (MinIO 차트 부재 시에도 S15 시각화 보장)
+        # CM 수치 기반 히트맵 (파일 저장소 차트 부재 시에도 S15 시각화 보장)
         # belt: 타입이 달라도 spec 에 confusion_matrix 수치가 있으면 무조건 그림
         _cm_ctx = {}
         try:
@@ -165,7 +165,7 @@ def render_visual_to_png(vs: VisualSpec, ctx: ReportContext, *, slide: SlideSpec
         # 기타 — KPI 카드들 또는 일반 다이어그램
         return _render_generic_box(vs, ctx, primary, plt, slide)
     except Exception as exc:  # noqa: BLE001
-        # jh 2026-06-12 — 무로그 실패 금지: S15·S16 차트가 조용히 사라지던 원인 추적용
+        # 무로그 실패 금지: S15·S16 차트가 조용히 사라지던 원인 추적용
         import logging
 
         logging.getLogger("visuals.render").warning(
@@ -190,7 +190,7 @@ def _tmp_png() -> str:
 def _render_cm_heatmap(vs, primary: str, plt, ctx=None) -> Optional[str]:
     """Confusion Matrix 2x2 히트맵 — spec.confusion_matrix 의 tn/fp/fn/tp 수치로 직접 그림.
 
-    jh 2026-06-12 — MinIO 차트 경로가 없을 때도 S15 가 시각자료 없이
+    파일 저장소 차트 경로가 없을 때도 S15 가 시각자료 없이
     KEY INSIGHTS 만 남던 결함의 안전망. 수치만 있으면 항상 그려진다.
     (v2) skeleton 빌드 시점엔 spec.confusion_matrix 가 빈 값으로 굳음 → carrier
     시점 ctx.evaluation.confusion_matrix 폴백 (S15 무차트의 진짜 원인).
@@ -243,31 +243,31 @@ def _render_cm_heatmap(vs, primary: str, plt, ctx=None) -> Optional[str]:
 
 
 def _fetch_chart_png(path: str) -> Optional[str]:
-    """chart_path → 로컬 PNG. 로컬 파일이면 그대로, s3:// 면 MinIO 다운로드.
+    """chart_path → 로컬 PNG 경로.
 
-    실패 시 None — 호출측이 타입별 렌더러로 폴백 (jh 2026-06-12).
+    파일 저장소 키를 먼저 찾는다(상대 키 ``eda/...`` 가 작업 폴더의 같은 이름 경로와
+    헷갈리지 않게). 저장소에 없고 절대 경로 파일이 있으면 그것을 쓴다.
+    실패 시 None — 호출측이 타입별 렌더러로 폴백.
     """
+    if not path:
+        return None
     try:
-        from pathlib import Path
+        from tools.file_store import get_store
 
-        if path and not path.startswith("s3://") and Path(path).exists():
-            return str(path)
+        store = get_store()
+        if store.object_exists(path):
+            return store.local_path(path)
     except Exception:
         pass
     try:
-        from tools.minio_tool import get_minio_client
+        from pathlib import Path
 
-        mc = get_minio_client()
-        key = mc.object_key(path)
-        data = mc.download_bytes(key)
-        if not data:
-            return None
-        tmp = _tmp_png()
-        with open(tmp, "wb") as f:
-            f.write(data)
-        return tmp
+        p = Path(path)
+        if p.is_file():
+            return str(p)
     except Exception:
-        return None
+        pass
+    return None
 
 
 def _ensure_ascii(text: str) -> str:
@@ -308,7 +308,7 @@ def _render_bar(vs: VisualSpec, ctx: ReportContext, primary: str, accent: str, p
     """막대 차트 — chart spec 의 items 또는 ctx.evaluation.metrics 활용."""
     spec = vs.spec or {}
     items = spec.get("items") or []
-    # jh 2026-06-12 — items 가 dict 목록({feature/name, importance/value})이면 튜플로
+    # items 가 dict 목록({feature/name, importance/value})이면 튜플로
     # 정규화. (S13 SHAP items 가 dict 라 i[0] 에서 죽고 메트릭 폴백 차트가
     # "SHAP Top 5" 제목 아래 그려지던 차트-본문 불일치 결함)
     if items and isinstance(items[0], dict):
@@ -367,7 +367,7 @@ def _render_bar(vs: VisualSpec, ctx: ReportContext, primary: str, accent: str, p
     # [좋은패턴][디자이너 라운드 2026-06-11] 시니어 차트 디자인 — max 막대만 강조, 나머지 묻힘
     # 메시지가 어느 값에 있는지 한눈에 보이게 (BCG/McKinsey 정석)
     _max_idx = values.index(max(values)) if values else -1
-    # jh 2026-06-12 — 강조 막대색을 팔레트 primary 로 (하드코딩 #185FA5 가 색상
+    # 강조 막대색을 팔레트 primary 로 (하드코딩 #185FA5 가 색상
     # 교체에 안 따라가던 결함, 사용자 지적). 묻힘색은 중립 슬레이트 유지.
     _ACCENT = "#3A6FE0"  # 브랜드 블루(Exec 강조색) 고정 — 차트 색감 통일
     _MUTED = "#94A3B8"
@@ -472,7 +472,7 @@ def _render_hbar(vs: VisualSpec, ctx: ReportContext, primary: str, accent: str, 
     values = [float(i[1]) for i in items]
     mx = max(values) if values else 1.0
     y = list(range(len(values)))[::-1]
-    # jh 2026-06-12 — _render_bar 와 동일하게 팔레트 primary 강조 (하드코딩 제거)
+    # _render_bar 와 동일하게 팔레트 primary 강조 (하드코딩 제거)
     _max_idx = values.index(max(values)) if values else -1
     _ACCENT = "#3A6FE0"  # 브랜드 블루(Exec 강조색) 고정 — 차트 색감 통일
     _MUTED = "#94A3B8"  # 묻힘 색

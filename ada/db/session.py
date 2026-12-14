@@ -31,7 +31,7 @@ else:
     ASYNC_URL = RAW_URL
 
 # --- Engine + Session --------------------------------------------------------
-# HJ 2026-06-15 — Celery 워커는 태스크마다 asyncio.run() 으로 새 이벤트루프를 만든다.
+# Celery 워커는 태스크마다 asyncio.run() 으로 새 이벤트루프를 만든다.
 #   QueuePool 에 캐시된 asyncpg 커넥션은 그 커넥션을 생성한 (이전·이미 닫힌) 루프에 묶여 있어,
 #   다음 태스크의 새 루프에서 재사용하면 "Event loop is closed / Future attached to a different
 #   loop" 가 난다(_set_job_terminal 등 status/progress 갱신 간헐 실패의 근본 원인).

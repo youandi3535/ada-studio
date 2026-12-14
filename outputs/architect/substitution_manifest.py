@@ -1,17 +1,12 @@
-"""outputs.architect.substitution_manifest — 산출 PPT 카테고리별 슬라이드 대체 매니페스트.
+"""outputs.architect.substitution_manifest — PPT 슬라이드 변형 매니페스트 (tabular_ml).
 
-20슬라이드 골격은 4 카테고리 (tabular_ml / tabular_dl / timeseries / anomaly) 공통.
-의미 없는 슬라이드는 skip 하지 않고 *비슷한 다른 변형* 으로 대체.
-본 모듈은 그 대체 매핑을 *코드화* — 슬라이드 role 별로 카테고리에 맞는 spec 반환.
-
-설계 원칙은 docs/slide_substitution_manifest.md 참조.
+20슬라이드 골격의 슬라이드 role 별 spec·Tech Stack·verdict 어조·metric family 를 코드화.
+카테고리 인자는 호환을 위해 받지만 tabular_ml 하나만 정의돼 있고, 미정의 값은 tabular_ml 로 폴백.
 
 사용 흐름:
     >>> from outputs.architect.substitution_manifest import resolve_slide, resolve_tech_stack
-    >>> variant = resolve_slide("shap_global", "timeseries")
-    >>> # → SlideVariant(title="시점별 영향도", ...)
-    >>> stack = resolve_tech_stack("anomaly")
-    >>> # → ["scikit-learn", "IsolationForest / LOF / AutoEncoder", ...]
+    >>> variant = resolve_slide("shap_global", "tabular_ml")
+    >>> stack = resolve_tech_stack("tabular_ml")
 """
 
 from __future__ import annotations
@@ -20,19 +15,13 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 # ==============================================================
-# 1) 카테고리 상수 — 매니페스트가 다루는 카테고리 4종
+# 1) 카테고리 상수
 # ==============================================================
 
 CATEGORY_TABULAR_ML = "tabular_ml"
-CATEGORY_TABULAR_DL = "tabular_dl"
-CATEGORY_TIMESERIES = "timeseries"
-CATEGORY_ANOMALY = "anomaly_detection"
 
 SUPPORTED_CATEGORIES: tuple[str, ...] = (
     CATEGORY_TABULAR_ML,
-    CATEGORY_TABULAR_DL,
-    CATEGORY_TIMESERIES,
-    CATEGORY_ANOMALY,
 )
 
 
@@ -49,13 +38,6 @@ def _normalize_category(category: Optional[str]) -> str:
         "ml": CATEGORY_TABULAR_ML,
         "tabular": CATEGORY_TABULAR_ML,
         "tabular_ml": CATEGORY_TABULAR_ML,
-        "dl": CATEGORY_TABULAR_DL,
-        "tabular_dl": CATEGORY_TABULAR_DL,
-        "ts": CATEGORY_TIMESERIES,
-        "timeseries": CATEGORY_TIMESERIES,
-        "time_series": CATEGORY_TIMESERIES,
-        "anomaly": CATEGORY_ANOMALY,
-        "anomaly_detection": CATEGORY_ANOMALY,
     }
     return aliases.get(c, CATEGORY_TABULAR_ML)
 
@@ -82,24 +64,6 @@ TECH_STACK_BY_CATEGORY: dict[str, list[TechStackItem]] = {
         TechStackItem("CatBoost / LightGBM", "GBM 모델 — 범주형 자동 인코딩"),
         TechStackItem("SHAP", "전역 · 지역 변수 기여도 해석"),
         TechStackItem("MLflow", "실험 추적 · 메트릭 · 모델 레지스트리"),
-    ],
-    CATEGORY_TABULAR_DL: [
-        TechStackItem("PyTorch", "딥러닝 학습 · 분산 · GPU 가속"),
-        TechStackItem("TabNet / FT-Transformer", "정형 데이터 전용 DL 아키텍처"),
-        TechStackItem("Integrated Gradients", "DL 모델 변수 기여도 해석"),
-        TechStackItem("Weights & Biases", "실험 추적 · 하이퍼파라미터 스윕"),
-    ],
-    CATEGORY_TIMESERIES: [
-        TechStackItem("statsmodels", "ARIMA · 분해 · 잔차 진단"),
-        TechStackItem("Prophet / N-BEATS", "추세 · 계절성 · 외생변수 예측"),
-        TechStackItem("Lag · Calendar features", "시간 기반 피처 엔지니어링"),
-        TechStackItem("MLflow", "실험 추적 · 메트릭 · 모델 레지스트리"),
-    ],
-    CATEGORY_ANOMALY: [
-        TechStackItem("scikit-learn", "전처리 · 기본 이상탐지 알고리즘"),
-        TechStackItem("IsolationForest / LOF", "비지도 이상 점수 산출"),
-        TechStackItem("AutoEncoder", "재구성 오차 기반 이상 탐지"),
-        TechStackItem("ThresholdTuner", "임계값 · 알람 budget 최적화"),
     ],
 }
 
@@ -137,45 +101,12 @@ SLIDE_SUBSTITUTIONS: dict[str, dict[str, SlideVariant]] = {
             visual_type="chart_annotated_bar",
             required_ctx_fields=("eda.charts",),
         ),
-        CATEGORY_TABULAR_DL: SlideVariant(
-            title_ko="EDA · 주요 변수 1 / 임베딩 분포",
-            layout="chart_callout",
-            visual_type="chart_annotated_bar",
-            required_ctx_fields=("eda.charts",),
-        ),
-        CATEGORY_TIMESERIES: SlideVariant(
-            title_ko="시간축 · 트렌드",
-            layout="chart_callout",
-            visual_type="chart_line",
-            required_ctx_fields=("eda.charts",),
-        ),
-        CATEGORY_ANOMALY: SlideVariant(
-            title_ko="정상 vs 이상 분포 비교",
-            layout="chart_callout",
-            visual_type="chart_grouped_bar",
-            required_ctx_fields=("eda.charts",),
-        ),
     },
     "eda_main_2": {
         CATEGORY_TABULAR_ML: SlideVariant(
             title_ko="EDA · 주요 변수 2",
             layout="chart_callout",
             visual_type="chart_annotated_bar",
-        ),
-        CATEGORY_TABULAR_DL: SlideVariant(
-            title_ko="EDA · 주요 변수 2",
-            layout="chart_callout",
-            visual_type="chart_annotated_bar",
-        ),
-        CATEGORY_TIMESERIES: SlideVariant(
-            title_ko="계절 분해 · Trend / Seasonal / Residual",
-            layout="chart_callout",
-            visual_type="chart_decomposition",
-        ),
-        CATEGORY_ANOMALY: SlideVariant(
-            title_ko="변수 상관 · 정상 vs 이상 패턴 차이",
-            layout="chart_callout",
-            visual_type="chart_corr_heatmap",
         ),
     },
     "eda_main_3": {
@@ -184,42 +115,12 @@ SLIDE_SUBSTITUTIONS: dict[str, dict[str, SlideVariant]] = {
             layout="chart_callout",
             visual_type="chart_annotated_bar",
         ),
-        CATEGORY_TABULAR_DL: SlideVariant(
-            title_ko="EDA · 주요 변수 3",
-            layout="chart_callout",
-            visual_type="chart_annotated_bar",
-        ),
-        CATEGORY_TIMESERIES: SlideVariant(
-            title_ko="자기상관 · ACF / PACF",
-            layout="chart_callout",
-            visual_type="chart_acf_pacf",
-        ),
-        CATEGORY_ANOMALY: SlideVariant(
-            title_ko="시간 · 위치 차원 이상 분포",
-            layout="chart_callout",
-            visual_type="chart_scatter_anomaly",
-        ),
     },
     "eda_extra": {
         CATEGORY_TABULAR_ML: SlideVariant(
             title_ko="변수 간 상관 · 데이터 품질",
             layout="chart_callout",
             visual_type="chart_corr_heatmap",
-        ),
-        CATEGORY_TABULAR_DL: SlideVariant(
-            title_ko="Latent Space 클러스터",
-            layout="chart_callout",
-            visual_type="chart_scatter",
-        ),
-        CATEGORY_TIMESERIES: SlideVariant(
-            title_ko="결측 · 이상치 구간 패턴",
-            layout="chart_callout",
-            visual_type="chart_missing_pattern",
-        ),
-        CATEGORY_ANOMALY: SlideVariant(
-            title_ko="Feature 별 이상 기여도",
-            layout="chart_callout",
-            visual_type="chart_annotated_bar",
         ),
     },
     # === Model Performance (S12) ===
@@ -230,47 +131,11 @@ SLIDE_SUBSTITUTIONS: dict[str, dict[str, SlideVariant]] = {
             visual_type="chart_grouped_baseline",
             required_ctx_fields=("evaluation.primary_metric", "evaluation.metrics"),
         ),
-        CATEGORY_TABULAR_DL: SlideVariant(
-            title_ko="모델 성능 · 4-Metric 균형",
-            layout="chart_callout",
-            visual_type="chart_grouped_baseline",
-            required_ctx_fields=("evaluation.primary_metric",),
-        ),
-        CATEGORY_TIMESERIES: SlideVariant(
-            title_ko="예측 성능 · MAE / MAPE / RMSE + 예측 구간",
-            layout="chart_callout",
-            visual_type="chart_forecast_interval",
-            required_ctx_fields=("evaluation.primary_metric",),
-        ),
-        CATEGORY_ANOMALY: SlideVariant(
-            title_ko="탐지 성능 · precision@k / recall@k / PR-AUC",
-            layout="chart_callout",
-            visual_type="chart_pr_curve",
-            required_ctx_fields=("evaluation.primary_metric",),
-        ),
     },
     # === SHAP Global (S13) ===
     "shap_global": {
         CATEGORY_TABULAR_ML: SlideVariant(
             title_ko="SHAP Global Importance · Top 5",
-            layout="chart_callout",
-            visual_type="chart_annotated_bar",
-            required_ctx_fields=("interpretation.global_importance",),
-        ),
-        CATEGORY_TABULAR_DL: SlideVariant(
-            title_ko="Integrated Gradients · Top 5",
-            layout="chart_callout",
-            visual_type="chart_annotated_bar",
-            required_ctx_fields=("interpretation.global_importance",),
-        ),
-        CATEGORY_TIMESERIES: SlideVariant(
-            title_ko="시점별 영향도 · Lag / 외생변수 기여",
-            layout="chart_callout",
-            visual_type="chart_annotated_bar",
-            required_ctx_fields=("interpretation.global_importance",),
-        ),
-        CATEGORY_ANOMALY: SlideVariant(
-            title_ko="Reason Code · 상위 5 Feature",
             layout="chart_callout",
             visual_type="chart_annotated_bar",
             required_ctx_fields=("interpretation.global_importance",),
@@ -283,18 +148,6 @@ SLIDE_SUBSTITUTIONS: dict[str, dict[str, SlideVariant]] = {
             layout="one_message",
             required_ctx_fields=("interpretation.local_examples",),
         ),
-        CATEGORY_TABULAR_DL: SlideVariant(
-            title_ko="Attention Map · 사례 3건",
-            layout="one_message",
-        ),
-        CATEGORY_TIMESERIES: SlideVariant(
-            title_ko="계절 분해 효과 · 잔차 패턴",
-            layout="one_message",
-        ),
-        CATEGORY_ANOMALY: SlideVariant(
-            title_ko="이상 사례 3건 · Reason Code 별",
-            layout="one_message",
-        ),
     },
     # === Error CM (S15) ===
     "error_cm": {
@@ -304,22 +157,6 @@ SLIDE_SUBSTITUTIONS: dict[str, dict[str, SlideVariant]] = {
             visual_type="diagram_confusion_matrix",
             required_ctx_fields=("evaluation.confusion_matrix",),
         ),
-        CATEGORY_TABULAR_DL: SlideVariant(
-            title_ko="Confusion Matrix · 오류 분석",
-            layout="chart_callout",
-            visual_type="diagram_confusion_matrix",
-            required_ctx_fields=("evaluation.confusion_matrix",),
-        ),
-        CATEGORY_TIMESERIES: SlideVariant(
-            title_ko="잔차 진단 · ACF Residual / Q-Q Plot",
-            layout="chart_callout",
-            visual_type="chart_residual_diag",
-        ),
-        CATEGORY_ANOMALY: SlideVariant(
-            title_ko="precision@k 곡선 · 알람 Budget 곡선",
-            layout="chart_callout",
-            visual_type="chart_pk_alarm_budget",
-        ),
     },
     # === Segment (S16) ===
     "segment": {
@@ -327,35 +164,11 @@ SLIDE_SUBSTITUTIONS: dict[str, dict[str, SlideVariant]] = {
             title_ko="세그먼트별 성능 비교",
             layout="one_message",
         ),
-        CATEGORY_TABULAR_DL: SlideVariant(
-            title_ko="세그먼트별 성능 비교",
-            layout="one_message",
-        ),
-        CATEGORY_TIMESERIES: SlideVariant(
-            title_ko="계절 · 시간대 · 요일별 성능 차이",
-            layout="one_message",
-        ),
-        CATEGORY_ANOMALY: SlideVariant(
-            title_ko="정상 / 이상 클러스터 비교",
-            layout="one_message",
-        ),
     },
     # === Policy Insight (S17) ===
     "policy_insight": {
         CATEGORY_TABULAR_ML: SlideVariant(
             title_ko="도입 정책 · 운영 룰",
-            layout="one_message",
-        ),
-        CATEGORY_TABULAR_DL: SlideVariant(
-            title_ko="도입 정책 · 운영 룰",
-            layout="one_message",
-        ),
-        CATEGORY_TIMESERIES: SlideVariant(
-            title_ko="예측 구간 기반 운영 · 안전재고 · 임계 정책",
-            layout="one_message",
-        ),
-        CATEGORY_ANOMALY: SlideVariant(
-            title_ko="임계값 · 알람 Budget · 운영 시나리오",
             layout="one_message",
         ),
     },
@@ -416,17 +229,6 @@ METRIC_FAMILY_BY_CATEGORY: dict[str, frozenset[str]] = {
     CATEGORY_TABULAR_ML: frozenset({
         "accuracy", "f1", "precision", "recall", "roc_auc", "pr_auc", "log_loss",
         "mae", "mse", "rmse", "r2", "mape",  # regression 도 허용
-    }),
-    CATEGORY_TABULAR_DL: frozenset({
-        "accuracy", "f1", "precision", "recall", "roc_auc", "pr_auc", "log_loss",
-        "mae", "mse", "rmse", "r2", "mape",
-    }),
-    CATEGORY_TIMESERIES: frozenset({
-        "mae", "mse", "rmse", "mape", "smape", "wape", "r2", "coverage",
-    }),
-    CATEGORY_ANOMALY: frozenset({
-        "precision_at_k", "recall_at_k", "pr_auc", "roc_auc", "f1",
-        "alarm_budget", "detection_rate",
     }),
 }
 
@@ -503,9 +305,6 @@ def check_required_ctx_fields(variant: SlideVariant, ctx: Any) -> list[str]:
 
 __all__ = [
     "CATEGORY_TABULAR_ML",
-    "CATEGORY_TABULAR_DL",
-    "CATEGORY_TIMESERIES",
-    "CATEGORY_ANOMALY",
     "SUPPORTED_CATEGORIES",
     "TechStackItem",
     "SlideVariant",

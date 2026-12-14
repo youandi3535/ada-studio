@@ -10,7 +10,6 @@ Lucide 아이콘 (1400+, MIT) 을 슬라이드 ID·역할별로 자동 매핑 + 
 
 cairosvg 미설치 시: SVG 그대로 반환 (PowerPoint 가 SVG 지원, 단 색 변환 안 됨).
 
-HJ 단독 영역.
 """
 
 from __future__ import annotations
@@ -35,9 +34,6 @@ _ICON_BY_SLIDE_ID: dict[str, str] = {
     "p1_market": "building-2",
     "p2_pain": "triangle-alert",
     "p3_alt_limits": "octagon-x",
-    "why_dl": "brain",
-    "why_timeseries": "trending-up",
-    "why_anomaly": "shield-alert",
     "why_ml": "sparkles",
     "method_model": "settings-2",
     "architecture_deep": "layers",

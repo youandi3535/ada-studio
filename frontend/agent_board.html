@@ -2,14 +2,14 @@
   <div class="cboard">
     <div class="chead">
       <div class="ctitle"><span class="cdot"></span>ADA · 뉴럴 오케스트레이션 <span class="cmuted">코어</span></div>
-      <div class="csub">슈퍼바이저 중심 28개 에이전트 궤도 협력 · <b>재학습 루프</b> · 완료 시 <b>산출물 5종</b></div>
+      <div class="csub">슈퍼바이저 중심 28개 에이전트 궤도 협력 · <b>재학습 루프</b> · 완료 시 <b>PPT 보고서</b></div>
     </div>
     <div class="cchips">
       <span class="cchip">🤖 28 에이전트</span>
       <span class="cchip gold">♻ 재학습 루프</span>
       <span class="cchip" id="retryChip">↺ 재학습 0회</span>
       <span class="cchip ok">🛡 보안·자동복구</span>
-      <span class="cchip">📦 산출물 5종</span>
+      <span class="cchip">📦 PPT 보고서</span>
     </div>
     <div id="cstage"></div>
     <div class="ccap"><span id="ccapMain">코어 대기 중…</span><span id="ccapFlow"></span></div>
@@ -149,9 +149,9 @@ html,body{margin:0;background:#070a1f;}
   var dwrap=document.getElementById('dwrap');
   dwrap.appendChild(E('rect',{x:0,y:0,width:980,height:800,fill:'rgba(7,10,25,.55)'}));
   var dh=E('text',{'class':'dvHead',x:490,y:286});dh.textContent='✦  DELIVERABLES · 산출물 완성  ✦';dwrap.appendChild(dh);
-  var dsub=E('text',{'class':'dvSub',x:490,y:306});dsub.textContent='멋진 보고서가 생성되었습니다 — 5종 동시 출력';dwrap.appendChild(dsub);
+  var dsub=E('text',{'class':'dvSub',x:490,y:306});dsub.textContent='멋진 PPT 보고서가 생성되었습니다';dwrap.appendChild(dsub);
   var cards=[];
-  var cardData=[[83,'PPTX','프레젠테이션','발표용 슬라이드','#E8884D'],[249,'PDF','보고서','정식 PDF 리포트','#E5544B'],[415,'HTML','대시보드','인터랙티브','#3FB6D8'],[581,'PY','분석 스크립트','재현용 코드','#F2C14E'],[747,'MD','인사이트 노트','마크다운 요약','#B07CF0']];
+  var cardData=[[415,'PPTX','프레젠테이션','발표용 슬라이드','#E8884D']];
   var DCY=326,DCW=150,DCH=128;
   cardData.forEach(function(cd){
     var x=cd[0],col=cd[4];var g=E('g',{'class':'dcard'});
@@ -204,7 +204,7 @@ html,body{margin:0;background:#070a1f;}
     if(guardSet[to])flashGuard();
     if(from>=0&&a[2]!=='gate'&&!dartS.active&&Math.random()<0.1)spawnDart(to);
   }
-  function completeCycle(){clearSeg();capM.textContent='✓ 분석 완료 — 산출물 5종 생성 완료';capF.textContent='PPTX · PDF · HTML 대시보드 · 분석 스크립트 · 인사이트 노트';ov.style.opacity=0;orbit.classList.add('dim');dwrap.classList.add('show');cards.forEach(function(c,i){setTimeout(function(){c.classList.add('in');},170*i);});phase='done';pauseUntil=performance.now()+3600;}
+  function completeCycle(){clearSeg();capM.textContent='✓ 분석 완료 — PPT 생성 완료';capF.textContent='PPTX 프레젠테이션';ov.style.opacity=0;orbit.classList.add('dim');dwrap.classList.add('show');cards.forEach(function(c,i){setTimeout(function(){c.classList.add('in');},170*i);});phase='done';pauseUntil=performance.now()+3600;}
   function reset(){phase='run';orbit.classList.remove('dim');ov.style.opacity=1;dwrap.classList.remove('show');cards.forEach(function(c){c.classList.remove('in');});orbEl.forEach(function(o){o.classList.remove('node-on','node-err');});forwardSeg.forEach(function(f){f.path.classList.remove('seg-on','seg-done');});[].forEach.call(document.getElementById('cchord').querySelectorAll('path[stroke="'+GC.rl+'"]'),function(e){e.parentNode.removeChild(e);});activeBeam=null;rllbl.setAttribute('opacity',0);loopedM=false;loopedE=false;retry=0;retryChip.textContent='↺ 재학습 0회';cur=0;arrive(0,-1);go();capM.textContent='새 작업 수신 · 코어 가동';}
   function frame(now){
     requestAnimationFrame(frame);

@@ -1,6 +1,6 @@
-"""outputs.architect.skeletons.ml_pitch — ML Pitch Skeleton (Phase 2, HJ 2026-06-08).
+"""outputs.architect.skeletons.ml_pitch — ML Pitch Skeleton.
 
-ML (tabular_ml / tabular_dl) 카테고리 전용 컨설팅·세일즈 피치 deck.
+정형 머신러닝(tabular_ml) 결과 PPT deck.
 사용자 디자인 20장 + 빅4 컨설팅(Pyramid·Action Title·MECE) + FAANG(Baseline·Error Analysis·Segment·Monitoring) 표준 통합.
 
 20 슬라이드 구조 (확정):
@@ -34,7 +34,7 @@ ML (tabular_ml / tabular_dl) 카테고리 전용 컨설팅·세일즈 피치 dec
     - Monitoring   : 슬라이드 19 Phase 별 KPI 명시
     - Drift        : 슬라이드 18 SWOT 의 W/T 에 데이터 드리프트 항목 명시
 
-HJ 단독 영역. 변경 시 [[step-label-convention]] + AGENTS.md R-007 참조.
+변경 시 AGENTS.md R-007 참조.
 """
 
 from __future__ import annotations
@@ -199,7 +199,7 @@ def build(
         divider=True,
         slides=[
             _build_hypothesis(ctx),  # 4. 분석 가설
-            _build_market_context(ctx),  # 5. 데이터·도구 (S5+S6 병합 — jh 2026-06-12)
+            _build_market_context(ctx),  # 5. 데이터·도구 (S5+S6 병합)
         ],
     )
     sections.append(problem_section)
@@ -240,7 +240,7 @@ def build(
             _build_eda_findings(ctx),  # 13. EDA 핵심 발견 (신규)
             _build_error_analysis(ctx),  # 14. ★ Error Analysis (보강 B)
             _build_insights_derived(ctx),  # 15. 가설 입증 인사이트
-            _build_insight_synthesis(ctx),  # 16. 인사이트 종합 (jh 2026-06-12 신설)
+            _build_insight_synthesis(ctx),  # 16. 인사이트 종합
         ],
     )
     sections.append(results_section)
@@ -497,7 +497,7 @@ def _build_hypothesis(ctx: ReportContext) -> SlideSpec:
     """슬라이드 4 — 분석 가설 (3개)."""
     pm = ctx.evaluation.primary_metric or {}
     intent = ctx.meta.user_intent or "분석 과제"
-    # jh 2026-06-12 — "가설문 — 증거 — 인사이트" 3분할 형식 (라벨 접두 금지).
+    # "가설문 — 증거 — 인사이트" 3분할 형식 (라벨 접두 금지).
     # carrier t_hyp_evidence_insight 가 " — " 기준으로 3칸에 분배한다.
     body = [
         f"상위 피처가 결과를 좌우한다 — Top 피처가 {pm.get('name', '지표')} 에 강한 신호 제공 — 핵심 변수 중심 해석 전략 수립",
@@ -525,7 +525,7 @@ def _build_hypothesis(ctx: ReportContext) -> SlideSpec:
 def _strip_intent_tags(raw: str, max_len: int = 40) -> str:
     """user_intent 의 게이트 태그(분석 방향:·주제:·방법론:·모델 전략:) 제거 + 길이 제한.
 
-    jh 2026-06-12 — S6 분석 목적이 원문 통째로 들어가 잘리던 결함.
+    S6 분석 목적이 원문 통째로 들어가 잘리던 결함.
     """
     import re
 
@@ -562,11 +562,11 @@ def _build_market_context(ctx: ReportContext) -> SlideSpec:
     while len(quality_items) < 3:
         quality_items.append(("품질 확인", "추가 이슈 없음"))
 
-    # jh 2026-06-12 (3차 개편, 사용자 지시) — "이 PPT 를 *왜* 만들었나(분석 목적)
+    # (3차 개편, 사용자 지시) — "이 PPT 를 *왜* 만들었나(분석 목적)
     # + KPI 결과 + 분석 접근" 이 초반에 와야 한다. 데이터·도구는 S7(방법) 으로 이관.
     # 구성: 상단 목적(왜) / 중단 Q1~Q3 / 하단 KPI 결과 한 줄.
     use_case = ctx.domain.inferred_use_case or ctx.meta.user_intent or "분석 과제"
-    # jh 2026-06-12 — user_intent 원문 태그(분석방향:·주제:·방법론:·모델전략:) 제거 후
+    # user_intent 원문 태그(분석방향:·주제:·방법론:·모델전략:) 제거 후
     # 핵심만 (S6 목적이 원문 통째 + 잘림으로 나오던 결함).
     intent = _strip_intent_tags(ctx.meta.user_intent or use_case, 40)
     target = ctx.dataset.detected_target or "타겟"
@@ -582,9 +582,8 @@ def _build_market_context(ctx: ReportContext) -> SlideSpec:
         purpose = f"{biz}. {purpose}"
 
     # Q박스 풍부화 — 질문 + 답(접근) + 왜 중요한가
-    # jh 2026-06-13 — 조사 자동 처리(_josa): _top 이 받침 없는 "변수"·"Fare" 여도
-    # "변수이/Fare이" 처럼 틀리던 조사 오류 수정 (영문 받침도 _josa 가 처리).
-    from outputs.architect.skeletons.report_skeleton import _josa
+    # 조사 자동 처리 — 받침 없는 "변수"·"Fare" 도 올바른 조사 선택 (영문 받침 포함).
+    from outputs.localization.korean import josa as _josa
 
     _gi = list(ctx.interpretation.global_importance or [])
     _top = getattr(_gi[0], "feature", "핵심 변수") if _gi else "핵심 변수"
@@ -632,8 +631,8 @@ def _build_pain_points(ctx: ReportContext) -> SlideSpec:
     """슬라이드 6 — 기술 스택 (카테고리 자동 적응).
 
     이전 '현행 방식의 한계' 슬라이드 위치를 *Tech Stack* 으로 재구성.
-    substitution_manifest.resolve_tech_stack(category) 호출 — tabular_ml/dl/ts/anomaly
-    각각의 표준 도구 4종 자동 채움. 2단 위계 (도구 이름 + 역할 1줄).
+    substitution_manifest.resolve_tech_stack(category) 호출 — tabular_ml
+    표준 도구 4종 자동 채움. 2단 위계 (도구 이름 + 역할 1줄).
     """
     category = ctx.meta.category or "tabular_ml"
     items: list[TechStackItem] = resolve_tech_stack(category)
@@ -679,8 +678,8 @@ def _build_pain_points(ctx: ReportContext) -> SlideSpec:
             },
         ),
         speaker_notes_hint=(
-            "재현 가능성·신뢰성 어필. 카테고리 (tabular_ml/dl/timeseries/anomaly) 에 따라 "
-            "표준 스택이 자동 적응 — 매니페스트 단일 진실원 (substitution_manifest)."
+            "재현 가능성·신뢰성 어필. 표준 스택은 매니페스트(substitution_manifest)가 "
+            "단일 진실원."
         ),
     )
 def _build_alt_limits(ctx: ReportContext) -> SlideSpec:
@@ -699,7 +698,7 @@ def _build_alt_limits(ctx: ReportContext) -> SlideSpec:
     # body_outline — legacy carrier 호환 (5 단계 라벨)
     body = [f"단계 {i+1} · {s['label']}" for i, s in enumerate(steps)]
 
-    # jh 2026-06-12 — S6 에서 이관된 데이터·도구 한 줄 (사용자 지시: 방법 장에 흡수)
+    # S6 에서 이관된 데이터·도구 한 줄 (사용자 지시: 방법 장에 흡수)
     rows = ctx.dataset.shape.get("rows", 0)
     cols = ctx.dataset.shape.get("cols", 0)
     target = ctx.dataset.detected_target or "타겟"
@@ -874,7 +873,7 @@ def _build_kpi_with_baseline(ctx: ReportContext) -> SlideSpec:
         f"({tone.accent})"
     )
 
-    # jh 2026-06-12 — "점수 4개 다 69%" percentage_grid 결함:
+    # "점수 4개 다 69%" percentage_grid 결함:
     # v28_model_perf 는 렌더러 미지원이라 디자이너가 정수 반올림 그리드를 고름.
     # baseline 막대 + 다양한 메트릭(roc_auc·mcc 포함)을 hbar 차트로 직접 렌더 +
     # 페어 인사이트 패널 고정 (chart_key_insights).
@@ -998,10 +997,7 @@ def _build_error_analysis(ctx: ReportContext) -> SlideSpec:
     """슬라이드 14 — SHAP Cases (개별 예측 사례 3건).
 
     [재구성] Error CM 책임은 S15 (_build_insights_derived) 로 이동.
-    본 슬라이드는 interpretation.local_examples 의 개별 사례 3건 — 카테고리별 적응:
-    - tabular_dl: attention map / per-sample IG
-    - timeseries: 계절 분해 효과 / 잔차 패턴
-    - anomaly: 이상 사례 3건 + reason code
+    본 슬라이드는 interpretation.local_examples 의 개별 사례 3건.
     """
     category = ctx.meta.category or "tabular_ml"
     variant = resolve_slide("shap_cases", category)
@@ -1052,12 +1048,9 @@ def _build_error_analysis(ctx: ReportContext) -> SlideSpec:
 
 
 def _build_insights_derived(ctx: ReportContext) -> SlideSpec:
-    """슬라이드 15 — Error CM / Diagnostic (카테고리별 적응).
+    """슬라이드 15 — Error CM / Diagnostic.
 
-    [재구성] '가설 입증 인사이트' → 카테고리별 진단:
-    - tabular_ml/dl: Confusion Matrix + 오류 분석
-    - timeseries:    잔차 진단 (ACF residual / Q-Q)
-    - anomaly:       precision@k 곡선 + 알람 budget 곡선
+    Confusion Matrix + 오류 분석.
     """
     category = ctx.meta.category or "tabular_ml"
     variant = resolve_slide("error_cm", category)
@@ -1097,7 +1090,7 @@ def _build_insights_derived(ctx: ReportContext) -> SlideSpec:
         visual_spec=VisualSpec(
             type=(variant.visual_type if variant else "diagram_confusion_matrix"),
             title=title_ko,
-            # jh 2026-06-12 — assets 가 만든 실제 CM 히트맵 PNG 를 1순위로 사용
+            # assets 가 만든 실제 CM 히트맵 PNG 를 1순위로 사용
             spec={"confusion_matrix": cm, "chart_path": str(cm.get("chart_path") or "")},
             severity="important",
         ),
@@ -1109,7 +1102,7 @@ def _build_insights_derived(ctx: ReportContext) -> SlideSpec:
 
 
 def _build_insight_synthesis(ctx: ReportContext) -> SlideSpec:
-    """인사이트 종합 — 데이터→패턴→인사이트→접목 (jh 2026-06-12 신설).
+    """인사이트 종합 — 데이터→패턴→인사이트→접목.
 
     사용자 요구: "이 데이터를 분석한 걸로 무엇을 알 수 있고, 어디까지 접목
     가능한지" 를 덱 차원에서 종합하는 장. S5+S6 병합으로 확보한 슬롯.
@@ -1151,7 +1144,7 @@ def _build_insight_synthesis(ctx: ReportContext) -> SlideSpec:
         ),
     ]
 
-    # jh 2026-06-12 — 제목은 예시 문구가 아니라 *실제 종합 결론* (사용자 지적).
+    # 제목은 예시 문구가 아니라 *실제 종합 결론* (사용자 지적).
     # 구성도 데이터/패턴 균등 4열 대신 인사이트·접목 중심으로 재설계.
     if gi:
         _t1 = getattr(gi[0], "feature", "핵심 변수")
@@ -1159,7 +1152,7 @@ def _build_insight_synthesis(ctx: ReportContext) -> SlideSpec:
     else:
         title_ko = f"{use_case} — 구조적 결정 요인 정량 입증"
 
-    # jh 2026-06-12 — S3 는 모델 내부(SHAP·변수)가 아니라 *이 분석이 현실에서
+    # S3 는 모델 내부(SHAP·변수)가 아니라 *이 분석이 현실에서
     # 무엇을 알려주는가*(도메인 함의) 가 핵심 (사용자 지적). skeleton 은 발견 재료를
     # 골격으로 넘기고, 카피라이터(규칙 12-3)가 user_intent·도메인 보고 현실 함의로 변환.
     industry = ctx.domain.inferred_industry or ""
@@ -1208,12 +1201,9 @@ def _build_insight_synthesis(ctx: ReportContext) -> SlideSpec:
 
 
 def _build_as_is_to_be(ctx: ReportContext) -> SlideSpec:
-    """슬라이드 16 — 세그먼트별 성능 비교 (카테고리별 적응).
+    """슬라이드 16 — 세그먼트별 성능 비교.
 
-    [재구성] 영업 톤 'AS-IS vs TO-BE' → 분석 보고서 톤 세그먼트 비교:
-    - tabular_ml/dl: ctx.evaluation.per_segment (세그먼트별 metric)
-    - timeseries:    계절·시간대·요일별 성능 차이
-    - anomaly:       정상 / 이상 클러스터 비교
+    ctx.evaluation.per_segment (세그먼트별 metric).
     """
     category = ctx.meta.category or "tabular_ml"
     variant = resolve_slide("segment", category)
@@ -1247,7 +1237,7 @@ def _build_as_is_to_be(ctx: ReportContext) -> SlideSpec:
                 f"세그먼트 격차 {gap:.2f} 발생 — 일부 세그먼트는 보완·재학습 필요"
             )
 
-    # jh 2026-06-12 — 세그먼트 데이터가 있으면 가로 막대 차트로 시각화
+    # 세그먼트 데이터가 있으면 가로 막대 차트로 시각화
     # (segment_perf_table 은 렌더러 미지원 → generic 폴백으로 차트가 안 그려지던 결함.
     #  목표치 덱 S14 처럼 차트 + KEY INSIGHTS 구성)
     if seg_items:
@@ -1276,8 +1266,7 @@ def _build_as_is_to_be(ctx: ReportContext) -> SlideSpec:
         parent_message_id="impact_root",
         visual_spec=_vs,
         speaker_notes_hint=(
-            "세그먼트별 성능 비교 — 분류·DL 은 per_segment, timeseries 는 계절·시간대, "
-            "anomaly 는 정상/이상 클러스터. 격차 0.1 이상이면 보완 시사."
+            "세그먼트별 성능 비교 (per_segment). 격차 0.1 이상이면 보완 시사."
         ),
     )
 
@@ -1290,9 +1279,6 @@ def _build_roi(ctx: ReportContext) -> SlideSpec:
     - verdict=iterate: 보강 우선순위 + 재시도 조건
     - verdict=reject: 폐기 사유 + 대안 권고
 
-    카테고리별 적응 (resolve_slide('policy_insight', category)):
-    - timeseries: 예측 구간 기반 안전재고·임계 정책
-    - anomaly:    임계값·알람 budget·운영 시나리오
     """
     category = ctx.meta.category or "tabular_ml"
     variant = resolve_slide("policy_insight", category)
@@ -1302,13 +1288,13 @@ def _build_roi(ctx: ReportContext) -> SlideSpec:
     pm = ctx.evaluation.primary_metric or {}
     pm_value = _format_pm_value(pm)
 
-    # jh 2026-06-12 — 도메인 행동 골격용 재료
+    # 도메인 행동 골격용 재료
     use_case = ctx.domain.inferred_use_case or ctx.meta.user_intent or "분석 과제"
     industry = ctx.domain.inferred_industry or "현업"
     _gi = list(ctx.interpretation.global_importance or [])
     top_feat = getattr(_gi[0], "feature", "핵심 변수") if _gi else "핵심 변수"
 
-    # jh 2026-06-12 — 운영 룰 캡션을 ctx 실데이터로 풍부하게 (사용자: 글 짧다·가독성↓)
+    # 운영 룰 캡션을 ctx 실데이터로 풍부하게 (사용자: 글 짧다·가독성↓)
     _opt = None
     try:
         _m = (ctx.evaluation.metrics or {}).get("val_optimal_threshold") or {}
@@ -1332,7 +1318,7 @@ def _build_roi(ctx: ReportContext) -> SlideSpec:
         pass
     _thr_txt = f" 분류 임계값 {_opt:.3f}을 적용해" if isinstance(_opt, (int, float)) else ""
 
-    # jh 2026-06-12 — S17 을 ML 기술 운영(임계·drift) → *분석 결과의 현실 행동·정책*
+    # S17 을 ML 기술 운영(임계·drift) → *분석 결과의 현실 행동·정책*
     # 으로 (사용자: S3 처럼 도메인 관점). skeleton 은 행동 골격 + 재료, 카피라이터(12-4)가
     # user_intent·도메인 보고 구체 정책으로 변환.
     policy_items: list[tuple[str, str]] = []
@@ -1537,7 +1523,7 @@ def _build_roadmap(ctx: ReportContext) -> SlideSpec:
     tone = _get_verdict_tone(ctx)
     verdict = (ctx.evaluation.verdict or "").lower() or "adopt"
 
-    # jh 2026-06-12 — 3단계 「기간 · 활동 · 게이트(성공기준) · 산출물」 4박자 구조
+    # 3단계 「기간 · 활동 · 게이트(성공기준) · 산출물」 4박자 구조
     # (사용자: "뭘 할거다가 안 느껴진다" → 측정 가능한 게이트 + 구체 산출물).
     pm = ctx.evaluation.primary_metric or {}
     _v = pm.get("value")
@@ -1571,7 +1557,7 @@ def _build_roadmap(ctx: ReportContext) -> SlideSpec:
     except Exception:
         pass
 
-    # jh 2026-06-12 — S19 를 ML 배포(파일럿·재학습) → *분석 결과의 현실 적용 로드맵*
+    # S19 를 ML 배포(파일럿·재학습) → *분석 결과의 현실 적용 로드맵*
     # 으로 (사용자: S3 처럼 도메인 행동). 분석 발견을 현업 의사결정·정책에 단계적으로
     # 반영하는 여정. 카피라이터(12-4)가 도메인 구체화.
     if verdict == "adopt":
@@ -1627,7 +1613,7 @@ def _build_roadmap(ctx: ReportContext) -> SlideSpec:
              "gate": "도입 기준 충족", "output": "검증 결과"},
         ]
 
-    # jh 2026-06-13 — S3 처럼 카피라이터가 도메인 변환할 수 있게 body_outline =
+    # S3 처럼 카피라이터가 도메인 변환할 수 있게 body_outline =
     # 각 단계 action 문장 (carrier 가 이 body 를 phases[i].action 으로 우선 사용).
     # 카피라이터 규칙 12-4 가 이 줄들을 현실 행동/정책으로 다시 씀.
     body = [str(p["action"]) for p in phases]

@@ -33,7 +33,7 @@ _log = get_logger("self_learning")
 class SelfLearningAgent(BaseAgent):
     uses_llm = False
     uses_db_session = (
-        True  # HJ 2026-06-16 — distillation·KB 성장 활성(end-of-pipeline, distill/index 모두 try/except 보호).
+        True  # distillation·KB 성장 활성(end-of-pipeline, distill/index 모두 try/except 보호).
     )
 
     async def __call__(self, state: PipelineState) -> PipelineState:
@@ -113,7 +113,7 @@ _VALID_SOURCES = frozenset(
         "ollama",  # Tier 2 로컬 LLM 성공
         "claude_cli",  # Tier 3 외부 Claude 성공
         "static",  # Tier 0 정적 Fixer 성공
-        "team_manual",  # 팀원이 VPS /kb/conversation/error_fix 로 제출
+        "team_manual",  # 팀원이 수동 제출
         "approved_patch",  # 사람이 PendingPatch 를 승인한 사례
     }
 )

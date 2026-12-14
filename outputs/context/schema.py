@@ -8,7 +8,7 @@ Visual Generator / Carrier / QA 모두 이 dataclass 만 참조한다 — **단�
     2. ``to_dict() / from_dict()`` 로 PipelineState.report_context (dict) 와 양방향 변환.
     3. Pydantic 대신 dataclass — Pipeline 직렬화 오버헤드 최소화·import 비용 감소.
     4. ref_id 는 ``CitationManager`` (Phase 1.6) 가 사후 발급 — 여기서는 ``str | None``.
-    5. 카테고리 4종 (tabular_ml/tabular_dl/timeseries/anomaly_detection) 모두 동일 스키마.
+    5. 카테고리는 tabular_ml 1종.
 
 13묶음 (state.REPORT_CONTEXT_STAGES 와 1:1 매핑):
     ① dataset        DatasetProfile
@@ -93,7 +93,7 @@ class FeatureSpec:
 class EDAChart:
     """EDA 차트 1점 — EDAFindings.charts. 보고서 재가공 입력."""
 
-    path: str = ""  # MinIO 원본 PNG 경로
+    path: str = ""  # 저장소 원본 PNG 경로
     chart_type: str = ""  # "hist"/"box"/"scatter"/"corr_heatmap"/"ts_decompose"/...
     x: Optional[str] = None
     y: Optional[str] = None
@@ -356,7 +356,7 @@ class Meta:
     category: str = ""
     audience: str = "analyst"  # ②의 추정값을 final 로 이동 (재정의 없으면 동일)
     languages: list[str] = field(default_factory=lambda: ["ko"])  # 한국어 기본
-    output_forms: list[str] = field(default_factory=lambda: ["pptx", "pdf", "html", "md"])
+    output_forms: list[str] = field(default_factory=lambda: ["pptx"])
     length_hint: dict[str, list[int]] = field(default_factory=lambda: {"pptx": [10, 20]})
     business_context: Optional[str] = None
     deadline: Optional[str] = None

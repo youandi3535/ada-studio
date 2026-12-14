@@ -1,8 +1,8 @@
-"""agents.handlers.tabular.output_extras — 정형 산출물 추가 (jh 담당).
+"""agents.handlers.tabular.output_extras — 정형 산출물 추가.
 
 Day 9: ROC Curve, Calibration Curve, Confusion Matrix 3종 차트 구현.
 Day 11: Learning Curve · Residual + diagnostics (Permutation/PDP/QQ).
-Day 11+ (jh, decision-aware): archetype 기반 운영 권고 표 4 종 (tables 키).
+Day 11+: archetype 기반 운영 권고 표 4 종 (tables 키).
 
 진입함수 (dispatcher 자동 등록, "assets" capability):
   - assets(state, ctx=None) -> dict  {charts, tables, text_blocks}
@@ -13,11 +13,11 @@ Day 11+ (jh, decision-aware): archetype 기반 운영 권고 표 4 종 (tables �
   → ctx 기본값 None 으로 둘 다 수용.
 
 반환 키 (E-3, OUTPUT_EXTRAS_KEYS):
-  - charts: list[str]       MinIO 차트 경로
+  - charts: list[str]       파일 저장소 차트 경로
   - tables: list[dict]      {title, columns, rows} — 운영 권고 표 4 종
   - text_blocks: list[str]  (미사용, 빈 리스트)
 
-운영 권고 표 4 종 (tables, Day 11+ jh):
+운영 권고 표 4 종 (tables):
   1. 배포 체크리스트       — SHA256 / MLflow / 임계치 / 캘리브레이션 / A/B 권고비율
   2. 모니터링 KPI 표        — 데이터 드리프트 / 성능 / 캘리브레이션 / 레이턴시
   3. 임계치 전략 비교       — F1-max / cost-min / Youden J / recall-min (분류만)
@@ -109,20 +109,20 @@ def _try_reload_model_and_data(state: Any):
 
         from agents.handlers.common.shared import load_dataframe_from_state
         from agents.training_executor import _split_xy
-        from tools.minio_tool import get_minio_client
+        from tools.file_store import get_store
 
         bm = getattr(state, "best_model", None) or {}
         minio_path = bm.get("minio_path")
         if not minio_path:
             return None
 
-        mc = get_minio_client()
-        key = mc.object_key(minio_path)  # 버킷명 무관 s3:// 접두 제거 (단일 진입점)
+        store = get_store()
+        key = store.object_key(minio_path)  # 버킷명 무관 s3:// 접두 제거 (단일 진입점)
         import tempfile
 
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".joblib")
         tmp.close()
-        body = mc.download_bytes(key)
+        body = store.download_bytes(key)
         with open(tmp.name, "wb") as f:
             f.write(body)
         model_obj = joblib.load(tmp.name)
@@ -149,7 +149,7 @@ def _try_reload_model_and_data(state: Any):
 
 
 def _build_roc_chart(state: Any) -> str | None:
-    """ROC Curve 차트 → MinIO path.
+    """ROC Curve 차트 → 저장소 키.
 
     분류 task + val_roc_auc 존재 시만 생성.
     모델 재로드 성공 → 실제 ROC 곡선.
@@ -167,7 +167,7 @@ def _build_roc_chart(state: Any) -> str | None:
     try:
         import matplotlib.pyplot as plt
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         job_id = getattr(state, "job_id", "")
         model_name = bm.get("model_name", "모델")
@@ -201,7 +201,7 @@ def _build_roc_chart(state: Any) -> str | None:
                     ax.set_title(f"ROC Curve — {model_name} (AUC={float(auc_val):.3f})")
                     ax.legend(loc="lower right", fontsize=8)
                     ax.grid(True, alpha=0.3)
-                    path = save_chart_to_minio(fig, kind="tabular/roc_curve", job_id=job_id)
+                    path = save_chart(fig, kind="tabular/roc_curve", job_id=job_id)
                     return path
             except Exception as exc:
                 logger.debug("roc_real_failed: %s", exc)
@@ -219,9 +219,9 @@ def _build_roc_chart(state: Any) -> str | None:
         for spine in ["top", "right"]:
             ax.spines[spine].set_visible(False)
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
-        path = save_chart_to_minio(fig, kind="tabular/roc_auc_summary", job_id=job_id)
+        path = save_chart(fig, kind="tabular/roc_auc_summary", job_id=job_id)
         return path
 
     except Exception as exc:
@@ -230,7 +230,7 @@ def _build_roc_chart(state: Any) -> str | None:
 
 
 def _build_calibration_chart(state: Any) -> str | None:
-    """Calibration Curve (신뢰도 다이어그램) → MinIO path.
+    """Calibration Curve (신뢰도 다이어그램) → 저장소 키.
 
     분류 task + 모델 재로드 성공 + predict_proba 있을 때만 생성.
     그 외 모두 graceful skip.
@@ -255,7 +255,7 @@ def _build_calibration_chart(state: Any) -> str | None:
         import matplotlib.pyplot as plt
         from sklearn.calibration import calibration_curve
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         job_id = getattr(state, "job_id", "")
         model_name = bm.get("model_name") or "모델"
@@ -281,7 +281,7 @@ def _build_calibration_chart(state: Any) -> str | None:
         ax.set_xlim(-0.02, 1.02)
         ax.set_ylim(-0.02, 1.02)
 
-        path = save_chart_to_minio(fig, kind="tabular/calibration", job_id=job_id)
+        path = save_chart(fig, kind="tabular/calibration", job_id=job_id)
         return path
 
     except Exception as exc:
@@ -290,9 +290,9 @@ def _build_calibration_chart(state: Any) -> str | None:
 
 
 def _build_residual_chart(state: Any) -> str | None:
-    """Residual 분포 차트 (회귀 task 만) → MinIO path.
+    """Residual 분포 차트 (회귀 task 만) → 저장소 키.
 
-    Day 11 (jh) — 잔차 진단:
+    Day 11 — 잔차 진단:
       - 잔차 분포가 0 중심 정규분포면 모델 양호
       - 한쪽으로 치우치면 편향, 두꺼운 꼬리면 이상치
       - 잔차 vs 예측값 scatter 로 패턴(이분산성) 확인 보조
@@ -313,8 +313,6 @@ def _build_residual_chart(state: Any) -> str | None:
     model_name = bm.get("model_name")
     if not model_name or is_baseline_model(model_name):
         return None
-    if getattr(state, "category", "") == "tabular_dl":
-        return None
 
     reload = _try_reload_model_and_data(state)
     if reload is None:
@@ -324,7 +322,7 @@ def _build_residual_chart(state: Any) -> str | None:
         import matplotlib.pyplot as plt
         import numpy as np
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         model_obj, X_val, y_val = reload
         y_pred = model_obj.predict(X_val)
@@ -356,7 +354,7 @@ def _build_residual_chart(state: Any) -> str | None:
         fig.suptitle(f"Residual Diagnostics — {model_name}", fontsize=12)
         fig.tight_layout()
 
-        path = save_chart_to_minio(fig, kind="tabular/residual", job_id=getattr(state, "job_id", ""))
+        path = save_chart(fig, kind="tabular/residual", job_id=getattr(state, "job_id", ""))
         return path
 
     except Exception as exc:
@@ -365,9 +363,9 @@ def _build_residual_chart(state: Any) -> str | None:
 
 
 def _build_learning_curve_chart(state: Any) -> str | None:
-    """Learning Curve 차트 → MinIO path.
+    """Learning Curve 차트 → 저장소 키.
 
-    Day 11 (jh) — overfit/underfit 진단:
+    Day 11 — overfit/underfit 진단:
       - train_score 와 val_score 가 모두 낮으면 underfit (모델/피처 부족)
       - 격차가 크면 overfit (regularization 부족, 데이터 적음)
       - 둘 다 높고 가까우면 sweet spot
@@ -391,8 +389,6 @@ def _build_learning_curve_chart(state: Any) -> str | None:
         return None
     if is_baseline_model(model_name):
         return None
-    if getattr(state, "category", "") == "tabular_dl":
-        return None
     n_rows = int((getattr(state, "data_profile", None) or {}).get("rows", 0))
     if n_rows and n_rows > 5000:
         return None
@@ -406,7 +402,7 @@ def _build_learning_curve_chart(state: Any) -> str | None:
         import numpy as np
         from sklearn.model_selection import learning_curve
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         model_obj, X_val, y_val = reload
         # 재학습용 모델은 같은 hyperparameter 로 새로 instantiate → fit 비용 정직.
@@ -473,7 +469,7 @@ def _build_learning_curve_chart(state: Any) -> str | None:
         ax.grid(True, alpha=0.3)
         fig.tight_layout()
 
-        path = save_chart_to_minio(fig, kind="tabular/learning_curve", job_id=getattr(state, "job_id", ""))
+        path = save_chart(fig, kind="tabular/learning_curve", job_id=getattr(state, "job_id", ""))
         return path
 
     except Exception as exc:
@@ -482,7 +478,7 @@ def _build_learning_curve_chart(state: Any) -> str | None:
 
 
 def _build_confusion_matrix_chart(state: Any) -> str | None:
-    """Confusion Matrix 히트맵 → MinIO path.
+    """Confusion Matrix 히트맵 → 저장소 키.
 
     분류 task 일 때만 생성.
     실제 y_pred: 모델 재로드 성공 시 사용.
@@ -499,7 +495,7 @@ def _build_confusion_matrix_chart(state: Any) -> str | None:
         import matplotlib.pyplot as plt
         import numpy as np
 
-        from agents.handlers.common.shared import save_chart_to_minio
+        from agents.handlers.common.shared import save_chart
 
         job_id = getattr(state, "job_id", "")
         model_name = bm.get("model_name", "모델")
@@ -576,7 +572,7 @@ def _build_confusion_matrix_chart(state: Any) -> str | None:
         ax.set_title(f"Confusion Matrix — {model_name}{suffix}")
         plt.tight_layout()
 
-        path = save_chart_to_minio(fig, kind="tabular/confusion_matrix", job_id=job_id)
+        path = save_chart(fig, kind="tabular/confusion_matrix", job_id=job_id)
         return path
 
     except Exception as exc:
@@ -584,7 +580,7 @@ def _build_confusion_matrix_chart(state: Any) -> str | None:
         return None
 
 
-# ── 운영 권고 표 4 종 (Day 11+ jh, decision-aware) ──────────────────────────
+# ── 운영 권고 표 4 종 (decision-aware) ──────────────────────────
 
 
 def _build_deployment_checklist(state: Any) -> dict[str, Any] | None:
@@ -727,7 +723,7 @@ def _build_monitoring_kpi_table(state: Any) -> dict[str, Any] | None:
 def _build_threshold_strategy_table(state: Any) -> dict[str, Any] | None:
     """임계치 전략 비교 표 — F1-max / cost-min / Youden J / recall-min.
 
-    Day 11++ (jh) — 기존 simple 추정 자리를 threshold_optimizer 실측치로 교체.
+    Day 11++ — 기존 simple 추정 자리를 threshold_optimizer 실측치로 교체.
     category_extras["tabular"]["threshold_strategies"] 가 있으면 사용, 없으면
     재계산 시도 (보정된 확률 위에서 honest expected_cost).
     """
@@ -870,7 +866,7 @@ def _build_operational_tables(state: Any) -> list[dict[str, Any]]:
 
 
 def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
-    """OUT-01/OUT-02/OUT-04 carrier 추가 자산 (charts·tables·text_blocks).
+    """PPT(OUT-01) 추가 자산 (charts·tables·text_blocks).
 
     ★ E-1 — ctx 기본값 None: base._call_extras(state, ctx)[2-arg] +
        report_composer assets_handler(state)[1-arg] 둘 다 호환.
@@ -897,17 +893,17 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     if cm_path:
         charts.append(cm_path)
 
-    # Day 11 (jh) — Learning Curve (overfit/underfit 진단)
+    # Day 11 — Learning Curve (overfit/underfit 진단)
     lc_path = _build_learning_curve_chart(state)
     if lc_path:
         charts.append(lc_path)
 
-    # Day 11 (jh) — 회귀 task 잔차 진단 차트 (5번째)
+    # Day 11 — 회귀 task 잔차 진단 차트 (5번째)
     res_path = _build_residual_chart(state)
     if res_path:
         charts.append(res_path)
 
-    # Day 11 (jh) — 해석성·진단 차트 3종 (diagnostics 모듈로 분리).
+    # Day 11 — 해석성·진단 차트 3종 (diagnostics 모듈로 분리).
     # 가드는 각 함수가 자체 처리 (baseline/DL/대용량/재로드 실패 → None).
     try:
         from agents.handlers.tabular import diagnostics as _diag
@@ -922,7 +918,7 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("diagnostics_module_import_failed: %s", exc)
 
-    # Day 11++ (jh) — 분석 모듈 3종 fan-out 병렬 실행.
+    # Day 11++ — 분석 모듈 3종 fan-out 병렬 실행.
     # 이전: SHAP → Calibration → Threshold sequential (≈ 50s)
     # 이후: SHAP + Calibration 병렬, Threshold 는 Calibration 직후 (≈ 28s)
     # threshold 가 calibration calibrator 를 활용하므로 의존성 보존.
@@ -971,11 +967,11 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     color = "#2563eb" if getattr(state, "category", "") == "tabular_ml" else "#0891b2"
     label = "정형 ML" if getattr(state, "category", "") == "tabular_ml" else "정형 DL"
 
-    # Day 11+ (jh, decision-aware) — 운영 권고 표 4 종.
+    # Day 11+ — 운영 권고 표 4 종.
     # 차트만 있던 것에서 carrier 가 표 슬롯(PPT slide 19 모니터링 KPI 등) 을 채울 수 있게 함.
     tables = _build_operational_tables(state)
 
-    # jh 2026-06-12 — ctx 배달용 분석 수치 (S14·S15·S16 '미적립' 해소).
+    # ctx 배달용 분석 수치 (S14·S15·S16 '미적립' 해소).
     # 차트만 만들고 버리던 y_val/y_pred 를 CM 수치·세그먼트·개별 사례로 재활용.
     try:
         analysis = _analysis_payload(state)
@@ -998,7 +994,7 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
 def _analysis_payload(state: Any) -> dict[str, Any]:
     """CM 수치 + 세그먼트별 정확도 + 개별 예측 사례 3건 — ReportContext 배달용.
 
-    jh 2026-06-12 — builder._augment_from_assets 가 ctx 로 매핑:
+    builder._augment_from_assets 가 ctx 로 매핑:
         confusion_matrix → ctx.evaluation.confusion_matrix (tn/fp/fn/tp)
         per_segment      → ctx.evaluation.per_segment
         local_examples   → ctx.interpretation.local_examples (S14 가 직접 소비)
@@ -1013,7 +1009,7 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
 
     import numpy as np
 
-    # jh 2026-06-12 — _split_xy 가 .values(numpy) 를 반환해 X_val.columns 가
+    # _split_xy 가 .values(numpy) 를 반환해 X_val.columns 가
     # 항상 없었음 → per_segment·사례별 SHAP 피처명이 통째로 스킵되던 결함.
     # 동일 seed/stratify 로 원본 df 의 val 행을 복원해 컬럼 정보를 되살린다.
     raw_val = None
@@ -1027,19 +1023,19 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
         tgt = state.target_column
         if tgt and tgt in df_raw.columns:
             y_full = df_raw[tgt].values
-            # jh 2026-06-12 — state df 는 전처리본(스케일링)이라 세그먼트 라벨이
+            # state df 는 전처리본(스케일링)이라 세그먼트 라벨이
             # "Pclass=-1.0" 처럼 나옴 (운영 S16 실측). 원본 파일을 받아 행 순서·
             # 타깃이 일치할 때만 라벨 소스로 교체.
             df_label = df_raw
             try:
-                from tools.minio_tool import get_minio_client
+                from tools.file_store import get_store
 
-                _mc = get_minio_client()
+                _store = get_store()
                 # file_id 에 확장자가 없는 경우(uuid) fmt 파싱이 uuid 전체가 되어
                 # 로드가 조용히 실패 → 라벨이 전처리본(Pclass=-2.0)으로 남던 결함
                 _fid = str(state.file_id)
                 _fmt = _fid.rsplit(".", 1)[-1].lower() if "." in _fid else "csv"
-                _df0 = _mc.load_dataframe(_fid, fmt=_fmt)
+                _df0 = _store.load_dataframe(_fid, fmt=_fmt)
                 if (
                     len(_df0) == len(df_raw)
                     and tgt in _df0.columns
@@ -1096,11 +1092,11 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
         pass
 
     # 2) 세그먼트별 정확도 — 카디널리티 2~6 의 *범주형* 컬럼 상위 3개
-    # jh 2026-06-12 — numpy X_val 대신 복원한 raw_val(원본 컬럼) 사용.
+    # numpy X_val 대신 복원한 raw_val(원본 컬럼) 사용.
     seg_df = raw_val if raw_val is not None else (X_val if hasattr(X_val, "columns") else None)
 
     def _seg_ok(s) -> bool:
-        # jh 2026-06-14 — 의미 있는 범주형만 세그먼트로 사용. 식별자/연속·인코딩 float
+        # 의미 있는 범주형만 세그먼트로 사용. 식별자/연속·인코딩 float
         # (예: target-encode 된 'Name' 의 0.0112 같은 값)이 'Name=0.0112' 무의미
         # 세그먼트로 잡혀 취약 세그먼트·차트를 오염시키던 버그 차단.
         try:
@@ -1175,7 +1171,7 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
         except Exception:
             shap_vals = None
 
-        # jh 2026-06-12 — X_val 은 numpy 라 columns 없음. 학습 피처 순서는
+        # X_val 은 numpy 라 columns 없음. 학습 피처 순서는
         # _split_xy 의 select_dtypes(number·bool) 와 동일 — 전처리본 기준 feat_cols 사용.
         if hasattr(X_val, "columns"):
             feat_names = list(X_val.columns)
@@ -1203,7 +1199,6 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
             out["local_examples"] = cases
 
         # 4) 전역 SHAP Top — ExplainabilityAgent 실패 시에도 S13 이 채워지는 2중 안전망
-        # (jh 2026-06-12 — 운영 덱에서 전역 SHAP 미적립 재발, explainer 재활용으로 직접 적립)
         try:
             if _explainer is not None and feat_names:
                 sample = X_val[:200] if not hasattr(X_val, "iloc") else X_val.iloc[:200]

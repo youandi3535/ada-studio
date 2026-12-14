@@ -14,7 +14,7 @@ from outputs.carriers.templates_init import _split_label, init_registry
 from outputs.context.schema import ReportContext
 
 # CI 등 python-pptx 미설치 환경에서는 이 모듈 전체 skip (collection 차단 방지).
-# 런타임 carrier 코드는 pptx 를 함수 내부에서 lazy import 하므로 무관. jh 2026-06-12.
+# 런타임 carrier 코드는 pptx 를 함수 내부에서 lazy import 하므로 무관. .
 _pptx = pytest.importorskip("pptx")
 Presentation = _pptx.Presentation
 Cm = pytest.importorskip("pptx.util").Cm
@@ -165,7 +165,7 @@ class TestVisualFixes20260612:
     def test_cover_title_size_shrinks(self):
         from outputs.carriers.pptx_designer import _cover_title_size
 
-        # jh 2026-06-12 — 사이즈 사다리 재보정(48→40) 동기화: 짧은 제목 40, 34자 초과 24
+        # 사이즈 사다리 재보정(48→40) 동기화: 짧은 제목 40, 34자 초과 24
         assert _cover_title_size("짧은 제목") == 40
         assert _cover_title_size("가" * 44) == 24
 

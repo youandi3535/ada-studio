@@ -116,23 +116,6 @@ def test_all_gates_have_apply_choice():
 
 
 @pytest.mark.integration
-def test_g3_apply_choice_changes_category():
-    """G3 사용자가 시계열 방법론 고르면 state.category 가 timeseries 로 변경된다."""
-    from ada.core.state import PipelineState
-    from agents.gates.methodology_proposer import MethodologyProposerAgent
-
-    state = PipelineState(job_id="t1", file_id="x.csv", category="tabular_ml", user_intent="원본")
-    agent = MethodologyProposerAgent()
-    proposals = [
-        {"id": 1, "title": "단기 시계열 예측 (LSTM/Prophet)", "rationale": "시계열 예측", "score": 0.9},
-        {"id": 2, "title": "정형 ML 분류", "rationale": "분류", "score": 0.7},
-    ]
-    new_state = agent._apply_choice(state, {"adopted_rank": 1}, proposals)
-    assert new_state.category == "timeseries"
-    assert "방법론:" in (new_state.user_intent or "")
-
-
-@pytest.mark.integration
 def test_g4_apply_choice_seeds_model_candidates():
     """G4 사용자가 'Gradient Boosting 앙상블' 고르면 model_candidates 가 미리 채워진다."""
     from ada.core.state import PipelineState
@@ -222,20 +205,8 @@ def test_training_task_registered_and_routed():
     assert train_model_task.name == "ada.training.run"
     # 라우팅 패턴
     assert celery_app.conf.task_routes["ada.training.*"]["queue"] == "training"
-    # HEAVY_MODELS 셋
-    expected_heavy = {
-        "TabTransformer",
-        "FTTransformer",
-        "TabPFN",
-        "Informer",
-        "TFT",
-        "PatchTST",
-        "AutoEncoder",
-        "TranAD",
-        "AnomalyTransformer",
-    }
-    assert HEAVY_MODELS == frozenset(expected_heavy)
-    assert is_heavy_model("TabTransformer") is True
+    # GPU 위임 대상 모델 없음 (정형 머신러닝만)
+    assert HEAVY_MODELS == frozenset()
     assert is_heavy_model("XGBoost") is False
 
 

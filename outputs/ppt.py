@@ -84,7 +84,7 @@ class PresentationGenerator(OutputGenerator):
             p = body.add_paragraph()
             p.text = f"{k}: {v:.4f}" if isinstance(v, float) else f"{k}: {v}"
 
-        # HJ — Method B: 차트 다운로드 병렬화.
+        # Method B: 차트 다운로드 병렬화.
         # eda_charts + extras['charts'] 를 한 번에 모아 ThreadPoolExecutor 로 동시 다운로드.
         # 슬라이드 append 자체는 순차 (python-pptx 비스레드 안전).
         eda_paths = list(eda_charts[:4])

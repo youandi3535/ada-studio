@@ -37,16 +37,6 @@ log = get_logger("api.pipeline")
 # ---------------------------------------------------------------------------
 # 헬퍼
 # ---------------------------------------------------------------------------
-def _key_from_minio_path(minio_path: str, bucket: str) -> str:
-    """``s3://{bucket}/{key}`` → ``{key}``  (그 외 형식은 그대로 통과)."""
-    if minio_path.startswith("s3://"):
-        rest = minio_path[len("s3://") :]
-        if rest.startswith(f"{bucket}/"):
-            return rest[len(bucket) + 1 :]
-        return rest.split("/", 1)[1] if "/" in rest else rest
-    return minio_path
-
-
 router = APIRouter()
 
 
@@ -113,7 +103,7 @@ async def status(job_id: str, db: AsyncSession = Depends(get_db)) -> PipelineSta
         import redis as _redis
 
         _r = _redis.from_url(settings.redis_url, decode_responses=True)
-        # HJ 2026-06-15 — resume(재실행) 진행 중에는 직전 실행의 leftover 게이트를 노출하지 않고
+        # resume(재실행) 진행 중에는 직전 실행의 leftover 게이트를 노출하지 않고
         #   '분석 중'으로 보고한다. 재제출 직후 남아있는 상위 게이트(예: G3 재제출 시 G4)를 그대로
         #   노출하면 프론트가 '분석 중(게이트 빔)'을 못 봐 lastSubmittedGate 를 못 비우고 로딩에
         #   영구 고착되던 버그 방지. 재실행 동안만 존재하는 ada:resume_lock 사용(Redis라 DB
@@ -169,7 +159,10 @@ async def result(
     db: AsyncSession = Depends(get_db),
     expiry: int = 3600,
 ) -> PipelineResultResponse:
-    """파이프라인 결과 — Output 테이블 + MinIO presigned URL."""
+    """파이프라인 결과 — Output 테이블 + 다운로드 주소(/pipeline/download).
+
+    ``expiry`` 는 예전 호출과의 호환용으로만 받는다(로컬 저장소 주소는 만료가 없다).
+    """
     job = await db.scalar(select(Job).where(Job.id == uuid.UUID(job_id)))
     if job is None:
         raise HTTPException(404, detail="job not found")
@@ -179,30 +172,12 @@ async def result(
     ).all()
 
     items: list[OutputItem] = []
-
-    mc = None
-    if rows:
-        try:
-            from tools.minio_tool import get_minio_client
-
-            mc = get_minio_client()
-        except Exception as e:
-            log.warning("minio_client_unavailable", error=str(e))
+    from tools.file_store import LocalFileStore
 
     for row in rows:
-        key = _key_from_minio_path(row.minio_path, settings.minio_bucket)
+        key = LocalFileStore.object_key(row.minio_path)
         filename = Path(key).name or "(unnamed)"
-        url: str | None = None
-        if mc is not None:
-            try:
-                url = mc.get_presigned_url(key, expiry=expiry)
-            except Exception as e:
-                log.warning(
-                    "presigned_url_failed",
-                    output_code=row.output_code,
-                    minio_path=row.minio_path,
-                    error=str(e),
-                )
+        url = f"/pipeline/download/{job.id}/{row.output_code}"
 
         items.append(
             OutputItem(
@@ -213,7 +188,6 @@ async def result(
                 generation_ms=row.generation_ms,
                 status=row.status or "completed",
                 url=url,
-                url_expires_in=expiry,
             )
         )
 
@@ -264,8 +238,8 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
             data["gate"] = _gd.get("gate") or job.current_gate
             data["proposals"] = _gd.get("proposals") or []
             # 직전 단계 결과 필드 전부를 게이트 화면에 노출 (eda_summary/eval_result 추가)
-            # HJ 2026-06-09 G1 단축 Z' — g2_pending 추가 (gate_direction 진행 중 신호)
-            # HJ 2026-06-11 — G3~G6 풍부 데이터 forward 확장. PipelineState 에 있던 필드들이
+            # G1 단축 Z' — g2_pending 추가 (gate_direction 진행 중 신호)
+            # G3~G6 풍부 데이터 forward 확장. PipelineState 에 있던 필드들이
             #   응답에 누락되어 frontend 가 undefined 만 받던 문제 해결.
             #   사용자가 강조: "G1·G2 처럼 G3~G6 도 실시간 분석 내용 받아와야 함" → 같은 forward 패턴 적용.
             for k in (
@@ -279,8 +253,8 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
                 "eda_summary",
                 "eval_result",
                 "g2_pending",
-                "topic_proposals",  # CS 2026-06-10 — G2 Sub-1 주제 후보 forward
-                # HJ 2026-06-11 — G3~G6 모달 콘텐츠용 풍부 필드 추가:
+                "topic_proposals",  # G2 Sub-1 주제 후보 forward
+                # G3~G6 모달 콘텐츠용 풍부 필드 추가:
                 "chosen_recipe",  # G2 선택 결과 = G3 모달 첫 행
                 "user_intent",  # G1 사용자 의도 = G2 이후 화면 컨텍스트
                 "preprocessing_strategy",  # G3 strategist 결과 = G4 모달
@@ -289,11 +263,11 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
                 "candidate_models",  # G4 model_selection 결과 = G5 모달
                 "best_params",  # G4 tuner 결과 = G5 모달
                 "explainability",  # G5 결과 = G6 모달
-                "baseline_not_beaten",  # HJ 2026-06-13 — G5 "계속/처음으로" 선택 팝업 트리거
+                "baseline_not_beaten",  # G5 "계속/처음으로" 선택 팝업 트리거
             ):
                 v = _gd.get(k)
                 if v is not None:
-                    # CS 2026-06-11 — gate_data 의 stale "category": "pending" 이
+                    # gate_data 의 stale "category": "pending" 이
                     # job.category(이미 _persist_detection 으로 정확히 갱신됨)를
                     # 다시 "pending" 으로 덮어써서 아래 휴리스틱이 tabular_ml 로
                     # 강제 확정시키는 문제 방지.
@@ -310,7 +284,7 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
     except Exception:  # noqa: BLE001
         pass
 
-    # CS 2026-06-12 — data_profiler 가 카테고리 확정 즉시(G1 초반) 기록한 1회성 고정 키.
+    # data_profiler 가 카테고리 확정 즉시(G1 초반) 기록한 1회성 고정 키.
     # ada:gate_data 의 category 가 아직 없거나(0~수초) "pending" 이어도, 이 키는 detection
     # 시점에 한 번만 쓰여 이후 절대 덮어쓰이지 않으므로 휴리스틱보다 먼저, 최우선으로 신뢰한다.
     if not data.get("category") or data.get("category") == "pending":
@@ -326,51 +300,14 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
         except Exception:  # noqa: BLE001
             pass
 
-    # CS 2026-06-12 — category 누락/pending 보정 (보수적 휴리스틱 v2).
-    # 본인 의도: "강제는 최후 수단", "유연하게 들어오는 데이터로 인지".
-    # 강한 신호만 매칭하고 모호한 케이스는 "pending" 유지 →
-    # frontend gateHeader/modalHtml 의 prefetchResult.category 폴백 (Ollama LLM 결과) 사용.
-    #
-    # 4 카테고리 안전 매트릭스:
-    #   - 시계열: date_col 결정적 신호 → timeseries
-    #   - 이상탐지: 사용자 의도 키워드 (anomaly/outlier/사기 등) → anomaly_detection
-    #   - 정형 DL: target + 고차원 (rows>=50k AND cols>=20) → tabular_dl
-    #   - 정형 ML: target + 데이터 있음 (그 외) → tabular_ml
-    #   - 모호 (target 미박힘 + 신호 없음): pending 유지 → prefetch 폴백
-    #
-    # 이전(2026-06-11) 휴리스틱의 위험 시나리오 제거:
-    #   X 정형 ML (rows>=500, target 미박힘) → anomaly_detection 오분류
-    #   X 정형 DL (cols<20, rows>=50k) → tabular_ml 오분류
+    # category 누락/pending 보정: target 과 데이터가 있으면 tabular_ml, 아니면 pending 유지
+    # (frontend prefetchResult.category 폴백).
     if not data.get("category") or data.get("category") == "pending":
         _dp = data.get("data_profile") or {}
-        _date_col = _dp.get("date_col") or _dp.get("detected_time_col")
         _target = data.get("target_column") or _dp.get("detected_target")
-        _has_target = bool(_target)
         _rows = int(_dp.get("rows") or (_dp.get("shape") or {}).get("rows") or 0)
-        _cols = int(_dp.get("cols") or (_dp.get("shape") or {}).get("cols") or 0)
-        _intent = (data.get("user_intent") or "").lower()
-        _anomaly_keywords = (
-            "이상탐지",
-            "이상 탐지",
-            "anomaly",
-            "outlier",
-            "novelty",
-            "사기",
-            "fraud",
-            "이탈",
-            "비정상",
-        )
-        _has_anomaly_intent = any(k in _intent for k in _anomaly_keywords)
-
-        if _date_col:
-            data["category"] = "timeseries"  # 시계열: date_col 결정적
-        elif _has_anomaly_intent:
-            data["category"] = "anomaly_detection"  # 이상탐지: 명시 의도 키워드
-        elif _has_target and _rows >= 50_000 and _cols >= 20:
-            data["category"] = "tabular_dl"  # 정형 DL: target + 고차원
-        elif _has_target and _rows > 0:
-            data["category"] = "tabular_ml"  # 정형 ML: target + 데이터
-        # 그 외 → "pending" 유지 → frontend prefetchResult.category 폴백 작동
+        if _target and _rows > 0:
+            data["category"] = "tabular_ml"
 
     try:
         rows = (await db.scalars(select(Output).where(Output.job_id == job.id))).all()
@@ -403,7 +340,7 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
                 data["pipeline_status"] = pr.get("status")
             if pr.get("error"):
                 data["pipeline_error"] = pr.get("error")
-        # HJ 2026-06-09 G1 단축 γ — partial domain 정보 (G1 진행 화면 점진 표시).
+        # G1 단축 γ — partial domain 정보 (G1 진행 화면 점진 표시).
         # data_profiler 의 도메인 streaming 콜백이 ada:domain_partial:{job_id} 에 저장.
         try:
             raw_partial = rc.get(f"ada:domain_partial:{job_id}")
@@ -411,7 +348,7 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
                 data["domain_partial"] = _json.loads(raw_partial)
         except Exception:  # noqa: BLE001
             pass
-        # HJ 2026-06-10 — stage 2~6 의 long-phase agent 가 publish 한 인크리멘털 상태.
+        # stage 2~6 의 long-phase agent 가 publish 한 인크리멘털 상태.
         # eda_agent / methodology_proposer / ... 의 _emit 가 ada:stage_partial:{job_id} 에 누적.
         try:
             raw_sp = rc.get(f"ada:stage_partial:{job_id}")
@@ -427,7 +364,7 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
         if job.status == "failed" and job.error_message:
             data["pipeline_error"] = job.error_message
 
-    # HJ 2026-06-15 — resume(재실행) 진행 중에는 leftover 게이트/제안을 숨겨 프론트가 '분석 중'을 보게 한다.
+    # resume(재실행) 진행 중에는 leftover 게이트/제안을 숨겨 프론트가 '분석 중'을 보게 한다.
     #   (status 엔드포인트와 동일 가드 — 재제출 직후 stale 상위 게이트가 노출돼 프론트가 analyzing 을
     #    못 보고 lastSubmittedGate 를 못 비워 로딩에 고착되던 버그 방지. 재실행 종료 시 락 해제 → 신규
     #    게이트가 그때 노출됨. 초기 run 태스크는 락이 없어 정방향 흐름 무영향.)
@@ -443,7 +380,7 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
     except Exception:  # noqa: BLE001
         pass
 
-    # HJ 2026-06-13 — G3(방법론) 화면 진입 감지 → 전처리 윤색 선계산 1회 디스패치.
+    # G3(방법론) 화면 진입 감지 → 전처리 윤색 선계산 1회 디스패치.
     #   사용자가 방법론을 고르는 동안 worker(-c 2)가 plan+윤색을 미리 만들어 Redis 캐시에 저장 →
     #   resume 후 preprocessing_strategist 가 캐시 히트로 즉시 표시(품질 보장·0 블록). G2 eda_prefetch 동형.
     #   gate_detail 은 폴링되므로 NX 락으로 job 당 1회만 디스패치. 실패/미완은 노드가 그 자리 폴백.
@@ -466,20 +403,16 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# 산출물 다운로드 프록시 — MinIO 내부 주소를 API 가 중계
+# 산출물 다운로드 프록시 — 파일 저장소의 파일을 API 가 중계
 # ---------------------------------------------------------------------------
 _DL_META: dict[str, tuple[str, str]] = {
     "OUT-01": ("application/vnd.openxmlformats-officedocument.presentationml.presentation", "presentation.pptx"),
-    "OUT-02": ("application/pdf", "report.pdf"),
-    "OUT-03": ("text/plain; charset=utf-8", "script.txt"),
-    "OUT-04": ("text/html; charset=utf-8", "dashboard.html"),
-    "OUT-07": ("text/markdown; charset=utf-8", "insight.md"),
 }
 
 
 @router.get("/download/{job_id}/{output_code}")
 async def download_output(job_id: str, output_code: str, db: AsyncSession = Depends(get_db)) -> None:
-    """MinIO 에 저장된 산출물을 스트리밍 다운로드 (브라우저 직접 요청용)."""
+    """파일 저장소의 산출물을 스트리밍 다운로드 (브라우저 직접 요청용)."""
     import io as _io
     import json as _json
 
@@ -487,7 +420,7 @@ async def download_output(job_id: str, output_code: str, db: AsyncSession = Depe
     from fastapi.responses import StreamingResponse
 
     from ada.core.config import settings as _s
-    from tools.minio_tool import get_minio_client
+    from tools.file_store import get_store
 
     # 1) Redis gate_data 의 output_paths (완료 직후 1차 소스)
     minio_path: str | None = None
@@ -517,9 +450,9 @@ async def download_output(job_id: str, output_code: str, db: AsyncSession = Depe
         raise HTTPException(404, f"{output_code} 파일이 생성되지 않았습니다.")
 
     try:
-        mc = get_minio_client()
-        key = mc.object_key(minio_path)
-        body = mc.download_bytes(key)
+        store = get_store()
+        key = store.object_key(minio_path)
+        body = store.download_bytes(key)
     except Exception as e:
         raise HTTPException(500, f"파일 다운로드 실패: {e}")
 
@@ -532,10 +465,10 @@ async def download_output(job_id: str, output_code: str, db: AsyncSession = Depe
 
 
 # ---------------------------------------------------------------------------
-# CS 2026-06-10 — G2 Sub-1 주제 선정 후 분석 방향 LLM 재호출
+# G2 Sub-1 주제 선정 후 분석 방향 LLM 재호출
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-# HJ 2026-06-12 — G2 분석 방향 백그라운드 선(先)생성 캐시.
+# G2 분석 방향 백그라운드 선(先)생성 캐시.
 #   주제 5개를 사용자가 고르기 전에 미리 생성해 Redis 에 캐싱 → 선택 시 즉시 반환(대기 0).
 #   추천(첫 주제)부터 순차 생성. 직접 입력(custom)은 캐시에 없어 기존대로 동기 생성됨.
 #   캐시 구조: Redis Hash  ada:g2_dircache:{job_id}
@@ -621,7 +554,7 @@ async def propose_directions_for_topic(job_id: str, req: dict) -> dict:
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, f"state reconstruction failed: {e}") from e
 
-    # HJ 2026-06-12 — 캐시 우선: prefetch 가 이미 만든 분석 방향이면 즉시 사용(대기 0).
+    # 캐시 우선: prefetch 가 이미 만든 분석 방향이면 즉시 사용(대기 0).
     #   pending(생성 중)이면 완료까지 대기해 중복 LLM 호출을 피한다.
     #   캐시 미스(직접 입력 등)면 기존대로 그 자리에서 동기 생성.
     new_proposals = None
@@ -827,7 +760,7 @@ async def prefetch_directions_for_topics(job_id: str, req: dict) -> dict:
                         rr.hset(ck, topic, _json.dumps({"status": "error", "topic": topic}, ensure_ascii=False))
                     except Exception:  # noqa: BLE001
                         pass
-                # HJ 2026-06-12 — C′-1·C′-2: 추천 주제 directions 직후 EDA·방법론 선계산(resume-임계 최우선).
+                # C′-1·C′-2: 추천 주제 directions 직후 EDA·방법론 선계산(resume-임계 최우선).
                 if idx == 0:
                     try:
                         await _prefetch_eda_insights(state)

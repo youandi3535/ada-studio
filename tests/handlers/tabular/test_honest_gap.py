@@ -1,4 +1,4 @@
-"""tests.handlers.tabular.test_honest_gap — 약속 ↔ 행동 일치 검증 (jh, Day 11++).
+"""tests.handlers.tabular.test_honest_gap — 약속 ↔ 행동 일치 검증.
 
 honest gap closure 검증:
   Gap 1: calibration 이 측정만 하고 실제 serving 에 적용 안 되던 거짓말 해소
