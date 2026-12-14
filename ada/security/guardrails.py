@@ -1,9 +1,9 @@
 """ada.security.guardrails — LLM Guard + Guardrails AI + Day 4 PII anonymize/re-attach.
 
-[Intent separation - difference from ada.error_handler.redactor]
+[Intent separation - difference from ada.security.redactor]
     PIIAnonymizer (this file) : BIDIRECTIONAL. preserves mapping -> reattach() possible.
                                  use: mask LLM response with *** before user exposure.
-    error_handler.redactor.redact() : ONE-WAY. no mapping preservation.
+    redactor.redact() : ONE-WAY. no mapping preservation.
                                  use: error logs / auto-patch prompts (debug priority).
 
     DO NOT merge - reattach breaks. ADR-008 section 4 decision.

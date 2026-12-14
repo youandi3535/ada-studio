@@ -1,21 +1,17 @@
-"""agents.stubs — 28 에이전트 canonical 등록 + ALL_AGENT_CLASSES (전수 검증 후 재구성).
+"""agents.stubs — 26 에이전트 canonical 등록 + ALL_AGENT_CLASSES (전수 검증 후 재구성).
 
 본 모듈은 **단일 권위 진입점** 이다:
   - 본격 구현(agents/<name>.py) 이 있으면 그것을 그대로 re-export
   - 본격 구현이 없으면 미니멀 통과 stub 을 정의 (현재는 모두 본격 구현 보유)
 
-LangGraph (orchestrator/graph.py) 는 본 모듈에서 28 클래스를 임포트하므로,
+LangGraph (orchestrator/graph.py) 는 본 모듈에서 26 클래스를 임포트하므로,
 이 파일 한 군데만 보면 어떤 클래스가 어디로 매핑되는지 확인 가능하다.
 """
 
 from __future__ import annotations
 
-from agents.auto_error_handler import AutoErrorHandlerAgent
 from agents.data_profiler import DataProfilerAgent
 from agents.eda_agent import EDAAgent
-
-# H 회복 (1)
-from agents.error_recovery import ErrorRecoveryAgent
 
 # E 평가·해석 (3)
 from agents.eval_agent import EvalAgent
@@ -49,7 +45,7 @@ from agents.report_composer import ReportComposerAgent
 from agents.schema_validator import SchemaValidatorAgent
 from agents.security_guard import SecurityGuardAgent
 
-# G 메타 (3)
+# G 메타 (2)
 from agents.self_learning import SelfLearningAgent
 
 # I 슈퍼바이저 (1)
@@ -57,7 +53,7 @@ from agents.supervisor import SupervisorAgent
 from agents.training_executor import TrainingExecutorAgent
 from agents.training_monitor import TrainingMonitorAgent
 
-# ---- 28 카운트 자가 검증 ----------------------------------------------------
+# ---- 26 카운트 자가 검증 ----------------------------------------------------
 ALL_AGENT_CLASSES = [
     SupervisorAgent,
     IntentElicitorAgent,
@@ -84,14 +80,12 @@ ALL_AGENT_CLASSES = [
     ReportArchitectAgent,
     ReportComposerAgent,
     SelfLearningAgent,
-    AutoErrorHandlerAgent,
     SecurityGuardAgent,
-    ErrorRecoveryAgent,
 ]
-assert len(ALL_AGENT_CLASSES) == 28, f"expected 28 agents, got {len(ALL_AGENT_CLASSES)}"
+assert len(ALL_AGENT_CLASSES) == 26, f"expected 26 agents, got {len(ALL_AGENT_CLASSES)}"
 
 AGENT_NAME_TO_CLASS = {cls.__name__: cls for cls in ALL_AGENT_CLASSES}
-assert len(AGENT_NAME_TO_CLASS) == 28, "agent class names must be unique"
+assert len(AGENT_NAME_TO_CLASS) == 26, "agent class names must be unique"
 
 __all__ = [
     "ALL_AGENT_CLASSES",

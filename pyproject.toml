@@ -54,7 +54,6 @@ ignore = [
 # 아래 파일은 긴 줄이 HTML·LLM 프롬프트 원문이라 줄을 나누면 내용이 바뀌므로 예외로 둔다.
 "frontend/app.py" = ["E501"]                       # HTML·JS·CSS 문자열 (정적 파일로 분리하면 해제)
 "agents/personas.py" = ["E501"]                    # 에이전트 페르소나 프롬프트 (R-007)
-"ada/error_handler/fixer_promoter.py" = ["E501"]   # 수정기 생성 프롬프트
 "outputs/carriers/llm_designer.py" = ["E501"]      # 디자이너 프롬프트
 # NY 영역은 NY 와 합의한 뒤 같은 규칙을 적용한다 (작업 충돌 방지).
 "agents/handlers/tabular/*" = ["UP", "B905", "SIM115", "E501"]

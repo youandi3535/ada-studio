@@ -3206,7 +3206,7 @@ def _flow_screen() -> None:
 
 
 def _render_agent_board() -> None:
-    """랜딩 우측 상단 '에이전트 소개' 아이콘(?board=1) → 28개 에이전트 협력 현황판 모달."""
+    """랜딩 우측 상단 '에이전트 소개' 아이콘(?board=1) → 26개 에이전트 협력 현황판 모달."""
     from pathlib import Path
 
     # ?board=0 닫기도 전체 reload 라 새 세션이 되어 로그인이 풀린다 → 토큰을 쿼리로 실어

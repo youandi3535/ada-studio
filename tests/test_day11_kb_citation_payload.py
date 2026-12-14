@@ -243,39 +243,3 @@ def test_two_agents_have_independent_counters(monkeypatch):
     # A 가 먼저 추가됨 (citations=2), B 두번째 (citations=1)
     assert session.added[0].payload == {"kb_citations": 2}
     assert session.added[1].payload == {"kb_citations": 1}
-
-
-# ----- 5) supervisor 동작 - record_kb_citation 호출 후 카운트 증가 ----------
-
-
-def test_supervisor_error_kb_citation_recorded(monkeypatch):
-    """기존 supervisor 시나리오 — ErrorKB 매칭 시 카운터 증가."""
-    from agents.supervisor import SupervisorAgent
-
-    state = PipelineState(
-        job_id="00000000-0000-0000-0000-000000000005",
-        file_id="f.csv",
-        category="tabular_ml",
-        target_column="y",
-        retry_count=1,
-        error="ValueError: invalid shape",
-    )
-
-    async def fake_lookup(self, msg):
-        return {"hash": "abc", "kb_id": "kb-1", "confidence": 0.9, "recommended_recovery": "error_recovery"}
-
-    monkeypatch.setattr(SupervisorAgent, "_lookup_error_kb", fake_lookup)
-
-    # ContextVar 리셋 후 supervisor 실행
-    from ada.observability.metrics import reset_kb_citation_counter
-
-    reset_kb_citation_counter()
-
-    sup = SupervisorAgent()
-    out = asyncio.run(sup(state))
-
-    # state.kb_citations 누적 (기존 동작)
-    assert any(c.startswith("error_kb:") for c in out.kb_citations)
-    # 새 동작: contextvar 도 증가했어야 함 — 단, log_agent_run finally 에서
-    # reset 되므로 외부에서 확인 불가. payload 기록은 session=None 이라 스킵.
-    # 본 테스트는 회귀 없음만 확인.

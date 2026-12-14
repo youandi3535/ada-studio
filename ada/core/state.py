@@ -118,13 +118,8 @@ class PipelineState(BaseModel):
     error: str | None = None
     next_agent: str | None = None
 
-    # ADR-006 Auto Error Resolution (Phase 1)
-    # 에러 발생 시 BaseAgent 가 traceback 캡처 + auto_error_handler 노드가 처리.
+    # 에러 발생 시 BaseAgent 가 traceback 을 담는다. 실패 기록은 runner 종료 지점(ada.failures)이 한다.
     error_traceback: str | None = None
-    error_classified_as: str | None = None
-    error_fingerprint: str | None = None
-    auto_fix_attempts: int = 0
-    max_auto_fix_attempts: int = 2
 
     # 자체학습 — KB 인용 (R-501)
     kb_citations: list[str] = Field(default_factory=list)

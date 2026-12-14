@@ -1,11 +1,11 @@
-"""ada.error_handler.redactor — PII / secret 마스킹 (ADR-006 Phase 2-A).
+"""ada.security.redactor — PII / secret 마스킹 (ADR-006 Phase 2-A).
 
 R-103 (PII 로그 출력 금지) 완전 준수의 핵심.
 
 [의도 분리 — ada.security.guardrails.PIIAnonymizer 와의 차이]
     redact()      : **일방향**. mapping 미보존. 디버깅성 우선.
                     패턴 20+ (CARD/RRN/JWT/Stripe/AWS/PEM 등).
-                    -> 사용처: 에러 로그 / Ollama 프롬프트 / FailureLog 저장.
+                    -> 사용처: 에러 로그 / FailureLog 저장 (ada.failures.record).
     PIIAnonymizer : **양방향**. mapping 보존 -> reattach() 가능.
                     패턴 4 (email/phone/card/rrn).
                     -> 사용처: 사용자 인텐트 LLM 호출 -> 응답 *** 복원.
@@ -186,9 +186,14 @@ REDACTION_PATTERNS: list[tuple[re.Pattern, str, str]] = [
         r"\1.x.x.x",
         "IP",
     ),
-    # IPv6 (MAC 처리 후)
+    # IPv6 (MAC 처리 후). 8묶음 완전형 또는 "::" 축약형만 잡는다.
+    #   예전 패턴({2,7}묶음)은 "06:44:43" 같은 시각을 IPv6 로 가렸다(실제 failure_logs 오탐).
     (
-        re.compile(r"\b([0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\b"),
+        re.compile(
+            r"(?<![\w:])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}"
+            r"|(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{0,4}::(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{1,4}"
+            r"|(?:[0-9a-fA-F]{1,4}:){1,7}:)(?![\w:])"
+        ),
         "<IPv6>",
         "IP",
     ),

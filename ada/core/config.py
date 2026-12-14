@@ -85,15 +85,10 @@ class Settings(BaseSettings):
     # 호스트 직접 실행 시:                        http://localhost:11434
     ollama_base_url: str = Field(default="http://localhost:11434", validation_alias="OLLAMA_BASE_URL")
     ollama_model: str = Field(default="qwen2.5:7b", validation_alias="OLLAMA_MODEL")
-    # 코드 오류 수정 전용 모델 (qwen2.5-coder 계열, diff 생성 특화)
-    # GTX 1060 3GB 환경: num_gpu=0 CPU 전용, Ryzen 7 3800XT 16T → ~7 t/s
-    ollama_coder_model: str = Field(default="qwen2.5-coder:7b", validation_alias="OLLAMA_CODER_MODEL")
     # ──────────────────────────────────────────────────────────
     # 분석 파이프라인 LLM 전환 토글 (G1~G6 + 산출물 전 과정)
     # ──────────────────────────────────────────────────────────
     # True 면 BaseAgent._call_llm 이 Anthropic 대신 Ollama 호출.
-    # 에러 핸들러 (auto_error_handler / error_recovery) 의 3순위 Ollama 는
-    # 별도 로직이므로 이 토글과 무관하게 유지.
     use_ollama_for_analysis: bool = Field(default=True, validation_alias="USE_OLLAMA_FOR_ANALYSIS")
     # 분석용 Ollama 모델 (Sonnet/Opus 대체) — qwen2.5:7b 고정 (서버·로컬 PC 성능 한계)
     # 14b 는 GTX 1060 3GB + Ryzen 7 환경에서 미지원. 변경 금지.

@@ -1,9 +1,9 @@
-"""28 에이전트 클래스 카운트 검증."""
+"""26 에이전트 클래스 카운트 검증."""
 
 from __future__ import annotations
 
 
-def test_all_agent_classes_28():
+def test_all_agent_classes_26():
     from agents.stubs import ALL_AGENT_CLASSES
 
-    assert len(ALL_AGENT_CLASSES) == 28
+    assert len(ALL_AGENT_CLASSES) == 26

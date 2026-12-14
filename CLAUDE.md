@@ -19,7 +19,7 @@
 
 - 분석: 정형 머신러닝(`tabular_ml`) 하나.
 - 산출물: PPT(`OUT-01`) 하나.
-- 뼈대: LangGraph 파이프라인(`orchestrator/`) + 하네스(자기학습 KB `ada/harness/`, 오류 자동 수정 `ada/error_handler/`).
+- 뼈대: LangGraph 파이프라인(`orchestrator/`) + 하네스(자기학습 KB `ada/harness/`, 실패 기록 `ada/failures/`).
 - 실행: 두 사람 모두 localhost 에서 Docker 로 실행 (README '로컬 실행').
 
 ## 2. 역할별 수정 허용 영역
@@ -132,9 +132,7 @@ git push origin feat/{역할}-{주제}
 [3순위 ☁️ Claude  |  💸 유료]
 ```
 
-- KB 답변(1순위)·Ollama 답변(2순위)은 hook 이 배지를 자동으로 붙인다.
 - 코딩·파일 수정·도구 실행 같은 작업에는 붙이지 않는다.
-- `system-reminder` 에 배지가 있으면 첫 줄에 그대로 복사한다.
 
 ---
 

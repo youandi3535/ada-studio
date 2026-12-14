@@ -2,7 +2,7 @@
 
 큐 토폴로지:
     pipeline  ← ada.pipeline.run / ada.pipeline.resume / ada.backup.*
-    harness   ← ada.harness.* / ada.error_handler.* (beat 는 worker-harness 안에서 -B 로 실행)
+    harness   ← ada.harness.* (beat 는 worker-harness 안에서 -B 로 실행)
 """
 
 from __future__ import annotations
@@ -61,7 +61,6 @@ celery_app.conf.update(
     # ── Celery Beat 주기 스케줄 ──────────────────────────────────────────
     # decay  : R-505 — 60일 미사용 KB confidence 0.9× (1일 1회)
     # retract: R-504 — confidence < 0.20 KB 비활성화 (1일 1회)
-    # error-handler-scan: AutoErrorHandler 폴링 (30초)
     # backup-if-due: 로컬 백업 — 1시간마다 확인, 마지막 성공이 20시간 넘었으면 실행 (pipeline 큐)
     beat_schedule={
         "ada-kb-decay-daily": {
@@ -74,18 +73,8 @@ celery_app.conf.update(
             "schedule": 86400.0,  # 24시간
             "options": {"queue": "harness"},
         },
-        "ada-error-handler-scan": {
-            "task": "ada.error_handler.scan",
-            "schedule": 30.0,  # 30초
-            "options": {"queue": "harness"},
-        },
-        "ada-fixer-promote-daily": {
-            "task": "ada.error_handler.promote_fixers",
-            "schedule": 86400.0,  # 24시간
-            "options": {"queue": "harness"},
-        },
         # 정체 잡(hang/고아) 감시: running 인데 진행 멈춘 잡을 failed+failure_logs 로
-        #   자동 기록 → 멈춤도 '오류'로 잡아 자가치유 루프에 입력 공급 (5분 주기).
+        #   자동 기록 → 멈춤도 '오류'로 남긴다 (5분 주기).
         "ada-stalled-jobs-scan": {
             "task": "ada.harness.stalled_jobs_scan",
             "schedule": 300.0,  # 5분
@@ -437,10 +426,10 @@ def publish_progress(
         pass
     # '분석 활성' 신호(harness 양보용). 저사양 서버는 RAM(7.9GB)에 Ollama 모델(4.7GB)+
     #   harness 임베더(~1GB)가 동시에 못 올라가 모델이 swap → prompt_eval 파국(86~222s). 분석이 도는
-    #   동안만 ada:analysis_active 를 refresh 하면, harness 데몬이 이를 보고 스캔을 건너뛰어(임베더 미적재
-    #   + 메모리한도 child 재활용으로 기적재분 반환) RAM 을 분석에 양보한다. 유휴 시엔 정상 자가치유.
+    #   동안만 ada:analysis_active 를 refresh 하면, harness 태스크가 이를 보고 작업을 건너뛰어 RAM 을 분석에
+    #   양보한다.
     #   비종단 진행마다 90s TTL 갱신(LLM 보간이 ~1s 마다 publish → 분석 중 만료 없음). 완료/실패 시 즉시
-    #   삭제해 자가치유 즉시 재개. 워커 사망 등 비정상 종료 시에도 TTL 만료로 자동 해제(영구 차단 방지).
+    #   삭제해 harness 즉시 재개. 워커 사망 등 비정상 종료 시에도 TTL 만료로 자동 해제(영구 차단 방지).
     try:
         if pipeline_status in ("completed", "failed"):
             r.delete("ada:analysis_active")
@@ -475,6 +464,23 @@ async def _set_job_terminal(job_id: str, status: str, error: str | None = None) 
             await session.commit()
     except Exception as e:  # noqa: BLE001
         log.warning("set_job_terminal_failed", job_id=job_id, error=str(e))
+
+
+async def _finalize_failed(job_id: str, error: str, traceback_text: str, source: str) -> str | None:
+    """작업을 failed 로 끝내고 실패를 기록한다. failure_logs.id 를 돌려준다(기록 실패 시 None).
+
+    순서가 중요하다: 사용자에게 보이는 종료 표시를 먼저 하고, 기록은 그 뒤에 한다.
+    record_failure 는 예외를 내지 않고 시간 상한이 있어, 기록이 늦거나 실패해도 작업이 running 으로 남지 않는다.
+    """
+    from ada.failures.record import record_failure
+
+    await _set_job_terminal(job_id, "failed", error=error)
+    return await record_failure(error_message=error, stack_trace=traceback_text, job_id=job_id, source=source)
+
+
+def _failed_message(error: str, failure_id: str | None) -> str:
+    """진행 화면에 띄울 실패 문구. 기록 번호가 있으면 함께 보여 준다(원인 추적용)."""
+    return f"{error} (오류 기록 ID: {failure_id})" if failure_id else error
 
 
 async def _persist_outputs_to_db(
@@ -677,14 +683,10 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
         tb = _tb.format_exc()
         log.error("pipeline_state_init_failed", job_id=job_id, error=err_msg)
 
-        async def _handle_state_init_failure() -> None:
-            from ada.error_handler.auto_handler import capture_and_handle
-
-            await capture_and_handle(error_message=err_msg, stack_trace=tb, job_id=job_id, source="runner")
-            await _set_job_terminal(job_id, "failed", error=err_msg)
-
-        asyncio.run(_handle_state_init_failure())
-        publish_progress(job_id, "error_recovery", err_msg, pipeline_status="failed", error=err_msg)
+        fid = asyncio.run(_finalize_failed(job_id, err_msg, tb, "runner"))
+        publish_progress(
+            job_id, "error_recovery", _failed_message(err_msg, fid), pipeline_status="failed", error=err_msg
+        )
         return {"status": "failed", "error": err_msg}
 
     async def _start() -> dict:
@@ -699,8 +701,8 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
         return await _invoke(job_id=job_id, state=state, resume=False)
 
     # 멈춤(hang) 안전망: soft time limit 초과 시 파이썬 예외(SoftTimeLimitExceeded)가
-    #   여기로 올라온다. 이걸 잡아 failure_logs 기록 + 잡 failed 로 종료한다 → 멈춤도 '오류'로 남아
-    #   자가치유 루프에 입력되고, 잡이 running 좀비로 남지 않는다. (하드 kill·진짜 고아는 watchdog 가 보완.)
+    #   여기로 올라온다. 이걸 잡아 failure_logs 기록 + 잡 failed 로 종료한다 → 멈춤도 '오류'로 남고,
+    #   잡이 running 좀비로 남지 않는다. (하드 kill·진짜 고아는 watchdog 가 보완.)
     try:
         return asyncio.run(_start())
     except SoftTimeLimitExceeded:
@@ -712,19 +714,12 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
         )
         log.error("pipeline_soft_timeout", job_id=job_id)
 
-        async def _rec_timeout() -> None:
-            from ada.error_handler.auto_handler import capture_and_handle
-
-            await capture_and_handle(
-                error_message=err, stack_trace=_tb2.format_exc(), job_id=job_id, source="runner_timeout"
-            )
-            await _set_job_terminal(job_id, "failed", error=err)
-
+        fid = None
         try:
-            asyncio.run(_rec_timeout())
+            fid = asyncio.run(_finalize_failed(job_id, err, _tb2.format_exc(), "runner_timeout"))
         except Exception as _e:  # noqa: BLE001
             log.error("pipeline_soft_timeout_record_failed", job_id=job_id, error=str(_e))
-        publish_progress(job_id, "error_recovery", err, pipeline_status="failed", error=err)
+        publish_progress(job_id, "error_recovery", _failed_message(err, fid), pipeline_status="failed", error=err)
         return {"status": "failed", "error": err}
 
 
@@ -962,19 +957,14 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
             _leftover_err = str(final_dict.get("error", ""))
             _leftover_tb = str(final_dict.get("error_traceback", ""))
             log.warning("pipeline_ended_with_error", error=_leftover_err[:200])
-            try:
-                from ada.error_handler.auto_handler import capture_and_handle
-
-                await capture_and_handle(
-                    error_message=_leftover_err,
-                    stack_trace=_leftover_tb,
-                    job_id=job_id,
-                    source="runner_end_state",
-                )
-            except Exception:  # noqa: BLE001
-                pass
-            publish_progress(job_id, "error_recovery", _leftover_err, pipeline_status="failed", error=_leftover_err)
-            await _set_job_terminal(job_id, "failed", error=_leftover_err)
+            fid = await _finalize_failed(job_id, _leftover_err, _leftover_tb, "runner_end_state")
+            publish_progress(
+                job_id,
+                "error_recovery",
+                _failed_message(_leftover_err, fid),
+                pipeline_status="failed",
+                error=_leftover_err,
+            )
             return {"status": "failed", "error": _leftover_err}
 
         is_terminal = bool(final_dict) and not (final_dict.get("current_gate"))
@@ -1009,28 +999,15 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
         err_msg = repr(e) if not str(e) else str(e)
         log.error("pipeline_error", error=err_msg, traceback=tb)
 
-        # safe_node 가 못 잡은 그래프 크래시 → AutoErrorHandler Tier 0~3
-        # (RESOLVED_ACTIONS = "KB 기록 존재" 이지 "코드 수정됨" 이 아니므로 재시도 없음)
-        try:
-            from ada.error_handler.auto_handler import capture_and_handle
-
-            await capture_and_handle(
-                error_message=err_msg,
-                stack_trace=tb,
-                job_id=job_id,
-                source="runner",
-            )
-        except Exception as _inner:  # noqa: BLE001
-            log.warning("runner_capture_failed", error=str(_inner))
-
+        # safe_node 가 못 잡은 그래프 크래시 → 종료 표시 + 실패 기록
+        fid = await _finalize_failed(job_id, err_msg, tb, "runner")
         publish_progress(
             job_id,
             "error_recovery",
-            f"error: {err_msg}",
+            _failed_message(f"error: {err_msg}", fid),
             pipeline_status="failed",
             error=err_msg,
         )
-        await _set_job_terminal(job_id, "failed", error=err_msg)
         return {"status": "failed", "error": err_msg}
     finally:
         if checkpointer is not None:
@@ -1194,8 +1171,6 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
                 "re_loop_count": 0,
                 "error": None,
                 "error_traceback": None,
-                "error_fingerprint": None,
-                "error_classified_as": None,
                 "next_agent": None,
             }
             try:
@@ -1331,20 +1306,15 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             _leftover_err = str(final_dict.get("error", ""))
             _leftover_tb = str(final_dict.get("error_traceback", ""))
             log.warning("resume_ended_with_error", error=_leftover_err[:200])
-            try:
-                from ada.error_handler.auto_handler import capture_and_handle
-
-                await capture_and_handle(
-                    error_message=_leftover_err,
-                    stack_trace=_leftover_tb,
-                    job_id=job_id,
-                    source="runner_resume_end_state",
-                )
-            except Exception:  # noqa: BLE001
-                pass
             _save_gate_data(job_id, final_dict)
-            publish_progress(job_id, "error_recovery", _leftover_err, pipeline_status="failed", error=_leftover_err)
-            await _set_job_terminal(job_id, "failed", error=_leftover_err)
+            fid = await _finalize_failed(job_id, _leftover_err, _leftover_tb, "runner_resume_end_state")
+            publish_progress(
+                job_id,
+                "error_recovery",
+                _failed_message(_leftover_err, fid),
+                pipeline_status="failed",
+                error=_leftover_err,
+            )
             return {"status": "failed", "error": _leftover_err}
 
         # 패스 예산 소진(_budget_exhausted)은 완료로 오판하지 않는다.
@@ -1403,27 +1373,15 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         err_msg = repr(e) if not str(e) else str(e)
         log.error("pipeline_resume_error", error=err_msg, traceback=tb)
 
-        # 게이트 재개 레벨 크래시 → AutoErrorHandler Tier 0~3
-        try:
-            from ada.error_handler.auto_handler import capture_and_handle
-
-            await capture_and_handle(
-                error_message=err_msg,
-                stack_trace=tb,
-                job_id=job_id,
-                source="resume",
-            )
-        except Exception as _inner:  # noqa: BLE001
-            log.warning("resume_capture_failed", error=str(_inner))
-
+        # 게이트 재개 레벨 크래시 → 종료 표시 + 실패 기록
+        fid = await _finalize_failed(job_id, err_msg, tb, "resume")
         publish_progress(
             job_id,
             "error_recovery",
-            f"error: {err_msg}",
+            _failed_message(f"error: {err_msg}", fid),
             pipeline_status="failed",
             error=err_msg,
         )
-        await _set_job_terminal(job_id, "failed", error=err_msg)
         return {"status": "failed", "error": err_msg}
     finally:
         if checkpointer is not None:

@@ -4,7 +4,7 @@
 
 - **분석**: 정형 머신러닝(`tabular_ml`) — 분류·회귀
 - **산출물**: PPT(`OUT-01`, .pptx) 하나
-- **뼈대**: LangGraph 파이프라인 + 하네스(자기학습 KB, 오류 자동 수정)
+- **뼈대**: LangGraph 파이프라인 + 하네스(자기학습 KB, 실패 기록)
 - **실행**: localhost 에서 Docker 로 실행
 
 ## 팀
@@ -50,10 +50,10 @@ LangGraph 그래프([orchestrator/graph.py](orchestrator/graph.py))가 에이전
 | 구성 | 위치 | 하는 일 |
 |---|---|---|
 | 자기학습 KB | `ada/harness/`, `agents/self_learning.py` | 끝난 분석에서 교훈을 뽑아 KB 에 저장하고, 다음 분석에서 검색해 인용 |
-| 오류 자동 수정 | `ada/error_handler/`, `agents/auto_error_handler.py` | 실패를 잡아 진단·패치를 만들고, 샌드박스에서 테스트한 뒤 적용 |
+| 실패 기록 | `ada/failures/`, `orchestrator/runner.py` | 실패한 작업을 failed 로 표시한 뒤 오류를 가려(redact) `failure_logs` 에 남기고, 화면에 오류 기록 ID 를 보여 줌 |
 | 가드레일 | `ada/security/`, `agents/security_guard.py` | PII 마스킹, 입력 인젝션 검사, JSON 스키마 검증 |
 
-KB 감쇠·정리, 오류 스캔, 로컬 백업 같은 주기 작업은 `worker-harness` 안의 Celery beat 가 예약합니다.
+KB 감쇠·정리, 정체 작업 감시, 로컬 백업 같은 주기 작업은 `worker-harness` 안의 Celery beat 가 예약합니다.
 
 ---
 
@@ -113,7 +113,7 @@ scripts/fetch_models.sh   # 저장소 루트에서, 인터넷 필요
 | `ada-api` | FastAPI |
 | `ada-frontend` | Streamlit 화면 |
 | `ada-worker-pipeline` | 분석 파이프라인 실행, 로컬 백업 |
-| `ada-worker-harness` | 자기학습 KB·오류 자동 수정, 주기 작업 예약(beat) |
+| `ada-worker-harness` | 자기학습 KB·정체 작업 감시, 주기 작업 예약(beat) |
 
 업로드 파일·차트·모델·PPT 는 Docker 볼륨 `ada_files` 안의 로컬 폴더(`/app/storage`)에 저장됩니다 (`tools/file_store.py`).
 
@@ -174,7 +174,7 @@ git push origin feat/{역할}-{주제}   # → PR → CI 통과 후 머지
 ## 폴더 구조
 
 ```
-ada/            핵심 모듈 — 설정·상태·DB·보안·하네스·오류 자동 수정
+ada/            핵심 모듈 — 설정·상태·DB·보안·하네스·실패 기록
 agents/         에이전트 (BaseAgent 상속), gates/ 게이트, handlers/tabular/ 정형 ML 핸들러
 orchestrator/   LangGraph 그래프 + Celery 워커
 pipelines/      학습 파이프라인 (tabular_ml)

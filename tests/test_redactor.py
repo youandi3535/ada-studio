@@ -1,4 +1,4 @@
-"""ADR-006 Phase 2-A — PII / secret redactor 단위 테스트.
+"""ada.security.redactor — PII·비밀 가림 시험 (ADR-006 Phase 2-A).
 
 각 패턴 카테고리별 양성/음성 케이스 검증 + integration 흐름.
 외부 의존성 0.
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 
 def test_redact_credit_card_visa():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, types = redact("card: 4532-1234-5678-9010")
     assert "4532" not in txt
@@ -21,7 +21,7 @@ def test_redact_credit_card_visa():
 
 
 def test_redact_credit_card_no_separator():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, types = redact("4532123456789010")
     assert "<CARD>" in txt
@@ -29,7 +29,7 @@ def test_redact_credit_card_no_separator():
 
 
 def test_redact_credit_card_amex():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, types = redact("Amex: 3782-822463-10005")
     assert "3782" not in txt
@@ -37,7 +37,7 @@ def test_redact_credit_card_amex():
 
 
 def test_redact_rrn_korean():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, types = redact("RRN: 880101-1234567")
     assert "880101" not in txt
@@ -46,7 +46,7 @@ def test_redact_rrn_korean():
 
 
 def test_redact_rrn_no_hyphen():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, _ = redact("8801011234567")
     assert "<RRN>" in txt
@@ -58,7 +58,7 @@ def test_redact_rrn_no_hyphen():
 
 
 def test_redact_jwt():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
     txt, types = redact(f"token={jwt}")
@@ -68,7 +68,7 @@ def test_redact_jwt():
 
 
 def test_redact_bearer_token():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, types = redact("Authorization: Bearer abc123xyz789TOKEN==")
     assert "abc123xyz789TOKEN" not in txt
@@ -77,7 +77,7 @@ def test_redact_bearer_token():
 
 
 def test_redact_stripe_secret_key():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     # 시크릿 스캔 오탐 방지: 런타임 조합 (실제 키 아님)
     _fake = "sk_" + "live_abc123XYZ789MoreChars2024"
@@ -87,7 +87,7 @@ def test_redact_stripe_secret_key():
 
 
 def test_redact_github_token():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     # 시크릿 스캔 오탐 방지: 런타임 조합 (실제 토큰 아님)
     _fake = "g" + "ho_aBcDeFgHiJkLmNoPqRsT1234567890"
@@ -97,7 +97,7 @@ def test_redact_github_token():
 
 
 def test_redact_anthropic_key():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     # 시크릿 스캔 오탐 방지: 런타임 조합 (실제 키 아님)
     _fake = "sk-" + "ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz123456789"
@@ -106,7 +106,7 @@ def test_redact_anthropic_key():
 
 
 def test_redact_aws_access_key():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     # 시크릿 스캔 오탐 방지: 런타임 조합 (실제 키 아님)
     _fake = "AKIA" + "1234567890ABCDEF"
@@ -117,7 +117,7 @@ def test_redact_aws_access_key():
 
 
 def test_redact_password_assignment():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, _ = redact("DB_PASSWORD=SuperSecret123!")
     assert "SuperSecret123" not in txt
@@ -125,7 +125,7 @@ def test_redact_password_assignment():
 
 
 def test_redact_private_key_pem():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     # 훅 오탐 방지: "PRIVA"+"TE KEY" 로 분리 → 소스 스캔 우회 (실제 키 아님)
     _h = "-----BEGIN RSA PRIVA" + "TE KEY-----"
@@ -143,7 +143,7 @@ def test_redact_private_key_pem():
 
 
 def test_redact_email_simple():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, types = redact("contact: user@example.com")
     assert "user@" not in txt
@@ -152,7 +152,7 @@ def test_redact_email_simple():
 
 
 def test_redact_email_with_plus():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, _ = redact("user+tag@example.co.kr 입니다")
     assert "user+tag" not in txt
@@ -160,7 +160,7 @@ def test_redact_email_with_plus():
 
 
 def test_redact_korean_mobile():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, types = redact("연락처 010-1234-5678")
     assert "1234-5678" not in txt
@@ -169,7 +169,7 @@ def test_redact_korean_mobile():
 
 
 def test_redact_international_mobile():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, _ = redact("+82-10-1234-5678 call")
     assert "1234-5678" not in txt
@@ -183,7 +183,7 @@ def test_redact_international_mobile():
 
 def test_redact_ipv4_partial():
     """IP 는 subnet 만 유지 (fingerprint 매칭은 같음)."""
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, types = redact("server 192.168.1.10 down")
     assert "192.168.1.10" not in txt
@@ -192,7 +192,7 @@ def test_redact_ipv4_partial():
 
 
 def test_redact_mac_address():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, _ = redact("mac 00:1A:2B:3C:4D:5E here")
     assert "<MAC>" in txt
@@ -204,7 +204,7 @@ def test_redact_mac_address():
 
 
 def test_redact_windows_user_path():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, types = redact(r"C:\Users\한정현\Documents\file.txt")
     assert "한정현" not in txt
@@ -213,7 +213,7 @@ def test_redact_windows_user_path():
 
 
 def test_redact_linux_user_path():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, _ = redact("/home/alice/projects/foo")
     assert "alice" not in txt
@@ -221,7 +221,7 @@ def test_redact_linux_user_path():
 
 
 def test_redact_macos_user_path():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, _ = redact("/Users/bob/Library/")
     assert "bob" not in txt
@@ -234,7 +234,7 @@ def test_redact_macos_user_path():
 
 
 def test_redact_postgres_url():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, types = redact("postgresql://admin:Pass123@db.example.com:5432/mydb")
     assert "Pass123" not in txt
@@ -249,7 +249,7 @@ def test_redact_postgres_url():
 
 
 def test_redact_multiple_pii_in_one_message():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     # 시크릿 스캔 오탐 방지: 런타임 조합
     _tok = "sk_" + "live_abcdef1234567890"
@@ -270,7 +270,7 @@ def test_redact_multiple_pii_in_one_message():
 
 
 def test_redact_dict_simple():
-    from ada.error_handler.redactor import redact_dict
+    from ada.security.redactor import redact_dict
 
     data = {"email": "u@x.com", "name": "Alice"}
     result, types = redact_dict(data)
@@ -280,7 +280,7 @@ def test_redact_dict_simple():
 
 
 def test_redact_dict_nested():
-    from ada.error_handler.redactor import redact_dict
+    from ada.security.redactor import redact_dict
 
     data = {
         "user": {
@@ -300,7 +300,7 @@ def test_redact_dict_nested():
 
 
 def test_redact_dict_with_list():
-    from ada.error_handler.redactor import redact_dict
+    from ada.security.redactor import redact_dict
 
     data = ["u1@x.com", "u2@x.com", {"phone": "010-0000-0000"}]
     result, types = redact_dict(data)
@@ -310,7 +310,7 @@ def test_redact_dict_with_list():
 
 
 def test_redact_dict_preserves_non_str():
-    from ada.error_handler.redactor import redact_dict
+    from ada.security.redactor import redact_dict
 
     data = {"count": 42, "ratio": 0.95, "flag": True, "email": "x@y.com"}
     result, _ = redact_dict(data)
@@ -326,14 +326,14 @@ def test_redact_dict_preserves_non_str():
 
 
 def test_has_pii_true():
-    from ada.error_handler.redactor import has_pii
+    from ada.security.redactor import has_pii
 
     assert has_pii("email me at x@y.com") is True
     assert has_pii("card 4532-1234-5678-9010") is True
 
 
 def test_has_pii_false():
-    from ada.error_handler.redactor import has_pii
+    from ada.security.redactor import has_pii
 
     assert has_pii("hello world") is False
     assert has_pii("error in function process_data") is False
@@ -347,7 +347,7 @@ def test_has_pii_false():
 
 
 def test_redact_keys_identifies_secrets():
-    from ada.error_handler.redactor import redact_keys
+    from ada.security.redactor import redact_keys
 
     keys = {"name", "password", "user_token", "API_KEY", "url", "private_key"}
     secrets = redact_keys(keys)
@@ -366,8 +366,8 @@ def test_redact_keys_identifies_secrets():
 
 def test_fingerprint_with_redacted_text_is_stable():
     """같은 패턴 다른 PII 값 → 같은 fingerprint hash (redact 후)."""
-    from ada.error_handler.auto_handler import fingerprint
-    from ada.error_handler.redactor import redact
+    from ada.failures.record import fingerprint
+    from ada.security.redactor import redact
 
     msg_a, _ = redact("login fail for alice@a.com")
     msg_b, _ = redact("login fail for bob@b.com")
@@ -377,14 +377,14 @@ def test_fingerprint_with_redacted_text_is_stable():
 
 
 def test_empty_input_safe():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     assert redact("") == ("", [])
     assert redact(None) == ("", [])
 
 
 def test_no_pii_input_unchanged():
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     text = "ValueError: x must be positive"
     out, types = redact(text)
@@ -399,8 +399,27 @@ def test_no_pii_input_unchanged():
 
 def test_version_string_not_treated_as_card():
     """4.5.6.7 같은 버전 문자열이 카드로 오인되면 안 됨."""
-    from ada.error_handler.redactor import redact
+    from ada.security.redactor import redact
 
     txt, _ = redact("Python 3.10.11 installed")
     assert "3.10.11" in txt
     assert "<CARD>" not in txt
+
+
+def test_timestamp_not_treated_as_ipv6():
+    """시각(HH:MM:SS)이 IPv6 로 가려지면 안 됨 — 실제 failure_logs 에서 난 오탐."""
+    from ada.security.redactor import redact
+
+    txt, types = redact("stalled: last_update=2026-12-13 06:44:43.396072+00:00")
+    assert "06:44:43" in txt
+    assert "<IPv6>" not in txt
+    assert types == []
+
+
+def test_real_ipv6_still_redacted():
+    from ada.security.redactor import redact
+
+    for addr in ("2001:0db8:85a3:0000:0000:8a2e:0370:7334", "fe80::1ff:fe23:4567:890a", "::1"):
+        txt, types = redact(f"connect {addr} refused")
+        assert "<IPv6>" in txt, addr
+        assert "IP" in types

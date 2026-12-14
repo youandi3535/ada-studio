@@ -21,7 +21,7 @@ import pytest
 
 @pytest.mark.integration
 def test_graph_builds_with_all_gates():
-    """build_graph 가 5게이트 + 27노드 + 모든 conditional edge 를 무사히 구성."""
+    """build_graph 가 5게이트 + 25노드 + 모든 conditional edge 를 무사히 구성."""
     pytest.importorskip("langgraph")
     from orchestrator.graph import GATE_NODES, INTERRUPT_AFTER, build_graph
 
@@ -62,7 +62,7 @@ def test_route_after_eval_no_dead_code():
 
 @pytest.mark.integration
 def test_conditional_edges_have_error_routes():
-    """feature_engineer / gate_best_model 의 conditional edges 에 에러 라우팅 destinations."""
+    """feature_engineer / gate_best_model 의 conditional edges 에 에러 → END destination (자동 수정 노드 없음)."""
     import inspect
 
     from orchestrator import graph
@@ -74,16 +74,16 @@ def test_conditional_edges_have_error_routes():
     fe_idx = src.find(fe_marker + '(\n        "feature_engineer"')
     assert fe_idx != -1, "feature_engineer 의 add_conditional_edges 블록을 찾을 수 없음"
     fe_section = src[fe_idx : fe_idx + 400]
-    assert "auto_error_handler" in fe_section
-    assert "error_recovery" in fe_section
+    assert '"END": END' in fe_section
+    assert "auto_error_handler" not in fe_section
 
     # gate_best_model 도 동일
     gb_marker = 'add_conditional_edges(\n        "gate_best_model"'
     gb_idx = src.find(gb_marker)
     assert gb_idx != -1, "gate_best_model 의 add_conditional_edges 블록을 찾을 수 없음"
     gb_section = src[gb_idx : gb_idx + 400]
-    assert "auto_error_handler" in gb_section
-    assert "error_recovery" in gb_section
+    assert '"END": END' in gb_section
+    assert "auto_error_handler" not in gb_section
 
 
 # =============================================================================
@@ -233,16 +233,16 @@ def test_gate_detail_returns_full_fields():
 
 
 # =============================================================================
-# 6) 27 에이전트 + next_agent 매트릭스
+# 6) 26 에이전트 + next_agent 매트릭스
 # =============================================================================
 
 
 @pytest.mark.integration
-def test_28_agents_registered():
+def test_26_agents_registered():
     from agents.stubs import AGENT_NAME_TO_CLASS, ALL_AGENT_CLASSES
 
-    assert len(ALL_AGENT_CLASSES) == 28
-    assert len(AGENT_NAME_TO_CLASS) == 28
+    assert len(ALL_AGENT_CLASSES) == 26
+    assert len(AGENT_NAME_TO_CLASS) == 26
 
 
 @pytest.mark.integration
@@ -285,8 +285,6 @@ def test_pipeline_state_has_all_referenced_fields():
         "error",
         "next_agent",
         "error_traceback",
-        "auto_fix_attempts",
-        "max_auto_fix_attempts",
         "kb_citations",
         "category_extras",
     }

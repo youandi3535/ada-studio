@@ -32,7 +32,7 @@ a{color:inherit;}
 .sect-t:first-of-type{margin-top:32px;border-top:none;padding-top:0;}  /* 첫 섹션은 헤더 구분선 바로 아래라 중복되는 얇은 선 제거 */
 .sect-t::before{content:"";width:5px;height:24px;background:linear-gradient(180deg,var(--blue),var(--vio));border-radius:3px;flex:0 0 auto;}
 .sect-d{font-size:.84rem;color:var(--mut);line-height:1.5;margin:0 2px 16px 18px;max-width:900px;}
-/* 자가치유·자기학습 활용 */
+/* 오류 기록·자기학습 활용 */
 .sh-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;}
 .sh-card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line2);border-radius:15px;padding:15px 18px;}
 .sh-t{font-size:.94rem;font-weight:800;color:var(--txt);margin-bottom:12px;}
@@ -123,7 +123,7 @@ a{color:inherit;}
 .inv .td-desc{font-family:'Pretendard','Inter',sans-serif;font-weight:400;font-size:.68rem;color:var(--mut2);margin-top:3px;line-height:1.35;white-space:normal;max-width:360px;}
 
 /* 트렌드 */
-.tr-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;}
+.tr-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;}
 .tr{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px 15px;}
 .tr .h{font-size:.78rem;font-weight:700;color:var(--mut);margin-bottom:4px;}
 .tr .tot{font-size:1.25rem;font-weight:800;margin-bottom:8px;}
@@ -238,20 +238,15 @@ var TBL_DESC={
   models:'학습 완료 모델 메타(알고리즘·지표·버전)',
   model_artifact_catalog:'모델 바이너리 아티팩트(SHA256·서명·경로)',
   failure_logs:'발생 오류 원본·스택트레이스(AES-GCM 암호화)',
-  error_kb:'오류 유형별 해결책 지식(재발 시 자동 적용)',
-  pending_patches:'자동 생성된 수정 패치(승인 대기)',
-  patch_applications:'패치 적용 이력·성공/실패 결과',
-  circuit_breaker_events:'외부 호출 회로차단기 작동 이벤트',
   self_learning_kb:'성공 분석에서 추출한 재사용 지식(전략·설정)',
   success_patterns:'반복 성공한 작업 패턴(카테고리별)',
   rules:'가드레일·정책 규칙(R-규칙 카탈로그)',
   lesson_embeddings:'학습 교훈 임베딩(유사 상황 검색)',
   job_distillation_log:'완료 작업 → KB 증류(추출) 로그',
-  conversation_logs:'Cowork·Claude Code 대화 원문(KB 학습 원천)',
   security_audit_log:'로그인·권한·민감행위 감사 로그(시각·IP)',
   users:'사용자 계정(이메일·역할·활성 여부)',
   oauth_accounts:'구글 OAuth 연동 계정 매핑',
-  agent_registry:'에이전트 28종 등록·페르소나 버전',
+  agent_registry:'에이전트 26종 등록·페르소나 버전',
   backup_catalog:'백업 인벤토리 — DB 덤프 + 파일 저장소 압축본(시각·크기·SHA256·type)'
 };
 function tdesc(n){return TBL_DESC[n]||'';}
@@ -412,11 +407,10 @@ function render(d){
   /* ── 적재 트렌드 (토폴로지 다음): 7일 일자별 → 24시간 시간별 ── */
   var tr=d.trends||{}, tr24=d.trends_24h||{};
   h+='<div class="sect-t">📈 최근 7일 적재 트렌드</div>'
-    +'<div class="sect-d">최근 7일간 분석 작업 · 오류 로그 · Q&amp;A 수집 · 산출물이 얼마나 생성됐는지 일자별 추이입니다.</div>'
+    +'<div class="sect-d">최근 7일간 분석 작업 · 오류 로그 · 산출물이 얼마나 생성됐는지 일자별 추이입니다.</div>'
     +'<div class="tr-grid">'
     +trend('🧪 분석 작업','jobs',tr.jobs,'7일')
     +trend('🛠️ 오류 로그','failures',tr.failures,'7일')
-    +trend('💬 Q&A 수집','qa',tr.qa,'7일')
     +trend('📦 산출물','outputs',tr.outputs,'7일')
     +'</div>';
   h+='<div class="sect-t">⏱️ 최근 24시간 적재 트렌드</div>'
@@ -424,54 +418,31 @@ function render(d){
     +'<div class="tr-grid">'
     +trend('🧪 분석 작업','jobs',tr24.jobs,'24h')
     +trend('🛠️ 오류 로그','failures',tr24.failures,'24h')
-    +trend('💬 Q&A 수집','qa',tr24.qa,'24h')
     +trend('📦 산출물','outputs',tr24.outputs,'24h')
     +'</div>';
 
-  /* ── 3-b. 자가치유 · 자기학습 활용 현황 (저장→학습→자동수정이 실제로 작동한 수치/이벤트) ── */
+  /* ── 3-b. 오류 기록 · 자기학습 활용 현황 ── */
   var sh=d.self_healing||{}, she=sh.errors||{}, shl=sh.learning||{};
-  h+='<div class="sect-t">🔧 자가치유 · 자기학습 활용 현황</div>'
-    +'<div class="sect-d">저장·학습된 것이 <b>실제로 언제·어떻게 활용·자동수정에 쓰였는지</b> 보여줍니다. '
-    +'오류가 잡히면 KB 매칭(Tier 1·1.5) → Ollama 패치(Tier 2) → Claude(Tier 3) 순으로 자동 수정되고, '
-    +'샌드박스(ruff+pytest) 통과한 수정은 다시 학습되어 다음 동일 오류에 자동 적용됩니다.</div>';
+  h+='<div class="sect-t">🔧 오류 기록 · 자기학습 활용 현황</div>'
+    +'<div class="sect-d">실패한 작업이 얼마나 기록됐는지와, 학습된 지식이 실제로 얼마나 재사용됐는지 보여줍니다.</div>';
   h+='<div class="sh-grid">'
-    +shCard('🛠️ 오류 자동수정','#2fcf8f',
-       [['누적 자동수정', nf(she.auto_fixed_total||0)], ['실시간 (24h)', '+'+nf(she.auto_fixed_24h||0)]],
-       '자동 캐치 '+nf(she.caught_total||0)+'건 · KB 자동해결 '+nf(she.kb_resolved_total||0)+'건 · 롤백 '+nf(she.rolled_back||0)+'건')
+    +shCard('🛠️ 오류 기록','#2fcf8f',
+       [['누적 기록', nf(she.caught_total||0)], ['실시간 (24h)', '+'+nf(she.caught_24h||0)]],
+       '실패한 작업은 오류 기록 ID 와 함께 failure_logs 에 남습니다')
     +shCard('🧠 자기학습 활용','#9a7be8',
-       [['누적 재사용', nf(shl.reuse_total||0)], ['실시간 (24h)', '+'+nf(shl.reuse_24h||0)]],
-       '학습 자산 '+nf(shl.assets||0)+'건 · 최근 24h 활성 '+nf(shl.active_24h||0)+'건 (매칭·재사용으로 갱신)')
+       [['누적 재사용', nf(shl.reuse_total||0)], ['최근 24h 활성', nf(shl.active_24h||0)]],
+       '학습 자산 '+nf(shl.assets||0)+'건 (매칭·재사용으로 갱신)')
     +'</div>';
-  var rec=sh.recent||[];
-  h+='<div class="panel" style="margin-top:12px;overflow-x:auto;">'
-    +'<div style="font-size:.8rem;font-weight:800;color:var(--mut);margin-bottom:9px;">🔎 최근 자동수정 이벤트 — 언제 · 어떤 단계/오류 · 누가/어떻게(commit) · 결과</div>';
-  if(!rec.length){
-    h+='<div class="muted" style="font-size:.78rem">아직 자동수정 이벤트가 없습니다. (오류가 잡혀 자동수정이 적용되면 여기에 기록됩니다.)</div>';
-  }else{
-    h+='<table class="inv"><thead><tr><th>시각</th><th>단계 / 오류</th><th>처리(누가·commit)</th><th>결과</th><th class="num">소요</th></tr></thead><tbody>';
-    rec.forEach(function(e){
-      var stcls=e.status==='success'?'ok':(e.status==='rolled_back'?'warn':'down');
-      var stko=e.status==='success'?'자동수정 적용':(e.status==='rolled_back'?'롤백':(e.status||'실패'));
-      h+='<tr><td>'+esc(ago(e.at))+'</td>'
-        +'<td><span class="pill">'+esc(e.stage||'-')+(e.error_type?' · '+esc(e.error_type):'')+'</span>'
-        +(e.signature?'<div class="td-desc">'+esc(e.signature)+'</div>':'')+'</td>'
-        +'<td>'+esc(e.by||'-')+(e.sha?' <span class="muted">('+esc(e.sha)+')</span>':'')+'</td>'
-        +'<td>'+dot(stcls)+' '+esc(stko)+'</td>'
-        +'<td class="num">'+(e.ms?Math.round(e.ms/1000)+'s':'-')+'</td></tr>';
-    });
-    h+='</tbody></table>';
-  }
-  h+='</div>';
 
   /* ── 3-c. 시간에 따른 학습 효과 (얼마나 좋아지고 있나) ── */
   var lt=d.learning_trend||{};
   h+='<div class="sect-t">📈 시간에 따른 학습 효과 (얼마나 좋아지고 있나)</div>'
-    +'<div class="sect-d">학습된 데이터(모델·오류·KB)가 쌓일수록 시스템이 얼마나 좋아지는지를 <b>최초 대비 현재까지의 변화(%)</b>로 보여줍니다. '
-    +'Claude(외부 유료) 의존률이 낮아질수록 자립도가 올라간 것입니다. 데이터가 짧은 구간은 "—(축적 중)"으로 표시됩니다.</div>';
+    +'<div class="sect-d">학습된 모델이 쌓일수록 시스템이 얼마나 좋아지는지를 <b>최초 대비 현재까지의 변화(%)</b>로 보여줍니다. '
+    +'데이터가 짧은 구간은 "—(축적 중)"으로 표시됩니다.</div>';
   h+='<div class="panel" style="overflow-x:auto"><table class="inv"><thead><tr>'
     +'<th>지표</th><th class="num">전체</th><th class="num">1년</th><th class="num">6개월</th><th class="num">1개월</th><th class="num">이번주</th><th class="num">최초 대비</th></tr></thead><tbody>';
   if(!(lt.metrics||[]).length){
-    h+='<tr><td colspan="7" class="muted" style="font-size:.78rem">아직 집계할 학습 데이터가 부족합니다. 분석·자동수정이 쌓이면 추이가 표시됩니다.</td></tr>';
+    h+='<tr><td colspan="7" class="muted" style="font-size:.78rem">아직 집계할 학습 데이터가 부족합니다. 분석이 쌓이면 추이가 표시됩니다.</td></tr>';
   }else{
     (lt.metrics||[]).forEach(function(m){
       var v=m.vals||{}, d2=m.delta;
@@ -514,7 +485,7 @@ function render(d){
   h+='<div class="it"><div class="v">$'+infMonth.toFixed(2)+'<span style="font-size:.6rem"> /월</span></div><div class="l">인프라 월 합계</div></div>'
     +'<div class="it"><div class="v">'+(co.elapsed_days||0)+'<span style="font-size:.6rem"> 일</span></div><div class="l">서비스 가동 기간</div></div>';
   h+='</div>';
-  h+='<div class="note" style="margin-top:10px">ℹ️ '+esc(co.note||'')+(co.autofix_today_usd!=null?(' · 오늘 자동수정 Claude 비용 $'+(co.autofix_today_usd||0).toFixed(4)):'')+'</div></div>';
+  h+='<div class="note" style="margin-top:10px">ℹ️ '+esc(co.note||'')+'</div></div>';
 
   /* ── 4. 카테고리별 분류 ── */
   h+='<div class="sect-t">🗂️ 데이터 카테고리별 저장 현황</div>'
@@ -586,7 +557,7 @@ function render(d){
   h+='<div class="sect-d">ADA 가 지금 무엇을 어디에 어떤 내용으로 저장·학습·해결하고 있는지 실제 기록입니다(발생 시각·내용·저장 위치 포함). 최신순 · 약 15초마다 갱신 · 디폴트로 최신 기록을 따라갑니다. 스크롤하면 그 위치를 1분간 유지하고, 1분 무동작이면 다시 최신줄로 돌아갑니다(최신 60건 보관).</div>';
   h+='<div class="livelog"><div class="ll-scroll">';
   if(!acts.length){
-    h+='<div class="ll-empty">아직 표시할 기록이 없습니다. 분석·Q&amp;A 저장·자동수정·백업 등이 발생하면 여기에 실시간으로 쌓입니다.</div>';
+    h+='<div class="ll-empty">아직 표시할 기록이 없습니다. 분석·백업 등이 발생하면 여기에 실시간으로 쌓입니다.</div>';
   }else{
     acts.forEach(function(a){
       h+='<div class="ll-row" title="'+esc(actWhen(a.ts)+' · '+(a.kind||'')+' · '+(a.title||'')+' — '+(a.detail||'')+'  ['+(a.where||'')+']')+'">'
@@ -601,7 +572,7 @@ function render(d){
   }
   h+='</div></div>';
 
-  h+='<div class="src">출처(실제 저장): PostgreSQL(jobs·agent_runs·outputs·models·self_learning_kb·error_kb·failure_logs·patch_applications·security_audit_log·conversation_logs·backup_catalog) · 파일 저장소 경로 · MLflow experiments · 생성 '+esc(d.generated_at||'')+'</div>';
+  h+='<div class="src">출처(실제 저장): PostgreSQL(jobs·agent_runs·outputs·models·self_learning_kb·failure_logs·security_audit_log·backup_catalog) · 파일 저장소 경로 · MLflow experiments · 생성 '+esc(d.generated_at||'')+'</div>';
 
   document.getElementById('root').innerHTML=h;
   fitHeight(); setTimeout(fitHeight,80);

@@ -1,7 +1,6 @@
-"""orchestrator.harness_tasks — Harness 큐 + Day 2 AutoErrorHandler 데몬 태스크.
+"""orchestrator.harness_tasks — Harness 큐 태스크(KB decay·retract, 정체 잡 감시).
 
-Celery beat 가 30초마다 ``ada.error_handler.scan`` 을 호출.
-beat 스케줄은 :func:`register_error_handler_beat` 로 등록 (runner 가 호출).
+beat 스케줄은 runner 의 ``celery_app.conf.beat_schedule`` 에 있다.
 """
 
 from __future__ import annotations
@@ -13,13 +12,10 @@ from orchestrator.runner import celery_app
 
 
 async def _capture(error_message: str, stack_trace: str, source: str) -> None:
-    """harness 태스크 예외를 AutoErrorHandler 로 위임하는 내부 헬퍼."""
-    try:
-        from ada.error_handler.auto_handler import capture_and_handle
+    """harness 태스크 예외를 failure_logs 에 기록하는 내부 헬퍼(record_failure 는 예외를 내지 않는다)."""
+    from ada.failures.record import record_failure
 
-        await capture_and_handle(error_message=error_message, stack_trace=stack_trace, source=source)
-    except Exception:  # noqa: BLE001
-        pass
+    await record_failure(error_message=error_message, stack_trace=stack_trace, source=source)
 
 
 @celery_app.task(name="ada.harness.decay", queue="harness")
@@ -66,18 +62,13 @@ def retract_kb() -> dict[str, int]:
         return {"retracted": 0, "error": str(e)}
 
 
-# ---------------------------------------------------------------------------
-# Day 2 — AutoErrorHandler 데몬 태스크 (Celery beat 30초 폴링)
-# ---------------------------------------------------------------------------
-
-
 def _analysis_active() -> bool:
-    """분석이 진행 중이면 True — harness 데몬이 RAM(임베더 ~1GB)·CPU 를 분석에 양보하도록 스캔을 건너뛴다.
+    """분석이 진행 중이면 True — 정체 잡 감시가 분석 중에는 건너뛰도록(RAM 양보·활성 잡 보호) 쓴다.
 
     저사양 서버(RAM 7.9GB)는 Ollama 모델(4.7GB)+harness 임베더가 동시에 못 올라가 모델이
     swap → prompt_eval 파국. runner.publish_progress 가 분석 중 ada:analysis_active 를 90s TTL 로
-    refresh 하므로, 그 키가 있으면 분석 중으로 보고 스캔을 건너뛴다. 키 없음/조회 실패 시엔 정상 수행
-    (자가치유 우선). TTL 만료로 비정상 종료 시에도 자동 해제 → harness 가 영구 차단되지 않는다.
+    refresh 하므로, 그 키가 있으면 분석 중으로 보고 스캔을 건너뛴다. 키 없음/조회 실패 시엔 정상 수행.
+    TTL 만료로 비정상 종료 시에도 자동 해제 → harness 가 영구 차단되지 않는다.
     """
     try:
         from orchestrator.runner import _get_redis
@@ -87,45 +78,12 @@ def _analysis_active() -> bool:
         return False
 
 
-@celery_app.task(
-    name="ada.error_handler.scan",
-    queue="harness",
-    soft_time_limit=240,
-    time_limit=300,
-)
-def scan_failures() -> dict[str, Any]:
-    """auto_handled_by_kb=False 인 FailureLog 를 폴링하고 처리.
-
-    글로벌 task_time_limit(pipeline_timeout_min 기준, 수십 분)을 이 task 만 짧게
-    덮어쓴다. MAX_BATCH=5 × ~25s ≈ 125s 가 정상치. soft 240s 초과 시 graceful 종료, hard 300s 에 강제
-    종료 → 한 scan 이 워커·메모리를 길게 점유(누수 인질·peg)하지 못하게 상한. 중단돼도 daemon 의
-    handle-전-커밋 덕에 무한 재처리는 없다(처리분은 durable 마킹됨).
-
-    분석 중에는 건너뛴다(RAM 양보). 자가치유는 분석 유휴 시 이어서 처리(백로그 보존).
-    """
-    if _analysis_active():
-        return {"skipped": "analysis_active"}
-    from ada.error_handler.daemon import scan_new_failures
-
-    return scan_new_failures()
-
-
-@celery_app.task(name="ada.error_handler.promote_fixers", queue="harness")
-def promote_fixers() -> dict[str, Any]:
-    """반복 오류 패턴을 감지해 Tier 0 fixer 로 자동 승격 (1일 1회)."""
-    if _analysis_active():
-        return {"skipped": "analysis_active"}
-    from ada.error_handler.fixer_promoter import run_sync
-
-    return run_sync()
-
-
 @celery_app.task(name="ada.harness.stalled_jobs_scan", queue="harness")
 def scan_stalled_jobs() -> dict[str, Any]:
     """정체 잡(running 인데 일정 시간 진행 없음)을 failed + failure_logs 로 자동 기록.
 
     hang·워커 사망·하드 time_limit kill 등 in-process 핸들러가 못 잡는 '미완료'를 포착하는 최종 그물.
-    → 멈춤도 '오류'로 failure_logs 에 남겨 자가치유 루프(scan_failures)에 다시 먹이를 공급한다.
+    → 멈춤도 '오류'로 failure_logs 에 남겨 운영자가 볼 수 있게 한다.
 
     안전(게이트 대기 정상 잡 보호): 임계값을 task 하드 time_limit(=pipeline_timeout_min) + 30분 으로 둔다.
       활성 처리 중 task 는 time_limit 에서 강제 종료되므로, 그보다 오래 'running' 인 잡은 이미 고아이거나
@@ -183,17 +141,3 @@ def scan_stalled_jobs() -> dict[str, Any]:
         _log("harness_tasks").error("scan_stalled_jobs_failed", error=str(e))
         asyncio.run(_capture("scan_stalled_jobs_failed: " + str(e), _tb.format_exc(), source="harness"))
         return {"swept": 0, "error": str(e)}
-
-
-def register_error_handler_beat(beat_schedule: dict[str, Any] | None = None) -> dict[str, Any]:
-    """beat schedule dict 에 Day 2 데몬 스케줄을 머지해 반환.
-
-    runner 의 ``celery_app.conf.beat_schedule`` 에 이 결과를 대입.
-    """
-    schedule = dict(beat_schedule or {})
-    schedule["ada-error-handler-scan"] = {
-        "task": "ada.error_handler.scan",
-        "schedule": 30.0,  # 30 초
-        "options": {"queue": "harness"},
-    }
-    return schedule

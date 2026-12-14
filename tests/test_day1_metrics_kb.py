@@ -1,8 +1,8 @@
-"""Prometheus metrics + Supervisor ErrorKB 폴백 + SelfLearning 자동인덱스.
+"""Prometheus metrics + Supervisor 룰 분류 + SelfLearning 자동인덱스.
 
 DoD:
     - render_metrics() 가 ada_agent_duration_seconds 라벨을 노출
-    - SupervisorAgent.retry>=1 + state.error 가 있으면 ErrorKB 조회 시도
+    - SupervisorAgent 가 명시된 task 를 그대로 유지
     - SelfLearningAgent 가 distill 후 KBRAG.index_lesson 자동 호출
 """
 
@@ -36,42 +36,8 @@ def test_metrics_exposes_agent_duration():
     assert "ada_jobs_active" in text
 
 
-# ----- 3) Supervisor — retry>=1 + state.error 시 _lookup_error_kb 호출 ------------
-async def test_supervisor_calls_error_kb_on_retry(monkeypatch):
-    from agents.supervisor import SupervisorAgent
-
-    state = PipelineState(
-        job_id="00000000-0000-0000-0000-000000000001",
-        file_id="f.csv",
-        category="tabular_ml",
-        target_column="y",
-        retry_count=1,
-        error="ValueError: invalid shape",
-    )
-
-    called: list[str] = []
-
-    async def fake_lookup(self, msg):
-        called.append(msg)
-        return {
-            "hash": "abc123",
-            "kb_id": "kb-1",
-            "confidence": 0.9,
-            "recommended_recovery": "supervisor",
-        }
-
-    monkeypatch.setattr(SupervisorAgent, "_lookup_error_kb", fake_lookup)
-
-    sup = SupervisorAgent()
-    out = await sup(state)
-
-    assert called and called[0] == "ValueError: invalid shape"
-    # KB 인용이 state.kb_citations 에 누적
-    assert any(c.startswith("error_kb:") for c in out.kb_citations)
-
-
-# ----- 4) Supervisor — retry==0 일 때는 ErrorKB 조회 안 함 -----------------------
-async def test_supervisor_skips_kb_when_no_retry(monkeypatch):
+# ----- 4) Supervisor — 명시된 task 유지 -----------------------------------------
+async def test_supervisor_keeps_explicit_task(monkeypatch):
     from agents.supervisor import SupervisorAgent
 
     # task 를 미리 세팅 — CI 에서 LLM 미사용 환경이라도 _call_llm 성공/실패 무관하게
@@ -84,14 +50,6 @@ async def test_supervisor_skips_kb_when_no_retry(monkeypatch):
         task="classification",
     )
 
-    called: list[Any] = []
-
-    async def fake_lookup(self, msg):
-        called.append(msg)
-        return None
-
-    monkeypatch.setattr(SupervisorAgent, "_lookup_error_kb", fake_lookup)
-
     async def fake_llm(self, **k):
         return '{"task":"classification","reason":"x","confidence":0.9}'
 
@@ -99,7 +57,6 @@ async def test_supervisor_skips_kb_when_no_retry(monkeypatch):
 
     sup = SupervisorAgent()
     out = await sup(state)
-    assert called == []  # retry=0 이면 호출 안 됨
     assert out.task == "classification"
 
 
