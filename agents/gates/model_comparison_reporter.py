@@ -103,6 +103,8 @@ class ModelComparisonReporterAgent(BaseGate):
         if rank and rank != 0:
             chosen = next((p for p in proposals if p.get("id") == rank), None)
             if chosen and chosen.get("title") and not chosen.get("is_custom"):
+                if state.re_loop_count > 0:
+                    return self._reapply_after_reloop(state, chosen["title"])
                 best = {
                     "model_name": chosen["title"],
                     "metrics": chosen.get("metrics") or {},
@@ -114,3 +116,28 @@ class ModelComparisonReporterAgent(BaseGate):
                 return state.with_update(best_model=best)
 
         return state
+
+    def _reapply_after_reloop(self, state: PipelineState, model_name: str) -> PipelineState:
+        """5단계 재시도 뒤 G5 재진입: 사용자가 고른 모델을 이번 회차 학습 결과에서 다시 찾는다.
+
+        proposals 는 1차 G5 때 저장된 값(옛 metrics·minio_path)이라 그대로 쓰면 재학습 결과가
+        버려지고 eval 이 같은 수치로 같은 판정을 반복한다. 그래서 adopted_rank 를 "1차 순위"가 아니라
+        "사용자가 고른 모델"로 보고, 같은 model_name 을 현재 trained_models 에서 고른다.
+        같은 이름이 없으면 metrics_aggregator 가 이번 회차에 고른 best_model 을 그대로 둔다.
+        참고: 재시도 회차의 결과는 기준선(Dummy) 재판정을 받지 않는다(metrics_aggregator 는 첫 통과만 판정).
+        """
+        current = state.best_model or {}
+        if current.get("model_name") == model_name:
+            return state
+        found = next((m for m in (state.trained_models or []) if m.get("model_name") == model_name), None)
+        if found is None:
+            self.logger.info("g5_reloop_choice_missing", model=model_name, kept=current.get("model_name"))
+            return state
+        metric_key = current.get("objective_metric")
+        best = dict(found)
+        best["is_best"] = True
+        if metric_key:
+            best["objective_metric"] = metric_key
+            best["objective_value"] = (found.get("metrics") or {}).get(metric_key)
+        self.logger.info("g5_reloop_choice_reapplied", model=model_name)
+        return state.with_update(best_model=best)
