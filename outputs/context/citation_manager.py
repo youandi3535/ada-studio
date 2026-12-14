@@ -28,7 +28,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field, fields as dc_fields, is_dataclass
-from typing import Any, Optional
+from typing import Any
 
 from outputs.context.schema import (
     CitationIndex,
@@ -480,7 +480,7 @@ def _add(
     value: Any,
     agent: str = "",
     trustworthiness: str = "primary",
-) -> Optional[str]:
+) -> str | None:
     """색인 항목 1개 추가. 중복 source_path 는 첫 번째만 등록."""
     if source_path in seen_paths:
         duplicates.append(source_path)

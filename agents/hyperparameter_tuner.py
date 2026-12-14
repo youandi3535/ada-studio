@@ -10,7 +10,7 @@ state.best_params[model_name] = best_trial.params 로 채워진다.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Optional
+from typing import Any
 
 from ada.core.state import PipelineState
 from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
@@ -198,7 +198,7 @@ class HyperparameterTunerAgent(BaseAgent):
             return None, None
 
     @staticmethod
-    def _import_search_space(category: str) -> Optional[Any]:
+    def _import_search_space(category: str) -> Any | None:
         import importlib
 
         mod_name = _SEARCH_SPACE_MODULES.get(category)

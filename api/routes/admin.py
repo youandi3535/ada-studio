@@ -9,7 +9,7 @@ RBAC: admin 또는 service 역할만 허용.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import desc, select
@@ -143,7 +143,7 @@ async def storage_overview(
     recent24: dict[str, int] = {}
     db_total = 0
     pg_status = "down"
-    pg_latency: Optional[float] = None
+    pg_latency: float | None = None
     pg_detail = "연결 실패"
     try:
         t0 = time.time()
@@ -231,7 +231,7 @@ async def storage_overview(
 
     # ── 3) 백업 현황 (backup_catalog — 파이프라인 워커가 하루 1회 자동 백업) ──────────
     backup_last: list[dict[str, Any]] = []
-    last_backup_at: Optional[str] = None
+    last_backup_at: str | None = None
     try:
         from ada.db.models import BackupCatalog
 
@@ -265,7 +265,7 @@ async def storage_overview(
         "아직 백업 기록이 없습니다. 파이프라인 워커가 하루 1회 자동으로 백업합니다"
         "(기동 후 1시간 안에 첫 백업, 저장 위치: 저장소의 backups/ 폴더)."
     )
-    backup_age_h: Optional[float] = None
+    backup_age_h: float | None = None
     _failed = [b for b in backup_last if b["status"] == "failed"]
     _ok_times = [b["at"] for b in backup_last if b["status"] == "ok" and b["at"]]
     last_backup_at = max(_ok_times) if _ok_times else None
@@ -828,10 +828,10 @@ async def storage_overview(
         _wn = datetime.now(timezone.utc)
         _WIN = [("all", None), ("year", 365), ("half", 180), ("month", 30), ("week", 7)]
 
-        def _cutoff(days: Optional[int]) -> Optional[datetime]:
+        def _cutoff(days: int | None) -> datetime | None:
             return None if days is None else _wn - timedelta(days=days)
 
-        def _avg_by_window(rows: list[tuple]) -> dict[str, Optional[float]]:
+        def _avg_by_window(rows: list[tuple]) -> dict[str, float | None]:
             """rows=[(ts,val)] → 윈도별 평균(비율 metric 은 val 을 0/1 로 넣으면 비율)."""
             acc: dict[str, list[float]] = {k: [] for k, _ in _WIN}
             t0 = None
@@ -845,7 +845,7 @@ async def storage_overview(
                     c = _cutoff(days)
                     if c is None or ts >= c:
                         acc[k].append(float(val))
-            res: dict[str, Optional[float]] = {}
+            res: dict[str, float | None] = {}
             for k, _ in _WIN:
                 res[k] = (sum(acc[k]) / len(acc[k])) if acc[k] else None
             # 최초 30일 평균(first) — Δ% 기준선
@@ -855,12 +855,12 @@ async def storage_overview(
             res["_first"] = (sum(first_vals) / len(first_vals)) if first_vals else None
             return res
 
-        def _delta(cur: Optional[float], first: Optional[float]) -> Optional[float]:
+        def _delta(cur: float | None, first: float | None) -> float | None:
             if cur is None or first is None or first == 0:
                 return None
             return round((cur - first) / abs(first) * 100, 1)
 
-        def _primary_metric_val(m: Any) -> Optional[float]:
+        def _primary_metric_val(m: Any) -> float | None:
             if not isinstance(m, dict):
                 return None
             for k in ("val_f1", "val_accuracy", "val_roc_auc", "val_r2", "f1", "accuracy", "roc_auc", "r2"):
@@ -992,7 +992,7 @@ async def storage_overview(
             {"name": "스토리지·백업·기타", "usd": 0.0},
         ]
 
-        async def _tokens_since(days: Optional[int]) -> dict[str, tuple]:
+        async def _tokens_since(days: int | None) -> dict[str, tuple]:
             """agent_name → (sum_in, sum_out), 최근 days 일(None=전체)."""
             where = "" if days is None else "WHERE created_at >= now() - (:d || ' days')::interval"
             sql = f"SELECT agent_name, COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0) FROM agent_runs {where} GROUP BY agent_name"
@@ -1123,7 +1123,7 @@ async def storage_overview(
     return out
 
 
-def _fmt_bytes(n: Optional[int]) -> str:
+def _fmt_bytes(n: int | None) -> str:
     """바이트 → 사람이 읽는 단위 (KB/MB/GB)."""
     if not n:
         return "0 B"

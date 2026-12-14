@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from typing import Any, Optional
+from typing import Any
 
 
 def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> Any:
@@ -89,7 +89,7 @@ def save_chart(fig: Any, *, kind: str, job_id: str) -> str:
         os.unlink(tmp.name)
 
 
-def basic_dataframe_profile(df: Any, *, target_column: Optional[str]) -> dict[str, Any]:
+def basic_dataframe_profile(df: Any, *, target_column: str | None) -> dict[str, Any]:
     """4 카테고리 공통 profile — n_rows, n_cols, dtypes, missing, cardinality, memory."""
     import numpy as np
     import pandas as pd

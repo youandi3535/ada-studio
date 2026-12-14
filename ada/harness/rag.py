@@ -7,7 +7,7 @@ dataset_embeddings / intent_embeddings / lesson_embeddings 3 컬렉션.
 from __future__ import annotations
 
 import threading
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 from sqlalchemy import select, text
@@ -77,7 +77,7 @@ class KBRAG:
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
-        self._embedder: Optional[Any] = None
+        self._embedder: Any | None = None
 
     # ------------------------------------------------------------------
     def _get_embedder(self) -> Any:

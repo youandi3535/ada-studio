@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,14 +13,14 @@ async def log_event(
     session: AsyncSession,
     *,
     event_type: str,
-    actor_user_id: Optional[str] = None,
-    actor_role: Optional[str] = None,
-    resource: Optional[str] = None,
-    action: Optional[str] = None,
+    actor_user_id: str | None = None,
+    actor_role: str | None = None,
+    resource: str | None = None,
+    action: str | None = None,
     result: str = "success",
-    ip_address: Optional[str] = None,
-    user_agent: Optional[str] = None,
-    details: Optional[dict[str, Any]] = None,
+    ip_address: str | None = None,
+    user_agent: str | None = None,
+    details: dict[str, Any] | None = None,
 ) -> None:
     row = SecurityAuditLog(
         event_type=event_type,

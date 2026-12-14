@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass
-from typing import Optional
 
 # ==============================================================
 # 1) 폰트 → 글자 폭 환산 (한글 1ch vs 영문 1ch)
@@ -204,7 +203,7 @@ def _find_safe_cut(text: str, max_visual: float) -> int:
 def fit_text(
     text: str,
     budget: TextBudget,
-    suffix: Optional[str] = _TRUNCATION_SUFFIX,
+    suffix: str | None = _TRUNCATION_SUFFIX,
 ) -> str:
     """텍스트를 글자 예산 이내로 *문장 경계* 에서 축약.
 
@@ -269,7 +268,7 @@ def format_metric(
     value: float,
     metric_name: str = "",
     *,
-    as_percent: Optional[bool] = None,
+    as_percent: bool | None = None,
     decimals: int = 3,
 ) -> str:
     """metric 값 단일 포매터.

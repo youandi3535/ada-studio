@@ -9,18 +9,19 @@ Day 3:
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, Iterator, Optional
+from typing import Any
 
 from ada.core.config import settings
 from ada.core.logger import get_logger
 
 _log = get_logger("langfuse")
 
-_client: Optional[Any] = None
+_client: Any | None = None
 
 
-def get_langfuse_client() -> Optional[Any]:
+def get_langfuse_client() -> Any | None:
     """싱글턴 Langfuse 클라이언트 — 키 없으면 None."""
     global _client
     if _client is not None:
@@ -42,7 +43,7 @@ def get_langfuse_client() -> Optional[Any]:
         return None
 
 
-def trace(name: str, **metadata: Any) -> Optional[Any]:
+def trace(name: str, **metadata: Any) -> Any | None:
     """편의 — 새 trace 시작 (없으면 None)."""
     client = get_langfuse_client()
     if client is None:
@@ -73,7 +74,7 @@ def verify_connection() -> dict[str, Any]:
 
 
 @contextmanager
-def track_llm(name: str, model: str, **metadata: Any) -> Iterator[Optional[Any]]:
+def track_llm(name: str, model: str, **metadata: Any) -> Iterator[Any | None]:
     """LLM 호출 컨텍스트. yield 된 span 에 ``.update(output=..., usage=...)`` 호출 가능."""
     client = get_langfuse_client()
     if client is None:

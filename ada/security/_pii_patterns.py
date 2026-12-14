@@ -19,7 +19,7 @@ RRN_RE = re.compile(r"\b\d{6}-\d{7}\b")
 CARD_RE = re.compile(r"\b\d{4}-?\d{4}-?\d{4}-?\d{4}\b")
 
 # Caller-friendly grouping (same shape as guardrails.PII_PATTERNS)
-COMMON_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
+COMMON_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("email", EMAIL_RE),
     ("rrn", RRN_RE),
     ("phone", PHONE_KR_RE),

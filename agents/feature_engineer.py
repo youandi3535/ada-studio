@@ -139,7 +139,7 @@ _FS_CORR_DUP = 0.99
 _FS_MAX_DROP_RATIO = 0.5
 
 
-def _auto_feature_select(df: "Any", target_col: "str | None") -> "tuple[Any, dict]":  # noqa: F821
+def _auto_feature_select(df: Any, target_col: str | None) -> tuple[Any, dict]:  # noqa: F821
     import numpy as np
 
     try:

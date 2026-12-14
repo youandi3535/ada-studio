@@ -25,7 +25,8 @@ R-103 (PII 로그 출력 금지) 완전 준수의 핵심.
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 # ADR-008 L3.2: shared PII patterns
 from ada.security._pii_patterns import (

@@ -24,7 +24,7 @@ import tarfile
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from orchestrator.runner import celery_app
@@ -87,7 +87,7 @@ async def _db_server_major() -> int:
         return int(await s.scalar(text("SHOW server_version_num"))) // 10000
 
 
-async def _last_ok_at() -> Optional[datetime]:
+async def _last_ok_at() -> datetime | None:
     from sqlalchemy import desc, select
 
     from ada.db.models import BackupCatalog
@@ -144,7 +144,7 @@ def _tar_store(dest: Path) -> None:
     root = get_store().root
     tmp = dest.with_name(_TMP_PREFIX + dest.name)
 
-    def _skip_tmp(info: tarfile.TarInfo) -> Optional[tarfile.TarInfo]:
+    def _skip_tmp(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         return None if Path(info.name).name.startswith(_TMP_PREFIX) else info
 
     try:

@@ -26,7 +26,7 @@ ReportArchitect 가 보고서 목차를 짜기 전·후에 호출. ``ReportConte
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from outputs.context.citation_manager import CitationReport, verify_citations
 from outputs.context.schema import ReportContext
@@ -52,7 +52,7 @@ class CompletenessReport:
     """완전성 점검 종합 결과."""
 
     issues: list[CompletenessIssue] = field(default_factory=list)
-    citation_report: Optional[CitationReport] = None
+    citation_report: CitationReport | None = None
 
     @property
     def blocking(self) -> list[CompletenessIssue]:
@@ -90,8 +90,8 @@ class CompletenessReport:
 def check_completeness(
     ctx: ReportContext,
     *,
-    used_ref_ids: Optional[list[str]] = None,
-    skeleton: Optional[str] = None,
+    used_ref_ids: list[str] | None = None,
+    skeleton: str | None = None,
 ) -> CompletenessReport:
     """ReportContext 완전성 점검.
 

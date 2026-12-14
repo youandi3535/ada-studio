@@ -23,7 +23,7 @@ class OutputExtrasHandler(Protocol):
 
     def __call__(
         self,
-        state: "PipelineState",
+        state: PipelineState,
         ctx: dict[str, Any],
     ) -> dict[str, Any]: ...
 
@@ -99,7 +99,7 @@ class OutputGenerator(abc.ABC):
 
     def _call_extras(
         self,
-        state: "PipelineState | None",
+        state: PipelineState | None,
         ctx: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """카테고리 핸들러의 output_extras.build/assets 호출."""
@@ -196,7 +196,7 @@ class OutputGenerator(abc.ABC):
 # ==============================================================
 
 
-def reattach_pii(state: "PipelineState | None", text: str | None) -> str:
+def reattach_pii(state: PipelineState | None, text: str | None) -> str:
     """LLM 응답 / 사용자 인텐트 등 사용자 노출 직전 텍스트의 PII 를 *** 로 치환.
 
     1. state.category_extras['_pii']['mapping'] 의 토큰을 *** 로 치환

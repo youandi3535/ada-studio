@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -15,10 +15,10 @@ OutputCode = Literal["OUT-01"]
 class PipelineStartRequest(BaseModel):
     file_id: str
     # 게이트 주도: 미지정 시 데이터 프로파일 기반 자동 탐지 → G2 에서 사용자 확인/override
-    category: Optional[Category] = None
-    target_column: Optional[str] = None
-    user_question: Optional[str] = None
-    user_intent: Optional[str] = None
+    category: Category | None = None
+    target_column: str | None = None
+    user_question: str | None = None
+    user_intent: str | None = None
     max_retries: int = Field(default=3, ge=1, le=10)
     requested_outputs: list[OutputCode] = Field(default_factory=list)
 
@@ -27,7 +27,7 @@ class PipelineStartResponse(BaseModel):
     job_id: str
     status: str = "pending"
     created_at: datetime
-    estimated_duration_min: Optional[int] = None
+    estimated_duration_min: int | None = None
 
 
 class GateResponseRequest(BaseModel):
@@ -43,16 +43,16 @@ class PipelineResumeRequest(BaseModel):
 class PipelineStatusResponse(BaseModel):
     job_id: str
     status: str
-    category: Optional[str] = None  # 게이트 주도: 자동탐지/확정된 카테고리
-    target_column: Optional[str] = None  # 자동탐지/확정된 타깃
-    current_agent: Optional[str] = None
-    current_gate: Optional[str] = None
+    category: str | None = None  # 게이트 주도: 자동탐지/확정된 카테고리
+    target_column: str | None = None  # 자동탐지/확정된 타깃
+    current_agent: str | None = None
+    current_gate: str | None = None
     progress_pct: int = 0
     # 단계 baseline ETA — 단계 시작 시점에 file_size/rows/cols 기반으로 계산된 잔여 초.
     # 프론트가 (현재시각 - eta_base_ts) 만큼 감소시켜 표시한다.
-    eta_sec: Optional[int] = None
-    eta_base_ts: Optional[float] = None
-    error: Optional[str] = None
+    eta_sec: int | None = None
+    eta_base_ts: float | None = None
+    error: str | None = None
     created_at: datetime
     updated_at: datetime
     requested_outputs: list[str] = []
@@ -69,11 +69,11 @@ class OutputItem(BaseModel):
     code: str  # OUT-01
     filename: str  # presentation.pptx 등
     minio_path: str  # 저장소 상대 키 (예: outputs/OUT-01/<job>/x.pptx). 컬럼 이름은 호환 유지
-    size_bytes: Optional[int] = None
-    generation_ms: Optional[int] = None
+    size_bytes: int | None = None
+    generation_ms: int | None = None
     status: str = "completed"
-    url: Optional[str] = None  # /pipeline/download/{job_id}/{code}
-    url_expires_in: Optional[int] = None  # 만료 없음
+    url: str | None = None  # /pipeline/download/{job_id}/{code}
+    url_expires_in: int | None = None  # 만료 없음
 
 
 class PipelineResultResponse(BaseModel):

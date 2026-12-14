@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import os
 import traceback
+from collections.abc import Callable
 from functools import wraps
-from typing import Any, Callable
+from typing import Any
 
 from ada.core.state import PipelineState
 from agents.auto_error_handler import AutoErrorHandlerAgent

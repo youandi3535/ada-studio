@@ -4,12 +4,10 @@
 """
 from __future__ import annotations
 
-from typing import Type
-
 from pipelines.base import BasePipeline
 
 
-def _lazy_tabular_ml() -> Type[BasePipeline]:
+def _lazy_tabular_ml() -> type[BasePipeline]:
     from pipelines.tabular_ml import TabularMLPipeline
     return TabularMLPipeline
 

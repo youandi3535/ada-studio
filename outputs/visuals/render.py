@@ -7,7 +7,7 @@ matplotlib 로 차트·다이어그램·KPI 카드·표를 PNG 로 그려서 car
 from __future__ import annotations
 
 import tempfile
-from typing import Any, Optional
+from typing import Any
 
 from outputs.architect.plan import SlideSpec, VisualSpec
 from outputs.context.schema import ReportContext
@@ -23,7 +23,7 @@ _MPL_READY = False
 _PALETTE = ["#185FA5", "#1D9E75", "#D85A30", "#7F77DD", "#BA7517", "#D4537E", "#0F6E56", "#993C1D"]
 
 
-def _ensure_matplotlib() -> Optional[Any]:
+def _ensure_matplotlib() -> Any | None:
     """matplotlib import + 한국어 폰트 폴백 설정. 실패 시 None."""
     global _MPL_READY
     try:
@@ -79,7 +79,7 @@ def _ensure_matplotlib() -> Optional[Any]:
 # ==============================================================
 
 
-def render_visual_to_png(vs: VisualSpec, ctx: ReportContext, *, slide: SlideSpec | None = None) -> Optional[str]:
+def render_visual_to_png(vs: VisualSpec, ctx: ReportContext, *, slide: SlideSpec | None = None) -> str | None:
     """VisualSpec → PNG 파일 경로. 실패 시 None."""
     plt = _ensure_matplotlib()
     if plt is None:
@@ -187,7 +187,7 @@ def _tmp_png() -> str:
     return tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
 
 
-def _render_cm_heatmap(vs, primary: str, plt, ctx=None) -> Optional[str]:
+def _render_cm_heatmap(vs, primary: str, plt, ctx=None) -> str | None:
     """Confusion Matrix 2x2 히트맵 — spec.confusion_matrix 의 tn/fp/fn/tp 수치로 직접 그림.
 
     파일 저장소 차트 경로가 없을 때도 S15 가 시각자료 없이
@@ -242,7 +242,7 @@ def _render_cm_heatmap(vs, primary: str, plt, ctx=None) -> Optional[str]:
     return out
 
 
-def _fetch_chart_png(path: str) -> Optional[str]:
+def _fetch_chart_png(path: str) -> str | None:
     """chart_path → 로컬 PNG 경로.
 
     파일 저장소 키를 먼저 찾는다(상대 키 ``eda/...`` 가 작업 폴더의 같은 이름 경로와

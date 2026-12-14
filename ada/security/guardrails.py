@@ -21,7 +21,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any, Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
 # ADR-008 L3.2: shared PII patterns from single source of truth
 from ada.security._pii_patterns import (
@@ -130,7 +131,7 @@ class PIIAnonymizer:
                 pii_cols.append(str(col))
         return pii_cols
 
-    def anonymize_df(self, df: Any, pii_columns: Optional[Iterable[str]] = None) -> tuple[Any, dict[str, str]]:
+    def anonymize_df(self, df: Any, pii_columns: Iterable[str] | None = None) -> tuple[Any, dict[str, str]]:
         """Mask PII columns in df. Returns (masked_df, mapping)."""
         if df is None or not hasattr(df, "copy"):
             return df, {}

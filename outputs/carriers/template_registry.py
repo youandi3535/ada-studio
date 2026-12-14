@@ -11,8 +11,9 @@ suits the slide+context. The engine picks the highest scoring template.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any
 
 # Type aliases
 FitFn = Callable[["Any", "Any"], float]  # (slide, ctx) -> score 0..100
@@ -35,7 +36,7 @@ class TemplateRegistry:
         self._specs: dict[str, TemplateSpec] = {}
 
     def register(
-        self, name: str, draw: DrawFn, fit: FitFn, tags: Optional[list[str]] = None, min_score: float = 10.0
+        self, name: str, draw: DrawFn, fit: FitFn, tags: list[str] | None = None, min_score: float = 10.0
     ) -> None:
         self._specs[name] = TemplateSpec(
             name=name,
@@ -48,10 +49,10 @@ class TemplateRegistry:
     def all(self) -> list[TemplateSpec]:
         return list(self._specs.values())
 
-    def get(self, name: str) -> Optional[TemplateSpec]:
+    def get(self, name: str) -> TemplateSpec | None:
         return self._specs.get(name)
 
-    def best_for(self, slide, ctx) -> Optional[TemplateSpec]:
+    def best_for(self, slide, ctx) -> TemplateSpec | None:
         """Pick the highest scoring template for a given slide+context.
 
         Honors slide.meta override if present (slide.preferred_template).
@@ -61,7 +62,7 @@ class TemplateRegistry:
         if override and override in self._specs:
             return self._specs[override]
         # Score all templates
-        best: Optional[TemplateSpec] = None
+        best: TemplateSpec | None = None
         best_score = -1.0
         for spec in self._specs.values():
             try:
@@ -80,7 +81,7 @@ class TemplateRegistry:
         slide,
         ctx,
         top_n: int = 7,
-        min_score: Optional[float] = None,
+        min_score: float | None = None,
     ) -> list[TemplateSpec]:
         """LLM 디자인 선택을 위한 *적합 후보 N개* 반환.
 
@@ -104,7 +105,7 @@ class TemplateRegistry:
         """
         # Manual override — 1순위로 보장 (LLM 도 보고 인지)
         override = getattr(slide, "preferred_template", None)
-        forced: Optional[TemplateSpec] = None
+        forced: TemplateSpec | None = None
         if override and override in self._specs:
             forced = self._specs[override]
 
@@ -138,7 +139,7 @@ REGISTRY = TemplateRegistry()
 
 
 def register(
-    name: str, *, fit: FitFn, tags: Optional[list[str]] = None, min_score: float = 10.0
+    name: str, *, fit: FitFn, tags: list[str] | None = None, min_score: float = 10.0
 ) -> Callable[[DrawFn], DrawFn]:
     """Decorator to register a draw function as a template."""
 

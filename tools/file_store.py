@@ -21,7 +21,7 @@ import uuid
 import zipfile
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 _TMP_PREFIX = ".tmp-"
 
@@ -93,7 +93,7 @@ def _read_csv_robust(body: bytes) -> Any:
 #   주의: 반환 DataFrame 은 read-only 사용 (호출부는 select_dtypes/drop 등 새 객체 생성).
 _DF_CACHE_MAXSIZE = 2
 _DF_CACHE_MAX_MB = 600.0
-_df_cache: "OrderedDict[str, Any]" = OrderedDict()
+_df_cache: OrderedDict[str, Any] = OrderedDict()
 _df_cache_lock = threading.Lock()
 
 
@@ -126,7 +126,7 @@ class StoreNotConfiguredError(RuntimeError):
 class LocalFileStore:
     """로컬 폴더 저장소. 싱글턴은 ``get_store()`` 사용."""
 
-    def __init__(self, root: Optional[str] = None) -> None:
+    def __init__(self, root: str | None = None) -> None:
         root = root or os.environ.get("ADA_STORE_DIR", "")
         if not root:
             raise StoreNotConfiguredError(
@@ -284,7 +284,7 @@ class LocalFileStore:
         return self.upload_file(local_path, f"{artifact_type}/{job_id}/{name}")
 
 
-_singleton: Optional[LocalFileStore] = None
+_singleton: LocalFileStore | None = None
 _singleton_lock = threading.Lock()
 
 

@@ -13,7 +13,7 @@ ml_pitch skeleton 이 사용하는 generic 빌더·포매터·텍스트 헬퍼 �
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from outputs.architect.plan import SlideSpec, VisualSpec
 from outputs.architect.substitution_manifest import (
@@ -196,7 +196,7 @@ def build_eda_slide_from_chart(
     ctx: ReportContext,
     role_key: str,
     section_id: str = "solution",
-    parent_message_id: Optional[str] = "solution_root",
+    parent_message_id: str | None = "solution_root",
 ) -> SlideSpec:
     """단일 EDAChart → chart_callout SlideSpec.
 
@@ -268,7 +268,7 @@ def build_eda_placeholder(
     ctx: ReportContext,
     role_key: str,
     section_id: str = "solution",
-    parent_message_id: Optional[str] = "solution_root",
+    parent_message_id: str | None = "solution_root",
 ) -> SlideSpec:
     """ctx.eda.charts 가 빈 경우의 placeholder."""
     category = ctx.meta.category or "tabular_ml"
@@ -318,7 +318,7 @@ def build_derived_features_slide(
     ctx: ReportContext,
     slide_id: str,
     section_id: str = "solution",
-    parent_message_id: Optional[str] = "solution_root",
+    parent_message_id: str | None = "solution_root",
 ) -> SlideSpec:
     """파생 피처 표 슬라이드 — name / formula / rationale / importance + dropped."""
     feats = list(ctx.features.created or [])[:6]

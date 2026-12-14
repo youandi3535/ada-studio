@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -143,10 +143,10 @@ async def record_error_fix(
     source: str,
     confidence: float,
     explanation: str = "",
-    team_member: Optional[str] = None,
-    project: Optional[str] = None,
-    extra: Optional[dict[str, Any]] = None,
-) -> Optional[str]:
+    team_member: str | None = None,
+    project: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> str | None:
     """SelfLearningKB.failure_lesson 에 수정 사례 적재 + RAG 색인.
 
     동작:
@@ -312,7 +312,7 @@ async def validate_and_record(
     source: str,
     confidence: float,
     explanation: str = "",
-    session_factory: Optional[async_sessionmaker[AsyncSession]] = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
     skip_tests: bool = False,
 ) -> dict[str, Any]:
     """패치 diff 를 sandbox 검증(test_plan) → green 이면 record_error_fix.

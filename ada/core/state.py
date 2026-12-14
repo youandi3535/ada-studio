@@ -6,7 +6,7 @@ R-005: 직접 수정 금지. ``state.model_copy(update={...})`` 패턴만 허용
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -54,52 +54,52 @@ class PipelineState(BaseModel):
     task: str = "auto"
 
     # 입력 옵션
-    target_column: Optional[str] = None
-    user_question: Optional[str] = None
-    user_intent: Optional[str] = None
-    user_id: Optional[str] = None
+    target_column: str | None = None
+    user_question: str | None = None
+    user_intent: str | None = None
+    user_id: str | None = None
 
     # 5 게이트 응답
-    current_gate: Optional[str] = None
+    current_gate: str | None = None
     gate_responses: dict[str, Any] = Field(default_factory=dict)
     requested_outputs: list[str] = Field(default_factory=list)
     auto_resolved_gates: list[str] = Field(default_factory=list)
 
     # 데이터 분석 결과
-    data_profile: Optional[dict[str, Any]] = None
-    validation: Optional[dict[str, Any]] = None
-    preprocessing_plan: Optional[list[dict[str, Any]]] = None
-    preprocessed_data_id: Optional[str] = None
+    data_profile: dict[str, Any] | None = None
+    validation: dict[str, Any] | None = None
+    preprocessing_plan: list[dict[str, Any]] | None = None
+    preprocessed_data_id: str | None = None
 
     # Phase 2 (2026-06-04) — G1 데이터 파악 종합 산출물 "Data Card v1".
     # 11 섹션 dict: identity / schema / dictionary / granularity / dq_score /
     # category_target / category_specific / pii_legal / temporal_drift /
     # reproducibility / next_steps. data_profiler 가 채우고 다음 단계가 참조.
-    data_card: Optional[dict[str, Any]] = None
+    data_card: dict[str, Any] | None = None
 
     # EDA
     eda_charts: list[str] = Field(default_factory=list)
     # str (f-string 요약) 또는 dict (구조화된 키-값 분석 결과).
     # 소비측은 isinstance(eda_summary, dict) 가드 후 분기 처리 권장.
-    eda_summary: Optional[dict[str, Any] | str] = None
+    eda_summary: dict[str, Any] | str | None = None
 
     # G2 방법론 후보 채택 — chosen_recipe 정식 필드.
     # methodology_proposer/supervisor 가 채움. 카테고리 핸들러 9 에이전트에서
     # getattr(state, "chosen_recipe", None) 패턴으로 안전 접근 중이었으나
     # 본 필드 추가로 타입체커·IDE 지원 확보.
-    chosen_recipe: Optional[dict[str, Any]] = None
+    chosen_recipe: dict[str, Any] | None = None
 
     # 모델링
     model_candidates: list[str] = Field(default_factory=list)
     best_params: dict[str, dict[str, Any]] = Field(default_factory=dict)
     trained_models: list[dict[str, Any]] = Field(default_factory=list)
     training_warnings: list[str] = Field(default_factory=list)
-    best_model: Optional[dict[str, Any]] = None
+    best_model: dict[str, Any] | None = None
 
     # 해석/평가
-    explanations: Optional[dict[str, Any]] = None
-    eval_result: Optional[dict[str, Any]] = None
-    insights: Optional[str] = None
+    explanations: dict[str, Any] | None = None
+    eval_result: dict[str, Any] | None = None
+    insights: str | None = None
 
     # 산출물
     output_paths: dict[str, str] = Field(default_factory=dict)
@@ -115,14 +115,14 @@ class PipelineState(BaseModel):
     # 4단계 baseline 리루프 3회 소진 후에도 기준선 미달 → G5 에서 사용자에게
     #   "계속 진행(더미 제외 상위 2개 중 선택) vs 처음으로" 선택 팝업을 띄우기 위한 플래그.
     baseline_not_beaten: bool = False
-    error: Optional[str] = None
-    next_agent: Optional[str] = None
+    error: str | None = None
+    next_agent: str | None = None
 
     # ADR-006 Auto Error Resolution (Phase 1)
     # 에러 발생 시 BaseAgent 가 traceback 캡처 + auto_error_handler 노드가 처리.
-    error_traceback: Optional[str] = None
-    error_classified_as: Optional[str] = None
-    error_fingerprint: Optional[str] = None
+    error_traceback: str | None = None
+    error_classified_as: str | None = None
+    error_fingerprint: str | None = None
     auto_fix_attempts: int = 0
     max_auto_fix_attempts: int = 2
 
@@ -149,25 +149,25 @@ class PipelineState(BaseModel):
     # builder.py 가 동기화하므로 안전.
     # ==========================================================
     report_context: dict[str, Any] = Field(default_factory=dict)
-    report_plan: Optional[dict[str, Any]] = None
+    report_plan: dict[str, Any] | None = None
     report_assets: dict[str, Any] = Field(default_factory=dict)
     report_citations: dict[str, Any] = Field(default_factory=dict)
-    report_qa: Optional[dict[str, Any]] = None
-    audience_profile: Optional[dict[str, Any]] = None
+    report_qa: dict[str, Any] | None = None
+    audience_profile: dict[str, Any] | None = None
 
     # 옵저버빌리티
-    trace_id: Optional[str] = None
+    trace_id: str | None = None
     started_at: datetime = Field(default_factory=datetime.utcnow)
     # 학습 시작 시각 — TrainingMonitor 의 timeout 기준.
     # state.started_at (파이프라인 시작) 을 그대로 쓰면 retry 마다 elapsed 가 누적돼
     # 한 번 timeout 초과한 job 은 이후 모든 retry 가 즉시 실패하는 문제가 있었음.
     # TrainingExecutorAgent 가 학습 루프 진입 직전에 datetime.utcnow() 로 세팅.
     # None 이면 started_at 으로 폴백 (구 동작 호환).
-    training_started_at: Optional[datetime] = None
+    training_started_at: datetime | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return self.model_dump(mode="json")
 
-    def with_update(self, **kwargs: Any) -> "PipelineState":
+    def with_update(self, **kwargs: Any) -> PipelineState:
         """R-005 — 직접 수정 대신 이 헬퍼를 사용한다."""
         return self.model_copy(update=kwargs)

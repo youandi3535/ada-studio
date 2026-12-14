@@ -18,7 +18,7 @@ Skeleton 은 ML Pitch(tabular_ml) 1종.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 from outputs.architect.audience_adapter import adapt_audience, audience_profile
 from outputs.architect.business_impact_quantifier import quantify_business_impact
@@ -41,10 +41,10 @@ def build_plan(
     ctx: ReportContext,
     *,
     output_form: str = "pptx",
-    skeleton_override: Optional[str] = None,
-    kb_results: Optional[list[dict[str, Any]]] = None,
-    web_results: Optional[list[dict[str, Any]]] = None,
-    benchmarks: Optional[list[dict[str, Any]]] = None,
+    skeleton_override: str | None = None,
+    kb_results: list[dict[str, Any]] | None = None,
+    web_results: list[dict[str, Any]] | None = None,
+    benchmarks: list[dict[str, Any]] | None = None,
     enforce_completeness: bool = True,
 ) -> ReportPlan:
     """ReportPlan 종합 빌드. Architect 의 단일 진입점.

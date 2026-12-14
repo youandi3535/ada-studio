@@ -29,8 +29,9 @@ extend-exclude = [
 ]
 
 [tool.ruff.lint]
-# E (pycodestyle errors), F (pyflakes), W (pycodestyle warnings), I (isort)
-select = ["E", "F", "W", "I"]
+# E (pycodestyle errors), F (pyflakes), W (pycodestyle warnings), I (isort),
+# UP (pyupgrade — Google 3.19 타입 표기: Optional[X] → X | None 등, py310 기준)
+select = ["E", "F", "W", "I", "UP"]
 ignore = [
     "E501",  # line-too-long — line-length 120 으로 완화
     "E402",  # module-level-import-not-at-top — try/except 조건부 import 허용
@@ -46,6 +47,10 @@ ignore = [
 "agents/handlers/*/__init__.py" = ["F401"]
 "tests/*" = ["F401", "F841"]
 "scripts/*" = ["E402"]   # 스크립트는 sys.path 조작 후 import 허용
+# NY 영역은 NY 와 합의한 뒤 같은 규칙을 적용한다 (작업 충돌 방지).
+"agents/handlers/tabular/*" = ["UP"]
+"pipelines/tabular_ml/*" = ["UP"]
+"tests/handlers/tabular/*" = ["UP"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["ada", "agents", "api", "orchestrator", "outputs", "pipelines", "tests", "tools"]

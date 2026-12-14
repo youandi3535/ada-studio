@@ -16,7 +16,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Protocol
+from collections.abc import Callable
+from typing import Any, Protocol
 
 
 class HandlerProtocol(Protocol):
@@ -27,7 +28,7 @@ class HandlerProtocol(Protocol):
 
 
 # (category, capability) -> callable
-HANDLER_REGISTRY: Dict[str, Dict[str, Callable[..., Any]]] = {
+HANDLER_REGISTRY: dict[str, dict[str, Callable[..., Any]]] = {
     "tabular_ml": {},
 }
 

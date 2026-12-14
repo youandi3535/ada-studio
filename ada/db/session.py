@@ -6,7 +6,7 @@ Day02 §3 + v2.2 RLS 미들웨어 진입점.
 from __future__ import annotations
 
 import os
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (

@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 from ada.core.state import PipelineState
 from outputs.context.schema import (
@@ -479,7 +479,7 @@ def _augment_limitations(ctx: ReportContext, state: PipelineState) -> None:
         pass
 
 
-def _build_meta(state: PipelineState, current: Optional[Meta]) -> Meta:
+def _build_meta(state: PipelineState, current: Meta | None) -> Meta:
     """state 의 최신 식별자/의도/카테고리/요청산출물로 Meta 갱신."""
     base = current or Meta()
     base.job_id = state.job_id or base.job_id

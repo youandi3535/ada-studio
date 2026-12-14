@@ -36,7 +36,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, Awaitable, Callable, Optional
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from ada.core.logger import get_logger
 
@@ -71,7 +72,7 @@ class _InMemoryBackend:
     """
 
     @staticmethod
-    async def get_state(name: str) -> Optional[str]:
+    async def get_state(name: str) -> str | None:
         rec = _inmem_state.get(name)
         if not rec:
             return None
@@ -124,7 +125,7 @@ class _RedisBackend:
         import redis.asyncio as aioredis  # noqa
 
         self._url = redis_url
-        self._client: Optional[Any] = None
+        self._client: Any | None = None
 
     async def _get_client(self) -> Any:
         if self._client is None:
@@ -139,7 +140,7 @@ class _RedisBackend:
     def _key_fails(self, name: str) -> str:
         return f"ada:cb:{name}:fails"
 
-    async def get_state(self, name: str) -> Optional[str]:
+    async def get_state(self, name: str) -> str | None:
         r = await self._get_client()
         v = await r.get(self._key_state(name))
         if v is None:
@@ -192,7 +193,7 @@ class CircuitBreaker:
         *,
         failure_threshold: int = 5,
         recovery_timeout: int = 300,
-        redis_url: Optional[str] = None,
+        redis_url: str | None = None,
     ) -> None:
         self.name = name
         self.failure_threshold = failure_threshold

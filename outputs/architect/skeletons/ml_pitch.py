@@ -39,7 +39,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from outputs.architect.plan import (
     MessageNode,
@@ -89,7 +89,7 @@ def make_section(
     kind: str,
     divider: bool = False,
     summary: str = "",
-    slides: Optional[list[SlideSpec]] = None,
+    slides: list[SlideSpec] | None = None,
 ) -> SectionSpec:
     """SectionSpec 생성 헬퍼."""
     return SectionSpec(

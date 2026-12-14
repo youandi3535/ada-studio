@@ -14,8 +14,9 @@ import re
 import time
 import traceback
 import uuid
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Optional
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -97,7 +98,7 @@ def reloop_seed(state: Any, base: int = 42) -> int:
 # event loop 생명주기 안전을 위해 모듈 레벨 set 으로 task 를 보관하고,
 # orchestrator.runner._invoke/_resume 가 게이트 인터럽트 직전에
 # drain_background_insights() 로 회수(미완 윤색을 모달에 마저 반영).
-_BACKGROUND_INSIGHT_TASKS: "set[asyncio.Task]" = set()
+_BACKGROUND_INSIGHT_TASKS: set[asyncio.Task] = set()
 
 
 async def drain_background_insights(timeout: float = 25.0) -> None:
@@ -141,14 +142,14 @@ class BaseAgent(abc.ABC):
     uses_db_session: bool = False
     rag_reader: bool = False
 
-    def __init__(self, session: Optional[AsyncSession] = None) -> None:
+    def __init__(self, session: AsyncSession | None = None) -> None:
         self.session = session
         self.logger = get_logger(self.__class__.__name__)
         self.persona = get_persona(self.__class__.__name__)
         self._last_input_tokens: int = 0
         self._last_output_tokens: int = 0
         self._anthropic: Any = None
-        self._current_job_id: Optional[str] = None
+        self._current_job_id: str | None = None
 
     @abc.abstractmethod
     async def __call__(self, state: PipelineState) -> PipelineState:
@@ -270,7 +271,7 @@ class BaseAgent(abc.ABC):
                 self.logger.debug("agent_run_start_insert_failed", error=str(e))
 
         status = "completed"
-        error: Optional[str] = None
+        error: str | None = None
         try:
             yield
         except Exception as e:
@@ -364,7 +365,7 @@ class BaseAgent(abc.ABC):
         status: str,
         duration_ms: int,
         kb_count: int,
-        error: Optional[str],
+        error: str | None,
     ) -> None:
         """세션 미주입 시 agent_runs 감사 로그를 전용 단명 세션으로 기록(best-effort).
 
@@ -407,7 +408,7 @@ class BaseAgent(abc.ABC):
         status: str,
         duration_ms: int,
         kb_count: int,
-        error: Optional[str],
+        error: str | None,
     ) -> None:
         """agent_runs '완료 1행' 실제 INSERT·commit (전용 단명 세션). 회로차단기 안에서만 호출."""
         from ada.db.models import AgentRun
@@ -446,13 +447,13 @@ class BaseAgent(abc.ABC):
         user_prompt: str,
         max_tokens: int = 4096,
         temperature: float = 0.2,
-        model_name: Optional[str] = None,
+        model_name: str | None = None,
         json_mode: bool = False,
         # json_mode 시 Ollama format=json 강제 여부. False 면 미강제 →
         #   모델이 '5개 생성' 지시를 더 잘 따름(format=json 의 조기 종료 회피). 펜스제거·한국어가드는 유지.
         force_json: bool = True,
         on_partial: Any = None,  # Callable[[str], None] — Ollama streaming 시만 활용
-        force_backend: Optional[str] = None,  # "ollama"|"anthropic" 강제 (None=기본 라우팅)
+        force_backend: str | None = None,  # "ollama"|"anthropic" 강제 (None=기본 라우팅)
         track_progress: bool = True,  # False 면 진행률 보간·llm_end publish 생략(보조 호출용)
     ) -> str:
         prefix = f"{self.persona}\n\n" if self.persona else ""
@@ -609,7 +610,7 @@ class BaseAgent(abc.ABC):
         user_prompt: str,
         max_tokens: int,
         temperature: float,
-        model_name: Optional[str],
+        model_name: str | None,
     ) -> str:
         import anthropic
 

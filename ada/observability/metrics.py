@@ -35,7 +35,7 @@ except Exception:  # pragma: no cover
     _PROM_AVAILABLE = False
 
     class _NoopMetric:
-        def labels(self, *args: Any, **kwargs: Any) -> "_NoopMetric":
+        def labels(self, *args: Any, **kwargs: Any) -> _NoopMetric:
             return self
 
         def inc(self, *a: Any, **k: Any) -> None:

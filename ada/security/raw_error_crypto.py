@@ -22,7 +22,6 @@ API:
 from __future__ import annotations
 
 import os
-from typing import Optional
 
 from ada.core.logger import get_logger
 
@@ -69,7 +68,7 @@ def is_encryption_enabled() -> bool:
     return _get_fernet() is not None
 
 
-def encrypt_raw_error(text: Optional[str]) -> Optional[bytes]:
+def encrypt_raw_error(text: str | None) -> bytes | None:
     """원본 에러 텍스트를 암호화. 키 없거나 빈 입력이면 None 반환."""
     if not text:
         return None
@@ -83,7 +82,7 @@ def encrypt_raw_error(text: Optional[str]) -> Optional[bytes]:
         return None
 
 
-def decrypt_raw_error(blob: Optional[bytes]) -> Optional[str]:
+def decrypt_raw_error(blob: bytes | None) -> str | None:
     """저장된 암호문 → 평문. 키 없거나 잘못된 blob 이면 None."""
     if not blob:
         return None

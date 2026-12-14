@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -62,7 +62,7 @@ def create_access_token(
     *,
     sub: str,
     role: str = "analyst",
-    expires_minutes: Optional[int] = None,
+    expires_minutes: int | None = None,
 ) -> str:
     exp = datetime.now(timezone.utc) + timedelta(
         minutes=expires_minutes or settings.jwt_expire_min,
@@ -99,7 +99,7 @@ def decode_token(token: str) -> dict[str, Any]:
 
 async def get_current_user(
     request: Request,
-    creds: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    creds: HTTPAuthorizationCredentials | None = Depends(security),
 ) -> dict[str, Any]:
     if creds is None or not creds.credentials:
         raise HTTPException(401, detail="missing bearer")

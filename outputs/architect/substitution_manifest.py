@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 # ==============================================================
 # 1) 카테고리 상수
@@ -25,7 +25,7 @@ SUPPORTED_CATEGORIES: tuple[str, ...] = (
 )
 
 
-def _normalize_category(category: Optional[str]) -> str:
+def _normalize_category(category: str | None) -> str:
     """카테고리 문자열 정규화 — 별칭·짧은 이름을 표준 키로 매핑.
 
     ml_pitch 의 사용자 입력은 ``tabular_ml`` 외에 ``ml`` / ``tabular`` 등 변종 가능.
@@ -82,7 +82,7 @@ class SlideVariant:
 
     title_ko: str
     layout: str = "one_message"  # "chart_callout" / "method_flow" / "tech_stack" 등
-    visual_type: Optional[str] = None
+    visual_type: str | None = None
     visual_spec: dict[str, Any] = field(default_factory=dict)
     # 슬라이드별 필수 ctx 필드 — 미충족 시 fallback 변형 트리거
     required_ctx_fields: tuple[str, ...] = ()
@@ -238,7 +238,7 @@ METRIC_FAMILY_BY_CATEGORY: dict[str, frozenset[str]] = {
 # ==============================================================
 
 
-def resolve_tech_stack(category: Optional[str]) -> list[TechStackItem]:
+def resolve_tech_stack(category: str | None) -> list[TechStackItem]:
     """카테고리 → Tech Stack 아이템 리스트.
 
     매니페스트 미정의 카테고리는 ``tabular_ml`` 폴백.
@@ -248,7 +248,7 @@ def resolve_tech_stack(category: Optional[str]) -> list[TechStackItem]:
     return list(TECH_STACK_BY_CATEGORY.get(cat, TECH_STACK_BY_CATEGORY[CATEGORY_TABULAR_ML]))
 
 
-def resolve_slide(slide_role: str, category: Optional[str]) -> Optional[SlideVariant]:
+def resolve_slide(slide_role: str, category: str | None) -> SlideVariant | None:
     """슬라이드 역할 + 카테고리 → SlideVariant.
 
     ``slide_role`` 은 골격 슬라이드 ID 가 아니라 *의미 단위* (예: ``shap_global``).
@@ -261,13 +261,13 @@ def resolve_slide(slide_role: str, category: Optional[str]) -> Optional[SlideVar
     return role_map.get(cat) or role_map.get(CATEGORY_TABULAR_ML)
 
 
-def resolve_verdict_tone(verdict: Optional[str]) -> VerdictTone:
+def resolve_verdict_tone(verdict: str | None) -> VerdictTone:
     """verdict 문자열 → 어조 템플릿. 미정/미지원 verdict 는 ``adopt`` 폴백."""
     v = (verdict or "").strip().lower()
     return VERDICT_TONES.get(v, VERDICT_TONES["adopt"])
 
 
-def is_metric_compatible(category: Optional[str], metric_name: str) -> bool:
+def is_metric_compatible(category: str | None, metric_name: str) -> bool:
     """카테고리 ↔ metric 호환성 체크 (typed schema assert).
 
     호환 X 시 호출 측이 fallback 변형 슬라이드로 스왑하도록 신호.
