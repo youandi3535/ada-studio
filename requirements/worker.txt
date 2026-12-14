@@ -36,7 +36,6 @@ shap==0.45.1                 # 설명가능성 — 모든 카테고리 공통
 # (--extra-index-url 를 전역에 두면 모든 패키지가 느린 pytorch 인덱스를 조회 → 빌드 지연)
 transformers==4.41.0
 sentence-transformers==2.7.0 # 임베딩 (Day19 RAG)
-sentencepiece==0.2.0
 tokenizers==0.19.1
 
 # MLflow / 실험 추적 (R-201)

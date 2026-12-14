@@ -96,6 +96,14 @@ docker compose --env-file ../.env -f docker-compose.yml -f docker-compose.local.
 
 DB 마이그레이션은 api 가 시작할 때 자동으로 실행됩니다 (`alembic upgrade head`).
 
+처음 한 번, 하네스 기억 검색에 쓰는 임베딩 모델(약 1.1GB)을 받아 둡니다. 컨테이너는 오프라인(`HF_HUB_OFFLINE=1`)으로 돌아서 스스로 받지 않습니다.
+
+```bash
+scripts/fetch_models.sh   # 저장소 루트에서, 인터넷 필요
+```
+
+받지 않으면 분석은 그대로 되지만, 하네스의 기억 색인·검색은 건너뜁니다(로그 `rag_embedder_unavailable`).
+
 ### 4. 컨테이너
 
 | 컨테이너 | 하는 일 |
@@ -173,7 +181,7 @@ tools/          파일 저장소·글꼴·아이콘 도구
 assets/         글꼴(Pretendard), 아이콘(Lucide)
 migrations/     Alembic 마이그레이션
 docker/         Dockerfile, docker-compose
-scripts/        백업 복원 스크립트
+scripts/        백업 복원·임베딩 모델 받기 스크립트
 requirements/   의존성 목록
 tests/          테스트
 ```

@@ -29,6 +29,9 @@ log = get_logger("rag")
 # 고수위로 래칫(ratchet)·단편화 → 하네스 워커가 컨테이너 한도까지 차오르던 근본 원인.
 # 모듈 전역에 1회만 로드해 모든 KBRAG(및 api/worker 전 프로세스)가 공유하면 작업셋이 평평해진다.
 # api 컨테이너는 멀티스레드라 동시 첫 로드 경합을 Lock 으로 막는다(double-checked locking).
+# 모델은 scripts/fetch_models.sh 로 models_cache 볼륨(HF_HOME)에 미리 받아 둔다(컨테이너는 오프라인).
+EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+
 _EMBEDDER_SINGLETON: Any = None
 _EMBEDDER_FAILED = False
 _EMBEDDER_LOCK = threading.Lock()
@@ -53,7 +56,7 @@ def _load_shared_embedder() -> Any:
         try:
             from sentence_transformers import SentenceTransformer  # type: ignore
 
-            _EMBEDDER_SINGLETON = SentenceTransformer("sentence-transformers/paraphrase-multilingual-mpnet-base-v2")
+            _EMBEDDER_SINGLETON = SentenceTransformer(EMBED_MODEL)
         except Exception as e:
             # 임베더 미설치/로드 실패 → 0 벡터 폴백. silent 가 아니라 명시적으로 경고한다
             # (KB 벡터검색이 무력화되어 R-501 인용 품질이 보장되지 않는 상태 신호).
@@ -61,7 +64,7 @@ def _load_shared_embedder() -> Any:
             log.warning(
                 "rag_embedder_unavailable",
                 error=str(e),
-                impact="zero-vector fallback — KB vector search unreliable, citations not guaranteed",
+                impact="KB 색인·검색을 건너뜀 — scripts/fetch_models.sh 로 모델을 받아 두세요",
             )
             return None
     return _EMBEDDER_SINGLETON

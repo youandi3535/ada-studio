@@ -22,7 +22,7 @@ networks:
 volumes:
   postgres_data:
   ada_files:           # 파일 저장소 (업로드·차트·모델·PPT). down -v 하면 지워진다 — 백업은 ../backups
-  models_cache:        # HuggingFace 사전학습 가중치 캐시 (worker 전용)
+  models_cache:        # 임베딩 모델(HF_HOME=…/hf, scripts/fetch_models.sh) + MLflow 기록(mlruns)
   hf_model_cache:      # HuggingFace 모델 캐시 (api 컨테이너 전용, 재시작 시 재다운로드 방지)
 
 services:
@@ -101,6 +101,7 @@ services:
       OLLAMA_MODEL: "qwen2.5:7b"
       OLLAMA_CODER_MODEL: "qwen2.5-coder:7b"
       MLFLOW_TRACKING_URI: "file:///app/models_cache/mlruns"   # MLflow 서버 없이 파일 기록 (R-201)
+      HF_HOME: /app/models_cache/hf   # 하네스 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
       ADA_STORE_DIR: /app/storage
     extra_hosts:
       - "host.docker.internal:host-gateway"   # Linux 호환 (Windows/Mac은 자동)
@@ -194,6 +195,7 @@ services:
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"
       OLLAMA_CODER_MODEL: "qwen2.5-coder:7b"
+      HF_HOME: /app/models_cache/hf   # 하네스 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
       ADA_STORE_DIR: /app/storage
       ADA_BACKUP_DIR: /app/backups   # 로컬 백업 (orchestrator/backup_tasks.py, 이 워커에서만 실행)
     extra_hosts:
@@ -252,6 +254,7 @@ services:
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"
       OLLAMA_CODER_MODEL: "qwen2.5-coder:7b"
+      HF_HOME: /app/models_cache/hf   # 하네스 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
     extra_hosts:
       - "host.docker.internal:host-gateway"   # Linux 호환 — auto_error_handler 의 3순위 Ollama 호출용
     depends_on:
@@ -267,6 +270,7 @@ services:
       - ../tools:/app/tools
       - ../outputs:/app/outputs
       - ../assets:/app/assets
+      - models_cache:/app/models_cache
     deploy:
       resources:
         limits:
