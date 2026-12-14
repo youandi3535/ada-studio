@@ -99,7 +99,7 @@ class EvalAgent(BaseAgent):
                 parsed = self._parse_json(raw)
                 # 사용자 지시: LLM 은 '설명(rationale)'만. passed/violations(재시도를
                 #   유발하는 판정)은 규칙 기반(handler)으로 고정한다. 비결정적 LLM 이 규칙 통과를
-                #   미통과로 뒤집어 4·5단계가 끝없이 재시도(롤백)되던 문제를 제거한다.
+                #   미통과로 뒤집어 5단계가 끝없이 재시도(롤백)되던 문제를 제거한다.
                 _llm_comment = str(parsed.get("rationale") or "").strip()
                 if _llm_comment:
                     eval_result["llm_comment"] = _llm_comment
@@ -175,7 +175,7 @@ class EvalAgent(BaseAgent):
                 2: "feature_engineer",
                 3: "preprocessing_strategist",
             }
-            # baseline 이김 판정은 4단계(metrics_aggregator)로 이전. 5단계는 임계점(passed)만 본다.
+            # 기준선(Dummy) 판정은 metrics_aggregator 가 첫 통과에서만 한다(G5 팝업). 5단계는 임계점(passed)만 본다.
             # 롤백(무인 자동 재시도) 진행 상태를 모달에 발행. 사용자가 "왜 오래
             #   걸리는지" 인지하도록 1·2·3차 롤백 단계·사유를 알린다. 통과/종료 시 active=False.
             _TIER_DESC = {
@@ -185,7 +185,7 @@ class EvalAgent(BaseAgent):
             }
 
             def _publish_rollback(active: bool, tier: int = 0, desc: str = "", entry: str = "") -> None:
-                # 통합 롤백 배너 스키마(4·5단계 공용). 우하단 빨강 박스에 단계·차수·사유·예상시간.
+                # 롤백 배너 스키마(5단계). 우하단 빨강 박스에 단계·차수·사유·예상시간.
                 _viol = eval_result.get("threshold_violations") or []
                 _eta = {"hyperparameter_tuner": 240, "feature_engineer": 300, "preprocessing_strategist": 360}.get(
                     entry, 240
@@ -218,7 +218,7 @@ class EvalAgent(BaseAgent):
                 new_re_loop = state.re_loop_count + 1
                 entry = _RELOOP_ENTRY.get(new_re_loop)
                 if new_re_loop <= state.max_re_loop and entry is not None:
-                    # 재시도: passed 미달 또는 baseline 미달 → 1차 HP재튜닝 / 2차 피처재구성 / 3차 전처리재검토.
+                    # 재시도: passed 미달 → 1차 HP재튜닝 / 2차 피처재구성 / 3차 전처리재검토.
                     #   누수 안전: feature_engineer 재실행도 leakage_safe_split(train fit→val transform) 경로 유지.
                     # ③ 재시도 경로는 선계산 SHAP 폐기(다음 best_model 로 재계산).
                     if explain_task is not None:

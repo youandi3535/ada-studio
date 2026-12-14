@@ -243,7 +243,6 @@
    "intent_elicitor->data_profiler",
    "metrics_aggregator->__end__",
    "metrics_aggregator->gate_best_model",
-   "metrics_aggregator->preprocessing_strategist",
    "model_selection->hyperparameter_tuner",
    "preprocessing_choice->gate_model_strategy",
    "preprocessing_strategist->feature_engineer",
