@@ -9,24 +9,11 @@ import uuid
 
 import agents.handlers.tabular  # noqa: F401
 from ada.core.state import PipelineState
+from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
 from agents.handlers import get_handler
 from agents.handlers.common.shared import load_dataframe_from_state
 from tools.file_store import get_store
-
-
-# frontend G3 모달 라이브 피드용. before/after 컬럼 비교 + plan step 명을 Redis 에 publish.
-# eda_agent.py 의 패턴 그대로. Redis 실패해도 본 흐름 영향 없음.
-def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
-    if not job_id or not isinstance(partial, dict) or not partial:
-        return
-    try:
-        from orchestrator.runner import publish_stage_partial as _psp
-
-        _psp(job_id, partial)
-    except Exception:  # noqa: BLE001
-        pass
-
 
 # 전처리 plan step 이름 → 사용자 친화 한국어 라벨.
 # 매핑되지 않은 step 명은 원문 그대로 노출.

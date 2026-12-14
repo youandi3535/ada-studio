@@ -13,20 +13,8 @@ import asyncio
 from typing import Any, Optional
 
 from ada.core.state import PipelineState
+from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent, reloop_seed
-
-
-# G4 모달 라이브 피드용. eda_agent.py 패턴 동일.
-def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
-    if not job_id or not isinstance(partial, dict) or not partial:
-        return
-    try:
-        from orchestrator.runner import publish_stage_partial as _psp
-
-        _psp(job_id, partial)
-    except Exception:  # noqa: BLE001
-        pass
-
 
 _SEARCH_SPACE_MODULES: dict[str, str] = {
     "tabular_ml": "pipelines.tabular_ml.search_space",

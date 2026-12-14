@@ -10,24 +10,12 @@ from __future__ import annotations
 from typing import Any
 
 from ada.core.state import PipelineState
+from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
 
 CATEGORY_OBJECTIVE = {
     "tabular_ml": ("val_f1", "max"),
 }
-
-
-# 4단계 baseline 리루프 진행 상태 발행(우하단 빨강 배너). eval_agent(5단계)와 동일
-#   통합 스키마(rollback_*). frontend updateRollbackBanner 가 단계·차수·사유·예상시간을 표시.
-def _safe_publish_stage_partial(job_id, partial: dict) -> None:
-    if not job_id or not isinstance(partial, dict) or not partial:
-        return
-    try:
-        from orchestrator.runner import publish_stage_partial as _psp
-
-        _psp(job_id, partial)
-    except Exception:  # noqa: BLE001
-        pass
 
 
 class MetricsAggregatorAgent(BaseAgent):

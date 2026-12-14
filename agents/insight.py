@@ -22,20 +22,8 @@ from typing import Any
 import agents.handlers.tabular  # noqa: F401
 from ada.core.state import PipelineState
 from ada.security.guardrails import insight_must_cite
+from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
-
-
-# G5 모달 라이브 피드용.
-def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
-    if not job_id or not isinstance(partial, dict) or not partial:
-        return
-    try:
-        from orchestrator.runner import publish_stage_partial as _psp
-
-        _psp(job_id, partial)
-    except Exception:  # noqa: BLE001
-        pass
-
 
 CATEGORY_TO_MODULE = {
     "tabular_ml": "agents.handlers.tabular.insight",

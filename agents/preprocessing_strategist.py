@@ -10,21 +10,9 @@ from typing import Any
 
 import agents.handlers.tabular  # noqa: F401
 from ada.core.state import PipelineState
+from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
 from agents.handlers import get_handler
-
-
-# G3 모달 라이브 피드용. eda_agent.py 패턴 동일.
-def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
-    if not job_id or not isinstance(partial, dict) or not partial:
-        return
-    try:
-        from orchestrator.runner import publish_stage_partial as _psp
-
-        _psp(job_id, partial)
-    except Exception:  # noqa: BLE001
-        pass
-
 
 # plan step 이름 → 사용자 친화 prefix·설명 매핑.
 # G2 의 eda_insights "결측 분석:", "상관관계:" 패턴과 동일. frontend 가 prefix 별 그룹화.

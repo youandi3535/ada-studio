@@ -7,24 +7,10 @@ from __future__ import annotations
 
 import agents.handlers.tabular  # noqa: F401
 from ada.core.state import PipelineState
+from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
 from agents.handlers import get_handler
 from agents.handlers.common.shared import load_dataframe_from_state
-
-
-def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
-    """orchestrator.runner.publish_stage_partial 로 안전 위임.
-
-    import 실패·Redis 실패 어떤 경우에도 본 agent 흐름에 영향 주지 않음.
-    """
-    if not job_id or not partial:
-        return
-    try:
-        from orchestrator.runner import publish_stage_partial as _psp
-
-        _psp(job_id, partial)
-    except Exception:  # noqa: BLE001
-        pass
 
 
 # C′-1: EDA 규칙 인사이트 계산을 모듈 함수로 추출(노드 + prefetch 선계산 공유).
