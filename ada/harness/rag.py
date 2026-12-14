@@ -83,10 +83,15 @@ class KBRAG:
             self._embedder = _load_shared_embedder()
         return self._embedder
 
+    def embedding_available(self) -> bool:
+        """임베딩 모델을 쓸 수 있는지. 없으면 색인·검색을 건너뛴다(0 벡터를 저장·비교하지 않는다)."""
+        return self._get_embedder() is not None
+
     def embed(self, text_in: str) -> list[float]:
         emb_model = self._get_embedder()
         if emb_model is None:
-            # 임베더 없으면 0 벡터 (개발 환경 fallback)
+            # 임베더 없으면 0 벡터. 색인·검색 함수는 embedding_available() 로 먼저 걸러
+            # 0 벡터가 DB 의 기존 벡터를 덮어쓰거나 유사도 계산(NaN)에 쓰이지 않게 한다.
             return [0.0] * self.EMBED_DIM
         vec = emb_model.encode(text_in, convert_to_numpy=True)
         if vec.shape[0] != self.EMBED_DIM:
@@ -94,9 +99,17 @@ class KBRAG:
             vec = np.resize(vec, self.EMBED_DIM)
         return vec.astype(float).tolist()
 
+    def _skip_without_embedder(self, action: str) -> bool:
+        if self.embedding_available():
+            return False
+        log.warning("rag_skipped_no_embedder", action=action)
+        return True
+
     # ------------------------------------------------------------------
     async def search_lessons(self, query: str, top_k: int = 5, *, cite: bool = True) -> list[dict[str, Any]]:
         """failure_lesson 검색."""
+        if self._skip_without_embedder("search_lessons"):
+            return []
         emb = self.embed(query)
         sql = text(
             """
@@ -238,6 +251,8 @@ class KBRAG:
         return out
 
     async def index_lesson(self, kb_id: Any, summary: str) -> None:
+        if self._skip_without_embedder("index_lesson"):
+            return
         emb = self.embed(summary)
         # ON CONFLICT (kb_id) DO UPDATE — 같은 kb_id 재색인 시 덮어쓰기 (중복 방지)
         await self.session.execute(
@@ -254,6 +269,8 @@ class KBRAG:
         )
 
     async def index_intent(self, job_id: Any, intent_text: str) -> None:
+        if self._skip_without_embedder("index_intent"):
+            return
         emb = self.embed(intent_text)
         await self.session.execute(
             text(
@@ -266,6 +283,8 @@ class KBRAG:
         )
 
     async def index_dataset(self, upload_id: Any, summary: str) -> None:
+        if self._skip_without_embedder("index_dataset"):
+            return
         emb = self.embed(summary)
         await self.session.execute(
             text(
