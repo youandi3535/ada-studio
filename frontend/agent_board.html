@@ -173,7 +173,7 @@ html,body{margin:0;background:#070a1f;}
   var orbit=document.getElementById('orbit');
   var SPEED=2.0,AMB=0.16;
   var cur=0,prog=0,curPath=null,curLen=0,curTo=0,curMode='fwd',pauseUntil=0,phase='run',ambAng=0,cometPt=null,sweepAng=-90;
-  var loopedM=false,loopedE=false,retry=0,gateTO=0,guardTO=0,activeBeam=null;
+  var loopedE=false,retry=0,gateTO=0,guardTO=0,activeBeam=null;
   var dartS={active:false};
 
   function chordD(i,j){var s=pos(angOf(i),R*0.9),e=pos(angOf(j),R*0.9);var mx=(s.x+e.x)/2,my=(s.y+e.y)/2;var cx=C.x+(mx-C.x)*0.12,cy=C.y+(my-C.y)*0.12;return {d:'M'+s.x+' '+s.y+' Q'+cx+' '+cy+' '+e.x+' '+e.y,s:s,e:e};}
@@ -189,7 +189,6 @@ html,body{margin:0;background:#070a1f;}
   function startSeg(path,len,toIdx,mode){curPath=path;curLen=len;prog=0;curTo=toIdx;curMode=mode;}
   function beamSeg(cd,toIdx,cm,cf){clearSeg();var p=E('path',{'class':'chord',d:cd.d,stroke:GC.rl,fill:'none','stroke-width':2.6,'stroke-linecap':'round',filter:'url(#cg)'});document.getElementById('cchord').appendChild(p);var len=p.getTotalLength();p.setAttribute('stroke-dasharray',len);p.setAttribute('stroke-dashoffset',len);activeBeam=p;rllbl.setAttribute('x',(cd.s.x+cd.e.x)/2);rllbl.setAttribute('y',(cd.s.y+cd.e.y)/2-8);rllbl.setAttribute('opacity',1);capM.textContent=cm;capF.textContent=cf;startSeg(p,len,toIdx,'beam');}
   function go(){
-    if(cur===13&&!loopedM&&Math.random()<0.62){loopedM=true;bumpRetry();beamSeg(chordD(13,6),6,'기준선 미달 — 재학습','지표 집계 ↺ 전처리 전략 · 4단계 재학습');return;}
     if(cur===15&&!loopedE&&Math.random()<0.72){loopedE=true;bumpRetry();beamSeg(chordD(15,10),10,'성능 미달 — 재학습','평가 ↺ 하이퍼튜닝 · 5단계 재학습');return;}
     if(cur===21){clearSeg();startSeg(finalPath,finalLen,-1,'fin');return;}
     clearSeg();forwardSeg[cur].path.classList.add('seg-on');startSeg(forwardSeg[cur].path,forwardSeg[cur].len,cur+1,'fwd');
@@ -204,7 +203,7 @@ html,body{margin:0;background:#070a1f;}
     if(guardSet[to])flashGuard();
   }
   function completeCycle(){clearSeg();capM.textContent='✓ 분석 완료 — PPT 생성 완료';capF.textContent='PPTX 프레젠테이션';ov.style.opacity=0;orbit.classList.add('dim');dwrap.classList.add('show');cards.forEach(function(c,i){setTimeout(function(){c.classList.add('in');},170*i);});phase='done';pauseUntil=performance.now()+3600;}
-  function reset(){phase='run';orbit.classList.remove('dim');ov.style.opacity=1;dwrap.classList.remove('show');cards.forEach(function(c){c.classList.remove('in');});orbEl.forEach(function(o){o.classList.remove('node-on','node-err');});forwardSeg.forEach(function(f){f.path.classList.remove('seg-on','seg-done');});[].forEach.call(document.getElementById('cchord').querySelectorAll('path[stroke="'+GC.rl+'"]'),function(e){e.parentNode.removeChild(e);});activeBeam=null;rllbl.setAttribute('opacity',0);loopedM=false;loopedE=false;retry=0;retryChip.textContent='↺ 재학습 0회';cur=0;arrive(0,-1);go();capM.textContent='새 작업 수신 · 코어 가동';}
+  function reset(){phase='run';orbit.classList.remove('dim');ov.style.opacity=1;dwrap.classList.remove('show');cards.forEach(function(c){c.classList.remove('in');});orbEl.forEach(function(o){o.classList.remove('node-on','node-err');});forwardSeg.forEach(function(f){f.path.classList.remove('seg-on','seg-done');});[].forEach.call(document.getElementById('cchord').querySelectorAll('path[stroke="'+GC.rl+'"]'),function(e){e.parentNode.removeChild(e);});activeBeam=null;rllbl.setAttribute('opacity',0);loopedE=false;retry=0;retryChip.textContent='↺ 재학습 0회';cur=0;arrive(0,-1);go();capM.textContent='새 작업 수신 · 코어 가동';}
   function frame(now){
     requestAnimationFrame(frame);
     ambAng+=AMB;for(var j=0;j<amb.length;j++){var pp=pos(ambAng*57.3+j*60,R);amb[j].setAttribute('cx',pp.x);amb[j].setAttribute('cy',pp.y);}

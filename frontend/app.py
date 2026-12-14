@@ -2510,7 +2510,7 @@ function modalHtml(){
   return body;
 }
 // G5 baseline 미달 선택 팝업(화면 중앙 오버레이 #baselineChoiceOverlay 내부 카드).
-//   4단계 baseline 리루프 3회 소진 후에도 진짜 모델이 기준선(Dummy)을 못 이긴 경우,
+//   학습한 진짜 모델이 기준선(Dummy)을 못 이긴 경우(첫 통과에서 판정, 자동 재시도 없음),
 //   두 갈래(계속/처음으로)를 빨강 강조로 제시. updateBaselineChoice() 가 표시·숨김 제어.
 function updateBaselineChoice(){
   const el=document.getElementById('baselineChoiceOverlay');
@@ -2529,8 +2529,8 @@ function baselineChoicePopup(llmProps){
     .map(function(p){return p.title;}).filter(function(s){return !!s;});
   const nameTxt=names.length?names.map(esc).join(', '):'상위 모델';
   return '<div style="background:#fff5f5;border:2px solid #e23b3b;border-radius:20px;padding:34px 40px;max-width:720px;width:100%;box-shadow:0 28px 70px rgba(0,0,0,.45);animation:cmIn .3s ease">'
-    +'<div style="font-size:25px;font-weight:800;color:#c62828;margin-bottom:14px">⚠ 모델이 기준선(Dummy)을 끝내 못 이겼습니다</div>'
-    +'<div style="font-size:18px;color:#3a4a5e;line-height:1.65;margin-bottom:22px">전처리·피처링까지 거슬러 <b>3회 자동 재시도</b>했지만, 학습한 모델들이 단순 기준선(Dummy)조차 넘지 못했습니다. 데이터 신호가 약하거나 타깃·피처 설정의 재검토가 필요할 수 있습니다. 어떻게 진행할까요?</div>'
+    +'<div style="font-size:25px;font-weight:800;color:#c62828;margin-bottom:14px">⚠ 모델이 기준선(Dummy)을 못 이겼습니다</div>'
+    +'<div style="font-size:18px;color:#3a4a5e;line-height:1.65;margin-bottom:22px">학습한 모델들이 단순 기준선(Dummy)조차 넘지 못했습니다. 데이터 신호가 약하거나 타깃·피처 설정의 재검토가 필요할 수 있습니다. 어떻게 진행할까요?</div>'
     +'<div style="display:flex;gap:16px;flex-wrap:wrap">'
     +'<button onclick="_g5ContinueChosen=true;try{render();}catch(e){}" style="flex:1;min-width:260px;background:#1f3e5c;color:#fff;border:none;border-radius:14px;padding:20px 24px;font-size:19px;font-weight:700;cursor:pointer;text-align:left">계속 진행 ▶'
     +'<div style="font-size:14px;font-weight:500;opacity:.85;margin-top:7px">더미 제외 상위 2개 모델('+nameTxt+') 중에서 선택</div></button>'
@@ -2747,7 +2747,7 @@ function primaryLabel(){
   if(cur>=1 && cur<=5 && (navUnlocked || cur<frontier)) return '🔄 재진행 ▸';
   return '진행 ▸';
 }
-// 자동 리루프(4·5단계) 진행 배너 갱신. stage_partial.rollback_active 기반(통합 스키마).
+// 자동 리루프(5단계) 진행 배너 갱신. stage_partial.rollback_active 기반.
 //   우하단 고정 — 메인 모달 본문에 간섭하지 않고 1·2·3차 롤백 단계·사유를 빨강 강조로 안내한다.
 function updateRollbackBanner(){
   const el=document.getElementById('rollbackBanner');
@@ -2755,15 +2755,14 @@ function updateRollbackBanner(){
   const sp=(gateData&&gateData.stage_partial)||{};
   const active=!!sp.rollback_active && !!jobId && !isFailed() && !isCompleted();
   if(!active){ el.style.display='none'; el._sig=null; return; }
-  const stage=+sp.rollback_stage||5;
   const tier=+sp.rollback_tier||0;
   const max=+sp.rollback_max||3;
   const desc=sp.rollback_desc||(tier+'차 롤백');
-  const reason=sp.rollback_reason||(stage===4?'기준선(Dummy) 미달':'평가 임계 성능 미달');
+  const reason=sp.rollback_reason||'평가 임계 성능 미달';
   const etaSec=+sp.rollback_eta_sec||0;
   const etaTxt=etaSec>=60?('약 '+Math.round(etaSec/60)+'분'):(etaSec>0?('약 '+etaSec+'초'):'잠시');
-  const stageLabel=stage===4?'4단계 · 모델 학습(기준선 초과 목표)':'5단계 · 평가(임계 성능 목표)';
-  const sig=stage+'|'+tier+'|'+max+'|'+desc+'|'+reason+'|'+etaSec;
+  const stageLabel='5단계 · 평가(임계 성능 목표)';
+  const sig=tier+'|'+max+'|'+desc+'|'+reason+'|'+etaSec;
   if(el._sig===sig){ el.style.display='block'; return; }  // 내용 동일 → 재렌더 생략(깜빡임 방지)
   el._sig=sig;
   let dots='';

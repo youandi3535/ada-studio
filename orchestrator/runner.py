@@ -905,7 +905,7 @@ def _save_gate_data(job_id: str, final_dict: dict) -> None:
             "feature_engineering": final_dict.get("feature_engineering"),  # G3 결과 = G4 화면 표시
             "preprocessing_plan": final_dict.get("preprocessing_plan"),  # G3 plan steps
             "candidate_models": final_dict.get("candidate_models"),  # G4 결과 = G5 화면 표시
-            # 4단계 baseline 3회 미달 시 G5 에서 "계속/처음으로" 선택 팝업 트리거 플래그.
+            # 진짜 모델이 기준선(Dummy) 미달이면 G5 에서 "계속/처음으로" 선택 팝업 트리거 플래그.
             "baseline_not_beaten": final_dict.get("baseline_not_beaten"),
             "best_params": final_dict.get("best_params"),  # G4 튜닝 결과 = G5 화면 표시
             "explainability": final_dict.get("explainability"),  # G5 결과 = G6 화면 표시
@@ -1254,15 +1254,14 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         #   G5 응답 후 fresh invocation 은 G2→G3→G4→G5 를 패스스루로 되밟은 뒤 eval_agent 를
         #   도는데, eval 의 3-tier 자동 재시도(1차 HP재튜닝·2차 피처재구성·3차 전처리재검토)가
         #   돌면 매 재시도가 G5(gate_best_model)를, 2·3차는 G4(gate_model_strategy)까지 다시
-        #   거치며 패스스루 인터럽트가 누적된다(최악 ~13회). 기존 예산 len(_GN)+2=7 로는 이를
+        #   거치며 패스스루 인터럽트가 누적된다. 기존 예산 len(_GN)+2=7 로는 이를
         #   못 흡수 → G6(산출물 선택) 도달 전에 루프가 끊겨 current_gate=None 으로 종료 →
         #   is_terminal 오판 → 6단계를 건너뛰고 7단계로 점프했다(사용자 보고).
-        #   재시도 한도(max_re_loop + max_baseline_re_loop) 기반으로 예산을 산정한다
+        #   재시도 한도(max_re_loop) 기반으로 예산을 산정한다
         #   (리루프 1회당 G4·G5 최대 2 게이트 재방문 + 여유 4). 그래프 자체 카운터가 재시도
         #   종료를 보장하므로 이 예산은 안전한 상한이다.
         _max_rl = int(getattr(_fresh, "max_re_loop", 3) or 3)
-        _max_brl = int(getattr(_fresh, "max_baseline_re_loop", 3) or 3)
-        _passes = len(_GN) + 2 * (_max_rl + _max_brl) + 4
+        _passes = len(_GN) + 2 * _max_rl + 4
         _budget_exhausted = False
         while (
             final_dict is not None

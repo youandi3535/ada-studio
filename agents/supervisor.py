@@ -53,10 +53,9 @@ class SupervisorAgent(BaseAgent):
 
             return state.with_update(
                 task=task,  # "auto" 가능 — data_profiler 가 최종 결정
-                # 파이프라인 진입 시 게이트 자동통과 카운터 리셋 — re_loop/baseline_re_loop 잔여가 남으면
+                # 파이프라인 진입 시 게이트 자동통과 카운터 리셋 — re_loop 잔여가 남으면
                 #   G2~G4 게이트가 자동통과(사용자 선택 스킵)된다. supervisor 는 롤백 루프에 포함되지 않으므로 안전.
                 re_loop_count=0,
-                baseline_re_loop_count=0,
                 next_agent="intent_elicitor",
             )
 

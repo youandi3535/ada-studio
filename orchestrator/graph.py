@@ -242,10 +242,6 @@ def route_after_metrics(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
         return "END"
-    # 4단계 baseline 리루프: metrics_aggregator 가 next_agent 를
-    #   preprocessing_strategist 로 지정하면 전처리부터 재시작(전 단계 롤백, 화면은 유지).
-    if state.next_agent == "preprocessing_strategist":
-        return "preprocessing_strategist"
     return "gate_best_model"
 
 
@@ -384,7 +380,6 @@ def build_graph(checkpointer: Any | None = None) -> Any:
         route_after_metrics,
         {
             "gate_best_model": "gate_best_model",
-            "preprocessing_strategist": "preprocessing_strategist",
             "END": END,
         },
     )

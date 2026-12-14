@@ -53,7 +53,7 @@ class BaseGate(BaseAgent):
             #   G6 이 자동통과(current_gate=None)되면 runner 의 resume 루프가 그대로 통과해
             #   report 까지 실행 → 완료 오판 → 6단계(산출물 선택)를 스킵하고 7단계로 점프하던 버그 수정.
             #   (리루프 경로는 G5 이전으로만 되돌아가므로, G6 도달 시점엔 분석이 끝나 항상 인터럽트해야 한다.)
-            if self.gate_code != "G6" and (state.re_loop_count > 0 or state.baseline_re_loop_count > 0):
+            if self.gate_code != "G6" and state.re_loop_count > 0:
                 gate_responses = dict(state.gate_responses)
                 gate_responses[self.gate_code] = {
                     **(gate_responses.get(self.gate_code) or {}),
