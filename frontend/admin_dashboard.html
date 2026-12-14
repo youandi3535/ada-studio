@@ -123,7 +123,7 @@ a{color:inherit;}
 .inv .td-desc{font-family:'Pretendard','Inter',sans-serif;font-weight:400;font-size:.68rem;color:var(--mut2);margin-top:3px;line-height:1.35;white-space:normal;max-width:360px;}
 
 /* 트렌드 */
-.tr-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;}
+.tr-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;}
 .tr{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px 15px;}
 .tr .h{font-size:.78rem;font-weight:700;color:var(--mut);margin-bottom:4px;}
 .tr .tot{font-size:1.25rem;font-weight:800;margin-bottom:8px;}
@@ -247,7 +247,6 @@ var TBL_DESC={
   rules:'가드레일·정책 규칙(R-규칙 카탈로그)',
   lesson_embeddings:'학습 교훈 임베딩(유사 상황 검색)',
   job_distillation_log:'완료 작업 → KB 증류(추출) 로그',
-  conversation_logs:'Cowork·Claude Code 대화 원문(KB 학습 원천)',
   security_audit_log:'로그인·권한·민감행위 감사 로그(시각·IP)',
   users:'사용자 계정(이메일·역할·활성 여부)',
   oauth_accounts:'구글 OAuth 연동 계정 매핑',
@@ -412,11 +411,10 @@ function render(d){
   /* ── 적재 트렌드 (토폴로지 다음): 7일 일자별 → 24시간 시간별 ── */
   var tr=d.trends||{}, tr24=d.trends_24h||{};
   h+='<div class="sect-t">📈 최근 7일 적재 트렌드</div>'
-    +'<div class="sect-d">최근 7일간 분석 작업 · 오류 로그 · Q&amp;A 수집 · 산출물이 얼마나 생성됐는지 일자별 추이입니다.</div>'
+    +'<div class="sect-d">최근 7일간 분석 작업 · 오류 로그 · 산출물이 얼마나 생성됐는지 일자별 추이입니다.</div>'
     +'<div class="tr-grid">'
     +trend('🧪 분석 작업','jobs',tr.jobs,'7일')
     +trend('🛠️ 오류 로그','failures',tr.failures,'7일')
-    +trend('💬 Q&A 수집','qa',tr.qa,'7일')
     +trend('📦 산출물','outputs',tr.outputs,'7일')
     +'</div>';
   h+='<div class="sect-t">⏱️ 최근 24시간 적재 트렌드</div>'
@@ -424,7 +422,6 @@ function render(d){
     +'<div class="tr-grid">'
     +trend('🧪 분석 작업','jobs',tr24.jobs,'24h')
     +trend('🛠️ 오류 로그','failures',tr24.failures,'24h')
-    +trend('💬 Q&A 수집','qa',tr24.qa,'24h')
     +trend('📦 산출물','outputs',tr24.outputs,'24h')
     +'</div>';
 
@@ -586,7 +583,7 @@ function render(d){
   h+='<div class="sect-d">ADA 가 지금 무엇을 어디에 어떤 내용으로 저장·학습·해결하고 있는지 실제 기록입니다(발생 시각·내용·저장 위치 포함). 최신순 · 약 15초마다 갱신 · 디폴트로 최신 기록을 따라갑니다. 스크롤하면 그 위치를 1분간 유지하고, 1분 무동작이면 다시 최신줄로 돌아갑니다(최신 60건 보관).</div>';
   h+='<div class="livelog"><div class="ll-scroll">';
   if(!acts.length){
-    h+='<div class="ll-empty">아직 표시할 기록이 없습니다. 분석·Q&amp;A 저장·자동수정·백업 등이 발생하면 여기에 실시간으로 쌓입니다.</div>';
+    h+='<div class="ll-empty">아직 표시할 기록이 없습니다. 분석·자동수정·백업 등이 발생하면 여기에 실시간으로 쌓입니다.</div>';
   }else{
     acts.forEach(function(a){
       h+='<div class="ll-row" title="'+esc(actWhen(a.ts)+' · '+(a.kind||'')+' · '+(a.title||'')+' — '+(a.detail||'')+'  ['+(a.where||'')+']')+'">'
@@ -601,7 +598,7 @@ function render(d){
   }
   h+='</div></div>';
 
-  h+='<div class="src">출처(실제 저장): PostgreSQL(jobs·agent_runs·outputs·models·self_learning_kb·error_kb·failure_logs·patch_applications·security_audit_log·conversation_logs·backup_catalog) · 파일 저장소 경로 · MLflow experiments · 생성 '+esc(d.generated_at||'')+'</div>';
+  h+='<div class="src">출처(실제 저장): PostgreSQL(jobs·agent_runs·outputs·models·self_learning_kb·error_kb·failure_logs·patch_applications·security_audit_log·backup_catalog) · 파일 저장소 경로 · MLflow experiments · 생성 '+esc(d.generated_at||'')+'</div>';
 
   document.getElementById('root').innerHTML=h;
   fitHeight(); setTimeout(fitHeight,80);

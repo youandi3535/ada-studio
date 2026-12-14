@@ -80,14 +80,6 @@ _CATEGORY_DEFS: list[dict[str, Any]] = [
         "tables": ["self_learning_kb", "success_patterns", "rules", "lesson_embeddings", "job_distillation_log"],
     },
     {
-        "key": "qa",
-        "title": "Q&A · 대화 수집",
-        "icon": "💬",
-        "desc": "대화 → 임베딩 → KB 학습 원천",
-        "stores": ["PostgreSQL"],
-        "tables": ["conversation_logs"],
-    },
-    {
         "key": "security",
         "title": "보안 · 계정 · 감사",
         "icon": "🔐",
@@ -381,7 +373,6 @@ async def storage_overview(
     trends = {
         "jobs": await _daily("jobs"),
         "failures": await _daily("failure_logs"),
-        "qa": await _daily("conversation_logs"),
         "outputs": await _daily("outputs"),
     }
 
@@ -404,7 +395,6 @@ async def storage_overview(
     trends_24h = {
         "jobs": await _hourly("jobs"),
         "failures": await _hourly("failure_logs"),
-        "qa": await _hourly("conversation_logs"),
         "outputs": await _hourly("outputs"),
     }
 
@@ -416,15 +406,12 @@ async def storage_overview(
         kb_by_type: dict[str, int] = {}
         for r in (await db.execute(text("SELECT kb_type, count(*) AS n FROM self_learning_kb GROUP BY kb_type"))).all():
             kb_by_type[str(r.kb_type)] = int(r.n)
-        qa_processed = int(await db.scalar(text("SELECT count(*) FROM conversation_logs WHERE processed = true")) or 0)
         highlight = {
             "failures_total": fl_total,
             "failures_auto_handled": fl_auto,
             "auto_handle_rate": (round(fl_auto / fl_total * 100, 1) if fl_total else 0.0),
             "kb_total": counts.get("self_learning_kb", 0),
             "kb_by_type": kb_by_type,
-            "qa_total": counts.get("conversation_logs", 0),
-            "qa_processed": qa_processed,
         }
     except Exception:  # noqa: BLE001
         highlight = {}
@@ -535,7 +522,7 @@ async def storage_overview(
         "OUT-01": "PPT",
     }
     # '실시간 활동 로그' 비어 보임 수정 + '무엇이 어디에 어떻게 저장되는지' 전면 노출.
-    #   기존 8개 소스(Q&A·자동수정·오류·KB·산출물·백업·감사)는 모두 이벤트성이라 분석이 돌아도 거의 안 쌓임.
+    #   기존 소스(자동수정·오류·KB·산출물·백업·감사)는 모두 이벤트성이라 분석이 돌아도 거의 안 쌓임.
     #   정작 분석 중 실제로 쓰이는 jobs/agent_runs/models/experiments/artifacts 가 피드에 없었다.
     #   → 분석 활동(작업·에이전트 실행·모델·실험·아티팩트)을 추가하고, where 에 저장 위치
     #     (PostgreSQL·테이블 / 파일 저장소·경로 / MLflow)를 명시한다. 소스별 try 격리로 한 테이블 실패가
@@ -545,7 +532,6 @@ async def storage_overview(
             AgentRun as _AR,
             Artifact as _ART,
             BackupCatalog as _BC,
-            ConversationLog as _CL,
             ErrorKB as _EK,
             Experiment as _EXP,
             FailureLog as _FL,
@@ -557,7 +543,7 @@ async def storage_overview(
             SelfLearningKB as _KB,
         )
     except Exception:  # noqa: BLE001
-        _AR = _ART = _BC = _CL = _EK = _EXP = _FL = _J = _M = _OUT = _PA = _SA = _KB = None
+        _AR = _ART = _BC = _EK = _EXP = _FL = _J = _M = _OUT = _PA = _SA = _KB = None
 
     def _tail(s: Any, n: int = 56) -> str:
         t = "" if s is None else str(s)
@@ -565,7 +551,6 @@ async def storage_overview(
 
     # ── KB 학습: kb_type 한글 라벨 + payload 에서 '실제 학습 내용' 한 줄 추출 ──
     _KB_LABEL = {
-        "qa_pair": "Q&A 학습",
         "success_pattern": "성공 패턴",
         "recipe": "재사용 레시피",
         "hpo_warm_start": "HPO 시드",
@@ -577,8 +562,6 @@ async def storage_overview(
         """self_learning_kb payload 에서 사람이 읽을 '실제 학습 내용' 한 줄."""
         p = payload if isinstance(payload, dict) else {}
         t = kb_type or ""
-        if t == "qa_pair":
-            return f"Q: {_clip(p.get('question'), 70)}  →  A: {_clip(p.get('answer'), 95)}"
         if t == "success_pattern":
             return (
                 f"{p.get('category') or '?'} / 타깃 {p.get('target') or '-'} / 의도: {_clip(p.get('user_intent'), 80)}"
@@ -747,19 +730,7 @@ async def storage_overview(
     # ── 분석 활동 (가장 빈번): 작업 진행 + 에이전트 실행 ─────────────────────
     await _src(_J, _J.updated_at if _J is not None else None, _build_job)
     await _src(_AR, _AR.created_at if _AR is not None else None, _build_agent)
-    # ── Q&A / 자동수정 / 오류 / KB (이벤트성) ───────────────────────────────
-    await _src(
-        _CL,
-        _CL.created_at if _CL is not None else None,
-        lambda r: (
-            r.created_at,
-            "💬",
-            "Q&A 저장",
-            "PostgreSQL · conversation_logs",
-            f"{r.team_member or '?'} · {r.source or 'claude_code'}",
-            f"Q: {_clip(r.question, 70)}  →  A: {_clip(r.answer, 90)}",
-        ),
-    )
+    # ── 자동수정 / 오류 / KB (이벤트성) ─────────────────────────────────────
     await _src(_PA, _PA.applied_at if _PA is not None else None, _build_patch)
     await _src(_FL, _FL.created_at if _FL is not None else None, _build_fail)
     await _src(_KB, _KB.created_at if _KB is not None else None, _build_kb)
