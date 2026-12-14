@@ -595,38 +595,6 @@ async def _persist_models_to_db(
 # ---------------------------------------------------------------------------
 # 메인 태스크
 # ---------------------------------------------------------------------------
-def _get_callbacks() -> list:
-    """LangSmith / Langfuse 콜백 — 키 없으면 빈 리스트."""
-    callbacks: list = []
-    if settings.langsmith_api_key:
-        try:
-            from langchain.callbacks.tracers import LangChainTracer  # type: ignore
-            from langsmith import Client  # type: ignore
-
-            callbacks.append(
-                LangChainTracer(
-                    project_name=settings.langsmith_project,
-                    client=Client(api_key=settings.langsmith_api_key),
-                )
-            )
-        except Exception:
-            pass
-    if settings.langfuse_public_key:
-        try:
-            from langfuse.callback import CallbackHandler  # type: ignore
-
-            callbacks.append(
-                CallbackHandler(
-                    public_key=settings.langfuse_public_key,
-                    secret_key=settings.langfuse_secret_key,
-                    host=settings.langfuse_host,
-                )
-            )
-        except Exception:
-            pass
-    return callbacks
-
-
 def _get_file_meta(file_id: str | None) -> tuple[int | None, str | None]:
     """업로드 메타 — (size_bytes, extension). 캐시 키는 file_id.
 
@@ -974,7 +942,7 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
         checkpointer = CompatMemorySaver()
         load_checkpoint(checkpointer, job_id)
         graph = build_graph(checkpointer=checkpointer)
-        config = {"configurable": {"thread_id": job_id}, "callbacks": _get_callbacks()}
+        config = {"configurable": {"thread_id": job_id}}
         await _set_job_terminal(job_id, "running")
 
         final = await graph.ainvoke(state, config=config) if not resume else None

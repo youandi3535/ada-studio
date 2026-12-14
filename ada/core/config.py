@@ -21,8 +21,6 @@ class Settings(BaseSettings):
 
     # ----- LLM -----
     anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
-    langsmith_api_key: str = Field(default="", validation_alias="LANGSMITH_API_KEY")
-    langsmith_project: str = Field(default="ada-pipeline", validation_alias="LANGSMITH_PROJECT")
 
     # ----- Database -----
     database_url: str = Field(

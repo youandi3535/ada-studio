@@ -24,9 +24,6 @@ pgvector==0.2.5
 # LLM
 anthropic==0.28.0
 langgraph==0.3.34
-langchain==0.2.3
-langchain-anthropic==0.1.13
-langsmith==0.1.147
 
 # 정형 ML 공통 (4 카테고리 모두 사용)
 scikit-learn==1.5.0          # RandomForest / LogReg / IsolationForest / OneClassSVM / LOF / etc.
