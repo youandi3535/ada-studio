@@ -1,0 +1,6 @@
+# git blame 에서 건너뛸 대량 기계 수정 커밋 (GitHub 가 저장소 루트의 이 파일을 자동으로 읽는다).
+# 로컬: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# PR 을 squash·rebase 로 합치면 해시가 바뀌므로, main 에 들어간 해시로 고쳐 적는다.
+
+# 타입 표기 현대화(UP 규칙) — Optional[X] → X | None 등 자동 수정 231건
+8b5b34d52105559f0968756a67ac20582ee08cfd

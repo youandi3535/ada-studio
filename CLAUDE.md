@@ -150,10 +150,17 @@ git push origin feat/{역할}-{주제}
 
 ## 9. 수정 후 점검 (매 수정)
 
-### 9-1. 새로고침 한 번으로 반영되는 구조
-- `docker/docker-compose.yml` frontend: `../frontend:/app/frontend` 마운트 → 호스트 수정이 바로 컨테이너에 반영된다.
-- `.streamlit/config.toml`: `fileWatcherType="poll"` + `runOnSave=true` → 재시작 없이 새 코드를 읽는다.
-- api·worker 코드(`ada/`, `agents/`, `orchestrator/`, `outputs/`)는 이미지에 들어가므로 다시 빌드해야 반영된다:
+### 9-1. 수정이 반영되는 방식
+- frontend: `../frontend:/app/frontend` 마운트 + `.streamlit/config.toml`(`fileWatcherType="poll"`, `runOnSave=true`)
+  → 브라우저 새로고침(F5)이면 반영된다.
+- api·worker 코드(`ada/`, `api/`, `agents/`, `orchestrator/`, `pipelines/`, `tools/`, `outputs/`, `assets/`)도
+  `docker/docker-compose.yml` 이 원본 폴더를 컨테이너에 마운트한다. 파이썬은 이미 읽은 모듈을 다시 읽지 않으므로
+  **컨테이너를 재시작**하면 반영된다(빌드 불필요):
+  ```bash
+  docker restart ada-api ada-worker-pipeline ada-worker-harness
+  ```
+  실행 중인 워커가 반쯤 바뀐 코드를 읽을 수 있으니, 여러 파일을 고친 뒤에는 꼭 재시작하고 확인한다.
+- 다시 빌드가 필요한 것: `requirements/*.txt`, `docker/Dockerfile.*`, `migrations/` 변경:
   ```bash
   cd docker
   docker compose --env-file ../.env -f docker-compose.yml -f docker-compose.local.yml \
