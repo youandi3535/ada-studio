@@ -100,7 +100,7 @@ def _agent_session_cm(agent: Any):
     ):
         return None
     try:
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.db.session import AsyncSessionLocal
 
         return AsyncSessionLocal()
     except Exception:  # noqa: BLE001
@@ -210,10 +210,6 @@ def safe_gate_node(agent_callable: Callable) -> Callable:
 # ---------------------------------------------------------------------------
 # 라우팅 함수
 # ---------------------------------------------------------------------------
-def _is_attempt_exhausted(state: PipelineState) -> bool:
-    return state.auto_fix_attempts >= state.max_auto_fix_attempts
-
-
 def route_after_supervisor(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:

@@ -71,7 +71,7 @@ class EvalAgent(BaseAgent):
             explain_task = None
             try:
                 if state.best_model:
-                    from agents.explainability import ExplainabilityAgent  # noqa: WPS433
+                    from agents.explainability import ExplainabilityAgent
 
                     explain_task = asyncio.create_task(ExplainabilityAgent()._compute_artifacts(state))
             except Exception:  # noqa: BLE001

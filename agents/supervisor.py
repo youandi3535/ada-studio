@@ -63,7 +63,7 @@ class SupervisorAgent(BaseAgent):
             # 3) HITL — 자동 재시도 한도 초과 시 인간 개입
             if state.retry_count >= 2:
                 try:
-                    import redis.asyncio as aioredis  # noqa: WPS433
+                    import redis.asyncio as aioredis
 
                     r = await aioredis.from_url(settings.redis_url)
                     await r.set(f"ada:hitl:{state.job_id}", "1", ex=86400)

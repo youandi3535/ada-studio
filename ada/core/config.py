@@ -72,9 +72,6 @@ class Settings(BaseSettings):
     # retry 별 clock 분리는 됐지만, 1회차 실행에서도 안전 마진 추가.
     # .env 의 PIPELINE_TIMEOUT_MIN 으로 override 가능.
     pipeline_timeout_min: int = Field(default=60, validation_alias="PIPELINE_TIMEOUT_MIN")
-    # Heavy 모델을 worker-training 에 위임할 때 sync wait 타임아웃.
-    # 타임아웃 시 TrainingExecutorAgent 가 CPU 인라인 폴백.
-    training_task_timeout_sec: int = Field(default=900, validation_alias="TRAINING_TASK_TIMEOUT_SEC")
     environment: str = Field(default="development", validation_alias="ENVIRONMENT")
     max_daily_llm_usd: float = Field(default=20.0, validation_alias="MAX_DAILY_LLM_USD")
 

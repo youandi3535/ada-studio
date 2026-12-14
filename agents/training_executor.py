@@ -1,14 +1,9 @@
 """agents.training_executor — TrainingExecutorAgent (Day08 + Day 6 best_params 연결).
 
 PipelineFactory 로 tabular_ml 파이프라인을 만들고,
-ModelSelectionAgent 가 선정한 후보 3종을 학습한다.
+ModelSelectionAgent 가 선정한 후보 3종을 이 워커에서 모델별 스레드로 병렬 학습한다.
 
 Day 6 계약: state.best_params[model] 가 있으면 그 값을 params 로 흘려준다.
-
-heavy/light 분기 추가:
-    HEAVY 모델은 별도 ``ada.training.run`` Celery 태스크로 위임 (현재 tabular_ml 에는 해당 모델 없음).
-    Light 모델 (전통 ML) 은 인라인 학습.
-    위임 타임아웃 시 CPU 인라인으로 자동 폴백.
 """
 
 from __future__ import annotations
@@ -19,7 +14,6 @@ from typing import Any
 
 import numpy as np
 
-from ada.core.config import settings
 from ada.core.state import PipelineState
 from agents.base import BaseAgent, reloop_seed
 
@@ -36,7 +30,6 @@ def _safe_publish_stage_partial(job_id: str | None, partial: dict) -> None:
         pass
 
 
-from orchestrator.training_tasks import HEAVY_MODELS, is_heavy_model
 from pipelines.factory import PipelineFactory
 
 
@@ -164,7 +157,6 @@ class TrainingExecutorAgent(BaseAgent):
             )
 
             trained: list[dict[str, Any]] = []
-            heavy_used: list[str] = []
             _g4_train_insights: list[str] = []
             n_models = len(state.model_candidates)
             loop = asyncio.get_event_loop()
@@ -223,18 +215,7 @@ class TrainingExecutorAgent(BaseAgent):
             async def _train_one(model_name: str) -> None:
                 # Day 6 계약: HyperparameterTuner 가 채운 best_params 우선 사용.
                 params = (state.best_params or {}).get(model_name, {}) or {}
-                if is_heavy_model(model_name):
-                    # ── worker-training 위임 (heavy 모델) ────────────
-                    #   여러 heavy 모델이 gather 로 동시에 apply_async 발사 → GPU 워커 병렬 처리.
-                    info = await self._train_remote(state=state, model_name=model_name, params=params)
-                    if info is not None:
-                        heavy_used.append(model_name)
-                        trained.append(info)  # asyncio 단일 스레드 — append 는 원자적
-                        _emit_trained(info)
-                        return
-                    self.logger.warning("heavy_model_remote_failed_fallback_cpu", model=model_name)
-
-                # ── CPU 인라인 학습 (light + heavy 폴백) — 모델별 스레드 병렬 ─────────────
+                # ── CPU 인라인 학습 — 모델별 스레드 병렬 ─────────────
                 try:
                     info = await loop.run_in_executor(None, _train_light_sync, model_name, params)
                     trained.append(info)
@@ -252,12 +233,7 @@ class TrainingExecutorAgent(BaseAgent):
             _order = {m: i for i, m in enumerate(state.model_candidates)}
             trained.sort(key=lambda inf: _order.get(inf.get("model_name"), 10_000))
 
-            self.logger.info(
-                "training_done",
-                trained=len(trained),
-                heavy_dispatched=heavy_used,
-                heavy_known=sorted(HEAVY_MODELS),
-            )
+            self.logger.info("training_done", trained=len(trained))
 
             # Claude 윤색은 백그라운드로(critical path 제거) → 메트릭 집계 즉시 전진.
             try:
@@ -283,59 +259,3 @@ class TrainingExecutorAgent(BaseAgent):
                 training_started_at=training_started,
                 next_agent="training_monitor",
             )
-
-    # ------------------------------------------------------------------
-    async def _train_remote(
-        self,
-        *,
-        state: PipelineState,
-        model_name: str,
-        params: dict[str, Any],
-    ) -> dict[str, Any] | None:
-        """heavy 모델을 ``ada.training.run`` 태스크로 위임 후 sync wait.
-
-        반환:
-            성공 시 train_model_task 의 dict 결과 (단, "error" 키 있으면 None 반환).
-            타임아웃·통신 실패·기타 예외 시 None 반환 → caller 가 CPU 인라인 폴백.
-        """
-        from orchestrator.training_tasks import train_model_task
-
-        timeout = settings.training_task_timeout_sec
-        try:
-            async_result = train_model_task.apply_async(
-                args=[
-                    state.job_id,
-                    state.file_id,
-                    state.category,
-                    state.target_column,
-                    model_name,
-                    params,
-                ],
-                queue="training",
-            )
-        except Exception as e:  # noqa: BLE001
-            self.logger.warning("remote_dispatch_failed", model=model_name, error=str(e))
-            return None
-
-        try:
-            # AsyncResult.get 은 동기 블로킹 → asyncio.to_thread 로 이벤트 루프 해방.
-            info = await asyncio.to_thread(async_result.get, timeout=timeout)
-        except Exception:  # noqa: BLE001  (celery                self.logger.warning("remote_train_timeout", model=model_name, timeout=timeout, error=str(e))
-            # 큐에 남은 태스크 revoke (워커가 늦게 받더라도 결과는 폐기)
-            try:
-                async_result.revoke(terminate=False)
-            except Exception:  # noqa: BLE001
-                pass
-            return None
-
-        if not isinstance(info, dict):
-            self.logger.warning("remote_train_bad_payload", model=model_name, payload_type=type(info).__name__)
-            return None
-        if info.get("error"):
-            self.logger.warning(
-                "remote_train_returned_error",
-                model=model_name,
-                error=info["error"],
-            )
-            return None
-        return info

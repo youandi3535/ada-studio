@@ -501,9 +501,9 @@ class DataProfilerAgent(BaseAgent):
         # 영향받지 않는 고정 값으로, gate_detail 이 최우선으로 참조해 0~수초 내 정확한
         # 카테고리를 frontend 에 전달한다.
         try:
-            import redis as _redis  # noqa: WPS433
+            import redis as _redis
 
-            from ada.core.config import settings as _s  # noqa: WPS433
+            from ada.core.config import settings as _s
 
             _r = _redis.Redis.from_url(_s.redis_url)
             _r.set(f"ada:category:{state.job_id}", category, ex=86400)
@@ -618,7 +618,7 @@ def _anonymize_uploaded_df(df: Any, state: Any) -> tuple[Any, dict[str, Any]]:
     if not pii_cols:
         return df, {}
     try:
-        from ada.security.guardrails import PIIAnonymizer  # noqa: WPS433
+        from ada.security.guardrails import PIIAnonymizer
 
         anon = PIIAnonymizer()
         masked_df, mapping = anon.anonymize_df(df, pii_columns=pii_cols)

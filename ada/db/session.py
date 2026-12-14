@@ -46,14 +46,14 @@ def _use_nullpool() -> bool:
         return True
     if _DB_POOL_OVERRIDE in ("pool", "queuepool", "default"):
         return False
-    import sys as _sys  # noqa: WPS433
+    import sys as _sys
 
     _argv = " ".join(_sys.argv).lower()  # celery worker/beat 프로세스 자동 감지
     return "celery" in _argv and ("worker" in _argv or "beat" in _argv)
 
 
 if _use_nullpool():
-    from sqlalchemy.pool import NullPool  # noqa: WPS433
+    from sqlalchemy.pool import NullPool
 
     engine = create_async_engine(
         ASYNC_URL,

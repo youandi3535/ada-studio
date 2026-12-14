@@ -65,7 +65,7 @@ def _leakage_safe_fallback(df, plan, state):
     나쁘게 만들지 않는다(최악의 경우 = 오늘과 동일).
     """
     try:
-        import pandas as pd  # noqa: WPS433
+        import pandas as pd
 
         cat = getattr(state, "category", "") or ""
         if df is None or len(df) < 8:
@@ -78,7 +78,7 @@ def _leakage_safe_fallback(df, plan, state):
         kind = None
         to_fn = None
         if cat.startswith("tabular"):
-            from agents.handlers.tabular.preprocessor import _transform_only as _to  # noqa: WPS433
+            from agents.handlers.tabular.preprocessor import _transform_only as _to
 
             kind, to_fn = "tabular", _to
         else:
@@ -153,7 +153,7 @@ _FS_MAX_DROP_RATIO = 0.5
 
 
 def _auto_feature_select(df: "Any", target_col: "str | None") -> "tuple[Any, dict]":  # noqa: F821
-    import numpy as np  # noqa: WPS433
+    import numpy as np
 
     try:
         num = df.select_dtypes(include=[np.number])
@@ -238,7 +238,7 @@ class FeatureEngineerAgent(BaseAgent):
                     result = split_handler(df, state.preprocessing_plan or [], state)
                     if isinstance(result, tuple) and len(result) == 4:
                         # (df_train_proc, df_val_proc, df_test_proc, new_state)
-                        import pandas as _pd  # noqa: WPS433
+                        import pandas as _pd
 
                         df_tr, df_val, df_test, state = result
                         n_tr = int(len(df_tr))
@@ -261,7 +261,7 @@ class FeatureEngineerAgent(BaseAgent):
                         used_leakage_safe = True
                     elif isinstance(result, tuple) and len(result) == 3:
                         # (df_train_proc, df_val_proc, new_state) — 2분할 폴백
-                        import pandas as _pd  # noqa: WPS433
+                        import pandas as _pd
 
                         df_tr, df_val, state = result
                         n_tr = int(len(df_tr))

@@ -48,18 +48,15 @@ celery_app.conf.update(
     task_time_limit=settings.pipeline_timeout_min * 60,
     task_soft_time_limit=settings.pipeline_timeout_min * 60 - 60,
     # 워커가 시작될 때 추가 모듈을 import 해 task 데코레이터가 등록되도록 한다.
-    # 본 파일에 모든 task 가 있지 않으므로 (harness_tasks, training_tasks 분리)
-    # 명시적으로 include 하지 않으면 worker-harness / worker-training 가 task 미등록
-    # 상태로 idle 이 된다 (실제 관측된 증상).
+    # 본 파일에 모든 task 가 있지 않으므로 (harness_tasks, backup_tasks 분리)
+    # 명시적으로 include 하지 않으면 worker-harness 가 task 미등록 상태로 idle 이 된다.
     include=[
         "orchestrator.harness_tasks",
-        "orchestrator.training_tasks",
         "orchestrator.backup_tasks",
     ],
     task_routes={
         "ada.pipeline.run": {"queue": "pipeline"},
         "ada.pipeline.resume": {"queue": "pipeline"},
-        "ada.training.*": {"queue": "training"},
         "ada.harness.*": {"queue": "harness"},
         "ada.backup.*": {"queue": "pipeline"},
     },
@@ -181,7 +178,7 @@ def agent_phase_progress(agent_key: str, phase: str) -> int:
 
 
 def _get_redis() -> Any:
-    import redis  # noqa: WPS433
+    import redis
 
     return redis.Redis.from_url(settings.redis_url)
 
@@ -243,12 +240,12 @@ async def _stage_avg_duration_sec(stage: str) -> int | None:
     if not agents:
         return None
     try:
-        from datetime import datetime, timedelta, timezone  # noqa: WPS433
+        from datetime import datetime, timedelta, timezone
 
-        from sqlalchemy import func, select  # noqa: WPS433
+        from sqlalchemy import func, select
 
-        from ada.db.models import AgentRun  # noqa: WPS433
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.db.models import AgentRun
+        from ada.db.session import AsyncSessionLocal
 
         since = datetime.now(timezone.utc) - timedelta(days=_STAGE_AVG_LOOKBACK_DAYS)
 
@@ -428,7 +425,7 @@ def publish_progress(
     if error:
         # R-103 — PII 마스킹 후 영속화
         try:
-            from ada.core.logger import _pii_mask  # noqa: WPS433
+            from ada.core.logger import _pii_mask
 
             payload["error"] = _pii_mask(str(error))[:1000]
         except Exception:  # noqa: BLE001
@@ -464,11 +461,11 @@ async def _set_job_terminal(job_id: str, status: str, error: str | None = None) 
     try:
         import uuid as _uuid
 
-        from sqlalchemy import select  # noqa: WPS433
+        from sqlalchemy import select
 
-        from ada.core.logger import _pii_mask  # noqa: WPS433
-        from ada.db.models import Job  # noqa: WPS433
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.core.logger import _pii_mask
+        from ada.db.models import Job
+        from ada.db.session import AsyncSessionLocal
 
         async with AsyncSessionLocal() as session:
             job = await session.scalar(select(Job).where(Job.id == _uuid.UUID(job_id)))
@@ -501,12 +498,12 @@ async def _persist_outputs_to_db(
         import uuid as _uuid
 
         from sqlalchemy import (
-            delete as _sa_delete,  # noqa: WPS433
-            select as _sa_select,  # noqa: WPS433
+            delete as _sa_delete,
+            select as _sa_select,
         )
 
-        from ada.db.models import Job, Output  # noqa: WPS433
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.db.models import Job, Output
+        from ada.db.session import AsyncSessionLocal
 
         jid = _uuid.UUID(job_id)
         paths = output_paths or {}
@@ -548,10 +545,10 @@ async def _persist_models_to_db(
     try:
         import uuid as _uuid
 
-        from sqlalchemy import delete as _sa_delete  # noqa: WPS433
+        from sqlalchemy import delete as _sa_delete
 
-        from ada.db.models import Model  # noqa: WPS433
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.db.models import Model
+        from ada.db.session import AsyncSessionLocal
 
         rows_in = list(trained_models or [])
         if not rows_in and isinstance(best_model, dict) and best_model:
@@ -612,12 +609,12 @@ def _get_file_meta(file_id: str | None) -> tuple[int | None, str | None]:
     except Exception:  # noqa: BLE001
         pass
     try:
-        from pathlib import Path as _Path  # noqa: WPS433
+        from pathlib import Path as _Path
 
-        from sqlalchemy import select  # noqa: WPS433
+        from sqlalchemy import select
 
-        from ada.db.models import Upload  # noqa: WPS433
-        from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+        from ada.db.models import Upload
+        from ada.db.session import AsyncSessionLocal
 
         async def _lookup() -> tuple[int | None, str | None]:
             async with AsyncSessionLocal() as session:
@@ -951,7 +948,7 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
         # 백그라운드 인사이트 윤색(create_task) 회수. 게이트/완료 publish
         # 직전에 미완 윤색을 모달에 마저 반영. pending 없으면 즉시 반환(no-op).
         try:
-            from agents.base import drain_background_insights  # noqa: WPS433
+            from agents.base import drain_background_insights
 
             await drain_background_insights()
         except Exception:  # noqa: BLE001
@@ -1158,7 +1155,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             "user_choice": gate_response.get("choice"),  # 사용자 선택 항상 최우선
         }
 
-        from orchestrator.graph import GATE_NODES as _GN  # noqa: WPS433
+        from orchestrator.graph import GATE_NODES as _GN
 
         _gate_cls = next((cls for cls in _GN.values() if getattr(cls, "gate_code", None) == gate_code), None)
 
@@ -1230,7 +1227,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         # _apply_choice 를 미리 적용 (fresh invocation 의 게이트 통과 시 중복 적용되지만 멱등)
         if _gate_cls:
             try:
-                from ada.core.state import PipelineState as _PS  # noqa: WPS433
+                from ada.core.state import PipelineState as _PS
 
                 _base = {**full_state_dict, "gate_responses": new_responses}
                 _ps_fields = getattr(_PS, "model_fields", None) or _PS.__fields__
@@ -1257,7 +1254,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         # 항상 fresh invocation — 체크포인트 실행 위치에 의존하지 않음
         fresh_cp = CompatMemorySaver()
         fresh_graph = build_graph(checkpointer=fresh_cp)
-        from ada.core.state import PipelineState as _PS_r  # noqa: WPS433
+        from ada.core.state import PipelineState as _PS_r
 
         _ps_r_fields = getattr(_PS_r, "model_fields", None) or _PS_r.__fields__
         # None 값은 제외해서 Pydantic 기본값(예: task="auto")이 적용되도록 한다.
@@ -1317,7 +1314,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         # 윤색을 백그라운드로 던지고 전진했으므로, 게이트(G5) 도달 직전에 미완 윤색을
         # 모달에 마저 반영한다. pending 없으면 즉시 반환(no-op).
         try:
-            from agents.base import drain_background_insights  # noqa: WPS433
+            from agents.base import drain_background_insights
 
             await drain_background_insights()
         except Exception:  # noqa: BLE001

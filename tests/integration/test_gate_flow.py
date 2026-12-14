@@ -191,33 +191,18 @@ def test_resume_loop_does_not_exit_on_best_model():
 
 
 # =============================================================================
-# 4) training_tasks — ada.training.run 라우팅 + HEAVY_MODELS
+# 4) Celery include — 워커 시작 시 task 모듈 자동 import
 # =============================================================================
 
 
 @pytest.mark.integration
-def test_training_task_registered_and_routed():
-    """training_tasks 모듈이 임포트 가능하고, ada.training.run 이 training 큐로 라우팅."""
-    from orchestrator.runner import celery_app
-    from orchestrator.training_tasks import HEAVY_MODELS, is_heavy_model, train_model_task
-
-    # task name
-    assert train_model_task.name == "ada.training.run"
-    # 라우팅 패턴
-    assert celery_app.conf.task_routes["ada.training.*"]["queue"] == "training"
-    # GPU 위임 대상 모델 없음 (정형 머신러닝만)
-    assert HEAVY_MODELS == frozenset()
-    assert is_heavy_model("XGBoost") is False
-
-
-@pytest.mark.integration
 def test_celery_app_includes_task_modules():
-    """worker 시작 시 harness_tasks / training_tasks 가 자동 import 되도록 include 설정."""
+    """worker 시작 시 harness_tasks / backup_tasks 가 자동 import 되도록 include 설정."""
     from orchestrator.runner import celery_app
 
     include = list(celery_app.conf.include or [])
     assert "orchestrator.harness_tasks" in include
-    assert "orchestrator.training_tasks" in include
+    assert "orchestrator.backup_tasks" in include
 
 
 # =============================================================================

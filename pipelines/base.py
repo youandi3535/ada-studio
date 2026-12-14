@@ -7,7 +7,7 @@ from functools import cached_property
 from typing import Any, Optional
 
 try:
-    import mlflow  # noqa: WPS433
+    import mlflow
 except Exception:  # pragma: no cover
     mlflow = None  # type: ignore
 

@@ -22,27 +22,6 @@ async def _capture(error_message: str, stack_trace: str, source: str) -> None:
         pass
 
 
-@celery_app.task(name="ada.harness.distill", queue="harness")
-def distill_job(job_id: str) -> dict[str, Any]:
-    async def _do() -> dict[str, Any]:
-        from ada.db.session import AsyncSessionLocal
-        from ada.harness.distiller import SelfLearningHarness
-
-        async with AsyncSessionLocal() as s:
-            return await SelfLearningHarness(s).distill_from_job(job_id)
-
-    try:
-        return asyncio.run(_do())
-    except Exception as e:
-        import traceback as _tb
-
-        from ada.core.logger import get_logger as _log
-
-        _log("harness_tasks").error("distill_job_failed", job_id=job_id, error=str(e))
-        asyncio.run(_capture("distill_job_failed: " + str(e), _tb.format_exc(), source="harness"))
-        return {"error": str(e)}
-
-
 @celery_app.task(name="ada.harness.decay", queue="harness")
 def decay_kb() -> dict[str, int]:
     async def _do() -> dict[str, int]:

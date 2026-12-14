@@ -264,8 +264,8 @@ def _schedule_validate_and_record(
         try:
             import asyncio as _aio
 
-            from ada.db.models import FailureLog  # noqa: WPS433
-            from ada.db.session import AsyncSessionLocal  # noqa: WPS433
+            from ada.db.models import FailureLog
+            from ada.db.session import AsyncSessionLocal
 
             # Python 은 except 절 종료 시 e 를 삭제하므로 클로저 캡처 전에 보존.
             _err_msg = f"validate_and_record import failed: {e}"[:2000]
@@ -816,7 +816,7 @@ async def capture_and_handle(
 
             # R-103: 원본(미마스킹) 에러는 raw_error_encrypted 에 암호화 저장.
             # 평문 컬럼은 redactor 통과한 clean_msg/clean_stack 만 들어간다.
-            from ada.security.raw_error_crypto import encrypt_raw_error  # noqa: WPS433
+            from ada.security.raw_error_crypto import encrypt_raw_error
 
             raw_blob = encrypt_raw_error(f"{error_message}\n---STACK---\n{stack_trace or ''}")
 

@@ -24,9 +24,9 @@ def _save_g2_screen_ready(state: PipelineState) -> None:
     누수 방지: Redis 실패해도 본 G1 흐름 영향 없음 (best-effort).
     """
     try:
-        import redis as _redis  # noqa: WPS433
+        import redis as _redis
 
-        from ada.core.config import settings as _s  # noqa: WPS433
+        from ada.core.config import settings as _s
 
         r = _redis.Redis.from_url(_s.redis_url)
         dp = state.data_profile or {}
@@ -74,7 +74,7 @@ async def _prefetch_topic_proposals(state: PipelineState) -> None:
     import asyncio as _asyncio
 
     try:
-        from agents.gates.analysis_proposer import AnalysisProposerAgent  # noqa: WPS433
+        from agents.gates.analysis_proposer import AnalysisProposerAgent
 
         agent = AnalysisProposerAgent()
         topics = await _asyncio.wait_for(agent.propose_topics(state), timeout=30.0)
@@ -83,7 +83,7 @@ async def _prefetch_topic_proposals(state: PipelineState) -> None:
         # 실패·timeout → fallback 즉시 patch (무한 대기 방지)
         try:
             # generic 정적 폴백 대신 data_profile 구조 기반 동적 폴백.
-            from agents.gates.analysis_proposer import _build_topic_fallback  # noqa: WPS433
+            from agents.gates.analysis_proposer import _build_topic_fallback
 
             _patch_gate_data(
                 state.job_id,
@@ -96,9 +96,9 @@ async def _prefetch_topic_proposals(state: PipelineState) -> None:
 def _patch_gate_data(job_id: str, patch: dict[str, Any]) -> None:
     """기존 ada:gate_data:{job_id} 의 키 보존 + patch 만 덮어쓰기."""
     try:
-        import redis as _redis  # noqa: WPS433
+        import redis as _redis
 
-        from ada.core.config import settings as _s  # noqa: WPS433
+        from ada.core.config import settings as _s
 
         r = _redis.Redis.from_url(_s.redis_url)
         raw = r.get(f"ada:gate_data:{job_id}")

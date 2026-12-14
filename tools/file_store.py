@@ -54,7 +54,7 @@ def _read_csv_robust(body: bytes) -> Any:
     분석이 전부 깨진다. utf-8 실패 시 cp949/euc-kr 을 우선 시도하고 한글 복원을
     검증한 뒤 채택한다.
     """
-    import pandas as pd  # noqa: WPS433
+    import pandas as pd
 
     # 1) BOM 포함 utf-8 우선 (정상 utf-8 CSV)
     for enc in ("utf-8-sig", "utf-8"):
@@ -74,7 +74,7 @@ def _read_csv_robust(body: bytes) -> Any:
 
     # 3) chardet 보조 — 단, latin 계열 오판은 cp949 로 대체
     try:
-        import chardet  # noqa: WPS433
+        import chardet
 
         det = chardet.detect(body[:65536]) or {}
         enc = (det.get("encoding") or "").lower()
@@ -240,7 +240,7 @@ class LocalFileStore:
         return df
 
     def _load_dataframe_uncached(self, object_name: str, fmt: str = "csv") -> Any:
-        import pandas as pd  # noqa: WPS433
+        import pandas as pd
 
         body = self.download_bytes(object_name)
         buf = io.BytesIO(body)
@@ -273,7 +273,7 @@ class LocalFileStore:
         return self.upload_bytes(buf.getvalue(), object_name)
 
     def save_model(self, model_obj: Any, object_name: str) -> str:
-        import joblib  # noqa: WPS433
+        import joblib
 
         dest = self._path(object_name)
         self._atomic_write(dest, lambda t: joblib.dump(model_obj, t))

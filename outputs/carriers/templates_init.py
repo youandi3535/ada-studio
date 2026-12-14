@@ -500,8 +500,6 @@ def init_registry() -> None:
         register_phase10()
     except Exception:
         pass
-    # register_phase11 은 정의가 없는 좀비 호출이었음 (NameError 를
-    # except 가 삼켜 roadmap_with_upgrades 등이 영영 미등록). phase12 에서 정식 등록.
     # Curate to exactly 30 — drop redundant/near-duplicate templates
     for redundant in (
         "stats_grid",
@@ -752,30 +750,6 @@ def register_phase10() -> None:
         fit=combine(has_metrics(3), matches_keywords("종합", "overview", "대시보드")),
         tags=["dashboard"],
     )
-
-
-def register_phase11():
-    from outputs.carriers.template_registry import REGISTRY, has_id
-
-    # roadmap_upgrades 정의·등록은 register_phase12 로 일원화 (F811 중복 제거).
-    # register_phase11 은 호출되지 않는 좀비지만 (init_registry 미참조), 향후 재활성화 시
-    # 잔여 tightening 만 유효하도록 roadmap 잔재만 걷어냄.
-    # Tighten horizontal_progress so it doesn't grab roadmap
-    if REGISTRY.get("horizontal_progress"):
-        REGISTRY._specs["horizontal_progress"].fit = has_id("progress_status", "kpi_progress")
-        REGISTRY._specs["horizontal_progress"].min_score = 80.0
-    # tech_architecture → vertical_arrow
-    if REGISTRY.get("vertical_arrow"):
-        REGISTRY._specs["vertical_arrow"].fit = has_id("tech_architecture", "e1_data_preproc", "method_pre")
-        REGISTRY._specs["vertical_arrow"].min_score = 80.0
-    # p3_alt_limits → chevron_5
-    if REGISTRY.get("chevron_5"):
-        REGISTRY._specs["chevron_5"].fit = has_id("p3_alt_limits", "e3_model_comparison", "alternatives", "matrix")
-        REGISTRY._specs["chevron_5"].min_score = 80.0
-    # risk_mitigation → swot
-    if REGISTRY.get("swot"):
-        REGISTRY._specs["swot"].fit = has_id("risk_mitigation", "risk")
-        REGISTRY._specs["swot"].min_score = 80.0
 
 
 # ==============================================================

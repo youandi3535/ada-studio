@@ -345,10 +345,10 @@ class ExplainabilityAgent(BaseAgent):
         self, shap: Any, sv_obj: Any, values: Any, X: Any, state: PipelineState, store: Any
     ) -> str | None:
         try:
-            import matplotlib  # noqa: WPS433
+            import matplotlib
 
             matplotlib.use("Agg")
-            import matplotlib.pyplot as plt  # noqa: WPS433
+            import matplotlib.pyplot as plt
 
             plt.figure(figsize=(8, 6))
             try:
@@ -418,7 +418,7 @@ class ExplainabilityAgent(BaseAgent):
     # ------------------------------------------------------------------
     def _load_model_self_heal(self, state: PipelineState, store: Any, best: dict) -> tuple[Any, dict[str, Any]]:
         """모델 로드 — 1차 실패 시 자동 진단·복구·재시도. 반환: (model_or_None, recovery_info)."""
-        import joblib  # noqa: WPS433
+        import joblib
 
         def _download_load(k: str) -> Any:
             tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".joblib")

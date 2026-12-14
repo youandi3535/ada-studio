@@ -10,15 +10,13 @@
   ],
   "include": [
    "orchestrator.backup_tasks",
-   "orchestrator.harness_tasks",
-   "orchestrator.training_tasks"
+   "orchestrator.harness_tasks"
   ],
   "routes": [
    "ada.backup.*",
    "ada.harness.*",
    "ada.pipeline.resume",
-   "ada.pipeline.run",
-   "ada.training.*"
+   "ada.pipeline.run"
   ]
  },
  "deck": {
