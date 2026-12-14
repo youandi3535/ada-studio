@@ -159,7 +159,8 @@ def check_completeness(
                 CompletenessIssue(
                     severity="block",
                     code="CITATION_UNRESOLVED",
-                    message=f"미해결 인용 {len(cit.unresolved)}건 — 인용 색인에 없는 ref_id 가 슬라이드에서 사용되었습니다.",
+                    message=f"미해결 인용 {len(cit.unresolved)}건 — 인용 색인에 없는 ref_id 가 슬라이드에서 "
+                            f"사용되었습니다.",
                     stage="citations",
                     remediation="CitationManager.apply_ref_ids 재실행 또는 슬라이드 인용 정리.",
                 )
@@ -171,7 +172,8 @@ def check_completeness(
             CompletenessIssue(
                 severity="warn",
                 code="BUSINESS_KPI_EMPTY",
-                message="비즈니스 임팩트(business_kpi) 가 비어있습니다. Executive Summary KPI 카드를 메트릭으로 폴백합니다.",
+                message="비즈니스 임팩트(business_kpi) 가 비어있습니다. Executive Summary KPI 카드를 메트릭으로 "
+                        "폴백합니다.",
                 stage="evaluation",
                 remediation="BusinessImpactQuantifier 미실행 — Phase 2 이후 보강.",
             )
@@ -182,7 +184,8 @@ def check_completeness(
             CompletenessIssue(
                 severity="warn",
                 code="INTERPRETATION_EMPTY",
-                message="해석(Interpretation) 데이터가 없습니다. 해석 슬라이드 또는 SHAP 인사이트 슬라이드가 스킵됩니다.",
+                message="해석(Interpretation) 데이터가 없습니다. 해석 슬라이드 또는 SHAP 인사이트 슬라이드가 "
+                        "스킵됩니다.",
                 stage="interpretation",
                 remediation="Explainability agent 결과 확인.",
             )

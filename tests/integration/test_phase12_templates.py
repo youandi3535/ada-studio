@@ -110,7 +110,9 @@ class TestSmokeRender:
     def test_icon_columns(self):
         init_registry()
         slide, _ = _blank_slide()
-        sl = _slide_spec(body_outline=["데이터 · 891명 학습", "패턴 · 성별 55%p", "모델 · 0.788 달성", "액션 · 정책 제언"])
+        sl = _slide_spec(
+            body_outline=["데이터 · 891명 학습", "패턴 · 성별 55%p", "모델 · 0.788 달성", "액션 · 정책 제언"]
+        )
         REGISTRY.get("icon_columns").draw(slide, sl, self._ctx(), *PALETTE)
         assert len(slide.shapes) >= 12
 
@@ -172,7 +174,10 @@ class TestVisualFixes20260612:
     def test_clip_sentence_no_midword_cut(self):
         from outputs.carriers.templates_init import _clip_sentence
 
-        s = "데이터 특성 기반 점수 매트릭스로 상위 3종 자동 선정, 고카디널리티 변수 처리 강점이 결정적이었으며 추가 검증 예정"
+        s = (
+            "데이터 특성 기반 점수 매트릭스로 상위 3종 자동 선정, 고카디널리티 변수 처리 강점이 결정적이었으며 추가 "
+            "검증 예정"
+        )
         out = _clip_sentence(s, 40)
         assert len(out) <= 41
         assert out.endswith("…")

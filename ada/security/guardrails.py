@@ -179,7 +179,7 @@ class PIIAnonymizer:
 # ==============================================================
 HANGUL_RE = re.compile(r"[\uac00-\ud7a3]")
 NUM_RE = re.compile(r"-?\d+(?:[.,]\d+)?\s*%?")
-# P2 (Day 8 V3): \uc22b\uc790 \uc0ac\uc774\uc758 . \ub294 split \ub300\uc0c1 \uc81c\uc678 \u2014 "0.83" \uc774 \ubb38\uc7a5 \uad6c\ubd84\uc790\ub85c \uc624\uc778\ub418\uc9c0 \uc54a\ub3c4\ub85d.
+# P2 (Day 8 V3): 숫자 사이의 . 는 split 대상 제외 — "0.83" 이 문장 구분자로 오인되지 않도록.
 _SENT_SPLIT_RE = re.compile(r"(?<!\d)[.!?](?!\d)\s*")
 
 

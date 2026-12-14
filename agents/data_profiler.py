@@ -41,7 +41,8 @@ _DOMAIN_SYSTEM_PROMPT = (
     "3) dataset_summary (1~2문장)\n"
     "4) target_insight (예측 타겟 적합성·근거)\n"
     "모든 텍스트 한국어, 한자 금지. 영문 컬럼명은 키로 유지.\n"
-    'JSON 만: {"domain":"이커머스","dataset_summary":"...","column_meanings":{"price":"상품 가격(원)",...},"target_insight":"..."}'
+    'JSON 만: {"domain":"이커머스","dataset_summary":"...","column_meanings":{"price":"상품 '
+    '가격(원)",...},"target_insight":"..."}'
 )
 
 

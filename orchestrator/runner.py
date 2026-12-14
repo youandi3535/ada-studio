@@ -708,7 +708,10 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
     except SoftTimeLimitExceeded:
         import traceback as _tb2
 
-        err = f"pipeline_soft_timeout: 진행 정지로 soft time limit(~{settings.pipeline_timeout_min}분) 초과 — 멈춤 자동 종료"
+        err = (
+            f"pipeline_soft_timeout: 진행 정지로 soft time limit(~{settings.pipeline_timeout_min}분) 초과 — 멈춤 자동 "
+            f"종료"
+        )
         log.error("pipeline_soft_timeout", job_id=job_id)
 
         async def _rec_timeout() -> None:

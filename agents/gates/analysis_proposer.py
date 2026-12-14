@@ -43,7 +43,8 @@ SYSTEM_PROMPT = (
     "  approach: supervised_classification|supervised_regression|supervised_other,\n"
     "  target_column: 예측할 컬럼명.\n\n"
     "JSON 배열 2개만 반환 (markdown·부연 금지):\n"
-    '[{"id":1,"title":"...","rationale":"• 목표: ...\\n• 방법: ...\\n• 결과: ...\\n• 강점: ...\\n• 적합: ...\\n• 기대: ...",'
+    '[{"id":1,"title":"...","rationale":"• 목표: ...\\n• 방법: ...\\n• 결과: ...\\n• 강점: ...\\n• 적합: ...\\n• 기대: '
+    '...",'
     '"score":0.85,"category":"tabular_ml","approach":"supervised_classification","target_column":"price"},'
     '{"id":2,...,"category":"tabular_ml","approach":"supervised_regression","target_column":"sales"}]'
 )

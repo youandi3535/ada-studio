@@ -95,7 +95,8 @@ class VisualSpec:
     """비주얼 1개의 추상 명세 — VisualGenerator (Phase 3) 가 구체화.
 
     type 후보 (Part 9 카탈로그):
-        diagram_*    : architecture_layered / process_linear / hub_spoke / agent_map / tree_diagram / funnel / timeline_gantt
+        diagram_*    : architecture_layered / process_linear / hub_spoke / agent_map / tree_diagram / funnel /
+                       timeline_gantt
         chart_*      : annotated_bar / annotated_line / scatter / histogram / heatmap / box / radar
         table_*      : feature_matrix / score_card / before_after / risk_register / pros_cons
         kpi_*        : single / delta / vs_baseline / trend_sparkline

@@ -24,7 +24,8 @@ SYSTEM_PROMPT = (
     "row/column count re-mention, two sentences per line. "
     "Reply with a JSON array of exactly 2 objects, no markdown:\n"
     '[{"id": 1, "title": "한국어 제목", "models": ["Model1", "Model2"], '
-    '"rationale": "• 방식: XGBoost + LightGBM 앙상블\\n• 이유: 정형 분류에 부스팅 계열 강점\\n• 결과: 최고 정확도 모델 자동 선정", '
+    '"rationale": "• 방식: XGBoost + LightGBM 앙상블\\n• 이유: 정형 분류에 부스팅 계열 강점\\n• 결과: 최고 정확도 모델 '
+    '자동 선정", '
     '"score": 0.0-1.0}, '
     '{"id": 2, "title": "한국어 제목", "models": ["Model1", "Model2"], '
     '"rationale": "• 방식: ...\\n• 이유: ...\\n• 결과: ...", '

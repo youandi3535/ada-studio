@@ -130,7 +130,9 @@ def _dump_db(dest: Path) -> None:
     conn, env = _pg_conn()
     tmp = dest.with_name(_TMP_PREFIX + dest.name)
     try:
-        subprocess.run(["pg_dump", "-Fc", "-f", str(tmp), *conn], env=env, check=True, capture_output=True, timeout=3600)
+        subprocess.run(
+            ["pg_dump", "-Fc", "-f", str(tmp), *conn], env=env, check=True, capture_output=True, timeout=3600
+        )
         # 덤프가 읽히는지 목차로 확인 (R-902 의 무결성과 별개로 형식 검증)
         subprocess.run(["pg_restore", "-l", str(tmp)], check=True, capture_output=True, timeout=600)
         os.replace(tmp, dest)
@@ -188,7 +190,8 @@ def run_backup_now() -> dict[str, Any]:
         tool_major = _tool_major("pg_dump")
         server_major = asyncio.run(_db_server_major())
         if tool_major != server_major:
-            raise RuntimeError(f"pg_dump {tool_major} 과 DB 서버 {server_major} 판이 다름 — Dockerfile.worker PG_IMAGE 확인")
+            raise RuntimeError(f"pg_dump {tool_major} 과 DB 서버 {server_major} 판이 다름 — Dockerfile.worker PG_IMAGE "
+                               f"확인")
 
         stamp = datetime.utcnow().strftime("%Y%m%d-%H%M%S")
         for kind, make in (("db", _dump_db), ("files", _tar_store)):

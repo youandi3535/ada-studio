@@ -60,7 +60,10 @@ def compute_eda_rule_insights(df, target_column) -> list[str]:
                     if _pd.isna(c) or c < 0.05:
                         continue
                     if c >= 0.6:
-                        hint = f"매우 강한 예측력 — 단독으로도 분류·회귀 핵심 피처. '{col}' 만 잘 다루면 베이스라인 모델 성능 빠르게 확보."
+                        hint = (
+                            f"매우 강한 예측력 — 단독으로도 분류·회귀 핵심 피처. '{col}' 만 잘 다루면 베이스라인 "
+                            f"모델 성능 빠르게 확보."
+                        )
                     elif c >= 0.35:
                         hint = "중간 예측력 — 다른 피처와 결합 시 추가 신호로 작용. 결측·이상치 정제가 효과 크게 좌우."
                     else:
@@ -86,7 +89,10 @@ def compute_eda_rule_insights(df, target_column) -> list[str]:
                                 "F1/AUROC·SMOTE/언더샘플링·class_weight 조정 필수."
                             )
                         elif ratio > 2:
-                            hint = f"약한 불균형 ({ratio:.1f}배). 대부분 모델에서 stratified split + class_weight 만으로 OK."
+                            hint = (
+                                f"약한 불균형 ({ratio:.1f}배). 대부분 모델에서 stratified split + class_weight "
+                                f"만으로 OK."
+                            )
                         else:
                             hint = "균형 잡힌 분포 — 일반적인 metric/샘플링 전략 자유롭게 선택."
                         insights.append(f"클래스 분포: {vc_txt} — {hint}")

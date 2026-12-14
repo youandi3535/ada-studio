@@ -1,7 +1,8 @@
 """outputs.architect.skeletons.ml_pitch — ML Pitch Skeleton.
 
 정형 머신러닝(tabular_ml) 결과 PPT deck.
-사용자 디자인 20장 + 빅4 컨설팅(Pyramid·Action Title·MECE) + FAANG(Baseline·Error Analysis·Segment·Monitoring) 표준 통합.
+사용자 디자인 20장 + 빅4 컨설팅(Pyramid·Action Title·MECE)
++ FAANG(Baseline·Error Analysis·Segment·Monitoring) 표준 통합.
 
 20 슬라이드 구조 (확정):
     1.  Cover                               cover
@@ -301,9 +302,11 @@ def build(
         slide_count_target=20,
         sections=sections,
         narrative_thread=NarrativeThread(
-            setup=f"{ctx.domain.inferred_industry or ctx.meta.category} 산업의 {ctx.domain.inferred_use_case or ctx.meta.user_intent or '대상 과제'} 가 본 분석 출발점",
+            setup=f"{ctx.domain.inferred_industry or ctx.meta.category} 산업의 "
+                  f"{ctx.domain.inferred_use_case or ctx.meta.user_intent or '대상 과제'} 가 본 분석 출발점",
             conflict="기존 룰·휴리스틱 방식의 한계로 정확도·운영 효율 모두 미흡",
-            resolution=f"{(ctx.model_selection.chosen or {}).get('name', 'ML 모델')} 도입으로 baseline 대비 우수한 결과 + ROI 확보",
+            resolution=f"{(ctx.model_selection.chosen or {}).get('name', 'ML 모델')} 도입으로 "
+                       f"baseline 대비 우수한 결과 + ROI 확보",
         ),
         message_tree=messages,
         meta={"skeleton_variant": "ml_pitch_v1"},
@@ -500,8 +503,10 @@ def _build_hypothesis(ctx: ReportContext) -> SlideSpec:
     # "가설문 — 증거 — 인사이트" 3분할 형식 (라벨 접두 금지).
     # carrier t_hyp_evidence_insight 가 " — " 기준으로 3칸에 분배한다.
     body = [
-        f"상위 피처가 결과를 좌우한다 — Top 피처가 {pm.get('name', '지표')} 에 강한 신호 제공 — 핵심 변수 중심 해석 전략 수립",
-        "단일 변수보다 변수 간 구조·상호작용이 결과를 더 설명한다 — 상관·결측 등 데이터 구조에서 추가 신호 확인 — 파생·상호작용 피처 설계의 근거",
+        f"상위 피처가 결과를 좌우한다 — Top 피처가 {pm.get('name', '지표')} 에 강한 신호 제공 — 핵심 변수 중심 해석 "
+        f"전략 수립",
+        "단일 변수보다 변수 간 구조·상호작용이 결과를 더 설명한다 — 상관·결측 등 데이터 구조에서 추가 신호 확인 — "
+        "파생·상호작용 피처 설계의 근거",
         "분포 변화에도 성능이 유지된다 — 임계 성능 유지 여부를 세그먼트 검증으로 확인 — drift 모니터링 설계의 근거",
     ]
     return SlideSpec(
@@ -601,7 +606,10 @@ def _build_market_context(ctx: ReportContext) -> SlideSpec:
             "개별 오류 사례·혼동행렬·세그먼트별 성능으로 취약 구간을 짚고 대응 방향 도출",
         ),
     ]
-    _pm_str = (f"{pm_val:.3f}" if isinstance(pm_val, float) and pm_val < 1 else str(pm_val)) if pm_val is not None else "—"
+    if pm_val is None:
+        _pm_str = "—"
+    else:
+        _pm_str = f"{pm_val:.3f}" if isinstance(pm_val, float) and pm_val < 1 else str(pm_val)
     kpi_line = f"분석 결과 · {pm_name} {_pm_str} → {_verdict_ko}"
 
     body = [purpose] + [f"{q} · {a}" for q, a in questions] + [kpi_line]
@@ -1363,7 +1371,8 @@ def _build_roi(ctx: ReportContext) -> SlideSpec:
     body = [f"{k} · {v}" for k, v in policy_items]
     biz_kpi = ctx.evaluation.business_kpi[0] if ctx.evaluation.business_kpi else None
     if biz_kpi:
-        body.append(f"비즈니스 KPI · {getattr(biz_kpi, 'name', '')} {getattr(biz_kpi, 'estimated_value', '')} {getattr(biz_kpi, 'unit', '')}")
+        body.append(f"비즈니스 KPI · {getattr(biz_kpi, 'name', '')} {getattr(biz_kpi, 'estimated_value', '')} "
+                    f"{getattr(biz_kpi, 'unit', '')}")
 
     so_what = f"{use_case} 분석 결과를 현실의 의사결정·정책으로 — 판정: {ctx.evaluation.verdict or '미정'}"
     if (ctx.evaluation.verdict or "").lower() == "adopt":
@@ -1444,7 +1453,8 @@ def _build_risk_mitigation(ctx: ReportContext) -> SlideSpec:
         )
         if weak and weak.get("value") is not None:
             name = weak.get("segment") or weak.get("name") or "?"
-            weaknesses.append(f"세그먼트 {name} 성능 낮음 · {weak.get('metric', '')} {format_metric(float(weak['value']), str(weak.get('metric', '')))}")
+            weaknesses.append(f"세그먼트 {name} 성능 낮음 · {weak.get('metric', '')} "
+                              f"{format_metric(float(weak['value']), str(weak.get('metric', '')))}")
     if not weaknesses:
         weaknesses.append("약점 식별 안 됨")
 

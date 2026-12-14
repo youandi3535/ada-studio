@@ -661,7 +661,8 @@ async def storage_overview(
         intent = (getattr(r, "user_intent", None) or getattr(r, "user_question", None) or "").strip()
         n_out = len(r.requested_outputs or [])
         det = (f"주제: {_clip(intent, 55)} · " if intent else "") + (
-            f"타깃 {r.target_column or '-'} · 게이트 {r.current_gate or 'G1'} · 산출물 {n_out}종 · 재시도 {r.retry_count or 0}"
+            f"타깃 {r.target_column or '-'} · 게이트 {r.current_gate or 'G1'} · 산출물 {n_out}종 · 재시도 "
+            f"{r.retry_count or 0}"
         )
         return (
             r.updated_at or r.created_at,
@@ -995,7 +996,10 @@ async def storage_overview(
         async def _tokens_since(days: int | None) -> dict[str, tuple]:
             """agent_name → (sum_in, sum_out), 최근 days 일(None=전체)."""
             where = "" if days is None else "WHERE created_at >= now() - (:d || ' days')::interval"
-            sql = f"SELECT agent_name, COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0) FROM agent_runs {where} GROUP BY agent_name"
+            sql = (
+                f"SELECT agent_name, COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0) FROM agent_runs "
+                f"{where} GROUP BY agent_name"
+            )
             params = {} if days is None else {"d": str(days)}
             try:
                 res = await db.execute(_sqltext(sql), params)
@@ -1075,7 +1079,8 @@ async def storage_overview(
             "totals": {wk: round(llm_by_win.get(wk, 0.0) + infra_by_win.get(wk, 0.0), 2) for wk in _WINS_COST},
             "note": (
                 "LLM 비용은 agent_runs 토큰×단가 추정입니다. 1~3·7단계는 Ollama(로컬·무료), 4~6단계는 Claude(유료). "
-                "인프라 고정비(서버 등)는 데이터로 알 수 없어 '설정값'이며, 현재 0(미입력)입니다 — 실제 금액 입력 시 합산됩니다."
+                "인프라 고정비(서버 등)는 데이터로 알 수 없어 '설정값'이며, 현재 0(미입력)입니다 — 실제 금액 입력 시 "
+                "합산됩니다."
             ),
         }
     except Exception:  # noqa: BLE001
