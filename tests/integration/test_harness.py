@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 def test_kb_fingerprint_idempotent():
-    from ada.error_handler.auto_handler import fingerprint
+    from ada.failures.record import fingerprint
 
     a = fingerprint("ConnectionError at 0x7fa12345 in 192.168.1.10")
     b = fingerprint("ConnectionError at 0xff998877 in 10.0.0.5")

@@ -477,6 +477,23 @@ async def _set_job_terminal(job_id: str, status: str, error: str | None = None) 
         log.warning("set_job_terminal_failed", job_id=job_id, error=str(e))
 
 
+async def _finalize_failed(job_id: str, error: str, traceback_text: str, source: str) -> str | None:
+    """작업을 failed 로 끝내고 실패를 기록한다. failure_logs.id 를 돌려준다(기록 실패 시 None).
+
+    순서가 중요하다: 사용자에게 보이는 종료 표시를 먼저 하고, 기록은 그 뒤에 한다.
+    record_failure 는 예외를 내지 않고 시간 상한이 있어, 기록이 늦거나 실패해도 작업이 running 으로 남지 않는다.
+    """
+    from ada.failures.record import record_failure
+
+    await _set_job_terminal(job_id, "failed", error=error)
+    return await record_failure(error_message=error, stack_trace=traceback_text, job_id=job_id, source=source)
+
+
+def _failed_message(error: str, failure_id: str | None) -> str:
+    """진행 화면에 띄울 실패 문구. 기록 번호가 있으면 함께 보여 준다(원인 추적용)."""
+    return f"{error} (오류 기록 ID: {failure_id})" if failure_id else error
+
+
 async def _persist_outputs_to_db(
     job_id: str,
     requested_outputs: list | None,
@@ -677,14 +694,10 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
         tb = _tb.format_exc()
         log.error("pipeline_state_init_failed", job_id=job_id, error=err_msg)
 
-        async def _handle_state_init_failure() -> None:
-            from ada.error_handler.auto_handler import capture_and_handle
-
-            await capture_and_handle(error_message=err_msg, stack_trace=tb, job_id=job_id, source="runner")
-            await _set_job_terminal(job_id, "failed", error=err_msg)
-
-        asyncio.run(_handle_state_init_failure())
-        publish_progress(job_id, "error_recovery", err_msg, pipeline_status="failed", error=err_msg)
+        fid = asyncio.run(_finalize_failed(job_id, err_msg, tb, "runner"))
+        publish_progress(
+            job_id, "error_recovery", _failed_message(err_msg, fid), pipeline_status="failed", error=err_msg
+        )
         return {"status": "failed", "error": err_msg}
 
     async def _start() -> dict:
@@ -712,19 +725,12 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
         )
         log.error("pipeline_soft_timeout", job_id=job_id)
 
-        async def _rec_timeout() -> None:
-            from ada.error_handler.auto_handler import capture_and_handle
-
-            await capture_and_handle(
-                error_message=err, stack_trace=_tb2.format_exc(), job_id=job_id, source="runner_timeout"
-            )
-            await _set_job_terminal(job_id, "failed", error=err)
-
+        fid = None
         try:
-            asyncio.run(_rec_timeout())
+            fid = asyncio.run(_finalize_failed(job_id, err, _tb2.format_exc(), "runner_timeout"))
         except Exception as _e:  # noqa: BLE001
             log.error("pipeline_soft_timeout_record_failed", job_id=job_id, error=str(_e))
-        publish_progress(job_id, "error_recovery", err, pipeline_status="failed", error=err)
+        publish_progress(job_id, "error_recovery", _failed_message(err, fid), pipeline_status="failed", error=err)
         return {"status": "failed", "error": err}
 
 
@@ -962,19 +968,14 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
             _leftover_err = str(final_dict.get("error", ""))
             _leftover_tb = str(final_dict.get("error_traceback", ""))
             log.warning("pipeline_ended_with_error", error=_leftover_err[:200])
-            try:
-                from ada.error_handler.auto_handler import capture_and_handle
-
-                await capture_and_handle(
-                    error_message=_leftover_err,
-                    stack_trace=_leftover_tb,
-                    job_id=job_id,
-                    source="runner_end_state",
-                )
-            except Exception:  # noqa: BLE001
-                pass
-            publish_progress(job_id, "error_recovery", _leftover_err, pipeline_status="failed", error=_leftover_err)
-            await _set_job_terminal(job_id, "failed", error=_leftover_err)
+            fid = await _finalize_failed(job_id, _leftover_err, _leftover_tb, "runner_end_state")
+            publish_progress(
+                job_id,
+                "error_recovery",
+                _failed_message(_leftover_err, fid),
+                pipeline_status="failed",
+                error=_leftover_err,
+            )
             return {"status": "failed", "error": _leftover_err}
 
         is_terminal = bool(final_dict) and not (final_dict.get("current_gate"))
@@ -1009,28 +1010,15 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
         err_msg = repr(e) if not str(e) else str(e)
         log.error("pipeline_error", error=err_msg, traceback=tb)
 
-        # safe_node 가 못 잡은 그래프 크래시 → AutoErrorHandler Tier 0~3
-        # (RESOLVED_ACTIONS = "KB 기록 존재" 이지 "코드 수정됨" 이 아니므로 재시도 없음)
-        try:
-            from ada.error_handler.auto_handler import capture_and_handle
-
-            await capture_and_handle(
-                error_message=err_msg,
-                stack_trace=tb,
-                job_id=job_id,
-                source="runner",
-            )
-        except Exception as _inner:  # noqa: BLE001
-            log.warning("runner_capture_failed", error=str(_inner))
-
+        # safe_node 가 못 잡은 그래프 크래시 → 종료 표시 + 실패 기록
+        fid = await _finalize_failed(job_id, err_msg, tb, "runner")
         publish_progress(
             job_id,
             "error_recovery",
-            f"error: {err_msg}",
+            _failed_message(f"error: {err_msg}", fid),
             pipeline_status="failed",
             error=err_msg,
         )
-        await _set_job_terminal(job_id, "failed", error=err_msg)
         return {"status": "failed", "error": err_msg}
     finally:
         if checkpointer is not None:
@@ -1331,20 +1319,15 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             _leftover_err = str(final_dict.get("error", ""))
             _leftover_tb = str(final_dict.get("error_traceback", ""))
             log.warning("resume_ended_with_error", error=_leftover_err[:200])
-            try:
-                from ada.error_handler.auto_handler import capture_and_handle
-
-                await capture_and_handle(
-                    error_message=_leftover_err,
-                    stack_trace=_leftover_tb,
-                    job_id=job_id,
-                    source="runner_resume_end_state",
-                )
-            except Exception:  # noqa: BLE001
-                pass
             _save_gate_data(job_id, final_dict)
-            publish_progress(job_id, "error_recovery", _leftover_err, pipeline_status="failed", error=_leftover_err)
-            await _set_job_terminal(job_id, "failed", error=_leftover_err)
+            fid = await _finalize_failed(job_id, _leftover_err, _leftover_tb, "runner_resume_end_state")
+            publish_progress(
+                job_id,
+                "error_recovery",
+                _failed_message(_leftover_err, fid),
+                pipeline_status="failed",
+                error=_leftover_err,
+            )
             return {"status": "failed", "error": _leftover_err}
 
         # 패스 예산 소진(_budget_exhausted)은 완료로 오판하지 않는다.
@@ -1403,27 +1386,15 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         err_msg = repr(e) if not str(e) else str(e)
         log.error("pipeline_resume_error", error=err_msg, traceback=tb)
 
-        # 게이트 재개 레벨 크래시 → AutoErrorHandler Tier 0~3
-        try:
-            from ada.error_handler.auto_handler import capture_and_handle
-
-            await capture_and_handle(
-                error_message=err_msg,
-                stack_trace=tb,
-                job_id=job_id,
-                source="resume",
-            )
-        except Exception as _inner:  # noqa: BLE001
-            log.warning("resume_capture_failed", error=str(_inner))
-
+        # 게이트 재개 레벨 크래시 → 종료 표시 + 실패 기록
+        fid = await _finalize_failed(job_id, err_msg, tb, "resume")
         publish_progress(
             job_id,
             "error_recovery",
-            f"error: {err_msg}",
+            _failed_message(f"error: {err_msg}", fid),
             pipeline_status="failed",
             error=err_msg,
         )
-        await _set_job_terminal(job_id, "failed", error=err_msg)
         return {"status": "failed", "error": err_msg}
     finally:
         if checkpointer is not None:

@@ -1,6 +1,6 @@
 """ada.security._pii_patterns — Shared PII regex (LOW-LEVEL, internal).
 
-Both ada.security.guardrails.PIIAnonymizer and ada.error_handler.redactor
+Both ada.security.guardrails.PIIAnonymizer and ada.security.redactor
 import these 4 common patterns. Patterns only - replacement policy decided
 by each caller.
 

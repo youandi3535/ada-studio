@@ -185,12 +185,21 @@ def safe_gate_node(agent_callable: Callable) -> Callable:
     insight/explainability 실패로 state.error 가 세팅된 상태에서도
     G6 proposals 를 생성해 사용자에게 선택지를 제공한다.
     에러는 클리어 후 실행 (gate 자체 실패 시에는 다시 state.error 세팅).
+    지우는 에러는 runner 종착점에 닿지 않으므로, 지우기 전에 failure_logs 에 남긴다.
     """
 
     @wraps(agent_callable)
     async def wrapped(state):
         state = _coerce_to_pipeline_state(state)
         if getattr(state, "error", None):
+            from ada.failures.record import record_failure
+
+            await record_failure(
+                error_message=str(state.error),
+                stack_trace=str(getattr(state, "error_traceback", "") or ""),
+                job_id=str(getattr(state, "job_id", "") or "") or None,
+                source="graph_gate",
+            )
             state = state.with_update(error=None)
         try:
             return await agent_callable(state)

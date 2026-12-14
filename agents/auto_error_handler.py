@@ -101,7 +101,7 @@ class AutoErrorHandlerAgent(BaseAgent):
     async def _handle(self, state: PipelineState, session) -> PipelineState:
         """실제 오류 처리 로직 — session 보장된 상태에서만 호출."""
         from ada.error_handler.auto_handler import AutoErrorHandler, fingerprint
-        from ada.error_handler.redactor import redact
+        from ada.security.redactor import redact
 
         try:
             clean_error, error_pii = redact(state.error or "")

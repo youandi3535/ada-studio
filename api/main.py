@@ -178,13 +178,12 @@ async def generic_exc(request: Request, exc: Exception) -> JSONResponse:
     err_id = str(uuid.uuid4())
     log.error("unhandled_exception", err_id=err_id, error=str(exc))
 
-    # FastAPI 미처리 예외 → AutoErrorHandler fire-and-forget
-    # job_id 는 알 수 없으므로 None. source="api" 로 FailureLog 적재.
+    # FastAPI 미처리 예외 → 실패 기록(fire-and-forget). job_id 는 알 수 없으므로 None.
     try:
-        from ada.error_handler.auto_handler import capture_and_handle
+        from ada.failures.record import record_failure
 
         asyncio.create_task(
-            capture_and_handle(
+            record_failure(
                 error_message=str(exc),
                 stack_trace=_tb.format_exc(),
                 job_id=None,

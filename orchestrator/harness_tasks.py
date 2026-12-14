@@ -13,13 +13,10 @@ from orchestrator.runner import celery_app
 
 
 async def _capture(error_message: str, stack_trace: str, source: str) -> None:
-    """harness 태스크 예외를 AutoErrorHandler 로 위임하는 내부 헬퍼."""
-    try:
-        from ada.error_handler.auto_handler import capture_and_handle
+    """harness 태스크 예외를 failure_logs 에 기록하는 내부 헬퍼(record_failure 는 예외를 내지 않는다)."""
+    from ada.failures.record import record_failure
 
-        await capture_and_handle(error_message=error_message, stack_trace=stack_trace, source=source)
-    except Exception:  # noqa: BLE001
-        pass
+    await record_failure(error_message=error_message, stack_trace=stack_trace, source=source)
 
 
 @celery_app.task(name="ada.harness.decay", queue="harness")
