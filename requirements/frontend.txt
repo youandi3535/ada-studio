@@ -7,13 +7,7 @@
 -r base.txt
 
 streamlit==1.35.0
-streamlit-extras==0.4.3      # 보조 UI 컴포넌트
-streamlit-aggrid==1.0.5      # 강력한 표 (G4 비교표)
-streamlit-cookies-manager==0.2.0   # JWT 쿠키 처리
-
-plotly==5.22.0
-altair==4.2.2
+altair==4.2.2                # streamlit 차트 의존
 pandas==2.2.2
 numpy==1.26.4
 requests==2.32.2
-websocket-client==1.8.0      # WebSocket 클라이언트 (Day18)
