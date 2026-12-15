@@ -131,7 +131,8 @@ async def record_failure(
     """실패 1건을 기록하고 failure_logs.id 를 돌려준다. 실패하면 None (예외 없음).
 
     source 는 FailureLog.error_category 에 들어간다:
-        runner · runner_timeout · runner_end_state · resume · runner_resume_end_state · api · harness_* · graph_gate
+        runner · runner_timeout · runner_end_state · resume · runner_resume_end_state · api · guardian · graph_gate
+        (guardian 은 예전 기록에 harness 로 남아 있다)
     """
     try:
         return await asyncio.wait_for(_insert(error_message or "", stack_trace or "", job_id, source), timeout_sec)
