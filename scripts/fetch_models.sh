@@ -18,7 +18,7 @@ COMPOSE=(docker compose --env-file ../.env -f docker-compose.yml -f docker-compo
 "${COMPOSE[@]}" run --rm --no-deps -T -e HF_HUB_OFFLINE=0 worker-harness python - <<'PY'
 from huggingface_hub import snapshot_download
 
-from ada.harness.rag import EMBED_MODEL
+from ada.memory.rag import EMBED_MODEL
 
 snapshot_download(
     EMBED_MODEL,
@@ -30,7 +30,7 @@ PY
 
 # 받은 모델로 실제 임베딩이 나오는지 오프라인으로 확인한다.
 "${COMPOSE[@]}" run --rm --no-deps -T worker-harness python - <<'PY'
-from ada.harness import rag
+from ada.memory import rag
 
 vec = rag.KBRAG(session=None).embed("모델 확인용 문장")
 assert any(abs(v) > 0 for v in vec), "임베딩이 0 벡터입니다 — 모델 로드 실패"

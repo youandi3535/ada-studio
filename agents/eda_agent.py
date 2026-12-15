@@ -253,7 +253,7 @@ class EDAAgent(BaseAgent):
             # eda_template KB — 동일 카테고리 과거 EDA 템플릿 재사용(best-effort, 인용 카운트).
             _eda_ctx = f"G2 EDA·{state.category}"
             try:
-                from ada.harness.rag import KBRAG
+                from ada.memory.rag import KBRAG
 
                 if self.session is not None:
                     _tmpl = await KBRAG(self.session).fetch_eda_template(state.category)

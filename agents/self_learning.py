@@ -1,7 +1,7 @@
 """agents.self_learning — SelfLearningAgent (Day09 + Day 1 자동 KB 인덱싱).
 
 job 종료 시:
-    1) SelfLearningHarness.distill_from_job(job_id) — 사후 학습 (KB row 생성)
+    1) SelfLearningMemory.distill_from_job(job_id) — 사후 학습 (KB row 생성)
     2) Day 1 추가: distill 결과의 lesson_summary 가 있으면
        KBRAG.index_lesson 을 자동 호출해 pgvector 임베딩 색인.
 """
@@ -28,9 +28,9 @@ class SelfLearningAgent(BaseAgent):
 
             distill_result: dict | None = None
             try:
-                from ada.harness.distiller import SelfLearningHarness
+                from ada.memory.distiller import SelfLearningMemory
 
-                h = SelfLearningHarness(self.session)
+                h = SelfLearningMemory(self.session)
                 distill_result = await h.distill_from_job(state.job_id)
             except Exception as e:
                 self.logger.warning("distill_failed", error=str(e))
@@ -53,7 +53,7 @@ class SelfLearningAgent(BaseAgent):
             from sqlalchemy import select
 
             from ada.db.models import SelfLearningKB
-            from ada.harness.rag import KBRAG
+            from ada.memory.rag import KBRAG
 
             kb_ids: list = list(distill_result.get("created_kb_ids") or [])
             if not kb_ids:

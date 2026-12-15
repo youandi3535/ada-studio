@@ -22,10 +22,10 @@ async def _capture(error_message: str, stack_trace: str, source: str) -> None:
 def decay_kb() -> dict[str, int]:
     async def _do() -> dict[str, int]:
         from ada.db.session import AsyncSessionLocal
-        from ada.harness.distiller import SelfLearningHarness
+        from ada.memory.distiller import SelfLearningMemory
 
         async with AsyncSessionLocal() as s:
-            n = await SelfLearningHarness(s).decay_unused()
+            n = await SelfLearningMemory(s).decay_unused()
             return {"decayed": n}
 
     try:
@@ -44,10 +44,10 @@ def decay_kb() -> dict[str, int]:
 def retract_kb() -> dict[str, int]:
     async def _do() -> dict[str, int]:
         from ada.db.session import AsyncSessionLocal
-        from ada.harness.distiller import SelfLearningHarness
+        from ada.memory.distiller import SelfLearningMemory
 
         async with AsyncSessionLocal() as s:
-            n = await SelfLearningHarness(s).retract_low_confidence()
+            n = await SelfLearningMemory(s).retract_low_confidence()
             return {"retracted": n}
 
     try:

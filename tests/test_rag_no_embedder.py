@@ -6,7 +6,7 @@ import asyncio
 
 import numpy as np
 
-from ada.harness import rag
+from ada.memory import rag
 
 
 class _Session:

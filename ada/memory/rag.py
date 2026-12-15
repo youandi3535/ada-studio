@@ -1,4 +1,4 @@
-"""ada.harness.rag — pgvector 기반 RAG (Day09 Stack 3).
+"""ada.memory.rag — pgvector 기반 RAG (Day09 Stack 3).
 
 dataset_embeddings / intent_embeddings / lesson_embeddings 3 컬렉션.
 임베딩 모델: SentenceTransformer (KB 인용 R-501).
@@ -26,7 +26,7 @@ log = get_logger("rag")
 # ---------------------------------------------------------------------------
 # 기존엔 KBRAG 인스턴스마다 _embedder 를 따로 들어, 오류처리·KB검색이 KBRAG 를 매번 새로 만들 때마다
 # 1GB SentenceTransformer 를 재적재했다. 파이썬/torch 가 그 메모리를 OS 로 잘 반환하지 않아 RSS 가
-# 고수위로 래칫(ratchet)·단편화 → 하네스 워커가 컨테이너 한도까지 차오르던 근본 원인.
+# 고수위로 래칫(ratchet)·단편화 → guardian 워커가 컨테이너 한도까지 차오르던 근본 원인.
 # 모듈 전역에 1회만 로드해 모든 KBRAG(및 api/worker 전 프로세스)가 공유하면 작업셋이 평평해진다.
 # api 컨테이너는 멀티스레드라 동시 첫 로드 경합을 Lock 으로 막는다(double-checked locking).
 # 모델은 scripts/fetch_models.sh 로 models_cache 볼륨(HF_HOME)에 미리 받아 둔다(컨테이너는 오프라인).

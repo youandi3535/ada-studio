@@ -228,7 +228,7 @@ services:
     image: ghcr.io/youandi3535/ada-worker:latest
     container_name: ada-worker-harness
     restart: unless-stopped
-    # 하네스 메모리 바운딩. 싱글톤(②, ada/harness/rag.py)으로 임베더 '반복적재' 래칫은
+    # 하네스 메모리 바운딩. 싱글톤(②, ada/memory/rag.py)으로 임베더 '반복적재' 래칫은
     #   제거했으나, 오류수정 경로(LLM 패치·sandbox 검증)에 task 당 수십 MB 의 실제 anon 누수가 남아 한
     #   자식 안에서 계속 누적된다(관측: 약 20 task 에 anon 0.4→1.57GiB, file 캐시 아님). 누수 자체의 근본
     #   수정 전까지, leaky 워커 표준 처리대로 자식 프로세스를 주기 재생성해 메모리를 OS 로 완전 반환·바운딩.
