@@ -7,7 +7,7 @@
 # .dockerignore 위치: <repo>/.dockerignore  (Docker 가 자동 인식)
 #
 # Profile:
-#   core : postgres redis api frontend worker-pipeline worker-harness  (6개)
+#   core : postgres redis api frontend worker-pipeline worker-guardian  (6개)
 #
 # 파일 저장소 : Docker 볼륨 ada_files → /app/storage (api·worker-pipeline 만 연결)
 # 로컬 백업   : 저장소의 ../backups 폴더 → /app/backups (worker-pipeline 만 연결, 하루 1회 자동)
@@ -100,7 +100,7 @@ services:
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"
       MLFLOW_TRACKING_URI: "file:///app/models_cache/mlruns"   # MLflow 서버 없이 파일 기록 (R-201)
-      HF_HOME: /app/models_cache/hf   # 하네스 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
+      HF_HOME: /app/models_cache/hf   # 기억(KB) 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
       ADA_STORE_DIR: /app/storage
     extra_hosts:
       - "host.docker.internal:host-gateway"   # Linux 호환 (Windows/Mac은 자동)
@@ -193,7 +193,7 @@ services:
       #   .env 의 OLLAMA_BASE_URL 중복/불일치에 영향받지 않도록 api 와 동일하게 명시한다.
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"
-      HF_HOME: /app/models_cache/hf   # 하네스 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
+      HF_HOME: /app/models_cache/hf   # 기억(KB) 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
       ADA_STORE_DIR: /app/storage
       ADA_BACKUP_DIR: /app/backups   # 로컬 백업 (orchestrator/backup_tasks.py, 이 워커에서만 실행)
     extra_hosts:
@@ -220,19 +220,19 @@ services:
           memory: 1500M
     networks: [ada-net]
 
-  worker-harness:
+  worker-guardian:
     profiles: ["core"]
     build:
       context: ..
       dockerfile: docker/Dockerfile.worker
     image: ghcr.io/youandi3535/ada-worker:latest
-    container_name: ada-worker-harness
+    container_name: ada-worker-guardian
     restart: unless-stopped
-    # 하네스 메모리 바운딩. 싱글톤(②, ada/memory/rag.py)으로 임베더 '반복적재' 래칫은
+    # guardian 워커 RAM 상한. 싱글톤(②, ada/memory/rag.py)으로 임베더 '반복적재' 래칫은
     #   제거했으나, 오류수정 경로(LLM 패치·sandbox 검증)에 task 당 수십 MB 의 실제 anon 누수가 남아 한
     #   자식 안에서 계속 누적된다(관측: 약 20 task 에 anon 0.4→1.57GiB, file 캐시 아님). 누수 자체의 근본
     #   수정 전까지, leaky 워커 표준 처리대로 자식 프로세스를 주기 재생성해 메모리를 OS 로 완전 반환·바운딩.
-    #   글로벌 worker_max_memory_per_child(2GB, runner.py)는 2500M pipeline 기준이라 하네스엔 안 터지므로
+    #   글로벌 worker_max_memory_per_child(2GB, runner.py)는 2500M pipeline 기준이라 guardian 워커엔 안 터지므로
     #   이 워커만 per-worker 플래그로 강하게 덮어쓴다:
     #   --max-memory-per-child=1100000(KB,≈1.05GiB): 1차 바운드. anon 이 이 선을 넘으면 task 완료 후 자식
     #       재생성 → 메모리 완전 반환(다음 사이클 베이스 ~0.6GB 부터). 한도(2000M)와 ~0.9GB 간격이라 단일
@@ -242,7 +242,7 @@ services:
     # -B : Celery beat(주기 작업 트리거)를 이 워커 안에서 함께 돌린다(별도 beat 컨테이너 없음).
     #   beat 는 풀 자식이 아닌 별도 프로세스라 자식 재생성의 영향을 받지 않는다.
     #   일정 목록은 orchestrator/runner.py beat_schedule. 일정 파일은 /tmp 에 두어 /app 을 더럽히지 않는다.
-    command: celery -A orchestrator.runner worker -B -s /tmp/celerybeat-schedule -Q harness -c 1 -n harness@%h --max-memory-per-child=1100000 --max-tasks-per-child=12 --loglevel=info
+    command: celery -A orchestrator.runner worker -B -s /tmp/celerybeat-schedule -Q guardian -c 1 -n guardian@%h --max-memory-per-child=1100000 --max-tasks-per-child=12 --loglevel=info
     env_file: ../.env
     environment:
       CUDA_VISIBLE_DEVICES: ""
@@ -251,7 +251,7 @@ services:
       # .env 의 OLLAMA_BASE_URL 중복/불일치에 영향받지 않도록 api 와 동일하게 명시한다.
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"
-      HF_HOME: /app/models_cache/hf   # 하네스 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
+      HF_HOME: /app/models_cache/hf   # 기억(KB) 임베딩 모델 (scripts/fetch_models.sh 로 미리 받음)
     extra_hosts:
       - "host.docker.internal:host-gateway"   # Linux 호환 — 컨테이너에서 호스트 Ollama 호출용
     depends_on:

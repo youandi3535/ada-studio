@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================
-# scripts/fetch_models.sh — 하네스 임베딩 모델을 models_cache 볼륨에 한 번 받아 둔다
+# scripts/fetch_models.sh — 기억(KB) 임베딩 모델을 models_cache 볼륨에 한 번 받아 둔다
 #
 # 사용법 (저장소 루트에서, 처음 한 번 · 인터넷 필요):
 #   scripts/fetch_models.sh
@@ -15,7 +15,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/docker" || exit 1
 COMPOSE=(docker compose --env-file ../.env -f docker-compose.yml -f docker-compose.local.yml --profile core)
 
-"${COMPOSE[@]}" run --rm --no-deps -T -e HF_HUB_OFFLINE=0 worker-harness python - <<'PY'
+"${COMPOSE[@]}" run --rm --no-deps -T -e HF_HUB_OFFLINE=0 worker-guardian python - <<'PY'
 from huggingface_hub import snapshot_download
 
 from ada.memory.rag import EMBED_MODEL
@@ -29,7 +29,7 @@ print("받기 완료:", EMBED_MODEL)
 PY
 
 # 받은 모델로 실제 임베딩이 나오는지 오프라인으로 확인한다.
-"${COMPOSE[@]}" run --rm --no-deps -T worker-harness python - <<'PY'
+"${COMPOSE[@]}" run --rm --no-deps -T worker-guardian python - <<'PY'
 from ada.memory import rag
 
 vec = rag.KBRAG(session=None).embed("모델 확인용 문장")

@@ -2,7 +2,7 @@
 
 큐 토폴로지:
     pipeline  ← ada.pipeline.run / ada.pipeline.resume / ada.backup.*
-    harness   ← ada.harness.* (beat 는 worker-harness 안에서 -B 로 실행)
+    guardian   ← ada.guardian.* (beat 는 worker-guardian 안에서 -B 로 실행)
 """
 
 from __future__ import annotations
@@ -46,16 +46,16 @@ celery_app.conf.update(
     task_time_limit=settings.pipeline_timeout_min * 60,
     task_soft_time_limit=settings.pipeline_timeout_min * 60 - 60,
     # 워커가 시작될 때 추가 모듈을 import 해 task 데코레이터가 등록되도록 한다.
-    # 본 파일에 모든 task 가 있지 않으므로 (harness_tasks, backup_tasks 분리)
-    # 명시적으로 include 하지 않으면 worker-harness 가 task 미등록 상태로 idle 이 된다.
+    # 본 파일에 모든 task 가 있지 않으므로 (guardian_tasks, backup_tasks 분리)
+    # 명시적으로 include 하지 않으면 worker-guardian 이 task 미등록 상태로 idle 이 된다.
     include=[
-        "orchestrator.harness_tasks",
+        "orchestrator.guardian_tasks",
         "orchestrator.backup_tasks",
     ],
     task_routes={
         "ada.pipeline.run": {"queue": "pipeline"},
         "ada.pipeline.resume": {"queue": "pipeline"},
-        "ada.harness.*": {"queue": "harness"},
+        "ada.guardian.*": {"queue": "guardian"},
         "ada.backup.*": {"queue": "pipeline"},
     },
     # ── Celery Beat 주기 스케줄 ──────────────────────────────────────────
@@ -64,21 +64,21 @@ celery_app.conf.update(
     # backup-if-due: 로컬 백업 — 1시간마다 확인, 마지막 성공이 20시간 넘었으면 실행 (pipeline 큐)
     beat_schedule={
         "ada-kb-decay-daily": {
-            "task": "ada.harness.decay",
+            "task": "ada.guardian.decay",
             "schedule": 86400.0,  # 24시간
-            "options": {"queue": "harness"},
+            "options": {"queue": "guardian"},
         },
         "ada-kb-retract-daily": {
-            "task": "ada.harness.retract",
+            "task": "ada.guardian.retract",
             "schedule": 86400.0,  # 24시간
-            "options": {"queue": "harness"},
+            "options": {"queue": "guardian"},
         },
         # 정체 잡(hang/고아) 감시: running 인데 진행 멈춘 잡을 failed+failure_logs 로
         #   자동 기록 → 멈춤도 '오류'로 남긴다 (5분 주기).
         "ada-stalled-jobs-scan": {
-            "task": "ada.harness.stalled_jobs_scan",
+            "task": "ada.guardian.stalled_jobs_scan",
             "schedule": 300.0,  # 5분
-            "options": {"queue": "harness"},
+            "options": {"queue": "guardian"},
         },
         "ada-backup-if-due": {
             "task": "ada.backup.if_due",
@@ -424,12 +424,12 @@ def publish_progress(
         r.set(f"ada:progress:{job_id}", body, ex=3600)
     except Exception:  # noqa: BLE001
         pass
-    # '분석 활성' 신호(harness 양보용). 저사양 서버는 RAM(7.9GB)에 Ollama 모델(4.7GB)+
-    #   harness 임베더(~1GB)가 동시에 못 올라가 모델이 swap → prompt_eval 파국(86~222s). 분석이 도는
-    #   동안만 ada:analysis_active 를 refresh 하면, harness 태스크가 이를 보고 작업을 건너뛰어 RAM 을 분석에
+    # '분석 활성' 신호(guardian 양보용). 저사양 서버는 RAM(7.9GB)에 Ollama 모델(4.7GB)+
+    #   guardian 임베더(~1GB)가 동시에 못 올라가 모델이 swap → prompt_eval 파국(86~222s). 분석이 도는
+    #   동안만 ada:analysis_active 를 refresh 하면, guardian 태스크가 이를 보고 작업을 건너뛰어 RAM 을 분석에
     #   양보한다.
     #   비종단 진행마다 90s TTL 갱신(LLM 보간이 ~1s 마다 publish → 분석 중 만료 없음). 완료/실패 시 즉시
-    #   삭제해 harness 즉시 재개. 워커 사망 등 비정상 종료 시에도 TTL 만료로 자동 해제(영구 차단 방지).
+    #   삭제해 guardian 즉시 재개. 워커 사망 등 비정상 종료 시에도 TTL 만료로 자동 해제(영구 차단 방지).
     try:
         if pipeline_status in ("completed", "failed"):
             r.delete("ada:analysis_active")

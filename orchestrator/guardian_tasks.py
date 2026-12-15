@@ -1,4 +1,4 @@
-"""orchestrator.harness_tasks — Harness 큐 태스크(KB decay·retract, 정체 잡 감시).
+"""orchestrator.guardian_tasks — guardian 큐 태스크(KB decay·retract, 정체 잡 감시).
 
 beat 스케줄은 runner 의 ``celery_app.conf.beat_schedule`` 에 있다.
 """
@@ -12,13 +12,13 @@ from orchestrator.runner import celery_app
 
 
 async def _capture(error_message: str, stack_trace: str, source: str) -> None:
-    """harness 태스크 예외를 failure_logs 에 기록하는 내부 헬퍼(record_failure 는 예외를 내지 않는다)."""
+    """guardian 태스크 예외를 failure_logs 에 기록하는 내부 헬퍼(record_failure 는 예외를 내지 않는다)."""
     from ada.failures.record import record_failure
 
     await record_failure(error_message=error_message, stack_trace=stack_trace, source=source)
 
 
-@celery_app.task(name="ada.harness.decay", queue="harness")
+@celery_app.task(name="ada.guardian.decay", queue="guardian")
 def decay_kb() -> dict[str, int]:
     async def _do() -> dict[str, int]:
         from ada.db.session import AsyncSessionLocal
@@ -35,12 +35,12 @@ def decay_kb() -> dict[str, int]:
 
         from ada.core.logger import get_logger as _log
 
-        _log("harness_tasks").error("decay_kb_failed", error=str(e))
-        asyncio.run(_capture("decay_kb_failed: " + str(e), _tb.format_exc(), source="harness"))
+        _log("guardian_tasks").error("decay_kb_failed", error=str(e))
+        asyncio.run(_capture("decay_kb_failed: " + str(e), _tb.format_exc(), source="guardian"))
         return {"decayed": 0, "error": str(e)}
 
 
-@celery_app.task(name="ada.harness.retract", queue="harness")
+@celery_app.task(name="ada.guardian.retract", queue="guardian")
 def retract_kb() -> dict[str, int]:
     async def _do() -> dict[str, int]:
         from ada.db.session import AsyncSessionLocal
@@ -57,18 +57,18 @@ def retract_kb() -> dict[str, int]:
 
         from ada.core.logger import get_logger as _log
 
-        _log("harness_tasks").error("retract_kb_failed", error=str(e))
-        asyncio.run(_capture("retract_kb_failed: " + str(e), _tb.format_exc(), source="harness"))
+        _log("guardian_tasks").error("retract_kb_failed", error=str(e))
+        asyncio.run(_capture("retract_kb_failed: " + str(e), _tb.format_exc(), source="guardian"))
         return {"retracted": 0, "error": str(e)}
 
 
 def _analysis_active() -> bool:
     """분석이 진행 중이면 True — 정체 잡 감시가 분석 중에는 건너뛰도록(RAM 양보·활성 잡 보호) 쓴다.
 
-    저사양 서버(RAM 7.9GB)는 Ollama 모델(4.7GB)+harness 임베더가 동시에 못 올라가 모델이
+    저사양 서버(RAM 7.9GB)는 Ollama 모델(4.7GB)+guardian 임베더가 동시에 못 올라가 모델이
     swap → prompt_eval 파국. runner.publish_progress 가 분석 중 ada:analysis_active 를 90s TTL 로
     refresh 하므로, 그 키가 있으면 분석 중으로 보고 스캔을 건너뛴다. 키 없음/조회 실패 시엔 정상 수행.
-    TTL 만료로 비정상 종료 시에도 자동 해제 → harness 가 영구 차단되지 않는다.
+    TTL 만료로 비정상 종료 시에도 자동 해제 → guardian 이 영구 차단되지 않는다.
     """
     try:
         from orchestrator.runner import _get_redis
@@ -78,7 +78,7 @@ def _analysis_active() -> bool:
         return False
 
 
-@celery_app.task(name="ada.harness.stalled_jobs_scan", queue="harness")
+@celery_app.task(name="ada.guardian.stalled_jobs_scan", queue="guardian")
 def scan_stalled_jobs() -> dict[str, Any]:
     """정체 잡(running 인데 일정 시간 진행 없음)을 failed + failure_logs 로 자동 기록.
 
@@ -89,7 +89,7 @@ def scan_stalled_jobs() -> dict[str, Any]:
       활성 처리 중 task 는 time_limit 에서 강제 종료되므로, 그보다 오래 'running' 인 잡은 이미 고아이거나
       게이트에서 30분 이상 방치된 세션 → failed 처리해도 정상 진행 중인 잡을 죽이지 않는다.
 
-    분석 중에는 건너뛴다: (1) RAM 양보(harness child 재활용 트리거 회피), (2) 느리지만
+    분석 중에는 건너뛴다: (1) RAM 양보(guardian child 재활용 트리거 회피), (2) 느리지만
       정상 진행 중인 활성 잡을 watchdog 가 성급히 죽이지 않게. 분석 유휴 시 다음 폴에서 고아 잡 정리 재개.
     """
     if _analysis_active():
@@ -138,6 +138,6 @@ def scan_stalled_jobs() -> dict[str, Any]:
 
         from ada.core.logger import get_logger as _log
 
-        _log("harness_tasks").error("scan_stalled_jobs_failed", error=str(e))
-        asyncio.run(_capture("scan_stalled_jobs_failed: " + str(e), _tb.format_exc(), source="harness"))
+        _log("guardian_tasks").error("scan_stalled_jobs_failed", error=str(e))
+        asyncio.run(_capture("scan_stalled_jobs_failed: " + str(e), _tb.format_exc(), source="guardian"))
         return {"swept": 0, "error": str(e)}
