@@ -1,4 +1,4 @@
-"""ada.harness.distiller — SelfLearningHarness (Day09).
+"""ada.memory.distiller — SelfLearningMemory (Day09).
 
 성공/실패 job 을 self_learning_kb 5종(KB type) 로 증류.
 R-501 인용 강제 · R-502 confidence cap 0.95 · R-503 record_outcome
@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ada.core.logger import get_logger
 from ada.db.models import AgentRun, Job, JobDistillationLog, Model, SelfLearningKB
 
-log = get_logger("harness")
+log = get_logger("memory")
 
 CONFIDENCE_CAP = 0.95
 RETRACT_CONFIDENCE = 0.20
@@ -66,7 +66,7 @@ def _primary_metric(metrics: Any) -> dict[str, Any]:
     return {}
 
 
-class SelfLearningHarness:
+class SelfLearningMemory:
     """KB 증류·인용·감쇠·재교정 단일 진입점."""
 
     KB_TYPES = ("success_pattern", "recipe", "eda_template", "hpo_warm_start", "failure_lesson")

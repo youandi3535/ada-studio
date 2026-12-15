@@ -197,11 +197,11 @@ def test_resume_loop_does_not_exit_on_best_model():
 
 @pytest.mark.integration
 def test_celery_app_includes_task_modules():
-    """worker 시작 시 harness_tasks / backup_tasks 가 자동 import 되도록 include 설정."""
+    """worker 시작 시 guardian_tasks / backup_tasks 가 자동 import 되도록 include 설정."""
     from orchestrator.runner import celery_app
 
     include = list(celery_app.conf.include or [])
-    assert "orchestrator.harness_tasks" in include
+    assert "orchestrator.guardian_tasks" in include
     assert "orchestrator.backup_tasks" in include
 
 

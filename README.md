@@ -4,7 +4,7 @@
 
 - **분석**: 정형 머신러닝(`tabular_ml`) — 분류·회귀
 - **산출물**: PPT(`OUT-01`, .pptx) 하나
-- **뼈대**: LangGraph 파이프라인 + 하네스(자기학습 KB, 실패 기록)
+- **뼈대**: LangGraph 파이프라인 + 이를 감싸는 하네스(자기학습 기억·실패 기록·가드레일·주기 관리)
 - **실행**: localhost 에서 Docker 로 실행
 
 ## 팀
@@ -49,11 +49,12 @@ LangGraph 그래프([orchestrator/graph.py](orchestrator/graph.py))가 에이전
 
 | 구성 | 위치 | 하는 일 |
 |---|---|---|
-| 자기학습 KB | `ada/harness/`, `agents/self_learning.py` | 끝난 분석에서 교훈을 뽑아 KB 에 저장하고, 다음 분석에서 검색해 인용 |
+| 자기학습 기억(KB) | `ada/memory/`, `agents/self_learning.py` | 끝난 분석에서 교훈을 뽑아 KB 에 저장하고, 다음 분석에서 검색해 인용 |
 | 실패 기록 | `ada/failures/`, `orchestrator/runner.py` | 실패한 작업을 failed 로 표시한 뒤 오류를 가려(redact) `failure_logs` 에 남기고, 화면에 오류 기록 ID 를 보여 줌 |
 | 가드레일 | `ada/security/`, `agents/security_guard.py` | PII 마스킹, 입력 인젝션 검사, JSON 스키마 검증 |
+| 주기 관리(guardian) | `orchestrator/guardian_tasks.py`, `worker-guardian` | KB 감쇠·정리, 정체 작업 감시 (보안 기능 아님) |
 
-KB 감쇠·정리, 정체 작업 감시, 로컬 백업 같은 주기 작업은 `worker-harness` 안의 Celery beat 가 예약합니다.
+KB 감쇠·정리, 정체 작업 감시, 로컬 백업 같은 주기 작업은 `worker-guardian` 안의 Celery beat 가 예약합니다.
 
 ---
 
@@ -96,13 +97,13 @@ docker compose --env-file ../.env -f docker-compose.yml -f docker-compose.local.
 
 DB 마이그레이션은 api 가 시작할 때 자동으로 실행됩니다 (`alembic upgrade head`).
 
-처음 한 번, 하네스 기억 검색에 쓰는 임베딩 모델(약 1.1GB)을 받아 둡니다. 컨테이너는 오프라인(`HF_HUB_OFFLINE=1`)으로 돌아서 스스로 받지 않습니다.
+처음 한 번, 자기학습 기억(KB) 검색에 쓰는 임베딩 모델(약 1.1GB)을 받아 둡니다. 컨테이너는 오프라인(`HF_HUB_OFFLINE=1`)으로 돌아서 스스로 받지 않습니다.
 
 ```bash
 scripts/fetch_models.sh   # 저장소 루트에서, 인터넷 필요
 ```
 
-받지 않으면 분석은 그대로 되지만, 하네스의 기억 색인·검색은 건너뜁니다(로그 `rag_embedder_unavailable`).
+받지 않으면 분석은 그대로 되지만, 기억 색인·검색은 건너뜁니다(로그 `rag_embedder_unavailable`).
 
 ### 4. 컨테이너
 
@@ -113,7 +114,7 @@ scripts/fetch_models.sh   # 저장소 루트에서, 인터넷 필요
 | `ada-api` | FastAPI |
 | `ada-frontend` | Streamlit 화면 |
 | `ada-worker-pipeline` | 분석 파이프라인 실행, 로컬 백업 |
-| `ada-worker-harness` | 자기학습 KB·정체 작업 감시, 주기 작업 예약(beat) |
+| `ada-worker-guardian` | 주기 관리 작업자(보안 아님) — KB 감쇠·정리, 정체 작업 감시, 주기 작업 예약(beat) |
 
 업로드 파일·차트·모델·PPT 는 Docker 볼륨 `ada_files` 안의 로컬 폴더(`/app/storage`)에 저장됩니다 (`tools/file_store.py`).
 
@@ -139,12 +140,12 @@ scripts/restore_backup.sh backups/ada-db-<시각>.dump backups/ada-files-<시각
 - `frontend/` 는 컨테이너에 마운트돼 있어 브라우저 새로고침이면 반영됩니다.
 - `ada/`·`api/`(api 만)·`agents/`·`orchestrator/`·`pipelines/`·`tools/`·`outputs/`·`assets/` 도 마운트돼 있어 컨테이너를 재시작하면 반영됩니다:
   ```bash
-  docker restart ada-api ada-worker-pipeline ada-worker-harness
+  docker restart ada-api ada-worker-pipeline ada-worker-guardian
   ```
 - `requirements/`·`docker/Dockerfile.*`·`migrations/` 를 바꿨으면 다시 빌드합니다:
   ```bash
   docker compose --env-file ../.env -f docker-compose.yml -f docker-compose.local.yml \
-    --profile core up -d --build api worker-pipeline worker-harness
+    --profile core up -d --build api worker-pipeline worker-guardian
   ```
 
 ### 6. 종료
@@ -174,7 +175,7 @@ git push origin feat/{역할}-{주제}   # → PR → CI 통과 후 머지
 ## 폴더 구조
 
 ```
-ada/            핵심 모듈 — 설정·상태·DB·보안·하네스·실패 기록
+ada/            핵심 모듈 — 설정·상태·DB·보안·자기학습 기억(memory)·실패 기록
 agents/         에이전트 (BaseAgent 상속), gates/ 게이트, handlers/tabular/ 정형 ML 핸들러
 orchestrator/   LangGraph 그래프 + Celery 워커
 pipelines/      학습 파이프라인 (tabular_ml)

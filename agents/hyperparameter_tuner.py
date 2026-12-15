@@ -94,7 +94,7 @@ class HyperparameterTunerAgent(BaseAgent):
             # hpo_warm_start KB — 동일 카테고리 과거 best_params 를 모델별로 미리 조회(best-effort).
             _warm_map: dict[str, dict] = {}
             try:
-                from ada.harness.rag import KBRAG
+                from ada.memory.rag import KBRAG
 
                 if self.session is not None:
                     _warm_map = await KBRAG(self.session).fetch_warm_start_map(state.category)

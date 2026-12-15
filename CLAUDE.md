@@ -19,7 +19,7 @@
 
 - 분석: 정형 머신러닝(`tabular_ml`) 하나.
 - 산출물: PPT(`OUT-01`) 하나.
-- 뼈대: LangGraph 파이프라인(`orchestrator/`) + 하네스(자기학습 KB `ada/harness/`, 실패 기록 `ada/failures/`).
+- 뼈대: LangGraph 파이프라인(`orchestrator/`) + 이를 감싸는 하네스(자기학습 기억 `ada/memory/`, 실패 기록 `ada/failures/`, 주기 관리 `worker-guardian`).
 - 실행: 두 사람 모두 localhost 에서 Docker 로 실행 (README '로컬 실행').
 
 ## 2. 역할별 수정 허용 영역
@@ -155,14 +155,14 @@ git push origin feat/{역할}-{주제}
   `docker/docker-compose.yml` 이 원본 폴더를 컨테이너에 마운트한다. 파이썬은 이미 읽은 모듈을 다시 읽지 않으므로
   **컨테이너를 재시작**하면 반영된다(빌드 불필요):
   ```bash
-  docker restart ada-api ada-worker-pipeline ada-worker-harness
+  docker restart ada-api ada-worker-pipeline ada-worker-guardian
   ```
   실행 중인 워커가 반쯤 바뀐 코드를 읽을 수 있으니, 여러 파일을 고친 뒤에는 꼭 재시작하고 확인한다.
 - 다시 빌드가 필요한 것: `requirements/*.txt`, `docker/Dockerfile.*`, `migrations/` 변경:
   ```bash
   cd docker
   docker compose --env-file ../.env -f docker-compose.yml -f docker-compose.local.yml \
-    --profile core up -d --build api worker-pipeline worker-harness
+    --profile core up -d --build api worker-pipeline worker-guardian
   ```
 
 ### 9-2. 매 수정 후 (Claude 가 직접)

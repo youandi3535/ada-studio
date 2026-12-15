@@ -37,5 +37,5 @@ services:
         limits:
           memory: 2500M
 
-  worker-harness:
+  worker-guardian:
     <<: *local-worker

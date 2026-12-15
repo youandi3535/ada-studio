@@ -8,7 +8,7 @@
 - 분석 카테고리: `tabular_ml` (정형 머신러닝) 하나.
 - 산출물: `OUT-01` PPT(.pptx) 하나 — `outputs/ppt_v2.py` → `outputs/carriers/pptx_designer.py`.
 - 오케스트레이션: LangGraph 그래프 (`orchestrator/graph.py`) + Celery 워커 (`orchestrator/runner.py`).
-- 하네스: 자기학습 KB (`ada/harness/`) + 실패 기록 (`ada/failures/`).
+- 하네스(파이프라인을 감싸는 시스템 전체): 자기학습 기억 (`ada/memory/`) + 실패 기록 (`ada/failures/`) + 주기 관리 (`orchestrator/guardian_tasks.py`).
 
 ## R-001 ~ R-007 핵심
 
@@ -30,7 +30,7 @@
 - **R-202** Celery `worker_prefetch_multiplier=1` (Bulkhead).
 - **R-203** `is_best=True` 모델은 job 당 1개만 존재한다.
 
-## R-501 ~ R-505 자기학습 하네스
+## R-501 ~ R-505 자기학습 기억(KB)
 
 - **R-501** RAG 검색 결과를 쓰면 인용을 남긴다. 인용이 없으면 KB 비사용으로 표시한다.
 - **R-502** KB confidence 상한은 0.95 (KB 오염 방지).

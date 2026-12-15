@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # ============================================================
 # Dockerfile.worker  -  Celery 워커 이미지 (ML / 오케스트레이션)
-# worker-pipeline / worker-harness 가 이 한 이미지 공용
+# worker-pipeline / worker-guardian 이 이 한 이미지 공용
 # ============================================================
 
 # 로컬 백업용 pg_dump·pg_restore 를 DB 서버 이미지에서 그대로 가져온다 →

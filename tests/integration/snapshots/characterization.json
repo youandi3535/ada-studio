@@ -8,11 +8,11 @@
   ],
   "include": [
    "orchestrator.backup_tasks",
-   "orchestrator.harness_tasks"
+   "orchestrator.guardian_tasks"
   ],
   "routes": [
    "ada.backup.*",
-   "ada.harness.*",
+   "ada.guardian.*",
    "ada.pipeline.resume",
    "ada.pipeline.run"
   ]

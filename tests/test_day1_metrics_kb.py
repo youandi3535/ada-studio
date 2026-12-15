@@ -78,7 +78,7 @@ async def test_self_learning_auto_indexes_lessons(monkeypatch):
         async def scalar(self, *a, **k):
             return None
 
-    class FakeHarness:
+    class FakeMemory:
         def __init__(self, session):
             self.session = session
 
@@ -97,8 +97,8 @@ async def test_self_learning_auto_indexes_lessons(monkeypatch):
     # 모듈 패치
     import agents.self_learning as sl
 
-    monkeypatch.setattr("ada.harness.distiller.SelfLearningHarness", FakeHarness)
-    monkeypatch.setattr("ada.harness.rag.KBRAG", FakeRAG)
+    monkeypatch.setattr("ada.memory.distiller.SelfLearningMemory", FakeMemory)
+    monkeypatch.setattr("ada.memory.rag.KBRAG", FakeRAG)
 
     agent = SelfLearningAgent(session=FakeSession())  # type: ignore[arg-type]
     state = PipelineState(

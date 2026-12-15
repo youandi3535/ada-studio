@@ -40,7 +40,7 @@ echo "SHA256 (backup_catalog 의 값과 비교하세요):"
 shasum -a 256 "$DUMP_ABS" ${FILES_ABS:+"$FILES_ABS"} || true
 
 echo "앱 컨테이너 정지..."
-"${COMPOSE[@]}" stop api frontend worker-pipeline worker-harness
+"${COMPOSE[@]}" stop api frontend worker-pipeline worker-guardian
 
 echo "DB 복원..."
 "${COMPOSE[@]}" exec -T postgres sh -c \
@@ -53,5 +53,5 @@ if [[ -n "$FILES_ABS" ]]; then
 fi
 
 echo "앱 컨테이너 시작..."
-"${COMPOSE[@]}" up -d
+"${COMPOSE[@]}" up -d --remove-orphans
 echo "복원 완료."

@@ -583,7 +583,7 @@ class AnalysisProposerAgent(BaseGate):
         # 임시 세션을 열어 KB 활용 + KP9 인용 영속화를 보장한다.
         _past = []
         try:
-            from ada.harness.rag import KBRAG
+            from ada.memory.rag import KBRAG
 
             _own_sess = None
             sess = self.session
