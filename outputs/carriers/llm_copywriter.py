@@ -116,7 +116,6 @@ _SYSTEM_PROMPT = """\
 class LLMCopywriter(BaseAgent):
     """덱 전체 문장 1회 채움."""
 
-    uses_llm = True
     model_name = "claude-sonnet-4-6"  # 문장 품질이 본질 — haiku 대신 sonnet
     use_anthropic_api = True
 
@@ -162,7 +161,7 @@ class LLMCopywriter(BaseAgent):
             self.logger.warning("copywriter_llm_failed", error=str(e))
             return {}
 
-        parsed = self._parse_json(raw)
+        parsed = self._parse_json_object(raw)
         if not isinstance(parsed, dict) or not isinstance(parsed.get("slides"), dict):
             self.logger.warning("copywriter_unparsable", raw_head=(raw or "")[:200])
             return {}

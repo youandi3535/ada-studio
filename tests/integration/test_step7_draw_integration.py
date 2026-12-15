@@ -139,7 +139,7 @@ class TestLLMDesignerInstantiable:
 
         d = LLMDesigner()
         wrapped = '다음과 같이 선택했습니다.\n{"chosen_template": "kpi_cards", "nested": {"a": 1}}\n이상입니다.'
-        parsed = d._parse_json(wrapped)
+        parsed = d._parse_json_object(wrapped)
         assert parsed == {"chosen_template": "kpi_cards", "nested": {"a": 1}}
 
     def test_parse_json_truncated_returns_none(self):
@@ -147,5 +147,5 @@ class TestLLMDesignerInstantiable:
         from outputs.carriers.llm_designer import LLMDesigner
 
         d = LLMDesigner()
-        assert d._parse_json('{"chosen_template": "kpi_cards", "palette') is None
-        assert d._parse_json("") is None
+        assert d._parse_json_object('{"chosen_template": "kpi_cards", "palette') is None
+        assert d._parse_json_object("") is None

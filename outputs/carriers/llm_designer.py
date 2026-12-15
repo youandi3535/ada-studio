@@ -65,7 +65,6 @@ Return STRICT JSON only:
 class LLMDesigner(BaseAgent):
     """슬라이드 1장당 LLM 디자인 선택 1회."""
 
-    uses_llm = True
     model_name = "claude-haiku-4-5-20251001"  # 빠르고 저렴 — 디자인 선택은 가벼운 판단
     use_anthropic_api = True
 
@@ -135,7 +134,7 @@ class LLMDesigner(BaseAgent):
             self.logger.warning("designer_llm_failed", error=str(e), slide_id=slide.id)
             return self._fallback(candidates, reason=f"llm_call_failed: {e}")
 
-        parsed = self._parse_json(raw)
+        parsed = self._parse_json_object(raw)
         if not isinstance(parsed, dict):
             # 원문 머리를 남겨야 다음 진단이 즉시 가능 (2026-06-11 침묵 사고 교훈)
             self.logger.warning(

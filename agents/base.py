@@ -992,6 +992,14 @@ class BaseAgent(abc.ABC):
                     continue
         return self._parse_first_balanced_object(text)
 
+    def _parse_json_object(self, text: str) -> dict[str, Any] | None:
+        """객체({...}) 응답만 받는 호출용. _parse_json 이 객체가 아닌 값(예: 안쪽 배열)을 내면
+        괄호 짝이 맞는 첫 {...} 블록을 다시 찾는다."""
+        parsed = self._parse_json(text)
+        if isinstance(parsed, dict):
+            return parsed
+        return self._parse_first_balanced_object(text or "")
+
     @staticmethod
     def _parse_first_balanced_object(text: str) -> dict[str, Any] | None:
         """괄호 짝이 맞는 첫 {...} 블록을 파싱한다. 닫히지 않았으면(응답 잘림) None."""
