@@ -139,6 +139,9 @@ class BaseAgent(abc.ABC):
     #   rag_reader=True: self.session 으로 KB/RAG 를 읽어 '분석 결과 자체'를 바꾸는 에이전트.
     #     안전을 위해 env ADA_RAG_ENRICH=on 일 때만 세션이 주입된다(기본 off → 분석 무변경, A/B 검증 후 활성).
     uses_db_session: bool = False
+    # 진행률 구간표(runner.AGENT_PHASE_MAP)의 키 = 그래프 노드 이름. graph._add_agent_node 가 정한다.
+    #   그래프 밖에서 직접 부르면 None → 진행률을 내지 않는다.
+    progress_key: str | None = None
     rag_reader: bool = False
 
     def __init__(self, session: AsyncSession | None = None) -> None:
@@ -153,12 +156,6 @@ class BaseAgent(abc.ABC):
     @abc.abstractmethod
     async def __call__(self, state: PipelineState) -> PipelineState:
         """진입점."""
-
-    @staticmethod
-    def _agent_progress_key(class_name: str) -> str:
-        """ClassName → snake_case key for AGENT_PROGRESS_MAP."""
-        name = class_name.removesuffix("Agent")
-        return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
 
     # ==============================================================
     # Phase 1.2 — ReportContext 적립 표준 진입점
@@ -242,7 +239,7 @@ class BaseAgent(abc.ABC):
         try:
             from orchestrator.runner import AGENT_PHASE_MAP, agent_phase_progress, publish_progress
 
-            key = self._agent_progress_key(self.__class__.__name__)
+            key = self.progress_key
             if key in AGENT_PHASE_MAP and state.job_id:
                 self._progress_agent_key = key
                 publish_progress(state.job_id, key, progress=agent_phase_progress(key, "start"))

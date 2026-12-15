@@ -209,6 +209,17 @@ def safe_gate_node(agent_callable: Callable) -> Callable:
     return wrapped
 
 
+def _add_agent_node(g: Any, node_name: str, agent: Any, wrapper: Callable | None = None) -> None:
+    """에이전트를 그래프 노드로 등록하고, 노드 이름을 그 에이전트의 진행률 키로 정한다.
+
+    진행률 구간표(runner.AGENT_PHASE_MAP)는 노드 이름이 키다. 예전에는 클래스 이름에서 키를
+    추측해(EDAAgent → "e_d_a", AnalysisProposerAgent → "analysis_proposer") 9개 노드가
+    진행률을 하나도 내지 않았다. 노드 이름 하나를 기준으로 삼아 어긋날 수 없게 한다.
+    """
+    agent.progress_key = node_name
+    g.add_node(node_name, (wrapper or safe_node)(agent))
+
+
 # ---------------------------------------------------------------------------
 # 라우팅 함수
 # ---------------------------------------------------------------------------
@@ -294,37 +305,37 @@ def route_after_self_learning(state: PipelineState) -> str:
 # ---------------------------------------------------------------------------
 def build_graph(checkpointer: Any | None = None) -> Any:
     if StateGraph is None:
-        raise RuntimeError("langgraph 가 설치되지 않았습니다. pip install langgraph==0.1.5")
+        raise RuntimeError("langgraph 가 설치되지 않았습니다. pip install langgraph==0.3.34")
 
     g = StateGraph(PipelineState)
 
-    g.add_node("supervisor", safe_node(SupervisorAgent()))
-    g.add_node("intent_elicitor", safe_node(IntentElicitorAgent()))
-    g.add_node("data_profiler", safe_node(DataProfilerAgent()))
-    g.add_node("schema_validator", safe_node(SchemaValidatorAgent()))
-    g.add_node("gate_direction", safe_node(GATE_NODES["gate_direction"]()))
-    g.add_node("eda_agent", safe_node(EDAAgent()))
-    g.add_node("gate_methodology", safe_node(GATE_NODES["gate_methodology"]()))
-    g.add_node("preprocessing_strategist", safe_node(PreprocessingStrategistAgent()))
-    g.add_node("feature_engineer", safe_node(FeatureEngineerAgent()))
-    g.add_node("preprocessing_choice", safe_node(PreprocessingChoiceAgent()))
-    g.add_node("gate_model_strategy", safe_node(GATE_NODES["gate_model_strategy"]()))
-    g.add_node("model_selection", safe_node(ModelSelectionAgent()))
-    g.add_node("hyperparameter_tuner", safe_node(HyperparameterTunerAgent(n_trials=5, timeout_per_model_sec=60)))
-    g.add_node("training_executor", safe_node(TrainingExecutorAgent()))
-    g.add_node("training_monitor", safe_node(TrainingMonitorAgent()))
-    g.add_node("metrics_aggregator", safe_node(MetricsAggregatorAgent()))
-    g.add_node("gate_best_model", safe_node(GATE_NODES["gate_best_model"]()))
-    g.add_node("fine_tune_executor", safe_node(FineTuneExecutorAgent()))
-    g.add_node("eval_agent", safe_node(EvalAgent()))
-    g.add_node("explainability", safe_node(ExplainabilityAgent()))
-    g.add_node("insight", safe_node(InsightAgent()))
+    _add_agent_node(g, "supervisor", SupervisorAgent())
+    _add_agent_node(g, "intent_elicitor", IntentElicitorAgent())
+    _add_agent_node(g, "data_profiler", DataProfilerAgent())
+    _add_agent_node(g, "schema_validator", SchemaValidatorAgent())
+    _add_agent_node(g, "gate_direction", GATE_NODES["gate_direction"]())
+    _add_agent_node(g, "eda_agent", EDAAgent())
+    _add_agent_node(g, "gate_methodology", GATE_NODES["gate_methodology"]())
+    _add_agent_node(g, "preprocessing_strategist", PreprocessingStrategistAgent())
+    _add_agent_node(g, "feature_engineer", FeatureEngineerAgent())
+    _add_agent_node(g, "preprocessing_choice", PreprocessingChoiceAgent())
+    _add_agent_node(g, "gate_model_strategy", GATE_NODES["gate_model_strategy"]())
+    _add_agent_node(g, "model_selection", ModelSelectionAgent())
+    _add_agent_node(g, "hyperparameter_tuner", HyperparameterTunerAgent(n_trials=5, timeout_per_model_sec=60))
+    _add_agent_node(g, "training_executor", TrainingExecutorAgent())
+    _add_agent_node(g, "training_monitor", TrainingMonitorAgent())
+    _add_agent_node(g, "metrics_aggregator", MetricsAggregatorAgent())
+    _add_agent_node(g, "gate_best_model", GATE_NODES["gate_best_model"]())
+    _add_agent_node(g, "fine_tune_executor", FineTuneExecutorAgent())
+    _add_agent_node(g, "eval_agent", EvalAgent())
+    _add_agent_node(g, "explainability", ExplainabilityAgent())
+    _add_agent_node(g, "insight", InsightAgent())
     # Phase 2 통합: ReportArchitect 가 state.report_plan 채움.
     # silent-safe (실패해도 state.error 안 세우고 gate_outputs 로 통과).
-    g.add_node("report_architect", safe_node(ReportArchitectAgent()))
-    g.add_node("gate_outputs", safe_gate_node(GATE_NODES["gate_outputs"]()))
-    g.add_node("report_composer", safe_node(ReportComposerAgent()))
-    g.add_node("self_learning_dispatch", safe_node(SelfLearningAgent()))
+    _add_agent_node(g, "report_architect", ReportArchitectAgent())
+    _add_agent_node(g, "gate_outputs", GATE_NODES["gate_outputs"](), wrapper=safe_gate_node)
+    _add_agent_node(g, "report_composer", ReportComposerAgent())
+    _add_agent_node(g, "self_learning_dispatch", SelfLearningAgent())
 
     g.set_entry_point("supervisor")
 
