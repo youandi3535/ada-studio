@@ -640,6 +640,24 @@ def _get_file_meta(file_id: str | None) -> tuple[int | None, str | None]:
         return None, None
 
 
+async def _distill_after_terminal(job_id: str) -> None:
+    """종료 처리(상태 확정 → 산출물·모델 DB 저장)가 끝난 작업을 자기학습 기억(KB)에 증류한다.
+
+    그래프 안(self_learning_dispatch)에서 하면 job 상태가 아직 'running' 이고 models 행도 없어
+    success_pattern·recipe·hpo_warm_start·eda_template 이 하나도 생기지 않았다. 그래서 runner 가
+    완료 처리 맨 끝에서 부른다. 같은 job 의 중복 증류는 JobDistillationLog 가 막는다.
+    best-effort — 실패해도 완료 상태에는 영향 없음.
+    """
+    try:
+        from ada.db.session import AsyncSessionLocal
+        from agents.self_learning import distill_job_to_memory
+
+        async with AsyncSessionLocal() as session:
+            await distill_job_to_memory(session, job_id)
+    except Exception as e:  # noqa: BLE001 — 기억 쌓기 실패가 완료 처리를 되돌리면 안 된다
+        log.warning("distill_after_terminal_failed", job_id=job_id, error=str(e))
+
+
 async def _stage_eta_now(
     stage: str,
     file_size_bytes: int | None = None,
@@ -974,6 +992,7 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
             # 산출물/요청목록 + 모델 등록부 DB 영속화. 기능은 Redis/MLflow 로 동작하나 DB 기록 보완.
             await _persist_outputs_to_db(job_id, final_dict.get("requested_outputs"), final_dict.get("output_paths"))
             await _persist_models_to_db(job_id, final_dict.get("trained_models"), final_dict.get("best_model"))
+            await _distill_after_terminal(job_id)
         else:
             gate = final_dict.get("current_gate") or "gate_wait"
             publish_progress(
@@ -1347,6 +1366,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             # 재진행 완료 시에도 산출물/요청목록 + 모델 등록부 DB 영속화(교체 의미).
             await _persist_outputs_to_db(job_id, final_dict.get("requested_outputs"), final_dict.get("output_paths"))
             await _persist_models_to_db(job_id, final_dict.get("trained_models"), final_dict.get("best_model"))
+            await _distill_after_terminal(job_id)
         else:
             gate = final_dict.get("current_gate") or "gate_wait"
             publish_progress(
