@@ -16,9 +16,8 @@ G6 진입 전 호출돼 `state.report_plan` 을 채운다.
       report_plan=None 이면 carrier 가 legacy 폴백 (V2 → V1) 작동.
     - 단일 Skeleton 시 LLM 호출 스킵 — 비용 절감 + 응답 시간 단축.
 
-Skeleton 4종 완성 (ML · DL · Timeseries · Anomaly Pitch). 4 카테고리
-모두 자체 skeleton. Anomaly Pitch 는 6 도메인 (fraud/industrial_iot/system_logs/
-security/quality_control/medical) 자동 적응.
+등록된 Skeleton 은 outputs.architect.skeletons.SKELETON_NAMES 하나로만 판단한다
+(지금은 ML Pitch 1종 → LLM 재선정 없이 휴리스틱 결과를 그대로 쓴다).
 """
 
 from __future__ import annotations
@@ -29,9 +28,11 @@ from typing import Any
 
 from ada.core.state import PipelineState
 from agents.base import BaseAgent
+from outputs.architect.skeletons import SKELETON_NAMES
 
-# 허용 Skeleton — outputs/architect/skeletons/__init__.py 의 SKELETON_REGISTRY 키와 동기.
-ALLOWED_SKELETONS: tuple[str, ...] = ("ML Pitch", "DL Pitch", "Timeseries Pitch", "Anomaly Pitch")
+# 허용 Skeleton = 실제 등록부(SKELETON_REGISTRY) 키. 따로 적어 두면 어긋난다: 예전 목록은
+#   등록되지 않은 3종까지 4개라서 "2개 이상이면 LLM 재선정" 조건이 늘 참 → 매번 Opus 를 불렀다.
+ALLOWED_SKELETONS: tuple[str, ...] = SKELETON_NAMES
 
 SYSTEM_PROMPT = """당신은 컨설팅 보고서 설계자입니다.
 주어진 분석 컨텍스트(카테고리·청중·의도·데이터·모델 결과)를 보고
