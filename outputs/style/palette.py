@@ -1,6 +1,6 @@
 """outputs.style.palette — 카테고리·의미 컬러 (Phase 4, Part 8-3).
 
-VisualDNA 가 import 해서 사용. 단일 진실원.
+카테고리·의미 컬러의 단일 진실원.
 """
 
 from __future__ import annotations
@@ -34,14 +34,3 @@ def get_palette(category: str | None) -> dict[str, str]:
     if not category:
         return dict(DEFAULT_PALETTE)
     return dict(CATEGORY_PALETTE.get(category, DEFAULT_PALETTE))
-
-
-def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
-    """#RRGGBB → (R, G, B). python-pptx RGBColor 용."""
-    h = hex_color.lstrip("#")
-    if len(h) != 6:
-        return (0, 0, 0)
-    try:
-        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
-    except Exception:
-        return (0, 0, 0)

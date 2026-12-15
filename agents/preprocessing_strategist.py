@@ -197,7 +197,6 @@ SYSTEM_PROMPT = """당신은 시니어 데이터 엔지니어로서 데이터 �
 
 
 class PreprocessingStrategistAgent(BaseAgent):
-    uses_llm = True
     model_name = "claude-sonnet-4-6"
 
     async def _generate_plan(self, state: PipelineState) -> tuple[list, str, list]:

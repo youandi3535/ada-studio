@@ -22,7 +22,6 @@ _FIXED_PROPOSALS: list[dict[str, Any]] = [
 
 class OutputTypeSelectorAgent(BaseGate):
     gate_code = "G6"
-    uses_llm = False
     n_proposals = 1
 
     async def _propose(self, state: PipelineState) -> list[dict[str, Any]]:

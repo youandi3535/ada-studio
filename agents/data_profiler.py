@@ -49,7 +49,6 @@ _DOMAIN_SYSTEM_PROMPT = (
 class DataProfilerAgent(BaseAgent):
     """4-category common dispatcher."""
 
-    uses_llm = True
     model_name = "claude-sonnet-4-6"
     uses_db_session = True  # Job 카테고리/타깃 DB 영속(_persist_detection). additive·분석 무변경.
 

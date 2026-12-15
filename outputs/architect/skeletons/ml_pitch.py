@@ -63,10 +63,8 @@ from outputs.architect.skeleton_helpers import (
     select_top_eda_charts as _select_top_eda_charts,
 )
 from outputs.architect.substitution_manifest import (
-    TechStackItem,
     is_metric_compatible,
     resolve_slide,
-    resolve_tech_stack,
 )
 from outputs.context.schema import ReportContext
 from outputs.style.text_budget import (
@@ -74,7 +72,6 @@ from outputs.style.text_budget import (
 )
 
 SKELETON_NAME = "ML Pitch"
-
 
 
 # ==============================================================
@@ -147,8 +144,7 @@ def build_agenda(sections_titles: list[str]) -> SlideSpec:
 def build_tech_stack_slide(ctx: ReportContext) -> SlideSpec:
     """슬라이드 10 — EDA · 주요 변수 3 (ctx.eda.charts Top 3).
 
-    [재구성] '기술 스택' → 'EDA 주요 변수 3'. Tech Stack 책임은 S6 (_build_pain_points)
-    에서 substitution_manifest 기반으로 처리. 본 함수는 EDA-3 로 변경.
+    [재구성] '기술 스택' → 'EDA 주요 변수 3'. 기술 스택 슬라이드는 현재 만들지 않는다.
     함수 이름·ID 유지 (build() / 다른 skeleton 의 공통 헬퍼 import 호환).
     """
     charts = _select_top_eda_charts(ctx, n=3)
@@ -635,61 +631,6 @@ def _build_market_context(ctx: ReportContext) -> SlideSpec:
     )
 
 
-def _build_pain_points(ctx: ReportContext) -> SlideSpec:
-    """슬라이드 6 — 기술 스택 (카테고리 자동 적응).
-
-    이전 '현행 방식의 한계' 슬라이드 위치를 *Tech Stack* 으로 재구성.
-    substitution_manifest.resolve_tech_stack(category) 호출 — tabular_ml
-    표준 도구 4종 자동 채움. 2단 위계 (도구 이름 + 역할 1줄).
-    """
-    category = ctx.meta.category or "tabular_ml"
-    items: list[TechStackItem] = resolve_tech_stack(category)
-
-    # ctx.code.environment 의 실제 패키지 정보가 있으면 역할 뒤에 버전 부착
-    env_pkgs: dict[str, str] = {}
-    if ctx.code and getattr(ctx.code, "environment", None):
-        env_pkgs = ctx.code.environment.get("key_packages", {}) or {}
-
-    stack_items: list[tuple[str, str]] = []
-    for it in items:
-        role = it.role
-        # 정확 매치되는 패키지 버전이 있으면 표시
-        first_token = it.name.split("/")[0].strip().split(" ")[0].strip().lower()
-        for pkg, ver in env_pkgs.items():
-            if pkg.lower() == first_token and ver:
-                role = f"{role} · v{ver}"
-                break
-        stack_items.append((it.name, role))
-
-    # body_outline — legacy carrier 호환
-    body = [f"{name} · {role}" for name, role in stack_items]
-
-    py_ver = (env_pkgs.get("python") or
-              (ctx.code.environment.get("python") if ctx.code and ctx.code.environment else "") or "3.x")
-
-    return SlideSpec(
-        id="p2_pain",
-        section_id="problem",
-        layout="tech_stack_grid",
-        role="evidence",
-        so_what=f"본 분석은 {category} 표준 스택 ({len(stack_items)}개 도구) 으로 재현 가능 — Python {py_ver}",
-        title_ko="기술 스택",
-        body_outline=body,
-        parent_message_id="problem_root",
-        visual_spec=VisualSpec(
-            type="v28_tech_stack",
-            title="기술 스택",
-            spec={
-                "stack_items": stack_items,
-                "category": category,
-                "python_version": py_ver,
-            },
-        ),
-        speaker_notes_hint=(
-            "재현 가능성·신뢰성 어필. 표준 스택은 매니페스트(substitution_manifest)가 "
-            "단일 진실원."
-        ),
-    )
 def _build_alt_limits(ctx: ReportContext) -> SlideSpec:
     """슬라이드 7 — 분석 방법 흐름 + WHY 패널 (Option C).
 

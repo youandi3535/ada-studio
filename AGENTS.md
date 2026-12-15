@@ -54,5 +54,5 @@
 
 - **R-1001** Langfuse — 키가 설정돼 있으면 모든 LLM 호출을 trace 한다 (`ada/core/langfuse_client.py`).
 - **R-1002** LLM Guard — 사용자 입력은 PII·인젝션 검사를 통과한 뒤 그래프에 들어간다 (`agents/security_guard.py`).
-- **R-1005** Guardrails — JSON 응답은 스키마 검증을 거친다 (`ada/security/guardrails.py`).
+- **R-1005** (미구현) Guardrails — JSON 응답 스키마 검증. 지금은 `BaseAgent._parse_json()` 이 파싱만 하고 스키마는 검사하지 않는다.
 - **R-1006** FLAML warm-start 설정으로 HPO 를 시작한다 (`pipelines/tabular_ml/search_space.py`).

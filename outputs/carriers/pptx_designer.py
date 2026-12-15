@@ -56,8 +56,6 @@ except ImportError:
         return None
 
 
-# 한국어 폰트 — 자산 있으면 Pretendard, 없으면 Malgun Gothic
-KO = get_font_name()
 SLIDE_W = 33.867
 SLIDE_H = 19.05
 

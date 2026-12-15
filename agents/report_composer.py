@@ -20,8 +20,6 @@ _OUTPUT_KO: dict[str, str] = {
 
 
 class ReportComposerAgent(BaseAgent):
-    uses_llm = False
-
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
             requested = state.requested_outputs or list(GENERATORS.keys())

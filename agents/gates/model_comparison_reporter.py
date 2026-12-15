@@ -26,7 +26,6 @@ class ModelComparisonReporterAgent(BaseGate):
     """G5 — 학습된 모델 Top-2 비교 + 커스텀 옵션. LLM 호출 없음."""
 
     gate_code = "G5"
-    uses_llm = False
 
     async def _propose(self, state: PipelineState) -> list[dict[str, Any]]:
         objective_metric = {

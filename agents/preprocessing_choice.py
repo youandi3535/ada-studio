@@ -10,8 +10,6 @@ from agents.base import BaseAgent
 
 
 class PreprocessingChoiceAgent(BaseAgent):
-    uses_llm = False
-
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
             choice_required = any(s.get("needs_review") for s in (state.preprocessing_plan or []))

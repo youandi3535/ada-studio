@@ -23,7 +23,6 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-_HERO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "ada_hero.png")
 
 st.markdown(
     """

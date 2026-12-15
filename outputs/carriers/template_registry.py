@@ -138,18 +138,6 @@ class TemplateRegistry:
 REGISTRY = TemplateRegistry()
 
 
-def register(
-    name: str, *, fit: FitFn, tags: list[str] | None = None, min_score: float = 10.0
-) -> Callable[[DrawFn], DrawFn]:
-    """Decorator to register a draw function as a template."""
-
-    def deco(draw: DrawFn) -> DrawFn:
-        REGISTRY.register(name, draw, fit, tags, min_score)
-        return draw
-
-    return deco
-
-
 # ==============================================================
 # Common fit predicates - reusable building blocks
 # ==============================================================

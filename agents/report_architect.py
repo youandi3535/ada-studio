@@ -55,7 +55,6 @@ Skeleton 가이드:
 class ReportArchitectAgent(BaseAgent):
     """Skeleton 선정 + ReportPlan 빌드 노드."""
 
-    uses_llm = True
     model_name = "claude-opus-4-6"
     use_anthropic_api = True
 

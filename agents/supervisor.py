@@ -12,22 +12,8 @@ from agents.base import BaseAgent
 
 VALID_CATEGORIES = ("tabular_ml",)
 
-SYSTEM_PROMPT = """당신은 데이터 분석 파이프라인 입력 검증 전문가입니다.
-사용자가 제공한 데이터 카테고리, 타겟 컬럼, 자유 질문을 분석하여
-task 유형(classification/regression)을
-JSON 만 응답하세요.
-
-응답 형식 (반드시 이 키만 포함):
-{
-  "task": "classification",
-  "reason": "타겟 컬럼이 이진 분류(0/1)",
-  "confidence": 0.0~1.0
-}
-"""
-
 
 class SupervisorAgent(BaseAgent):
-    uses_llm = True
     model_name = "claude-sonnet-4-6"
     # rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.
     uses_db_session = True

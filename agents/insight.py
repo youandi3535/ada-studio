@@ -57,7 +57,6 @@ def _metric_names(state: PipelineState) -> list[str]:
 
 
 class InsightAgent(BaseAgent):
-    uses_llm = True
     model_name = "claude-opus-4-6"
     use_anthropic_api = True
 

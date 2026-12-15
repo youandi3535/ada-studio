@@ -129,13 +129,12 @@ class BaseAgent(abc.ABC):
     """모든 에이전트의 공통 베이스."""
 
     model_name: str = "claude-sonnet-4-6"
-    uses_llm: bool = True
     # True 로 설정한 에이전트는 use_ollama_for_analysis 설정과 무관하게
     # Anthropic API 를 우선 사용한다 (G4 모델 전략 이후 단계).
     use_anthropic_api: bool = False
     # self.session 주입 대상 표시(safe_node 가 보고 세션을 꽂아줌).
     #   uses_db_session=True: 그래프 실행 시 전용 DB 세션을 주입받아 self.session 으로 DB 읽기/쓰기 가능.
-    #     (data_profiler=Job 영속, self_learning=distillation/KB 성장 — 분석 동작 무변경·additive)
+    #     (data_profiler=Job 영속 — 분석 동작 무변경·additive)
     #   rag_reader=True: self.session 으로 KB/RAG 를 읽어 '분석 결과 자체'를 바꾸는 에이전트.
     #     안전을 위해 env ADA_RAG_ENRICH=on 일 때만 세션이 주입된다(기본 off → 분석 무변경, A/B 검증 후 활성).
     uses_db_session: bool = False

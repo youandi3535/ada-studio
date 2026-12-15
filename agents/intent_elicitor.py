@@ -52,7 +52,6 @@ def _default_spec_from_state(state: PipelineState) -> dict:
 
 
 class IntentElicitorAgent(BaseAgent):
-    uses_llm = True
     model_name = "claude-sonnet-4-6"
 
     async def __call__(self, state: PipelineState) -> PipelineState:

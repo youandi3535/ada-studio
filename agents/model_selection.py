@@ -45,7 +45,6 @@ data_profile, category, recipes 를 종합해 상위 3개 모델 후보를 JSON 
 
 
 class ModelSelectionAgent(BaseAgent):
-    uses_llm = True
     model_name = "claude-sonnet-4-6"
     use_anthropic_api = True
     # KB recipes 를 LLM 모델추천에 반영. rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.

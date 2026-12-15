@@ -22,8 +22,6 @@ class BaseGate(BaseAgent):
     #: 게이트당 제안 개수 (마스터 §3 — 보통 3)
     n_proposals: int = 3
 
-    uses_llm: bool = True
-
     async def _propose(self, state: PipelineState) -> list[dict[str, Any]]:
         """서브클래스 본문. ``[{id, title, rationale, score}, ...]`` 반환."""
         raise NotImplementedError

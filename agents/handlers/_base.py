@@ -17,15 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Protocol
-
-
-class HandlerProtocol(Protocol):
-    """카테고리 핸들러 모듈 시그니처 — 모두 선택 구현."""
-
-    # 각 함수는 모듈 레벨 함수 (클래스 아님)
-    # 미구현 시 dispatcher 가 sensible default 사용
-
+from typing import Any
 
 # (category, capability) -> callable
 HANDLER_REGISTRY: dict[str, dict[str, Callable[..., Any]]] = {
