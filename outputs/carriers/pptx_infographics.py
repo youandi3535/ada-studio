@@ -10,6 +10,7 @@ Templated infographic layouts that replace plain text slides:
 
 from __future__ import annotations
 
+from ada.core.intent_tags import strip_intent_tags
 from outputs.style.visual_kit import (
     GLYPHS,
     add_chevron,
@@ -695,17 +696,7 @@ def draw_thank_you_closing(slide, ctx, primary, accent, ink, muted):
     add_rect(slide, SLIDE_W * 0.35, SLIDE_H * 0.66, 6.0, 0.15, accent)
     # Footer info — 게이트 태그 suffix 제거 (S20 푸터가
     # "(주제: ... 데이터로 " 처럼 중간 절단되던 결함, cover 와 동일 규칙)
-    import re as _re
-
-    intent = (ctx.meta.user_intent or "분석 보고서").strip()
-    _m = _re.match(r"^(?:분석 방향|주제|방법론|모델 전략):\s*(.+)$", intent)
-    if _m:
-        intent = _m.group(1).strip()
-    _cut = _re.search(r"\s*\((?:분석 방향|주제|방법론|모델 전략):", intent)
-    if _cut:
-        intent = intent[: _cut.start()].strip()
-    if len(intent) > 50:
-        intent = intent[:49].rstrip() + "…"
+    intent = strip_intent_tags(ctx.meta.user_intent, max_len=50, empty_text="분석 보고서")
     add_text_box(
         slide,
         SLIDE_W * 0.35,

@@ -14,6 +14,7 @@ R-103/R-501 과 별개로, 산출물 품질 가드용.
 from __future__ import annotations
 
 import re
+from typing import Any
 
 # ──────────────────────────────────────────────────────────────────────
 # system_prompt 끝에 붙이는 한국어 강제 지시
@@ -75,6 +76,18 @@ def looks_non_korean(text: str, *, min_hangul: int = 3, max_han: int = 0) -> boo
     # 응답이 길고 한글이 거의 없으면 비한국어 (영어 단독 응답 등)
     if len(text) > 30 and hangul < min_hangul:
         return True
+    return False
+
+
+def has_non_korean_options(options: list[dict[str, Any]]) -> bool:
+    """게이트 제안 옵션 중 title/rationale 이 비한국어인 항목이 하나라도 있으면 True."""
+    for opt in options:
+        if not isinstance(opt, dict):
+            continue
+        for key in ("title", "rationale"):
+            v = opt.get(key)
+            if isinstance(v, str) and looks_non_korean(v):
+                return True
     return False
 
 

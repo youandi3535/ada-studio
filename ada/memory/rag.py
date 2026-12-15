@@ -70,6 +70,23 @@ def _load_shared_embedder() -> Any:
     return _EMBEDDER_SINGLETON
 
 
+_INSERT_LESSON_SQL = """
+    INSERT INTO lesson_embeddings (kb_id, target, embedding)
+    VALUES (:key, :target, CAST(:emb AS vector))
+    ON CONFLICT (kb_id) DO UPDATE
+        SET target    = EXCLUDED.target,
+            embedding = EXCLUDED.embedding
+"""
+_INSERT_INTENT_SQL = """
+    INSERT INTO intent_embeddings (job_id, target, embedding)
+    VALUES (:key, :target, CAST(:emb AS vector))
+"""
+_INSERT_DATASET_SQL = """
+    INSERT INTO dataset_embeddings (upload_id, target, embedding)
+    VALUES (:key, :target, CAST(:emb AS vector))
+"""
+
+
 class KBRAG:
     """pgvector 코사인 유사도 검색 + 인용 강제."""
 
@@ -227,47 +244,20 @@ class KBRAG:
         return out
 
     async def index_lesson(self, kb_id: Any, summary: str) -> None:
-        if self._skip_without_embedder("index_lesson"):
-            return
-        emb = self.embed(summary)
-        # ON CONFLICT (kb_id) DO UPDATE — 같은 kb_id 재색인 시 덮어쓰기 (중복 방지)
-        await self.session.execute(
-            text(
-                """
-            INSERT INTO lesson_embeddings (kb_id, target, embedding)
-            VALUES (:kb_id, :target, CAST(:emb AS vector))
-            ON CONFLICT (kb_id) DO UPDATE
-                SET target    = EXCLUDED.target,
-                    embedding = EXCLUDED.embedding
-            """
-            ),
-            {"kb_id": str(kb_id), "target": summary[:1000], "emb": str(emb)},
-        )
+        """교훈 요약을 lesson_embeddings 에 색인. 같은 kb_id 를 다시 색인하면 덮어쓴다."""
+        await self._insert_embedding("index_lesson", _INSERT_LESSON_SQL, kb_id, summary)
 
     async def index_intent(self, job_id: Any, intent_text: str) -> None:
-        if self._skip_without_embedder("index_intent"):
-            return
-        emb = self.embed(intent_text)
-        await self.session.execute(
-            text(
-                """
-            INSERT INTO intent_embeddings (job_id, target, embedding)
-            VALUES (:job_id, :target, CAST(:emb AS vector))
-            """
-            ),
-            {"job_id": str(job_id), "target": intent_text[:1000], "emb": str(emb)},
-        )
+        """분석 의도를 intent_embeddings 에 색인."""
+        await self._insert_embedding("index_intent", _INSERT_INTENT_SQL, job_id, intent_text)
 
     async def index_dataset(self, upload_id: Any, summary: str) -> None:
-        if self._skip_without_embedder("index_dataset"):
+        """데이터셋 요약을 dataset_embeddings 에 색인."""
+        await self._insert_embedding("index_dataset", _INSERT_DATASET_SQL, upload_id, summary)
+
+    async def _insert_embedding(self, action: str, sql: str, key: Any, target_text: str) -> None:
+        """target_text 를 임베딩해 sql(:key, :target, :emb)로 한 행 넣는다. 임베더가 없으면 건너뛴다."""
+        if self._skip_without_embedder(action):
             return
-        emb = self.embed(summary)
-        await self.session.execute(
-            text(
-                """
-            INSERT INTO dataset_embeddings (upload_id, target, embedding)
-            VALUES (:u, :t, CAST(:emb AS vector))
-            """
-            ),
-            {"u": str(upload_id), "t": summary[:1000], "emb": str(emb)},
-        )
+        emb = self.embed(target_text)
+        await self.session.execute(text(sql), {"key": str(key), "target": target_text[:1000], "emb": str(emb)})

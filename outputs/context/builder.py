@@ -20,6 +20,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from ada.core.metric_summary import normalize_metrics, pick_primary_metric
 from ada.core.state import PipelineState
 from outputs.context.schema import (
     REPORT_CONTEXT_VERSION,
@@ -282,32 +283,8 @@ def _augment_evaluation(ctx: ReportContext, state: PipelineState) -> None:
             return
         bm = state.best_model or {}
         metrics_raw = bm.get("metrics") or {}
-        metrics_norm: dict[str, dict[str, Any]] = {}
-        for k, v in metrics_raw.items():
-            if isinstance(v, (int, float)):
-                metrics_norm[str(k)] = {"value": float(v)}
-            elif isinstance(v, dict):
-                metrics_norm[str(k)] = {**v}
-            else:
-                metrics_norm[str(k)] = {"value": v}
-
-        # primary 추정
-        category = state.category or ""
-        preferred = {
-            "tabular_ml": ["auc", "roc_auc", "f1", "accuracy", "rmse", "mae"],
-        }.get(category, [])
-        primary_name = next((p for p in preferred if p in metrics_norm), None)
-        if not primary_name and metrics_norm:
-            primary_name = next(iter(metrics_norm))
-        primary: dict[str, Any] = {}
-        if primary_name:
-            primary = {
-                "name": primary_name,
-                "value": metrics_norm[primary_name].get("value"),
-                "direction": "lower_better"
-                if any(t in primary_name.lower() for t in ("rmse", "mae", "mape", "smape", "loss"))
-                else "higher_better",
-            }
+        metrics_norm = normalize_metrics(metrics_raw)
+        primary = pick_primary_metric(metrics_norm, state.category or "")
 
         eval_res = state.eval_result or {}
         ctx.evaluation = Evaluation(

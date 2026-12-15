@@ -135,7 +135,7 @@ class LLMDesigner(BaseAgent):
             self.logger.warning("designer_llm_failed", error=str(e), slide_id=slide.id)
             return self._fallback(candidates, reason=f"llm_call_failed: {e}")
 
-        parsed = self._parse_json_lenient(raw)
+        parsed = self._parse_json(raw)
         if not isinstance(parsed, dict):
             # 원문 머리를 남겨야 다음 진단이 즉시 가능 (2026-06-11 침묵 사고 교훈)
             self.logger.warning(
@@ -217,34 +217,6 @@ class LLMDesigner(BaseAgent):
                 for c in candidates
             ],
         }
-
-    def _parse_json_lenient(self, text: str) -> Any:
-        """JSON 앞뒤 잡설·코드펜스가 섞여도 첫 번째 균형 잡힌 {...} 블록을 추출.
-
-        한국어 가드가 system prompt 에 자동 부착되면서 모델이 JSON 앞에
-        한국어 설명을 붙이는 케이스 방어 (2026-06-11).
-        """
-        parsed = self._parse_json(text)
-        if isinstance(parsed, dict):
-            return parsed
-        if not text:
-            return None
-        start = text.find("{")
-        while start != -1:
-            depth = 0
-            for i in range(start, len(text)):
-                ch = text[i]
-                if ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        try:
-                            return json.loads(text[start : i + 1])
-                        except Exception:
-                            break
-            start = text.find("{", start + 1)
-        return None
 
     def _fallback(self, candidates: list[Any], reason: str) -> dict[str, Any]:
         """LLM 실패 시 휴리스틱 1위 사용."""

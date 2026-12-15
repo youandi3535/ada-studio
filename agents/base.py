@@ -969,6 +969,11 @@ class BaseAgent(abc.ABC):
         return re.sub(r"^```(?:json)?\s*|\s*```\s*$", "", text.strip(), flags=re.MULTILINE)
 
     def _parse_json(self, text: str) -> Any:
+        """LLM 응답에서 JSON 을 꺼낸다. 끝내 못 꺼내면 None.
+
+        1) 코드펜스를 떼고 그대로 파싱, 2) 최외곽 [...] → {...} 구간을 파싱,
+        3) 첫 번째로 괄호가 맞는 {...} 블록을 파싱한다(JSON 이 앞뒤 설명에 끼어 있을 때).
+        """
         text = self._strip_md_fence(text)
         try:
             return json.loads(text)
@@ -985,6 +990,26 @@ class BaseAgent(abc.ABC):
                     return json.loads(text[start : end + 1])
                 except Exception:
                     continue
+        return self._parse_first_balanced_object(text)
+
+    @staticmethod
+    def _parse_first_balanced_object(text: str) -> dict[str, Any] | None:
+        """괄호 짝이 맞는 첫 {...} 블록을 파싱한다. 닫히지 않았으면(응답 잘림) None."""
+        start = text.find("{")
+        while start != -1:
+            depth = 0
+            for i in range(start, len(text)):
+                ch = text[i]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            return json.loads(text[start : i + 1])
+                        except Exception:
+                            break
+            start = text.find("{", start + 1)
         return None
 
     def _spawn_insight_polish(

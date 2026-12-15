@@ -122,9 +122,14 @@ class TestValidate:
 class TestLenientParse:
     def test_wrapped_json(self):
         w = LLMCopywriter()
-        parsed = w._parse_json_lenient('서론입니다.\n{"slides": {"s1": {"title_ko": "제목"}}}\n끝.')
+        parsed = w._parse_json('서론입니다.\n{"slides": {"s1": {"title_ko": "제목"}}}\n끝.')
         assert parsed["slides"]["s1"]["title_ko"] == "제목"
 
     def test_truncated_returns_none(self):
         w = LLMCopywriter()
-        assert w._parse_json_lenient('{"slides": {"s1"') is None
+        assert w._parse_json('{"slides": {"s1"') is None
+
+    def test_two_blocks_returns_first_balanced_object(self):
+        """최외곽 구간 파싱이 실패해도 괄호 짝이 맞는 첫 블록을 꺼낸다."""
+        w = LLMCopywriter()
+        assert w._parse_json('설명 {"a": 1} 그리고 {"b": 2}') == {"a": 1}

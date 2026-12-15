@@ -42,6 +42,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ada.core.intent_tags import strip_intent_tags
 from outputs.architect.plan import (
     MessageNode,
     NarrativeThread,
@@ -523,25 +524,6 @@ def _build_hypothesis(ctx: ReportContext) -> SlideSpec:
         ),
         speaker_notes_hint="가설 3개를 명확히 — 검증은 슬라이드 15 에서 1:1 대응.",
     )
-def _strip_intent_tags(raw: str, max_len: int = 40) -> str:
-    """user_intent 의 게이트 태그(분석 방향:·주제:·방법론:·모델 전략:) 제거 + 길이 제한.
-
-    S6 분석 목적이 원문 통째로 들어가 잘리던 결함.
-    """
-    import re
-
-    s = (raw or "").strip()
-    if not s:
-        return "분석 과제"
-    m = re.match(r"^(?:분석 방향|주제|방법론|모델 전략)\s*:\s*(.+)$", s)
-    if m:
-        s = m.group(1).strip()
-    cut = re.search(r"\s*\((?:분석 방향|주제|방법론|모델 전략)\s*:", s)
-    if cut:
-        s = s[: cut.start()].strip()
-    if len(s) > max_len:
-        s = s[: max_len - 1].rstrip() + "…"
-    return s or "분석 과제"
 
 
 def _build_market_context(ctx: ReportContext) -> SlideSpec:
@@ -569,7 +551,7 @@ def _build_market_context(ctx: ReportContext) -> SlideSpec:
     use_case = ctx.domain.inferred_use_case or ctx.meta.user_intent or "분석 과제"
     # user_intent 원문 태그(분석방향:·주제:·방법론:·모델전략:) 제거 후
     # 핵심만 (S6 목적이 원문 통째 + 잘림으로 나오던 결함).
-    intent = _strip_intent_tags(ctx.meta.user_intent or use_case, 40)
+    intent = strip_intent_tags(ctx.meta.user_intent or use_case, max_len=40, empty_text="분석 과제")
     target = ctx.dataset.detected_target or "타겟"
     pm = ctx.evaluation.primary_metric or {}
     pm_name, pm_val = pm.get("name", "정확도"), pm.get("value")

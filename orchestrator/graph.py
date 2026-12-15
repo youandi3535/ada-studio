@@ -221,8 +221,18 @@ def _add_agent_node(g: Any, node_name: str, agent: Any, wrapper: Callable | None
 
 
 # ---------------------------------------------------------------------------
-# 라우팅 함수
+# 라우팅 함수 — 모두 state.error 가 있으면 "END" 로 보낸다
 # ---------------------------------------------------------------------------
+def _route_unless_error(next_node: str, name: str) -> Callable[[PipelineState], str]:
+    """오류가 있으면 "END", 없으면 언제나 next_node 로 보내는 라우터를 만든다."""
+
+    def route(state: PipelineState) -> str:
+        return "END" if _coerce_to_pipeline_state(state).error else next_node
+
+    route.__name__ = route.__qualname__ = name
+    return route
+
+
 def route_after_supervisor(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
@@ -249,11 +259,7 @@ def route_after_feature_engineer(state: PipelineState) -> str:
     return "gate_model_strategy"
 
 
-def route_after_metrics(state: PipelineState) -> str:
-    state = _coerce_to_pipeline_state(state)
-    if state.error:
-        return "END"
-    return "gate_best_model"
+route_after_metrics = _route_unless_error("gate_best_model", "route_after_metrics")
 
 
 def route_after_gate_best_model(state: PipelineState) -> str:
@@ -279,25 +285,13 @@ def route_after_eval(state: PipelineState) -> str:
     return "explainability"
 
 
-def route_after_g5(state: PipelineState) -> str:
-    state = _coerce_to_pipeline_state(state)
-    if state.error:
-        return "END"
-    return "report_composer"
+route_after_g5 = _route_unless_error("report_composer", "route_after_g5")
 
 
-def route_after_report_composer(state: PipelineState) -> str:
-    state = _coerce_to_pipeline_state(state)
-    if state.error:
-        return "END"
-    return "self_learning_dispatch"
+route_after_report_composer = _route_unless_error("self_learning_dispatch", "route_after_report_composer")
 
 
-def route_after_self_learning(state: PipelineState) -> str:
-    state = _coerce_to_pipeline_state(state)
-    if state.error:
-        return "END"
-    return "END"
+route_after_self_learning = _route_unless_error("END", "route_after_self_learning")
 
 
 # ---------------------------------------------------------------------------
