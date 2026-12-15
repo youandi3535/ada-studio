@@ -67,7 +67,7 @@ INTERRUPT_AFTER = list(GATE_NODES.keys())
 def _coerce_to_pipeline_state(state) -> PipelineState:
     """LangGraph resume 시 dict/AddableValuesDict 로 복원된 state 를 PipelineState 로 변환.
 
-    aupdate_state 후 ainvoke(None) 을 호출하면 LangGraph 가 체크포인트 값을
+    ainvoke(None) 으로 이어 실행하면 LangGraph 가 체크포인트 값을
     그대로 dict 로 넘길 수 있다. Pydantic 속성 접근(.job_id 등)이 깨지는 문제를 방지.
     """
     if isinstance(state, PipelineState):

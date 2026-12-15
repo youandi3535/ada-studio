@@ -21,7 +21,6 @@ class _TerminalGraph:
 
 @pytest.fixture()
 def call_order(monkeypatch):
-    import orchestrator.checkpoint as checkpoint
     import orchestrator.graph as graph
     import orchestrator.runner as runner
 
@@ -31,8 +30,6 @@ def call_order(monkeypatch):
         order.append(name)
 
     monkeypatch.setattr(graph, "build_graph", lambda checkpointer=None: _TerminalGraph())
-    monkeypatch.setattr(checkpoint, "load_checkpoint", lambda *a, **k: None, raising=False)
-    monkeypatch.setattr(checkpoint, "save_checkpoint", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(runner, "publish_progress", lambda *a, **k: None)
 
     async def _set_terminal(job_id, status, error=None):

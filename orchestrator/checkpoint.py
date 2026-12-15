@@ -1,21 +1,18 @@
-"""orchestrator.checkpoint — CompatMemorySaver + Redis cross-task 직렬화.
+"""orchestrator.checkpoint — CompatMemorySaver (프로세스 안 그래프 체크포인터).
 
 langgraph-checkpoint 2.x 는 aput(config, checkpoint, metadata, new_versions) 로
 4인수를 요구하지만, langgraph 0.2~0.3.x pregel 은 3인수(new_versions 없음)로 호출한다.
 CompatMemorySaver 가 new_versions 를 optional 로 만들어 버전 충돌을 해소한다.
 
-cross-task HITL (run_pipeline_task → resume_pipeline_task):
-- task 종료 시 storage/writes 를 pickle → base64 → Redis SET
-- 다음 task 시작 시 Redis 에서 복원 → CompatMemorySaver 에 주입
+게이트 멈춤(interrupt_after)에는 체크포인터가 필요해 한 번의 실행 안에서만 쓴다.
+게이트 뒤 재개는 runner 가 Redis ada:full_state 로 매번 새로 실행(fresh invocation)하므로
+체크포인트를 Redis 에 저장·복원하지 않는다. (예전 저장 코드는 값이 든 blobs 를 빠뜨려
+복원하면 늘 빈 상태였고, job 당 약 4.6MB 를 쓸모없이 차지했다.)
 """
 
 from __future__ import annotations
 
-import base64
-import pickle
 from typing import Any
-
-from ada.core.config import settings
 
 
 # ---------------------------------------------------------------------------
@@ -70,40 +67,3 @@ class CompatMemorySaver:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
-
-
-# ---------------------------------------------------------------------------
-# Redis 직렬화 헬퍼 (cross-task HITL)
-# ---------------------------------------------------------------------------
-def _get_redis():
-    import redis
-
-    return redis.Redis.from_url(settings.redis_url)
-
-
-_CHECKPOINT_TTL = 86400  # 24시간
-
-
-def save_checkpoint(saver: CompatMemorySaver, job_id: str) -> None:
-    """task 종료 시 MemorySaver 상태를 Redis 에 저장."""
-    try:
-        data = {
-            "storage": dict(saver.storage),
-            "writes": dict(saver.writes),
-        }
-        raw = base64.b64encode(pickle.dumps(data)).decode()
-        _get_redis().set(f"ada:checkpoint:{job_id}", raw, ex=_CHECKPOINT_TTL)
-    except Exception:  # noqa: BLE001
-        pass
-
-
-def load_checkpoint(saver: CompatMemorySaver, job_id: str) -> None:
-    """task 시작 시 Redis 에서 MemorySaver 상태 복원."""
-    try:
-        raw = _get_redis().get(f"ada:checkpoint:{job_id}")
-        if raw:
-            data = pickle.loads(base64.b64decode(raw))
-            saver.storage.update(data.get("storage", {}))
-            saver.writes.update(data.get("writes", {}))
-    except Exception:  # noqa: BLE001
-        pass
