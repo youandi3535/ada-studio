@@ -43,18 +43,6 @@ def get_langfuse_client() -> Any | None:
         return None
 
 
-def trace(name: str, **metadata: Any) -> Any | None:
-    """편의 — 새 trace 시작 (없으면 None)."""
-    client = get_langfuse_client()
-    if client is None:
-        return None
-    try:
-        return client.trace(name=name, metadata=metadata)
-    except Exception as e:
-        _log.warning("langfuse_trace_failed", error=str(e))
-        return None
-
-
 def verify_connection() -> dict[str, Any]:
     """Day 3 — Langfuse 서버 도달성 검증. 헬스 endpoint 또는 keys 핑.
 

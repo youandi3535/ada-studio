@@ -18,8 +18,6 @@ CATEGORY_OBJECTIVE = {
 
 
 class MetricsAggregatorAgent(BaseAgent):
-    uses_llm = False
-
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
             metric_key, direction = CATEGORY_OBJECTIVE.get(state.category, ("val_f1", "max"))

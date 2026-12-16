@@ -1,4 +1,4 @@
-"""ada.security.guardrails — LLM Guard + Guardrails AI + Day 4 PII anonymize/re-attach.
+"""ada.security.guardrails — PII anonymize/re-attach and insight citation checks.
 
 [Intent separation - difference from ada.security.redactor]
     PIIAnonymizer (this file) : BIDIRECTIONAL. preserves mapping -> reattach() possible.
@@ -10,8 +10,6 @@
     Shared regex: ada.security._pii_patterns (L3.2).
 
 Core functions:
-    llm_guard_input(text)         - input prompt scan (R-1002, regex fallback)
-    guardrails_validate(text)     - JSON schema check (R-1005, pydantic fallback)
     PIIAnonymizer                  - Day 4: anonymize->replace->re-attach pipeline
     insight_must_cite(text, ...)  - Day 8: insight numeric citation enforcement
 """
@@ -19,7 +17,6 @@ Core functions:
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -37,52 +34,7 @@ def _token(kind: str, payload: str) -> str:
 
 
 # ==============================================================
-# 1) LLM Guard input scan
-# ==============================================================
-def llm_guard_input(text: str) -> dict[str, Any]:
-    """R-1002 - LLM Guard input scan. Falls back to SecurityGuardAgent if not installed."""
-    try:
-        from llm_guard import scan_prompt  # type: ignore
-        from llm_guard.input_scanners import (  # type: ignore
-            Anonymize,
-            PromptInjection,
-            TokenLimit,
-        )
-
-        scanners = [PromptInjection(), TokenLimit(limit=4000), Anonymize()]
-        sanitized, results, _ = scan_prompt(scanners, text)
-        all_valid = all(v for v in results.values())
-        return {"safe": all_valid, "sanitized": sanitized, "results": results}
-    except Exception:
-        from agents.security_guard import SecurityGuardAgent
-
-        verdict = SecurityGuardAgent.scan_text(text)
-        return {"safe": verdict["safe"], "sanitized": text, "results": {"fallback": verdict["safe"]}}
-
-
-# ==============================================================
-# 2) Guardrails AI JSON validation
-# ==============================================================
-def guardrails_validate(text: str, schema: dict[str, Any] | None = None) -> dict[str, Any]:
-    """R-1005 - Guardrails AI JSON schema check. Pydantic fallback if not installed."""
-    try:
-        data = json.loads(text)
-        if schema:
-            try:
-                from pydantic import create_model  # noqa: F401
-
-                missing = [k for k in schema.get("required", []) if k not in data]
-                if missing:
-                    return {"valid": False, "error": f"missing keys: {missing}"}
-            except Exception:
-                pass
-        return {"valid": True, "data": data}
-    except Exception as e:
-        return {"valid": False, "error": str(e)}
-
-
-# ==============================================================
-# 3) Day 4 - PII Anonymize / Re-attach pipeline
+# 1) PII anonymize / re-attach pipeline
 # ==============================================================
 class PIIAnonymizer:
     """Mask PII in uploaded DataFrame + free text.
@@ -175,7 +127,7 @@ class PIIAnonymizer:
 
 
 # ==============================================================
-# 4) Day 8 - InsightAgent guardrails (numeric citation + Korean)
+# 2) InsightAgent guardrails (numeric citation + Korean)
 # ==============================================================
 HANGUL_RE = re.compile(r"[\uac00-\ud7a3]")
 NUM_RE = re.compile(r"-?\d+(?:[.,]\d+)?\s*%?")

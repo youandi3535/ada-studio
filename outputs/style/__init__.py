@@ -8,6 +8,6 @@
 """
 
 from outputs.style.classification import classification_treatment  # noqa: F401
-from outputs.style.iconography import get_category_icons, lucide_icon_name  # noqa: F401
+from outputs.style.iconography import lucide_icon_name  # noqa: F401
 from outputs.style.palette import CATEGORY_PALETTE, SEMANTIC_COLORS, get_palette  # noqa: F401
 from outputs.style.typography import TYPOGRAPHY  # noqa: F401

@@ -129,16 +129,18 @@ class BaseAgent(abc.ABC):
     """모든 에이전트의 공통 베이스."""
 
     model_name: str = "claude-sonnet-4-6"
-    uses_llm: bool = True
     # True 로 설정한 에이전트는 use_ollama_for_analysis 설정과 무관하게
     # Anthropic API 를 우선 사용한다 (G4 모델 전략 이후 단계).
     use_anthropic_api: bool = False
     # self.session 주입 대상 표시(safe_node 가 보고 세션을 꽂아줌).
     #   uses_db_session=True: 그래프 실행 시 전용 DB 세션을 주입받아 self.session 으로 DB 읽기/쓰기 가능.
-    #     (data_profiler=Job 영속, self_learning=distillation/KB 성장 — 분석 동작 무변경·additive)
+    #     (data_profiler=Job 영속 — 분석 동작 무변경·additive)
     #   rag_reader=True: self.session 으로 KB/RAG 를 읽어 '분석 결과 자체'를 바꾸는 에이전트.
     #     안전을 위해 env ADA_RAG_ENRICH=on 일 때만 세션이 주입된다(기본 off → 분석 무변경, A/B 검증 후 활성).
     uses_db_session: bool = False
+    # 진행률 구간표(runner.AGENT_PHASE_MAP)의 키 = 그래프 노드 이름. graph._add_agent_node 가 정한다.
+    #   그래프 밖에서 직접 부르면 None → 진행률을 내지 않는다.
+    progress_key: str | None = None
     rag_reader: bool = False
 
     def __init__(self, session: AsyncSession | None = None) -> None:
@@ -153,12 +155,6 @@ class BaseAgent(abc.ABC):
     @abc.abstractmethod
     async def __call__(self, state: PipelineState) -> PipelineState:
         """진입점."""
-
-    @staticmethod
-    def _agent_progress_key(class_name: str) -> str:
-        """ClassName → snake_case key for AGENT_PROGRESS_MAP."""
-        name = class_name.removesuffix("Agent")
-        return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
 
     # ==============================================================
     # Phase 1.2 — ReportContext 적립 표준 진입점
@@ -242,7 +238,7 @@ class BaseAgent(abc.ABC):
         try:
             from orchestrator.runner import AGENT_PHASE_MAP, agent_phase_progress, publish_progress
 
-            key = self._agent_progress_key(self.__class__.__name__)
+            key = self.progress_key
             if key in AGENT_PHASE_MAP and state.job_id:
                 self._progress_agent_key = key
                 publish_progress(state.job_id, key, progress=agent_phase_progress(key, "start"))
@@ -973,6 +969,11 @@ class BaseAgent(abc.ABC):
         return re.sub(r"^```(?:json)?\s*|\s*```\s*$", "", text.strip(), flags=re.MULTILINE)
 
     def _parse_json(self, text: str) -> Any:
+        """LLM 응답에서 JSON 을 꺼낸다. 끝내 못 꺼내면 None.
+
+        1) 코드펜스를 떼고 그대로 파싱, 2) 최외곽 [...] → {...} 구간을 파싱,
+        3) 첫 번째로 괄호가 맞는 {...} 블록을 파싱한다(JSON 이 앞뒤 설명에 끼어 있을 때).
+        """
         text = self._strip_md_fence(text)
         try:
             return json.loads(text)
@@ -989,6 +990,34 @@ class BaseAgent(abc.ABC):
                     return json.loads(text[start : end + 1])
                 except Exception:
                     continue
+        return self._parse_first_balanced_object(text)
+
+    def _parse_json_object(self, text: str) -> dict[str, Any] | None:
+        """객체({...}) 응답만 받는 호출용. _parse_json 이 객체가 아닌 값(예: 안쪽 배열)을 내면
+        괄호 짝이 맞는 첫 {...} 블록을 다시 찾는다."""
+        parsed = self._parse_json(text)
+        if isinstance(parsed, dict):
+            return parsed
+        return self._parse_first_balanced_object(text or "")
+
+    @staticmethod
+    def _parse_first_balanced_object(text: str) -> dict[str, Any] | None:
+        """괄호 짝이 맞는 첫 {...} 블록을 파싱한다. 닫히지 않았으면(응답 잘림) None."""
+        start = text.find("{")
+        while start != -1:
+            depth = 0
+            for i in range(start, len(text)):
+                ch = text[i]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            return json.loads(text[start : i + 1])
+                        except Exception:
+                            break
+            start = text.find("{", start + 1)
         return None
 
     def _spawn_insight_polish(

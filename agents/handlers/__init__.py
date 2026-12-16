@@ -9,7 +9,6 @@
 
 from agents.handlers._base import (  # noqa: F401
     HANDLER_REGISTRY,
-    HandlerProtocol,
     get_handler,
     register_handler,
 )

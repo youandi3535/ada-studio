@@ -1,8 +1,6 @@
 """outputs.localization.korean — 한국어 포맷·종결어미 (Phase 5, Part 12-2).
 
 기능:
-    - 만/억/조 단위 자동 변환
-    - 통화 (₩ vs 만 원)
     - 날짜 (YYYY-MM-DD / YYYY년 M월 D일)
     - 종결어미 일관성 강제 (~합니다 / ~한다 / ~드립니다)
     - 숫자·명사 띄어쓰기 ("12 건" → "12건")
@@ -17,52 +15,9 @@ from datetime import datetime
 # ==============================================================
 
 
-def format_number_ko(value: int | float | None, *, prefer_unit: bool = True) -> str:
-    """1만 미만 그대로, 1만 이상 '1.2만/3.4억/4.5조' 단위.
-
-    Args:
-        prefer_unit: True 면 단위 변환, False 면 1,000,000 콤마 포맷.
-    """
-    if value is None:
-        return "-"
-    try:
-        v = float(value)
-    except Exception:
-        return str(value)
-    if not prefer_unit:
-        if abs(v) >= 10000 and v.is_integer():
-            return f"{int(v):,}"
-        return f"{v:,.2f}" if v % 1 else f"{int(v):,}"
-    av = abs(v)
-    if av >= 1_0000_0000_0000:  # 1조
-        return f"{v / 1_0000_0000_0000:.1f}조"
-    if av >= 1_0000_0000:  # 1억
-        return f"{v / 1_0000_0000:.1f}억"
-    if av >= 10000:  # 1만
-        return f"{v / 10000:.1f}만"
-    if v.is_integer():
-        return f"{int(v):,}"
-    return f"{v:.2f}"
-
-
 # ==============================================================
 # 통화
 # ==============================================================
-
-
-def format_currency_ko(value: int | float | None, *, unit: str = "원", use_man: bool = True) -> str:
-    """1,200,000원 → '₩1,200,000' or '120만 원'."""
-    if value is None:
-        return "-"
-    try:
-        v = float(value)
-    except Exception:
-        return str(value)
-    if use_man and abs(v) >= 10000:
-        return f"{format_number_ko(v)} {unit}"
-    if v.is_integer():
-        return f"₩{int(v):,}"
-    return f"₩{v:,.0f}"
 
 
 # ==============================================================
@@ -80,18 +35,6 @@ def format_date_ko(value: datetime | str | None, *, style: str = "iso") -> str:
     if style == "korean":
         return f"{dt.year}년 {dt.month}월 {dt.day}일"
     return dt.strftime("%Y-%m-%d")
-
-
-def format_datetime_ko(value: datetime | str | None, *, style: str = "iso") -> str:
-    """ISO 또는 한국어."""
-    if value is None:
-        return "-"
-    dt = _coerce_dt(value)
-    if dt is None:
-        return str(value)
-    if style == "korean":
-        return f"{dt.year}년 {dt.month}월 {dt.day}일 {dt.hour:02d}:{dt.minute:02d}"
-    return dt.strftime("%Y-%m-%d %H:%M")
 
 
 def _coerce_dt(value):

@@ -48,8 +48,6 @@ def test_base_agent_has_current_job_id_field():
     from agents.base import BaseAgent
 
     class DummyAgent(BaseAgent):
-        uses_llm = False
-
         async def __call__(self, state):  # type: ignore[override]
             pass
 
@@ -68,8 +66,6 @@ def test_log_agent_run_sets_current_job_id():
     captured = []
 
     class TestAgent(BaseAgent):
-        uses_llm = False
-
         async def __call__(self, state):  # type: ignore[override]
             async with self.log_agent_run(state):
                 captured.append(self._current_job_id)

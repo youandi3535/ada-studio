@@ -19,9 +19,6 @@ from outputs.style.palette import get_palette
 
 _MPL_READY = False
 
-# 막대/카테고리용 distinct 색 팔레트 (구분 잘 되게)
-_PALETTE = ["#185FA5", "#1D9E75", "#D85A30", "#7F77DD", "#BA7517", "#D4537E", "#0F6E56", "#993C1D"]
-
 
 def _ensure_matplotlib() -> Any | None:
     """matplotlib import + 한국어 폰트 폴백 설정. 실패 시 None."""

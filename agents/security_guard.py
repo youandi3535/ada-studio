@@ -33,8 +33,6 @@ INJECTION_PATTERNS = [
 class SecurityGuardAgent(BaseAgent):
     """그래프 외부 hook + 그래프 내부 노드 양쪽에서 호출 가능."""
 
-    uses_llm = False
-
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
             text = state.user_intent or state.user_question or ""

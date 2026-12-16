@@ -19,7 +19,6 @@ from agents.base import BaseAgent
 
 
 class ExplainabilityAgent(BaseAgent):
-    uses_llm = False
     SAMPLE_SIZE = 1000
 
     async def __call__(self, state: PipelineState) -> PipelineState:

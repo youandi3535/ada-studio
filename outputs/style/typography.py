@@ -14,7 +14,3 @@ TYPOGRAPHY: dict[str, dict[str, object]] = {
     "kpi_unit": {"family": "Pretendard", "size_pt": 14, "weight": 500, "leading": 1.0},
     "code": {"family": "JetBrains Mono", "size_pt": 11, "weight": 400, "leading": 1.4},
 }
-
-# 폴백 폰트 — Pretendard 미설치 시 시스템 폰트
-FALLBACK_KO = ("Pretendard", "Noto Sans KR", "맑은 고딕", "Malgun Gothic", "sans-serif")
-FALLBACK_MONO = ("JetBrains Mono", "Consolas", "D2Coding", "monospace")

@@ -146,22 +146,22 @@ class TestSmokeRender:
 class TestVisualFixes20260612:
     """운영 첫 덱 결함 회귀 — cover 제목 폭발 / 문장 절단 / chevron 반복."""
 
-    def test_display_intent_strips_tags(self):
-        from outputs.carriers.pptx_designer import _display_intent
+    def test_strip_intent_tags_strips_tags(self):
+        from ada.core.intent_tags import strip_intent_tags
 
         raw = "분석 방향: 고객 가치 예측: 생존자 분류 (주제: 이커머스 인사이트) (방법론: 앙상블) (모델 전략: 부스팅)"
-        assert _display_intent(raw) == "고객 가치 예측: 생존자 분류"
+        assert strip_intent_tags(raw, max_len=60, empty_text="분석 보고서") == "고객 가치 예측: 생존자 분류"
 
-    def test_display_intent_plain_passthrough(self):
-        from outputs.carriers.pptx_designer import _display_intent
+    def test_strip_intent_tags_plain_passthrough(self):
+        from ada.core.intent_tags import strip_intent_tags
 
-        assert _display_intent("타이타닉 생존 분석") == "타이타닉 생존 분석"
-        assert _display_intent("") == "분석 보고서"
+        assert strip_intent_tags("타이타닉 생존 분석", max_len=60, empty_text="분석 보고서") == "타이타닉 생존 분석"
+        assert strip_intent_tags("", max_len=60, empty_text="분석 보고서") == "분석 보고서"
 
-    def test_display_intent_truncates(self):
-        from outputs.carriers.pptx_designer import _display_intent
+    def test_strip_intent_tags_truncates(self):
+        from ada.core.intent_tags import strip_intent_tags
 
-        out = _display_intent("가" * 100, max_len=44)
+        out = strip_intent_tags("가" * 100, max_len=44, empty_text="분석 보고서")
         assert len(out) <= 44
 
     def test_cover_title_size_shrinks(self):

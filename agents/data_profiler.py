@@ -49,7 +49,6 @@ _DOMAIN_SYSTEM_PROMPT = (
 class DataProfilerAgent(BaseAgent):
     """4-category common dispatcher."""
 
-    uses_llm = True
     model_name = "claude-sonnet-4-6"
     uses_db_session = True  # Job 카테고리/타깃 DB 영속(_persist_detection). additive·분석 무변경.
 
@@ -384,7 +383,7 @@ class DataProfilerAgent(BaseAgent):
         도착하므로 별도 처리 (첫 컬럼 + 컬럼 5개 단위 publish).
 
         Redis 키: ``ada:domain_partial:{job_id}`` (TTL 600s)
-        Pub channel: ``ada:pipeline:{job_id}`` (publish_progress 와 동일 채널, extra 필드)
+        진행 화면은 ada:progress·ada:domain_partial 키를 폴링해 읽는다(pub/sub 구독자 없음).
 
         누수 방지: callback 내부 모든 작업 try/except, Redis 실패해도 본 흐름 영향 없음.
         """

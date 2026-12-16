@@ -6,7 +6,7 @@ gate resume 마다 누적 (실측 6중첩) → S4 가설 슬라이드 오염.
 
 from __future__ import annotations
 
-from agents.gates._intent import append_intent_tag
+from ada.core.intent_tags import append_intent_tag, strip_intent_tags
 
 
 def test_fresh_append():
@@ -51,3 +51,14 @@ def test_different_tags_coexist():
     assert len(s2) == len(s)
     for tag in ("주제", "분석 방향", "방법론", "모델 전략"):
         assert s2.count(f"({tag}:") == 1
+
+
+def test_strip_round_trip_with_append():
+    """append_intent_tag 로 붙인 태그를 strip_intent_tags 가 모두 떼어 낸다."""
+    s = append_intent_tag("생존자 분류", "주제", "승객")
+    s = append_intent_tag(s, "방법론", "앙상블")
+    assert strip_intent_tags(s, max_len=40, empty_text="분석 과제") == "생존자 분류"
+
+
+def test_strip_tag_only_returns_empty_text():
+    assert strip_intent_tags("분석 방향: (주제: 승객)", max_len=40, empty_text="분석 과제") == "분석 과제"

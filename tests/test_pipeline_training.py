@@ -10,6 +10,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+# allow_writing_files=False: 테스트가 작업 폴더에 catboost_info/ 를 만들지 않게 한다.
+_CATBOOST_PARAMS = {"iterations": 10, "random_seed": 42, "allow_writing_files": False}
+
 # ── 공통 픽스처 ──────────────────────────────────────────────────────────────
 
 
@@ -122,14 +125,14 @@ class TestTabularMLPipeline:
     def test_catboost_classification(self, pipe, clf_data):
         pytest.importorskip("catboost")
         X, y = clf_data
-        model = pipe.train(X[:80], y[:80], "CatBoost", {"iterations": 10, "random_seed": 42})
+        model = pipe.train(X[:80], y[:80], "CatBoost", _CATBOOST_PARAMS)
         metrics = pipe.evaluate(model, X[80:], y[80:], "classification")
         assert 0.0 <= metrics["val_accuracy"] <= 1.0
 
     def test_catboost_regression(self, pipe, reg_data):
         pytest.importorskip("catboost")
         X, y = reg_data
-        model = pipe.train(X[:80], y[:80], "CatBoost", {"iterations": 10, "random_seed": 42})
+        model = pipe.train(X[:80], y[:80], "CatBoost", _CATBOOST_PARAMS)
         metrics = pipe.evaluate(model, X[80:], y[80:], "regression")
         assert metrics["val_rmse"] >= 0.0
 

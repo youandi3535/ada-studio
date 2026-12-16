@@ -22,8 +22,6 @@ TRANSFORMER_MODELS = {
 
 
 class FineTuneExecutorAgent(BaseAgent):
-    uses_llm = False
-
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
             best = state.best_model or {}

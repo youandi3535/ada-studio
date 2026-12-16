@@ -38,10 +38,10 @@ redis==5.0.4
 
 # LLM / 에이전트 (ada/agents/* 임포트 위해 필요)
 anthropic==0.28.0
-langgraph==0.1.5
+langgraph==0.3.34       # 운영(api.txt·worker.txt)과 같은 판 — 테스트가 운영 동작을 검증하도록
 langchain==0.2.3
 langchain-anthropic==0.1.13
-langsmith==0.1.77
+langsmith==0.1.147      # api.txt 와 같은 판 (langgraph 0.3.34 와 호환)
 
 # 보안 (ada/security/*)
 python-jose[cryptography]==3.3.0

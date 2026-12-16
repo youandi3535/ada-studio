@@ -25,12 +25,6 @@ _COMMON_ICONS: dict[str, str] = {
 }
 
 
-def get_category_icons(category: str | None) -> list[str]:
-    if not category:
-        return list(_CATEGORY_ICONS["tabular_ml"])
-    return list(_CATEGORY_ICONS.get(category, _CATEGORY_ICONS["tabular_ml"]))
-
-
 def lucide_icon_name(concept: str) -> str | None:
     """공통 개념 → lucide 아이콘 이름."""
     return _COMMON_ICONS.get(concept.lower())

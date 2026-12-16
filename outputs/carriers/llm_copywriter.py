@@ -116,7 +116,6 @@ _SYSTEM_PROMPT = """\
 class LLMCopywriter(BaseAgent):
     """덱 전체 문장 1회 채움."""
 
-    uses_llm = True
     model_name = "claude-sonnet-4-6"  # 문장 품질이 본질 — haiku 대신 sonnet
     use_anthropic_api = True
 
@@ -162,7 +161,7 @@ class LLMCopywriter(BaseAgent):
             self.logger.warning("copywriter_llm_failed", error=str(e))
             return {}
 
-        parsed = self._parse_json_lenient(raw)
+        parsed = self._parse_json_object(raw)
         if not isinstance(parsed, dict) or not isinstance(parsed.get("slides"), dict):
             self.logger.warning("copywriter_unparsable", raw_head=(raw or "")[:200])
             return {}
@@ -338,32 +337,6 @@ class LLMCopywriter(BaseAgent):
             if out:
                 fills[sid] = out
         return fills
-
-    # ------------------------------------------------------------------
-
-    def _parse_json_lenient(self, text: str) -> Any:
-        """llm_designer._parse_json_lenient 와 동일 — JSON 앞뒤 잡설 방어."""
-        parsed = self._parse_json(text)
-        if isinstance(parsed, dict):
-            return parsed
-        if not text:
-            return None
-        start = text.find("{")
-        while start != -1:
-            depth = 0
-            for i in range(start, len(text)):
-                ch = text[i]
-                if ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        try:
-                            return json.loads(text[start : i + 1])
-                        except Exception:
-                            break
-            start = text.find("{", start + 1)
-        return None
 
 
 __all__ = ["LLMCopywriter"]

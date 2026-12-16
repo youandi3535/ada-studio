@@ -13,11 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field
 # 분석 카테고리 — 정형 머신러닝 1종
 CATEGORIES = ("tabular_ml",)
 
-# 산출물 코드 — PPT 1종
-OUTPUT_CODES = ("OUT-01",)
-
-# 5 게이트 (G1~G6 중 G1 의도 → G6 산출물)
-GATES = ("G1", "G2", "G3", "G4", "G5", "G6")
 
 # Phase 1.1 — report_context 13묶음 (Skeleton·SlideSpec 의 데이터 진실원)
 # 각 묶음은 outputs/context/schema.py 의 dataclass 직렬화 형태로 저장된다.

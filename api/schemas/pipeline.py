@@ -30,11 +30,6 @@ class PipelineStartResponse(BaseModel):
     estimated_duration_min: int | None = None
 
 
-class GateResponseRequest(BaseModel):
-    gate: GateCode
-    choice: dict[str, Any]
-
-
 class PipelineResumeRequest(BaseModel):
     gate: GateCode
     choice: dict[str, Any]

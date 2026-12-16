@@ -15,7 +15,7 @@ import json
 import re
 from typing import Any
 
-from ada.core.lang_guard import looks_non_korean
+from ada.core.lang_guard import has_non_korean_options
 from ada.core.state import CATEGORIES, PipelineState
 from agents.gates._base_gate import BaseGate
 
@@ -423,7 +423,7 @@ class AnalysisProposerAgent(BaseGate):
             arr = self._safe_parse_json_array(raw)
 
             # 한자 감지 → 강한 한국어 지시로 1회 retry
-            if arr and self._has_non_korean(arr):
+            if arr and has_non_korean_options(arr):
                 self.logger.warning("g2_cjk_detected_retry")
                 retry_user = KOREAN_RETRY_HINT + "\n\n다시 작성할 데이터:\n" + user_payload
                 try:
@@ -435,7 +435,7 @@ class AnalysisProposerAgent(BaseGate):
                         json_mode=True,
                     )
                     arr2 = self._safe_parse_json_array(raw2)
-                    if arr2 and not self._has_non_korean(arr2):
+                    if arr2 and not has_non_korean_options(arr2):
                         arr = arr2
                     elif arr2:
                         # 둘 다 한자 → 폴백 사용 (아래로 fall-through)
@@ -453,18 +453,6 @@ class AnalysisProposerAgent(BaseGate):
             self.logger.warning("g2_llm_failed", error=str(e))
 
         return self._fallback_options(state.category)
-
-    @staticmethod
-    def _has_non_korean(options: list[dict[str, Any]]) -> bool:
-        """옵션의 title/rationale 중 한자가 포함된 항목이 있으면 True."""
-        for opt in options:
-            if not isinstance(opt, dict):
-                continue
-            for key in ("title", "rationale"):
-                v = opt.get(key)
-                if isinstance(v, str) and looks_non_korean(v):
-                    return True
-        return False
 
     def _finalize_llm_options(self, arr: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """LLM 결과 옵션 정리: id 재부여 + rationale 6줄 정규화.
@@ -532,7 +520,7 @@ class AnalysisProposerAgent(BaseGate):
                 force_json=False,
             )
             arr = self._safe_parse_json_array(raw)
-            if arr and not self._has_non_korean(arr):
+            if arr and not has_non_korean_options(arr):
                 llm_topics = [t for t in arr[:5] if isinstance(t, dict) and t.get("title") and str(t["title"]).strip()]
         except Exception as e:
             self.logger.warning("g2_topics_llm_failed", error=str(e))
@@ -646,7 +634,7 @@ class AnalysisProposerAgent(BaseGate):
                 json_mode=True,
             )
             arr = self._safe_parse_json_array(raw)
-            if arr and self._has_non_korean(arr):
+            if arr and has_non_korean_options(arr):
                 self.logger.warning("g2_dir_cjk_detected_retry")
                 try:
                     retry_user = KOREAN_RETRY_HINT + "\n\n다시 작성할 데이터:\n" + user_payload
@@ -658,7 +646,7 @@ class AnalysisProposerAgent(BaseGate):
                         json_mode=True,
                     )
                     arr2 = self._safe_parse_json_array(raw2)
-                    if arr2 and not self._has_non_korean(arr2):
+                    if arr2 and not has_non_korean_options(arr2):
                         arr = arr2
                     else:
                         arr = []
@@ -714,7 +702,7 @@ class AnalysisProposerAgent(BaseGate):
                 direction = chosen["title"].strip()
                 base = (state.user_intent or "").strip()
                 # 멱등 부착 (resume 누적 오염 수정)
-                from agents.gates._intent import append_intent_tag
+                from ada.core.intent_tags import append_intent_tag
 
                 updates["user_intent"] = append_intent_tag(base, "분석 방향", direction)
 
@@ -738,7 +726,7 @@ class AnalysisProposerAgent(BaseGate):
         if isinstance(topic, str) and topic.strip():
             base = updates.get("user_intent") or state.user_intent or ""
             if topic.strip() not in (base or ""):
-                from agents.gates._intent import append_intent_tag
+                from ada.core.intent_tags import append_intent_tag
 
                 updates["user_intent"] = append_intent_tag(base, "주제", topic)
             self.logger.info("g2_topic_adopted", topic=topic.strip()[:80])

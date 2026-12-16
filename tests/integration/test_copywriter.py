@@ -122,9 +122,20 @@ class TestValidate:
 class TestLenientParse:
     def test_wrapped_json(self):
         w = LLMCopywriter()
-        parsed = w._parse_json_lenient('서론입니다.\n{"slides": {"s1": {"title_ko": "제목"}}}\n끝.')
+        parsed = w._parse_json_object('서론입니다.\n{"slides": {"s1": {"title_ko": "제목"}}}\n끝.')
         assert parsed["slides"]["s1"]["title_ko"] == "제목"
 
     def test_truncated_returns_none(self):
         w = LLMCopywriter()
-        assert w._parse_json_lenient('{"slides": {"s1"') is None
+        assert w._parse_json_object('{"slides": {"s1"') is None
+
+    def test_prose_wrapped_object_with_inner_array_returns_object(self):
+        """앞에 설명이 붙고 안에 배열이 있어도 배열이 아니라 바깥 객체를 돌려준다."""
+        w = LLMCopywriter()
+        raw = '다음은 결과입니다.\n{"slides": {"s1": {"bullets_ko": ["가", "나"]}}}\n끝.'
+        assert w._parse_json_object(raw) == {"slides": {"s1": {"bullets_ko": ["가", "나"]}}}
+
+    def test_two_blocks_returns_first_balanced_object(self):
+        """최외곽 구간 파싱이 실패해도 괄호 짝이 맞는 첫 블록을 꺼낸다."""
+        w = LLMCopywriter()
+        assert w._parse_json_object('설명 {"a": 1} 그리고 {"b": 2}') == {"a": 1}

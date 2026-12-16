@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ada.core.lang_guard import looks_non_korean
+from ada.core.lang_guard import has_non_korean_options
 from ada.core.state import PipelineState
 from agents.gates._base_gate import BaseGate
 
@@ -35,17 +35,6 @@ SYSTEM_PROMPT = (
 KOREAN_RETRY_HINT = (
     "이전 응답에 한자(中文)가 포함되어 거부됩니다. 반드시 한국어로만 다시 작성하세요. 한자·중국어 문장 금지."
 )
-
-
-def _has_non_korean_options(options: list[dict[str, Any]]) -> bool:
-    for opt in options:
-        if not isinstance(opt, dict):
-            continue
-        for key in ("title", "rationale"):
-            v = opt.get(key)
-            if isinstance(v, str) and looks_non_korean(v):
-                return True
-    return False
 
 
 _CUSTOM_OPTION: dict[str, Any] = {
@@ -104,7 +93,7 @@ class ModelStrategyProposerAgent(BaseGate):
             )
             arr = self._safe_parse_json_array(raw)
 
-            if arr and _has_non_korean_options(arr):
+            if arr and has_non_korean_options(arr):
                 self.logger.warning("g4_cjk_detected_retry")
                 retry_user = KOREAN_RETRY_HINT + "\n\n다시 작성할 데이터:\n" + user_payload
                 try:
@@ -116,7 +105,7 @@ class ModelStrategyProposerAgent(BaseGate):
                         json_mode=True,
                     )
                     arr2 = self._safe_parse_json_array(raw2)
-                    if arr2 and not _has_non_korean_options(arr2):
+                    if arr2 and not has_non_korean_options(arr2):
                         arr = arr2
                     else:
                         self.logger.warning("g4_cjk_persist_after_retry")
@@ -166,7 +155,7 @@ class ModelStrategyProposerAgent(BaseGate):
         if isinstance(custom, str) and custom.strip():
             chosen = {"title": custom.strip(), "models": [], "is_custom": True}
             # 멱등 부착 (resume 누적 오염 수정)
-            from agents.gates._intent import append_intent_tag
+            from ada.core.intent_tags import append_intent_tag
 
             updates["user_intent"] = append_intent_tag(state.user_intent, "모델 전략", custom)
             self.logger.info("g4_custom_intent_applied", intent=custom.strip()[:120])
@@ -179,7 +168,7 @@ class ModelStrategyProposerAgent(BaseGate):
             if chosen and isinstance(chosen.get("title"), str) and chosen["title"].strip():
                 strategy = chosen["title"].strip()
                 base = (state.user_intent or "").strip()
-                from agents.gates._intent import append_intent_tag
+                from ada.core.intent_tags import append_intent_tag
 
                 updates["user_intent"] = append_intent_tag(base, "모델 전략", strategy)
                 self.logger.info(

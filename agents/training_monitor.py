@@ -54,8 +54,6 @@ def _is_diverging(history: list[float], min_len: int = 3) -> bool:
 
 
 class TrainingMonitorAgent(BaseAgent):
-    uses_llm = False
-
     def __init__(
         self,
         *args: Any,

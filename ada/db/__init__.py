@@ -11,5 +11,4 @@ from ada.db.session import (  # noqa: F401
     Base,
     engine,
     get_db,
-    init_db,
 )

@@ -1,9 +1,7 @@
 """outputs.carriers.template_registry - Extensible template selection engine.
 
 Adding a new template:
-    @register("my_template", fit=my_fit_fn)
-    def draw_my_template(slide, sl, ctx, primary, accent, ink, muted, light_bg):
-        ...
+    REGISTRY.register("my_template", draw_my_template, fit=my_fit_fn)
 
 The fit function returns a score 0..100 indicating how well this template
 suits the slide+context. The engine picks the highest scoring template.
@@ -136,18 +134,6 @@ class TemplateRegistry:
 
 # Global default registry
 REGISTRY = TemplateRegistry()
-
-
-def register(
-    name: str, *, fit: FitFn, tags: list[str] | None = None, min_score: float = 10.0
-) -> Callable[[DrawFn], DrawFn]:
-    """Decorator to register a draw function as a template."""
-
-    def deco(draw: DrawFn) -> DrawFn:
-        REGISTRY.register(name, draw, fit, tags, min_score)
-        return draw
-
-    return deco
 
 
 # ==============================================================

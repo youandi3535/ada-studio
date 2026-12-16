@@ -10,6 +10,7 @@ import json
 from typing import Any
 
 import agents.handlers.tabular  # noqa: F401
+from ada.core.metric_summary import normalize_metrics, pick_primary_metric
 from ada.core.state import PipelineState
 from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
@@ -38,7 +39,6 @@ SYSTEM_PROMPT = """당신은 QA 평가관입니다. best_model.metrics + eval_re
 
 
 class EvalAgent(BaseAgent):
-    uses_llm = True
     model_name = "claude-opus-4-6"
     use_anthropic_api = True
 
@@ -265,33 +265,9 @@ def _contribute_evaluation_and_limitations(agent: Any, state: Any, eval_result: 
     bm = getattr(state, "best_model", None) or {}
     metrics_raw = bm.get("metrics") or {}
 
-    metrics_normalized: dict[str, dict[str, Any]] = {}
-    for name, value in metrics_raw.items():
-        if isinstance(value, (int, float)):
-            metrics_normalized[str(name)] = {"value": float(value)}
-        elif isinstance(value, dict):
-            metrics_normalized[str(name)] = {**value}
-        else:
-            metrics_normalized[str(name)] = {"value": value}
-
+    metrics_normalized = normalize_metrics(metrics_raw)
     # primary_metric — 카테고리 친화 후보 우선
-    category = getattr(state, "category", "") or ""
-    preferred = {
-        "tabular_ml": ["auc", "roc_auc", "f1", "accuracy", "rmse", "mae"],
-    }.get(category, [])
-    primary_name = next((p for p in preferred if p in metrics_normalized), None)
-    if not primary_name and metrics_normalized:
-        primary_name = next(iter(metrics_normalized))
-
-    primary_payload: dict[str, Any] = {}
-    if primary_name:
-        primary_payload = {
-            "name": primary_name,
-            "value": metrics_normalized[primary_name].get("value"),
-            "direction": "lower_better"
-            if any(t in primary_name.lower() for t in ("rmse", "mae", "mape", "smape", "loss"))
-            else "higher_better",
-        }
+    primary_payload = pick_primary_metric(metrics_normalized, getattr(state, "category", "") or "")
 
     evaluation_payload: dict[str, Any] = {
         "primary_metric": primary_payload,

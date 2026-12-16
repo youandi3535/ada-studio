@@ -65,8 +65,6 @@ def test_log_agent_run_without_session_does_not_crash():
     from agents.base import BaseAgent
 
     class _DummyAgent(BaseAgent):
-        uses_llm = False
-
         async def __call__(self, state: PipelineState) -> PipelineState:
             async with self.log_agent_run(state):
                 # KB 인용 시뮬레이션
@@ -136,8 +134,6 @@ def test_agent_run_payload_records_kb_citations(monkeypatch):
     captured_payloads: list = []
 
     class _CitingAgent(BaseAgent):
-        uses_llm = False
-
         async def __call__(self, state: PipelineState) -> PipelineState:
             async with self.log_agent_run(state):
                 from ada.observability.metrics import record_kb_citation
@@ -173,8 +169,6 @@ def test_agent_run_payload_skipped_when_zero_citations(monkeypatch):
     monkeypatch.setattr(db_models, "AgentRun", _FakeAgentRun)
 
     class _NoCiteAgent(BaseAgent):
-        uses_llm = False
-
         async def __call__(self, state: PipelineState) -> PipelineState:
             async with self.log_agent_run(state):
                 pass  # 인용 없음
@@ -205,8 +199,6 @@ def test_two_agents_have_independent_counters(monkeypatch):
     monkeypatch.setattr(db_models, "AgentRun", _FakeAgentRun)
 
     class _AgentA(BaseAgent):
-        uses_llm = False
-
         async def __call__(self, state: PipelineState) -> PipelineState:
             async with self.log_agent_run(state):
                 from ada.observability.metrics import record_kb_citation
@@ -216,8 +208,6 @@ def test_two_agents_have_independent_counters(monkeypatch):
             return state
 
     class _AgentB(BaseAgent):
-        uses_llm = False
-
         async def __call__(self, state: PipelineState) -> PipelineState:
             async with self.log_agent_run(state):
                 from ada.observability.metrics import record_kb_citation

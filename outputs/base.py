@@ -1,4 +1,4 @@
-"""outputs.base — 산출물 생성기 추상 클래스 + 카테고리 훅 Protocol.
+"""outputs.base — 산출물 생성기 추상 클래스.
 
 Day 9: _call_extras() 본구현 (카테고리 핸들러의 build/assets 호출).
 ADR-008 L2: reattach_pii() 헬퍼 — carrier 의 사용자 노출 직전 PII 마스킹.
@@ -9,24 +9,10 @@ from __future__ import annotations
 import abc
 import os
 import tempfile
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ada.core.state import PipelineState
-
-
-# ==============================================================
-# OutputExtrasHandler — Day 9 카테고리 훅 시그니처
-# ==============================================================
-@runtime_checkable
-class OutputExtrasHandler(Protocol):
-    """Category output_extras function signature contract."""
-
-    def __call__(
-        self,
-        state: PipelineState,
-        ctx: dict[str, Any],
-    ) -> dict[str, Any]: ...
 
 
 OUTPUT_EXTRAS_KEYS: tuple[str, ...] = (

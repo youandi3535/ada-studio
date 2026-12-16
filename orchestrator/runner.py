@@ -418,7 +418,6 @@ def publish_progress(
         except Exception:  # noqa: BLE001
             payload["error"] = str(error)[:1000]
     body = json.dumps(payload)
-    r.publish(f"ada:pipeline:{job_id}", body)
     # 마지막 진행상황 영속화 — /pipeline/gate 가 실제 진행률/현재 에이전트를 읽어 표시
     try:
         r.set(f"ada:progress:{job_id}", body, ex=3600)
@@ -638,6 +637,24 @@ def _get_file_meta(file_id: str | None) -> tuple[int | None, str | None]:
     except Exception as e:  # noqa: BLE001
         log.warning("file_meta_lookup_failed", error=str(e))
         return None, None
+
+
+async def _distill_after_terminal(job_id: str) -> None:
+    """종료 처리(상태 확정 → 산출물·모델 DB 저장)가 끝난 작업을 자기학습 기억(KB)에 증류한다.
+
+    그래프 안(self_learning_dispatch)에서 하면 job 상태가 아직 'running' 이고 models 행도 없어
+    success_pattern·recipe·hpo_warm_start·eda_template 이 하나도 생기지 않았다. 그래서 runner 가
+    완료 처리 맨 끝에서 부른다. 같은 job 의 중복 증류는 JobDistillationLog 가 막는다.
+    best-effort — 실패해도 완료 상태에는 영향 없음.
+    """
+    try:
+        from ada.db.session import AsyncSessionLocal
+        from agents.self_learning import distill_job_to_memory
+
+        async with AsyncSessionLocal() as session:
+            await distill_job_to_memory(session, job_id)
+    except Exception as e:  # noqa: BLE001 — 기억 쌓기 실패가 완료 처리를 되돌리면 안 된다
+        log.warning("distill_after_terminal_failed", job_id=job_id, error=str(e))
 
 
 async def _stage_eta_now(
@@ -925,15 +942,12 @@ def _final_to_dict(final) -> dict | None:
 
 
 async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
-    from orchestrator.checkpoint import CompatMemorySaver, load_checkpoint, save_checkpoint
+    from orchestrator.checkpoint import CompatMemorySaver
     from orchestrator.graph import build_graph
 
-    # checkpointer 를 None 으로 초기화 → finally 에서 안전하게 조건 분기
-    checkpointer: Any = None
     try:
         # ── 셋업 코드도 try 안에 ── build_graph()/DB 실패 시 except 로 흘러야 함
         checkpointer = CompatMemorySaver()
-        load_checkpoint(checkpointer, job_id)
         graph = build_graph(checkpointer=checkpointer)
         config = {"configurable": {"thread_id": job_id}}
         await _set_job_terminal(job_id, "running")
@@ -974,6 +988,7 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
             # 산출물/요청목록 + 모델 등록부 DB 영속화. 기능은 Redis/MLflow 로 동작하나 DB 기록 보완.
             await _persist_outputs_to_db(job_id, final_dict.get("requested_outputs"), final_dict.get("output_paths"))
             await _persist_models_to_db(job_id, final_dict.get("trained_models"), final_dict.get("best_model"))
+            await _distill_after_terminal(job_id)
         else:
             gate = final_dict.get("current_gate") or "gate_wait"
             publish_progress(
@@ -984,7 +999,7 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
                 progress=GATE_WAIT_PROGRESS.get(gate),
             )
             _save_gate_data(job_id, final_dict)
-            # resume 시 full state 복원을 위해 별도 저장 (aupdate_state partial 누락 방지)
+            # 재개(resume)는 이 full_state 만 읽어 새로 실행한다 — 게이트 응답·후보(proposals)의 유일한 출처
             try:
                 _get_redis().set(
                     f"ada:full_state:{job_id}",
@@ -1009,21 +1024,13 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
             error=err_msg,
         )
         return {"status": "failed", "error": err_msg}
-    finally:
-        if checkpointer is not None:
-            save_checkpoint(checkpointer, job_id)
 
 
 async def _resume(*, job_id: str, gate_response: dict) -> dict:
-    from orchestrator.checkpoint import CompatMemorySaver, load_checkpoint, save_checkpoint
+    from orchestrator.checkpoint import CompatMemorySaver
     from orchestrator.graph import build_graph
 
-    checkpointer: Any = None
     try:
-        # ── 셋업 코드도 try 안에 ── build_graph()/DB 실패 시 except 로 흘러야 함
-        checkpointer = CompatMemorySaver()
-        load_checkpoint(checkpointer, job_id)
-        graph = build_graph(checkpointer=checkpointer)
         config = {"configurable": {"thread_id": job_id}}
         # 재개 즉시(상태 'running' 전환 전) 이전 실행의 stale 라이브 피드를 비운다.
         #   publish_stage_partial 은 ada:stage_partial:{job_id} 에 '누적 머지'만 하고 절대 지우지 않으므로,
@@ -1106,7 +1113,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             eta_sec=next_eta,
         )
 
-        # full_state 를 Redis 에서 먼저 로드 (aupdate_state partial 누락 방지)
+        # full_state 를 Redis 에서 로드 — 재개 상태의 유일한 출처
         full_state_dict: dict = {}
         try:
             _raw_fs = _get_redis().get(f"ada:full_state:{job_id}")
@@ -1115,21 +1122,11 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         except Exception:  # noqa: BLE001
             pass
 
-        # gate_responses 는 snap.values 에서 읽는 것이 최신 (full_state 보다 우선)
-        snap = await graph.aget_state(config)
-        cur = snap.values
-        existing = cur.get("gate_responses", {}) if isinstance(cur, dict) else getattr(cur, "gate_responses", {})
-        if not existing and full_state_dict:
-            existing = full_state_dict.get("gate_responses", {})
-        new_responses = dict(existing)
-
-        # proposals 보존: snap 이 stale 하여 해당 gate 의 proposals 가 없으면
-        # full_state_dict 에서 fallback — BaseGate 재진입 시 _apply_choice 에 필요
-        fs_gate_entry = full_state_dict.get("gate_responses", {}).get(gate_code, {})
-        snap_gate_entry = new_responses.get(gate_code, {})
+        # gate_responses 의 유일한 출처는 Redis full_state 다. 재개는 매번 새 프로세스에서 fresh invocation
+        #   이라 그래프 체크포인트에는 이전 실행 값이 없다. proposals 는 BaseGate 재진입 시 _apply_choice 에 필요.
+        new_responses = dict(full_state_dict.get("gate_responses", {}))
         new_responses[gate_code] = {
-            **fs_gate_entry,  # full_state proposals 를 base 로
-            **snap_gate_entry,  # snap 이 더 최신이면 덮어씀
+            **new_responses.get(gate_code, {}),
             "user_choice": gate_response.get("choice"),  # 사용자 선택 항상 최우선
         }
 
@@ -1188,17 +1185,6 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
                     _rc.delete(f"ada:g3_pre:{job_id}")
             except Exception:  # noqa: BLE001
                 pass
-
-        # full_state_dict 가 비어 있으면 snap.values 로 보완
-        if not full_state_dict.get("job_id"):
-            snap_dict: dict = {}
-            if isinstance(cur, dict):
-                snap_dict = dict(cur)
-            elif hasattr(cur, "model_dump"):
-                snap_dict = cur.model_dump()
-            elif hasattr(cur, "__dict__"):
-                snap_dict = dict(vars(cur))
-            full_state_dict = {**snap_dict, **full_state_dict}
 
         # _apply_choice 를 미리 적용 (fresh invocation 의 게이트 통과 시 중복 적용되지만 멱등)
         if _gate_cls:
@@ -1283,7 +1269,6 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             final_dict = _final_to_dict(final)
             _passes -= 1
 
-        checkpointer = fresh_cp
 
         # 백그라운드 인사이트 윤색(create_task) 회수. G4 등에서 각 agent 가
         # 윤색을 백그라운드로 던지고 전진했으므로, 게이트(G5) 도달 직전에 미완 윤색을
@@ -1347,6 +1332,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             # 재진행 완료 시에도 산출물/요청목록 + 모델 등록부 DB 영속화(교체 의미).
             await _persist_outputs_to_db(job_id, final_dict.get("requested_outputs"), final_dict.get("output_paths"))
             await _persist_models_to_db(job_id, final_dict.get("trained_models"), final_dict.get("best_model"))
+            await _distill_after_terminal(job_id)
         else:
             gate = final_dict.get("current_gate") or "gate_wait"
             publish_progress(
@@ -1382,6 +1368,3 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             error=err_msg,
         )
         return {"status": "failed", "error": err_msg}
-    finally:
-        if checkpointer is not None:
-            save_checkpoint(checkpointer, job_id)

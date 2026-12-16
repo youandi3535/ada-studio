@@ -5,22 +5,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ada.core.lang_guard import looks_non_korean
+from ada.core.lang_guard import has_non_korean_options
 from ada.core.state import CATEGORIES, PipelineState
 from agents.gates._base_gate import BaseGate
-
-
-def _has_non_korean_options(options: list[dict[str, Any]]) -> bool:
-    """옵션 중 title/rationale 에 한자가 포함된 항목이 있으면 True."""
-    for opt in options:
-        if not isinstance(opt, dict):
-            continue
-        for key in ("title", "rationale"):
-            v = opt.get(key)
-            if isinstance(v, str) and looks_non_korean(v):
-                return True
-    return False
-
 
 SYSTEM_PROMPT = (
     "당신은 AutoML 방법론 전문가. G2 에서 정해진 분석 CATEGORY 는 고정(immutable). "
@@ -302,7 +289,7 @@ class MethodologyProposerAgent(BaseGate):
             )
             arr = self._safe_parse_json_array(raw)
 
-            if arr and _has_non_korean_options(arr):
+            if arr and has_non_korean_options(arr):
                 self.logger.warning("g3_cjk_detected_retry")
                 retry_user = KOREAN_RETRY_HINT + "\n\n다시 작성할 데이터:\n" + user_payload
                 try:
@@ -314,7 +301,7 @@ class MethodologyProposerAgent(BaseGate):
                         json_mode=True,
                     )
                     arr2 = self._safe_parse_json_array(raw2)
-                    if arr2 and not _has_non_korean_options(arr2):
+                    if arr2 and not has_non_korean_options(arr2):
                         arr = arr2
                     else:
                         self.logger.warning("g3_cjk_persist_after_retry")
@@ -362,7 +349,7 @@ class MethodologyProposerAgent(BaseGate):
         _DEFAULT_META = {"variate": None, "forecast_kind": None, "task_kind": None, "horizon_hint": None}
         if isinstance(custom, str) and custom.strip():
             # 멱등 부착 (resume 누적 오염 수정)
-            from agents.gates._intent import append_intent_tag
+            from ada.core.intent_tags import append_intent_tag
 
             updates["user_intent"] = append_intent_tag(state.user_intent, "방법론", custom)
             updates["chosen_recipe"] = {
@@ -383,7 +370,7 @@ class MethodologyProposerAgent(BaseGate):
             if chosen and isinstance(chosen.get("title"), str) and chosen["title"].strip():
                 method = chosen["title"].strip()
                 base = (state.user_intent or "").strip()
-                from agents.gates._intent import append_intent_tag
+                from ada.core.intent_tags import append_intent_tag
 
                 updates["user_intent"] = append_intent_tag(base, "방법론", method)
                 # proposal 에 category 가 들어 있으면 우선 사용

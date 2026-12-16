@@ -33,8 +33,6 @@ from dataclasses import dataclass
 # 12pt → 약 0.42 cm.
 _HANGUL_CM_PER_PT = 0.0356
 
-# 폰트 pt 당 영문/숫자 평균 글자 폭 (cm). 한글의 약 0.55 배.
-_LATIN_CM_PER_PT = 0.0196
 
 # 행간 (line height) = 폰트 pt × 1.25 (전형값) → cm.
 # 1pt ≈ 0.0353 cm.

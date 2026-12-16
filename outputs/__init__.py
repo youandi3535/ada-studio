@@ -10,8 +10,3 @@ from outputs.ppt_v2 import PresentationGeneratorV2  # noqa: F401
 GENERATORS = {
     "OUT-01": PresentationGeneratorV2,
 }
-
-# 카테고리별 PPT 테마 색상
-CATEGORY_COLORS = {
-    "tabular_ml": "#2563eb",  # 파랑
-}

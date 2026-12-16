@@ -188,8 +188,6 @@ def _auto_feature_select(df: Any, target_col: str | None) -> tuple[Any, dict]:  
 
 
 class FeatureEngineerAgent(BaseAgent):
-    uses_llm = False
-
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
             try:

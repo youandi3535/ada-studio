@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ada.core.intent_tags import strip_intent_tags
 from outputs.architect.plan import ReportPlan, SlideSpec
 
 # Step 7-1 — LLM 디자인 힌트 적용 헬퍼 (palette/photo/icon)
@@ -56,8 +57,6 @@ except ImportError:
         return None
 
 
-# 한국어 폰트 — 자산 있으면 Pretendard, 없으면 Malgun Gothic
-KO = get_font_name()
 SLIDE_W = 33.867
 SLIDE_H = 19.05
 
@@ -315,28 +314,6 @@ def _qa_shrink_overflow(prs) -> int:
 # ==============================================================
 
 
-def _display_intent(raw: str, max_len: int = 60) -> str:
-    """user_intent 의 표시용 핵심 추출 — 게이트 태그 suffix 제거 + 길이 제한.
-
-    cover 제목이 '분석 방향: A (주제: B) (방법론: C)...' 원문
-    그대로 48pt 로 들어가 슬라이드 경계를 뚫던 결함 수정.
-    """
-    import re
-
-    s = (raw or "").strip()
-    if not s:
-        return "분석 보고서"
-    m = re.match(r"^(?:분석 방향|주제|방법론|모델 전략):\s*(.+)$", s)
-    if m:
-        s = m.group(1).strip()
-    cut = re.search(r"\s*\((?:분석 방향|주제|방법론|모델 전략):", s)
-    if cut:
-        s = s[: cut.start()].strip()
-    if len(s) > max_len:
-        s = s[: max_len - 1].rstrip() + "…"
-    return s or "분석 보고서"
-
-
 def _cover_title_size(text: str) -> int:
     """cover 제목 길이별 폰트 — 박스 (폭 ~12.2cm × 5cm) 안에 안전하게.
 
@@ -398,7 +375,7 @@ def _draw_cover(slide, sl: SlideSpec, ctx: ReportContext, primary: str, accent: 
     )
 
     # Title (right side) — 태그 제거 표시용 제목 + 길이별 폰트
-    intent = _display_intent(ctx.meta.user_intent, max_len=44)
+    intent = strip_intent_tags(ctx.meta.user_intent, max_len=44, empty_text="분석 보고서")
     add_text_box(
         slide,
         SLIDE_W * 0.6,
@@ -1221,7 +1198,7 @@ def _draw_agenda(slide, sl, primary, accent, ink, muted):
 
 
 def _draw_footer(slide, ctx, treat, page, total, muted, fmt_date):
-    title_short = _display_intent(ctx.meta.user_intent, max_len=30)
+    title_short = strip_intent_tags(ctx.meta.user_intent, max_len=30, empty_text="분석 보고서")
     date_str = fmt_date(ctx.meta.generated_at, style="iso")
     foot_color = treat.get("footer_color", "#334155")
     foot_text = treat.get("footer_text", "INTERNAL")

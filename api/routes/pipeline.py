@@ -529,8 +529,7 @@ async def propose_directions_for_topic(job_id: str, req: dict) -> dict:
       2) AnalysisProposerAgent.propose_directions_with_topic(state, topic) 호출
       3) Redis ada:gate_data 의 proposals 갱신 + g2_pending=False
       4) Redis ada:full_state 의 gate_responses[G2] 갱신 (proposals + topic)
-      5) graph.aupdate_state 호출 → LangGraph checkpointer 도 동기화 (결함 1)
-      6) 응답 반환
+      5) 응답 반환 (재개 시 runner 가 full_state 의 gate_responses 를 읽는다)
     """
     import json as _json
 
@@ -606,24 +605,6 @@ async def propose_directions_for_topic(job_id: str, req: dict) -> dict:
         )
     except Exception as e:  # noqa: BLE001
         log.warning("g2_full_state_patch_failed", error=str(e))
-
-    # 3) LangGraph checkpointer 동기화 (결함 1) — snap 우선 머지 회피
-    try:
-        from orchestrator.checkpoint import CompatMemorySaver, load_checkpoint, save_checkpoint
-        from orchestrator.graph import build_graph
-
-        checkpointer = CompatMemorySaver()
-        load_checkpoint(checkpointer, job_id)
-        graph = build_graph(checkpointer=checkpointer)
-        config = {"configurable": {"thread_id": job_id}}
-        await graph.aupdate_state(
-            config,
-            {"gate_responses": new_gate_responses},
-        )
-        save_checkpoint(checkpointer, job_id)
-    except Exception as e:  # noqa: BLE001
-        log.warning("g2_aupdate_state_failed", error=str(e))
-        # aupdate_state 실패해도 Redis full_state 는 갱신됐으므로 일부 fallback 동작
 
     return {"proposals": new_proposals, "topic": topic}
 

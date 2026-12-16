@@ -3,7 +3,7 @@
 DoD:
     - render_metrics() 가 ada_agent_duration_seconds 라벨을 노출
     - SupervisorAgent 가 명시된 task 를 그대로 유지
-    - SelfLearningAgent 가 distill 후 KBRAG.index_lesson 자동 호출
+    - 작업 증류(distill_job_to_memory) 후 KBRAG.index_lesson 자동 호출
 """
 
 from __future__ import annotations
@@ -60,10 +60,10 @@ async def test_supervisor_keeps_explicit_task(monkeypatch):
     assert out.task == "classification"
 
 
-# ----- 5) SelfLearningAgent 가 index_lesson 자동 호출 -----------------------------
+# ----- 5) 작업 증류 후 index_lesson 자동 호출 -----------------------------
 async def test_self_learning_auto_indexes_lessons(monkeypatch):
     """distill_from_job 이 created_kb_ids+summaries 를 반환하면 KBRAG.index_lesson 이 호출된다."""
-    from agents.self_learning import SelfLearningAgent
+    from agents.self_learning import distill_job_to_memory
 
     class FakeSession:
         async def add(self, *a, **k):
@@ -95,15 +95,10 @@ async def test_self_learning_auto_indexes_lessons(monkeypatch):
             indexed.append((kb_id, summary))
 
     # 모듈 패치
-    import agents.self_learning as sl
 
     monkeypatch.setattr("ada.memory.distiller.SelfLearningMemory", FakeMemory)
     monkeypatch.setattr("ada.memory.rag.KBRAG", FakeRAG)
 
-    agent = SelfLearningAgent(session=FakeSession())  # type: ignore[arg-type]
-    state = PipelineState(
-        job_id="00000000-0000-0000-0000-000000000001", file_id="f.csv", category="tabular_ml", target_column="y"
-    )
-    await agent(state)
+    await distill_job_to_memory(FakeSession(), "00000000-0000-0000-0000-000000000001")
 
     assert indexed == [("uuid-1", "이번 학습에서 SHAP 비대칭...")]

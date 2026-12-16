@@ -84,7 +84,6 @@ def _has_leakage_split_marker(state: Any) -> bool:
 
 
 class TrainingExecutorAgent(BaseAgent):
-    uses_llm = False
 
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
