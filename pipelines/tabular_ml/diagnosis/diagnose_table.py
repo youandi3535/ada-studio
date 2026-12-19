@@ -1,6 +1,6 @@
-"""진단 결과와 사람의 답을 모아 판정한다 — 통과 · 주의 · 보류 · 거절.
+"""표 하나를 8단계로 검사하고, 사람에게 물을 질문과 답을 모아 판정한다 — 통과 · 주의 · 보류 · 거절.
 
-기준은 모두 이 파일과 ``target.py`` 의 상수에 있다. 에이전트는 질문·주의를 더할 수는 있어도 기준을 낮출 수 없다.
+기준은 모두 이 파일과 ``target_checks.py`` 의 상수에 있다. 에이전트는 질문·주의를 더할 수는 있어도 기준을 낮출 수 없다.
 
 - 거절: 답을 바꿔도 분석할 수 없는 자료 (행 100 미만, 입력 열 0개, 쓸 수 있는 타깃 0개)
 - 보류: 답에 따라 결과가 뒤집히는 질문이 남아 있음
@@ -14,11 +14,11 @@ from typing import Any
 
 import pandas as pd
 
-from ada.security.pii_rules import mask_text
-from pipelines.tabular_ml.diagnosis import structure
-from pipelines.tabular_ml.diagnosis.columns import describe_columns, has_decimals
-from pipelines.tabular_ml.diagnosis.plan import clean_rows, clean_values, drop_copies
-from pipelines.tabular_ml.diagnosis.target import (
+from ada.security.pii_masking import mask_text
+from pipelines.tabular_ml.diagnosis import row_checks
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_rows, clean_values, drop_copies
+from pipelines.tabular_ml.diagnosis.column_checks import describe_columns, has_decimals
+from pipelines.tabular_ml.diagnosis.target_checks import (
     MIN_PER_CLASS,
     MIN_ROWS,
     check_target,
@@ -129,7 +129,7 @@ def diagnose(
 
     # ② 표 구조 — 복제·대상 반복·격자·연도 열
     basis = work  # 대상 반복을 볼 표 — 복제가 의심되면 하나씩만 남긴 표
-    copies = structure.find_copies(work, [c["name"] for c in columns if c["role"] not in ("id", "unusable")])
+    copies = row_checks.find_copies(work, [c["name"] for c in columns if c["role"] not in ("id", "unusable")])
     if copies:
         choice = r.ask(
             "copies",
@@ -308,7 +308,7 @@ def _ask_totals(r: _Report, df: pd.DataFrame, info: dict[str, Any], plan: dict[s
         )  # fmt: skip
         plan["drop_totals"] = answer != "keep"
         r.find(2, "total_rows", "info" if answer != UNKNOWN else "strong", f"합계로 보이는 행 {len(total)}개가 있습니다.")
-    hidden = structure.find_unlabeled_totals(clean_rows(df, info, {**plan, "drop_hidden_totals": False}))
+    hidden = row_checks.find_unlabeled_totals(clean_rows(df, info, {**plan, "drop_hidden_totals": False}))
     if hidden:
         answer = r.ask(
             "hidden_totals", "이름표 없는 합계 행이 맞나요?",
@@ -426,8 +426,8 @@ def _ask_target(r: _Report, columns: list[dict[str, Any]], usable: list[str], wa
 def _ask_row_unit(r: _Report, work: pd.DataFrame, columns: list[dict[str, Any]], target: str | None, plan: dict[str, Any]) -> None:
     """한 행의 뜻 — 대상 반복, 집계표, 펼쳐진 연도."""
     role = {c["name"]: c for c in columns}
-    entities = structure.find_entities(work, columns, target)
-    hidden = None if entities else structure.find_hidden_entity(work, columns, target)
+    entities = row_checks.find_entities(work, columns, target)
+    hidden = None if entities else row_checks.find_hidden_entity(work, columns, target)
     if hidden:
         r.find(
             2, "hidden_entity", "strong",
@@ -474,7 +474,7 @@ def _ask_row_unit(r: _Report, work: pd.DataFrame, columns: list[dict[str, Any]],
                 text = f"서로 다른 '{name}' 이(가) {count:,}개라, 처음 보는 대상을 예측하기에 부족합니다."
                 r.holds.append(text)
                 r.find(2, "entity_few", "hold", text, f"대상을 {MIN_ROWS}개 이상, 종류마다 {MIN_PER_CLASS}개 이상 모아 주세요.", [name])
-    grid = structure.find_grid(work, columns, target)
+    grid = row_checks.find_grid(work, columns, target)
     if grid:
         answer = r.ask(
             "grid", f"'{grid[0]}' x '{grid[1]}' 로 정리한 집계표인가요?",
@@ -487,7 +487,7 @@ def _ask_row_unit(r: _Report, work: pd.DataFrame, columns: list[dict[str, Any]],
             blocking=True,
         )  # fmt: skip
         r.find(2, "grid", "caution" if answer != "records" else "info", f"'{grid[0]}' 과 '{grid[1]}' 의 모든 조합이 한 번씩 나옵니다.")
-    years = structure.find_year_columns(columns)
+    years = row_checks.find_year_columns(columns)
     if years:
         answer = r.ask(
             "wide_years", "연도가 열로 펼쳐져 있습니다. 이대로 분석할까요?",

@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from ada.core.state import PipelineState
-from agents.data_diagnosis import DataDiagnosisAgent, saved_diagnosis
+from agents.data_diagnosis_agent import DataDiagnosisAgent, saved_diagnosis
 from agents.handlers.common.shared import load_dataframe_from_state
 
 JOB = "00000000-0000-0000-0000-0000000000d1"
@@ -161,7 +161,7 @@ async def test_answers_lead_to_pass_and_every_stage_reads_the_same_table(monkeyp
 
 async def test_passed_diagnosis_is_not_repeated(monkeypatch, put):
     agent, prompts, out = await _passed(monkeypatch, put)
-    monkeypatch.setattr("agents.data_diagnosis.load_raw_table", lambda *a, **k: pytest.fail("다시 읽음"))
+    monkeypatch.setattr("agents.data_diagnosis_agent.load_raw_table", lambda *a, **k: pytest.fail("다시 읽음"))
     again = PipelineState(**json.loads(json.dumps(out.model_dump(), default=str)))  # full_state 왕복
     again = await agent(again)
     assert again.error is None and again.current_gate is None and len(prompts) == 1
@@ -351,7 +351,7 @@ async def test_late_llm_does_not_change_the_target_the_person_saw(monkeypatch, p
 
 
 async def test_keep_answer_to_agent_question_is_asked_again_for_a_new_target(monkeypatch, put):
-    from agents.data_diagnosis import _for_new_target
+    from agents.data_diagnosis_agent import _for_new_target
 
     kept = _for_new_target(
         {"agent:fee": "keep", "agent:tenure": "exclude", "leak:a": "later", "leak:b": "known", "sheet": "S"}, "churn"

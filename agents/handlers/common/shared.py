@@ -58,7 +58,7 @@ def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> A
     df, info = load_raw_table(state, plan.get("sheet"))
     if not plan:
         return df
-    from pipelines.tabular_ml.diagnosis.plan import apply_plan
+    from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 
     return apply_plan(df, info, plan)
 

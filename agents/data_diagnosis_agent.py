@@ -1,10 +1,10 @@
-"""agents.data_diagnosis — 1단계 데이터 진단 에이전트.
+"""agents.data_diagnosis_agent — 1단계 데이터 진단 에이전트.
 
 파이프라인의 시작점이자 1단계의 유일한 에이전트다.
 
 1. 기본 검진(계산)으로 8단계를 빠짐없이 훑는다 — ``pipelines.tabular_ml.diagnosis``
 2. 그 결과를 읽고 **스스로 조사한다** — 어떤 자료인지, 무엇을 예측할지, 어느 열이 의심스러운지 가설을 세우고
-   도구(``agents.diagnosis_tools``)로 확인한다. 계산으로 알 수 없는 것은 사람에게 묻고, 비슷한 과거 사례도 찾는다.
+   도구(``agents.data_diagnosis_tools``)로 확인한다. 계산으로 알 수 없는 것은 사람에게 묻고, 비슷한 과거 사례도 찾는다.
 3. 사람의 답을 받아 다시 판정한다. 통과·주의면 다음 단계로, 보류·거절이면 이유와 고칠 방법을 보여 주고 멈춘다.
 
 판정 기준은 코드에 고정돼 있다. 에이전트는 위험을 더 찾아낼 수만 있고 기준을 낮출 수는 없다.
@@ -20,13 +20,17 @@ from typing import Any
 
 import agents.handlers.tabular  # noqa: F401 — 핸들러 등록
 from ada.core.state import CATEGORIES, PipelineState
-from ada.security.pii_rules import Masker, find_pii_columns, mask_text
-from agents.data_profiler import build_profile_and_card, contribute_dataset_and_domain, sanitize_for_serialization
-from agents.diagnosis_tools import DiagnosisTools
+from ada.security.pii_masking import Masker, find_pii_columns, mask_text
+from agents.data_diagnosis_tools import DiagnosisTools
+from agents.data_profile_and_card import (
+    build_profile_and_card,
+    contribute_dataset_and_domain,
+    sanitize_for_serialization,
+)
 from agents.handlers.common.shared import load_raw_table
-from agents.tool_agent import Investigation, ToolAgent
-from pipelines.tabular_ml.diagnosis.engine import diagnose
-from pipelines.tabular_ml.diagnosis.plan import apply_plan
+from agents.tool_use_loop import Investigation, ToolUsingAgent
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
 from tools.table_reader import TableReadError
 
 CATEGORY = "tabular_ml"
@@ -50,7 +54,7 @@ _FINISH = {
 }
 
 
-class DataDiagnosisAgent(ToolAgent):
+class DataDiagnosisAgent(ToolUsingAgent):
     """자료를 조사하고, 사람에게 묻고, 분석할 수 있는지 판정한다."""
 
     model_name = "claude-sonnet-4-6"

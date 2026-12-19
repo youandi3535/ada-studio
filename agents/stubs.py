@@ -11,7 +11,7 @@ LangGraph (orchestrator/graph.py) 는 본 모듈에서 클래스를 임포트하
 from __future__ import annotations
 
 # A 데이터 진단 (1)
-from agents.data_diagnosis import DataDiagnosisAgent
+from agents.data_diagnosis_agent import DataDiagnosisAgent
 from agents.eda_agent import EDAAgent
 
 # E 평가·해석 (3)

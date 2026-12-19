@@ -6,8 +6,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from pipelines.tabular_ml.diagnosis.engine import diagnose
-from pipelines.tabular_ml.diagnosis.plan import apply_plan
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
 
 
 def _table(n: int = 1200, seed: int = 0) -> pd.DataFrame:
@@ -207,7 +207,7 @@ def test_copied_answer_is_found_however_many_classes(k):
 
 
 def test_every_rare_class_is_dropped_not_just_the_listed_ones():
-    from pipelines.tabular_ml.diagnosis.plan import apply_plan
+    from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 
     rng = np.random.default_rng(0)
     labels = ["A"] * 400 + ["B"] * 400 + [f"드문{i}" + "가" * 70 for i in range(30) for _ in range(1 + i % 3)]
