@@ -113,7 +113,7 @@ def check_completeness(
                 code="DATASET_EMPTY",
                 message="데이터셋 행 수가 0입니다. 분석 결과가 없어 보고서 생성을 진행할 수 없습니다.",
                 stage="dataset",
-                remediation="DataProfiler 단계 재실행 필요.",
+                remediation="1단계 데이터 진단 재실행 필요.",
             )
         )
 
@@ -135,7 +135,7 @@ def check_completeness(
                 code="META_CATEGORY_MISSING",
                 message="분석 카테고리가 지정되지 않았습니다.",
                 stage="meta",
-                remediation="DataProfiler 의 카테고리 추정 결과 확인.",
+                remediation="1단계 데이터 진단의 카테고리 결과 확인.",
             )
         )
 
@@ -146,7 +146,7 @@ def check_completeness(
                 code="META_INTENT_MISSING",
                 message="사용자 의도(user_intent)가 비어있습니다. 보고서 방향을 결정할 수 없습니다.",
                 stage="meta",
-                remediation="IntentElicitor 게이트 응답 확인.",
+                remediation="사용자가 적은 분석 목적 확인.",
             )
         )
 

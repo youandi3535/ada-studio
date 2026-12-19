@@ -52,18 +52,27 @@ def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> A
                 except Exception:
                     pass
 
-    # 2순위: 원본 uploads/ (기존 동작)
+    # 2순위: 원본 uploads/ — 1단계 진단에서 확정한 해석을 적용한다(모든 단계가 같은 표를 본다)
+    diagnosis = ((getattr(state, "category_extras", None) or {}).get("tabular") or {}).get("diagnosis") or {}
+    plan = diagnosis.get("plan") or {}
+    df, info = load_raw_table(state, plan.get("sheet"))
+    if not plan:
+        return df
+    from pipelines.tabular_ml.diagnosis.plan import apply_plan
+
+    return apply_plan(df, info, plan)
+
+
+def load_raw_table(state: Any, sheet: str | None = None) -> tuple[Any, dict[str, Any]]:
+    """사용자가 올린 원본 → (표, 읽은 내역)."""
+    from tools.file_store import get_store
+
+    client = get_store()
     file_id = state.file_id
-
     keys = client.list_objects(prefix=f"uploads/{file_id}/")
-    if keys:
-        object_name = keys[0]
-        fmt = object_name.rsplit(".", 1)[-1].lower() if "." in object_name else "csv"
-        return client.load_dataframe(object_name, fmt=fmt)
-
-    # 레거시: file_id 자체가 경로인 경우
-    fmt = file_id.rsplit(".", 1)[-1].lower() if "." in file_id else "csv"
-    return client.load_dataframe(file_id, fmt=fmt)
+    name = keys[0] if keys else file_id  # 레거시: file_id 자체가 경로인 경우
+    fmt = name.rsplit(".", 1)[-1].lower() if "." in name else "csv"
+    return client.load_table(name, fmt, sheet=sheet)
 
 
 def save_chart(fig: Any, *, kind: str, job_id: str) -> str:

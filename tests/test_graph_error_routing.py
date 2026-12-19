@@ -8,8 +8,7 @@ from orchestrator import graph
 
 # (조건부 연결 출발 노드, 라우터)
 ROUTERS = [
-    ("supervisor", graph.route_after_supervisor),
-    ("schema_validator", graph.route_after_validation),
+    ("data_diagnosis", graph.route_after_data_diagnosis),
     ("feature_engineer", graph.route_after_feature_engineer),
     ("metrics_aggregator", graph.route_after_metrics),
     ("gate_best_model", graph.route_after_g4),
@@ -26,11 +25,11 @@ def test_router_sends_error_to_end(pipeline_state_min, node, router):
     assert router(state) == "END"
 
 
-def test_validation_never_ends_without_error(pipeline_state_min):
+def test_diagnosis_never_ends_without_error(pipeline_state_min):
     # 오류 없이 END 로 가면 runner 가 잡을 completed 로 잘못 표시한다.
     for nxt in (None, "gate_direction", "error_recovery", "something_else"):
         state = pipeline_state_min.with_update(error=None, next_agent=nxt)
-        assert graph.route_after_validation(state) == "gate_direction"
+        assert graph.route_after_data_diagnosis(state) == "gate_direction"
 
 
 def _passthrough_factory(error_at: str | None = None):
@@ -38,7 +37,7 @@ def _passthrough_factory(error_at: str | None = None):
 
     def _factory(agent):
         name = type(agent).__name__
-        nxt = "gate_direction" if name == "SchemaValidatorAgent" else None
+        nxt = "gate_direction" if name == "DataDiagnosisAgent" else None
 
         def _node(state):
             if name == error_at:
@@ -57,7 +56,7 @@ def test_compiled_graph_has_no_autofix_nodes():
     assert "error_recovery" not in nodes
 
 
-@pytest.mark.parametrize("error_at", ["SupervisorAgent", "SchemaValidatorAgent"])
+@pytest.mark.parametrize("error_at", ["DataDiagnosisAgent"])
 def test_error_ends_graph_run(monkeypatch, pipeline_state_min, error_at):
     """노드가 오류를 세우면 그래프는 다음 노드 없이 끝나고 오류가 최종 상태에 남는다(runner 가 failed 로 기록)."""
     pytest.importorskip("langgraph")
@@ -106,5 +105,7 @@ def test_resume_from_old_full_state_with_removed_fields(monkeypatch):
     g = graph.build_graph(checkpointer=MemorySaver())
     cfg = {"configurable": {"thread_id": fresh.job_id}}
     g.invoke(fresh, config=cfg)
+    assert tuple(g.get_state(cfg).next) == ("gate_direction",)  # 1단계 뒤 인터럽트 — 통과했으면 runner 가 이어 간다
+    g.invoke(None, config=cfg)
     snap = g.get_state(cfg)
     assert tuple(snap.next) == ("eda_agent",)  # gate_direction 뒤 인터럽트 — 오류 없이 다음 단계 대기

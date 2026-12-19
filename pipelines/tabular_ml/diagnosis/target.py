@@ -1,0 +1,252 @@
+"""타깃 후보 점검 — 배울 수 있는 열인지, 답이 미리 새어 들어간 열은 없는지."""
+
+from __future__ import annotations
+
+import copy
+import re
+import warnings
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from pipelines.tabular_ml.diagnosis.columns import has_decimals, is_date, is_number
+from pipelines.tabular_ml.diagnosis.structure import find_time_order, row_hash
+
+MIN_ROWS = 100
+MIN_PER_CLASS = 20
+LEAK = 0.95  # 열 하나로 맞힌 정도(0=찍기, 1=완벽)
+LEAK_CHECK = 0.80
+_SAMPLE = 4000
+
+_TARGET_EXACT = re.compile(r"(?i)^(?:target|label|class|y|outcome|result|타깃|타겟|정답|라벨|결과)$")
+_TARGET_HINT = re.compile(r"(?i)(?:여부$|이탈|해지|불량|고장|합격|재구매|churn|survived|default|fraud|target|label|is_)")
+
+
+def target_type(y: pd.Series) -> str:
+    """classification | regression."""
+    v = y.dropna()
+    if not is_number(y) or is_date(y):
+        return "classification"
+    uniq = v.nunique()
+    if uniq > 2 and v.value_counts().median() < 3:
+        return "regression"
+    return "classification" if not has_decimals(v) and uniq <= min(20, 0.05 * len(v) + 1) else "regression"
+
+
+def target_problem(y: pd.Series, kind: str | None = None) -> str | None:
+    """타깃으로 쓸 수 없는 이유. 쓸 수 있으면 None."""
+    v = y.dropna()
+    if is_date(y):
+        return "날짜 열이라 예측할 값으로 쓸 수 없습니다."
+    if len(v) < MIN_ROWS:
+        return f"값이 있는 행이 {len(v)}개뿐입니다(최소 {MIN_ROWS}개)."
+    counts = v.value_counts()
+    if len(counts) < 2:
+        return "값이 한 종류뿐입니다."
+    if (kind or target_type(y)) == "classification":
+        big = int((counts >= MIN_PER_CLASS).sum())
+        if big < 2:
+            return f"{MIN_PER_CLASS}건 이상 있는 종류가 {big}개뿐입니다(최소 2개)."
+    elif len(v) - int(counts.iloc[0]) < MIN_PER_CLASS:
+        return f"가장 흔한 값을 빼면 {len(v) - int(counts.iloc[0])}건뿐입니다(최소 {MIN_PER_CLASS}건)."
+    return None
+
+
+def guess_target(columns: list[dict[str, Any]], usable: list[str]) -> str | None:
+    """이름만으로 확실한 타깃이 하나일 때만 고른다. 애매하면 사람에게 묻는다."""
+    names = [c["name"] for c in columns if c["name"] in usable]
+    for pattern in (_TARGET_EXACT, _TARGET_HINT):
+        hits = [n for n in names if pattern.search(n)]
+        if len(hits) == 1:
+            return hits[0]
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 점수 — 경고에만 쓴다. 변수 선택에는 쓰지 않는다.
+# ---------------------------------------------------------------------------
+def encode(x: pd.Series, top_k: int = 30) -> np.ndarray:
+    if is_date(x):
+        x = x.astype("int64").where(x.notna())
+    if is_number(x):
+        v = x.astype(float).replace([np.inf, -np.inf], np.nan)
+        return np.c_[v.fillna(v.median() if v.notna().any() else 0).to_numpy(), x.isna().to_numpy()].astype(float)
+    top = x.value_counts().index[:top_k]
+    blocks = [(x == t).to_numpy() for t in top] or [np.zeros(len(x), dtype=bool)]
+    return np.column_stack([*blocks, x.isna().to_numpy()]).astype(float)
+
+
+def predict_score(X: np.ndarray, y: pd.Series, kind: str, model: Any = None) -> float:
+    """얕은 나무로 교차 검증한 점수 — 분류는 찍기=0·완벽=1 로 맞춘 균형 정확도, 회귀는 설명력(R2)."""
+    from sklearn.model_selection import KFold, StratifiedKFold, cross_val_score
+    from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if kind == "classification":
+            counts = y.value_counts()
+            ok = y.isin(counts.index[counts >= 5])
+            X, y = X[ok.to_numpy()], y[ok].astype(str)
+            k = y.nunique()
+            if k < 2:
+                return 0.0
+            # 나무는 한 번에 값 하나씩 가르므로, 종류가 많으면 그만큼 깊어야 정답을 옮겨 적은 열을 알아본다
+            depth = min(max(4, k), 40)
+            m = model or DecisionTreeClassifier(
+                max_depth=depth, min_samples_leaf=5, class_weight="balanced", random_state=0
+            )
+            cv = StratifiedKFold(5, shuffle=True, random_state=0)
+            s = cross_val_score(m, X, y, cv=cv, scoring="balanced_accuracy").mean()
+            return max(0.0, float((s - 1 / k) / (1 - 1 / k)))
+        m = model or DecisionTreeRegressor(max_depth=4, min_samples_leaf=5, random_state=0)
+        s = cross_val_score(m, X, y, cv=KFold(5, shuffle=True, random_state=0), scoring="r2").mean()
+        return max(0.0, float(s))
+
+
+def one_sided(x: pd.Series, y: pd.Series) -> str | None:
+    """값 하나(또는 빈 값)가 드문 클래스를 거의 확정하는지 — 정밀도 98%·30행·그 클래스의 20% 이상."""
+    key = x.isna().map({True: "빈 값", False: "값 있음"}) if is_number(x) or is_date(x) else x.where(x.notna(), "빈 값")
+    if key.nunique() > 1000:
+        return None
+    table = pd.crosstab(key, y)
+    major = y.value_counts().index[0]
+    row_sum, col_sum = table.sum(axis=1), table.sum(axis=0)
+    for c in table.columns:
+        if c == major:
+            continue
+        hit = (table[c] >= 30) & (table[c] / row_sum >= 0.98) & (table[c] >= 0.2 * col_sum[c])
+        if hit.any():
+            return str(hit.idxmax())
+    return None
+
+
+def signal_p_value(X: np.ndarray, y: pd.Series, kind: str, rounds: int = 200) -> float:
+    """입력 전체로 예측한 점수가, 타깃을 무작위로 섞은 점수보다 확실히 높은지."""
+    from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+    from sklearn.model_selection import KFold, StratifiedKFold, cross_val_predict
+
+    rng = np.random.default_rng(0)
+    params = {"n_estimators": 100, "min_samples_leaf": 5, "random_state": 0, "n_jobs": 1}
+    if kind == "regression":
+        cv = KFold(5, shuffle=True, random_state=0)
+        out = cross_val_predict(RandomForestRegressor(max_features=0.5, **params), X, y, cv=cv)
+        truth = y.to_numpy(dtype=float)
+        if out.std() == 0:
+            return 1.0
+
+        def score(t: np.ndarray) -> float:
+            return float(np.corrcoef(out, t)[0, 1])
+    else:
+        counts = y.value_counts()
+        ok = y.isin(counts.index[counts >= 5]).to_numpy()
+        X, truth = X[ok], pd.factorize(y[ok])[0]
+        cv = StratifiedKFold(5, shuffle=True, random_state=0)
+        forest = RandomForestClassifier(class_weight="balanced", **params)
+        proba = cross_val_predict(forest, X, truth, cv=cv, method="predict_proba")
+        ranks = np.column_stack([pd.Series(proba[:, k]).rank().to_numpy() for k in range(proba.shape[1])])
+        sizes = np.bincount(truth, minlength=proba.shape[1])
+
+        def score(t: np.ndarray) -> float:  # 클래스별 AUC 평균 (순위 합으로 계산)
+            sums = np.array([ranks[t == k, k].sum() for k in range(len(sizes))])
+            return float(np.mean((sums - sizes * (sizes + 1) / 2) / (sizes * (len(t) - sizes))))
+
+    real = score(truth)
+    return (1 + sum(score(rng.permutation(truth)) >= real for _ in range(rounds))) / (rounds + 1)
+
+
+def _subsample(d: pd.DataFrame, y: pd.Series, kind: str) -> tuple[pd.DataFrame, pd.Series]:
+    if len(d) <= _SAMPLE:
+        return d, y
+    rng = np.random.default_rng(0)
+    if kind == "regression":
+        keep = rng.choice(len(d), _SAMPLE, replace=False)
+    else:  # 다수 쪽만 줄여 드문 클래스를 지킨다
+        rare = (y != y.value_counts().index[0]).to_numpy()
+        a, b = np.flatnonzero(rare), np.flatnonzero(~rare)
+        half = _SAMPLE // 2
+        keep = np.r_[rng.choice(a, min(half, len(a)), replace=False), rng.choice(b, min(half, len(b)), replace=False)]
+    keep.sort()
+    return d.iloc[keep], y.iloc[keep]
+
+
+def column_score(df: pd.DataFrame, column: str, target: str, kind: str) -> float:
+    """열 하나만으로 타깃을 맞히는 정도."""
+    ok = df[target].notna()
+    d, y = _subsample(df[ok], df.loc[ok, target], kind)
+    return predict_score(encode(d[column]), y, kind)
+
+
+def check_target(
+    df: pd.DataFrame,
+    target: str,
+    inputs: list[str],
+    ids: list[str],
+    *,
+    kind: str | None = None,
+    memo: dict[Any, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """타깃 하나를 끝까지 점검한다. df 는 날짜를 해석한 작업용 표.
+
+    memo: 같은 표를 여러 번 판정할 때 결과를 다시 쓰는 곳. 표를 바꾸는 답이 달라지면 새 dict 를 준다.
+    """
+    kind = kind or target_type(df[target])
+    if memo is None:
+        return _check_target(df, target, inputs, ids, kind)
+    key = (target, kind, len(df), tuple(inputs), tuple(ids))
+    if key not in memo:
+        memo[key] = _check_target(df, target, inputs, ids, kind)
+    return copy.deepcopy(memo[key])
+
+
+def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[str], kind: str) -> dict[str, Any]:
+    y_all = df[target]
+    out: dict[str, Any] = {"name": target, "type": kind, "problem": target_problem(y_all, kind)}
+    ok = y_all.notna()
+    d, y = df[ok], y_all[ok]
+    counts = y.value_counts()
+    out.update(rows=int(len(y)), missing=int((~ok).sum()), n_unique=int(len(counts)))
+    if kind == "classification":
+        out["classes"] = [[str(k)[:60], int(v)] for k, v in counts.head(20).items()]
+        out["smallest_class"] = int(counts.min())
+        rare = [str(k) for k in counts.index[counts < MIN_PER_CLASS]]
+        out["rare_all"], out["rare_classes"] = rare, [k[:60] for k in rare[:20]]
+    if out["problem"]:
+        return out
+
+    out["order"] = find_time_order(d, y, kind)
+    # 같은 입력인데 정답이 다른 행 — 값 조합이 다양할 때만 뜻이 있다
+    if inputs:
+        h = pd.Series(row_hash(d, inputs), index=d.index)
+        if h.nunique() >= 0.5 * len(d):
+            out["contradictions"] = round(float((y.groupby(h).transform("nunique") > 1).mean()), 4)
+
+    ds, ys = _subsample(d, y, kind)
+    encoded = {c: encode(ds[c]) for c in inputs}
+    # 값 하나가 답을 정하는지는 원래 비율로 봐야 한다 — ds 는 흔한 종류를 줄인 표본이다
+    even = np.random.default_rng(0).choice(len(d), 100_000, replace=False) if len(d) > 100_000 else slice(None)
+    scores = {c: round(predict_score(encoded[c], ys, kind), 3) for c in inputs}
+    out["scores"] = dict(sorted(scores.items(), key=lambda kv: -kv[1])[:30])
+    leaks, checks = [], []
+    for c in inputs:
+        if scores[c] >= LEAK:
+            leaks.append({"column": c, "score": scores[c]})
+            continue
+        value = one_sided(d[c].iloc[even], y.iloc[even]) if kind == "classification" else None
+        if scores[c] >= LEAK_CHECK or value is not None:
+            checks.append({"column": c, "score": scores[c], "value": value})
+    out["leaks"], out["leak_checks"] = leaks, checks
+    if inputs:
+        X = np.hstack([encoded[c][:, :11] if encoded[c].shape[1] > 12 else encoded[c] for c in inputs])
+        if kind == "regression" and not leaks:
+            from sklearn.linear_model import LinearRegression
+
+            out["formula"] = predict_score(X, ys, kind, LinearRegression()) >= 0.999
+        out["signal_p"] = round(signal_p_value(X, ys, kind), 4)
+    linked = []
+    for c in ids:
+        z = pd.to_numeric(ds[c].astype(str).str.replace(r"\D", "", regex=True).str[-12:], errors="coerce")
+        if z.notna().all() and predict_score(encode(z), ys, kind) >= 0.3:
+            linked.append(c)
+    out["linked_ids"] = linked
+    return out

@@ -26,7 +26,7 @@ def _registered_agents(monkeypatch) -> dict[str, object]:
 
 def test_every_node_agent_gets_its_node_name_as_progress_key(monkeypatch):
     agents = _registered_agents(monkeypatch)
-    assert len(agents) == 25
+    assert len(agents) == 22
     missing = sorted(set(agents) - set(AGENT_PHASE_MAP) - _NODES_WITHOUT_PHASE)
     assert missing == [], f"진행률 구간표에 없는 노드: {missing}"
 

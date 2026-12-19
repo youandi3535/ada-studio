@@ -18,7 +18,7 @@ CATEGORIES = ("tabular_ml",)
 # 각 묶음은 outputs/context/schema.py 의 dataclass 직렬화 형태로 저장된다.
 # BaseAgent.contribute_to_context(state, stage, payload) 가 적립 진입점.
 REPORT_CONTEXT_STAGES: tuple[str, ...] = (
-    "dataset",  # ① DatasetProfile  ← DataProfiler
+    "dataset",  # ① DatasetProfile  ← DataDiagnosis
     "domain",  # ② DomainContext   ← DomainEnricher + AudienceAdapter
     "preprocessing",  # ③ PreprocessingTrace ← PreprocessingStrategist + handlers
     "features",  # ④ FeatureEngineering ← FeatureEngineer
@@ -29,7 +29,7 @@ REPORT_CONTEXT_STAGES: tuple[str, ...] = (
     "interpretation",  # ⑨ Interpretation ← Explainability
     "limitations",  # ⑩ Limitations    ← EvalAgent self-reflection
     "code",  # ⑪ CodeArtifacts  ← CodeArtifactExtractor (Redactor 강제)
-    "meta",  # ⑫ Meta           ← Orchestrator + IntentElicitor
+    "meta",  # ⑫ Meta           ← Orchestrator
     "citations",  # ⑬ CitationIndex  ← CitationManager (정규화 only)
 )
 
@@ -69,7 +69,7 @@ class PipelineState(BaseModel):
     # Phase 2 (2026-06-04) — G1 데이터 파악 종합 산출물 "Data Card v1".
     # 11 섹션 dict: identity / schema / dictionary / granularity / dq_score /
     # category_target / category_specific / pii_legal / temporal_drift /
-    # reproducibility / next_steps. data_profiler 가 채우고 다음 단계가 참조.
+    # reproducibility / next_steps. data_diagnosis 가 채우고 다음 단계가 참조.
     data_card: dict[str, Any] | None = None
 
     # EDA
@@ -79,7 +79,7 @@ class PipelineState(BaseModel):
     eda_summary: dict[str, Any] | str | None = None
 
     # G2 방법론 후보 채택 — chosen_recipe 정식 필드.
-    # methodology_proposer/supervisor 가 채움. 카테고리 핸들러 9 에이전트에서
+    # methodology_proposer 가 채움. 카테고리 핸들러 9 에이전트에서
     # getattr(state, "chosen_recipe", None) 패턴으로 안전 접근 중이었으나
     # 본 필드 추가로 타입체커·IDE 지원 확보.
     chosen_recipe: dict[str, Any] | None = None

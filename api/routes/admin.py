@@ -805,8 +805,8 @@ async def storage_overview(
 
         # 분석 단계(1~7) ↔ 에이전트 매핑 + 백엔드(1~3 Ollama 무료 / 4~6 Claude 유료)
         _STAGE = [
-            (1, "데이터 파악", "Ollama", ["data_profiler", "schema_validator", "intent_elicitor"]),
-            (2, "분석 방향", "Ollama", ["eda_agent"]),
+            (1, "데이터 진단", "Claude", ["data_diagnosis"]),
+            (2, "분석 목표 설정", "Ollama", ["eda_agent"]),
             (3, "전처리·피처", "Ollama", ["preprocessing_strategist", "feature_engineer"]),
             (
                 4,
@@ -822,7 +822,7 @@ async def storage_overview(
             ),
             (5, "평가·인사이트", "Claude", ["fine_tune_executor", "eval_agent", "explainability", "insight"]),
             (6, "리포트·산출물", "Claude", ["report_composer"]),
-            (7, "학습·저장", "Ollama", ["self_learning", "supervisor", "security_guard"]),
+            (7, "학습·저장", "Ollama", ["self_learning", "security_guard"]),
         ]
         _agent_stage = {a: (sn, lbl, be) for sn, lbl, be, agents in _STAGE for a in agents}
         # Claude 분석 단가(설정값) — 4~6단계 추정. 기본 sonnet 급(1K 토큰당 USD). 실제 모델에 맞게 조정 가능.

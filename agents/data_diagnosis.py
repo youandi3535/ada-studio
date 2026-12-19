@@ -1,0 +1,548 @@
+"""agents.data_diagnosis — 1단계 데이터 진단 에이전트.
+
+파이프라인의 시작점이자 1단계의 유일한 에이전트다.
+
+1. 기본 검진(계산)으로 8단계를 빠짐없이 훑는다 — ``pipelines.tabular_ml.diagnosis``
+2. 그 결과를 읽고 **스스로 조사한다** — 어떤 자료인지, 무엇을 예측할지, 어느 열이 의심스러운지 가설을 세우고
+   도구(``agents.diagnosis_tools``)로 확인한다. 계산으로 알 수 없는 것은 사람에게 묻고, 비슷한 과거 사례도 찾는다.
+3. 사람의 답을 받아 다시 판정한다. 통과·주의면 다음 단계로, 보류·거절이면 이유와 고칠 방법을 보여 주고 멈춘다.
+
+판정 기준은 코드에 고정돼 있다. 에이전트는 위험을 더 찾아낼 수만 있고 기준을 낮출 수는 없다.
+LLM 이 연결돼 있지 않으면 2번 없이 계산만으로 진단하고, 그 사실을 화면에 밝힌다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from typing import Any
+
+import agents.handlers.tabular  # noqa: F401 — 핸들러 등록
+from ada.core.state import CATEGORIES, PipelineState
+from ada.security.pii_rules import Masker, find_pii_columns, mask_text
+from agents.data_profiler import build_profile_and_card, contribute_dataset_and_domain, sanitize_for_serialization
+from agents.diagnosis_tools import DiagnosisTools
+from agents.handlers.common.shared import load_raw_table
+from agents.tool_agent import Investigation, ToolAgent
+from pipelines.tabular_ml.diagnosis.engine import diagnose
+from pipelines.tabular_ml.diagnosis.plan import apply_plan
+from tools.table_reader import TableReadError
+
+CATEGORY = "tabular_ml"
+
+_GOAL = """처음 보는 표를 진단해, 머신러닝으로 분석해도 되는 자료인지 판단할 근거를 모읍니다.
+1) 무슨 자료이고 한 행이 무엇을 뜻하는지 알아냅니다.
+2) 무엇을 예측하는 것이 자연스러운지 정하고 check_target 으로 확인합니다.
+3) 예측하는 시점에는 알 수 없는 열(결과가 나온 뒤 적히는 값)을 찾아냅니다. 점수가 낮아도 열의 뜻을 보고 의심합니다.
+4) 자동 검진이 놓친 문제(뜻이 이상한 값, 섞인 단위, 이름과 내용이 다른 열, 숨은 반복)를 찾습니다.
+계산으로 알 수 없고 결과를 바꾸는 것만 ask_person 으로 묻습니다. 조심할 점은 add_caution 으로 남깁니다."""
+
+_FINISH = {
+    "domain": "자료의 분야(짧게)",
+    "summary": "무슨 자료인지 한두 문장",
+    "row_meaning": "한 행이 뜻하는 것",
+    "target": "예측할 열 이름. 정할 수 없으면 null",
+    "target_reason": "그 열을 고른 근거 한 문장",
+    "column_meanings": {"열 이름": "뜻(한국어, 짧게). 열이 많으면 중요한 30개까지만"},
+    "unsure_columns": ["뜻을 확신할 수 없는 열 이름"],
+    "past_cases": ["참고한 과거 사례 번호"],
+}
+
+
+class DataDiagnosisAgent(ToolAgent):
+    """자료를 조사하고, 사람에게 묻고, 분석할 수 있는지 판정한다."""
+
+    model_name = "claude-sonnet-4-6"
+    uses_db_session = True  # Job 의 타깃 저장, 과거 사례 검색·저장
+    gate_code = "G1"
+    max_steps = 10
+
+    async def __call__(self, state: PipelineState) -> PipelineState:
+        async with self.log_agent_run(state):
+            problem = _input_problem(state)
+            if problem:
+                return state.with_update(error=problem, next_agent="error_recovery")
+            previous = saved_diagnosis(state)
+            answers, target, target_changed = _merge_answers(state, previous)
+            settled = (previous.get("plan") or {}).get("target")
+            asked_for = _fingerprint(state.file_id, answers, target or settled)
+            if previous.get("passed") == asked_for and state.data_profile:
+                # 이미 통과한 진단 — 그대로 지나간다. 자료에 없는 열이 타깃으로 들어와 있으면 확정한 타깃으로 되돌린다
+                return state.with_update(target_column=settled, current_gate=None, re_loop_count=0)
+
+            try:
+                df, info = await asyncio.to_thread(load_raw_table, state, answers.get("sheet"))
+            except TableReadError as e:
+                return self._stop(state, {**_unreadable(str(e)), "round": _round(previous)})
+            except Exception as e:  # noqa: BLE001 — 파일 저장소 오류 등 자료 탓이 아닌 실패
+                return state.with_update(error=f"file load failed: {e}", next_agent="error_recovery")
+
+            moved = bool(previous) and previous.get("sheet") != info.get("sheet")
+            if moved:  # 다른 시트는 다른 자료다 — 앞 시트의 답을 쓰지 않는다
+                answers, target, target_changed = {"sheet": info.get("sheet")}, None, False
+            elif target is None and settled in (previous.get("target_options") or []):
+                target = settled  # 화면에 보여 주고 넘어간 타깃은, 뒤늦게 연결된 AI 가 바꾸지 못한다
+            pii = await asyncio.to_thread(find_pii_columns, df)
+            agent_part = None if moved else previous.get("agent")
+            memo: dict[Any, dict[str, Any]] = {}  # 이번 실행 안에서 같은 점검을 두 번 계산하지 않는다
+            report = await asyncio.to_thread(self._judge, df, info, answers, target, pii, agent_part, memo)
+            masker = Masker(report["pii"])  # 사람이 '개인정보가 아니다'라고 답한 열은 빠져 있다
+            offline = (agent_part or {}).get("status") == "offline"
+            if agent_part is None or target_changed or offline:
+                earlier = agent_part if target_changed and not offline else None
+                looked = await self._investigate(state, df, info, report, masker, earlier, memo)
+                if looked["status"] != "offline" or agent_part is None:
+                    agent_part = _joined(earlier, looked)
+                # 사람이 고른 타깃이 항상 먼저다. 에이전트의 제안은 아직 정해지지 않았을 때만 쓴다
+                target = target or agent_part["report"].get("target")
+                report = await asyncio.to_thread(self._judge, df, info, answers, target, pii, agent_part, memo)
+
+            report.update(
+                agent=agent_part, sheet=info.get("sheet"), gate=self.gate_code, round=_round(previous)
+            )
+            # 처음이거나, 1단계에서 시트·예측할 열을 바꿔 새로 찾은 것이 있으면 사람에게 보여 준다
+            first_look = offline and agent_part["status"] != "offline"  # AI 가 이제야 조사했다 — 새 질문·주의가 있다
+            chosen_here = target_changed and state.target_column != target and report["verdict"]["level"] != "pass"
+            if not previous or moved or first_look or chosen_here or report["verdict"]["level"] in ("hold", "reject"):
+                return self._stop(state, report)
+            return await self._pass(state, df, info, report, masker)
+
+    # ------------------------------------------------------------------
+    # 조사 — 에이전트가 스스로 하는 부분
+    # ------------------------------------------------------------------
+    async def _investigate(
+        self,
+        state: PipelineState,
+        df: Any,
+        info: dict[str, Any],
+        report: dict[str, Any],
+        masker: Masker,
+        earlier: dict[str, Any] | None,
+        memo: dict[Any, dict[str, Any]],
+    ) -> dict[str, Any]:
+        kit = await asyncio.to_thread(DiagnosisTools, df, info, report, masker, self._search_past_cases, memo)
+        steps: list[dict[str, Any]] = []
+        try:
+            return await self._look_around(state, report, masker, earlier, kit, steps)
+        except Exception as e:  # noqa: BLE001 — 조사가 어떻게 끝나든 계산으로 한 진단은 남아야 한다
+            self.logger.warning("diagnosis_investigation_failed", error=f"{type(e).__name__}: {e}"[:200])
+            return _agent_part("failed", steps, {}, kit, report)
+
+    async def _look_around(
+        self,
+        state: PipelineState,
+        report: dict[str, Any],
+        masker: Masker,
+        earlier: dict[str, Any] | None,
+        kit: DiagnosisTools,
+        steps: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        def show(record: dict[str, Any]) -> None:
+            steps.append(_step_for_screen(record))
+            _publish_steps(state.job_id, steps)
+
+        def check(answer: dict[str, Any]) -> list[str]:
+            problems = []
+            names = set(kit.facts)
+            if answer.get("target") and str(answer["target"]) not in report["target_options"]:
+                problems.append(f"target 은 다음 중에서 고르거나 null: {report['target_options'][:40]}")
+            meanings = answer.get("column_meanings")
+            if not isinstance(meanings, dict) or not set(map(str, meanings)) <= names:
+                problems.append("column_meanings 는 실제 열 이름을 키로 쓴 객체여야 합니다")
+            if not answer.get("summary"):
+                problems.append("summary 가 비어 있습니다")
+            return problems
+
+        asked = state.user_question or state.user_intent or ""
+        goal = _GOAL
+        if earlier:
+            goal += (
+                f"\n이번에는 예측할 열이 '{(report['target'] or {}).get('name')}' (으)로 바뀌었습니다. "
+                "새 타깃에서 정답이 새는 열이 있는지 중심으로 봅니다."
+            )
+        found: Investigation = await self.investigate(
+            goal=goal,
+            briefing=_briefing(report, masker, asked, kit),
+            tools=kit.tools(),
+            finish=_FINISH,
+            check=check,
+            on_step=show,
+            max_steps=6 if earlier else None,
+            clean=mask_text,
+        )
+        self._run_payload_extra["diagnosis"] = {"status": found.status, "steps": len(found.trace), "calls": found.calls}
+        return _agent_part(found.status, steps, found.result, kit, report)
+
+    async def _search_past_cases(self, query: str) -> list[dict[str, Any]]:
+        if self.session is None:
+            return []
+        from ada.memory.rag import KBRAG
+
+        return await KBRAG(self.session).search_datasets(query)
+
+    # ------------------------------------------------------------------
+    # 판정과 다음 단계로 넘기기
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _judge(
+        df: Any,
+        info: dict[str, Any],
+        answers: dict[str, Any],
+        target: str | None,
+        pii: dict[str, str],
+        agent: dict[str, Any] | None,
+        memo: dict[Any, dict[str, Any]],
+    ) -> dict[str, Any]:
+        agent = agent or {}
+        return diagnose(
+            df,
+            info,
+            answers=answers,
+            target=target or (agent.get("report") or {}).get("target"),
+            pii=pii,
+            extra_questions=agent.get("questions") or (),
+            extra_cautions=agent.get("cautions") or (),
+            memo=memo,
+        )
+
+    def _stop(self, state: PipelineState, report: dict[str, Any]) -> PipelineState:
+        """사람의 확인을 기다린다."""
+        responses = dict(state.gate_responses or {})
+        responses[self.gate_code] = {"proposals": [], "awaiting_decision": True, "auto_resolved": False}
+        return _with_diagnosis(state, report).with_update(
+            category=CATEGORY,
+            gate_responses=responses,
+            current_gate=self.gate_code,
+            re_loop_count=0,
+            validation=_validation(report),
+        )
+
+    async def _pass(
+        self,
+        state: PipelineState,
+        df: Any,
+        info: dict[str, Any],
+        report: dict[str, Any],
+        masker: Masker,
+    ) -> PipelineState:
+        """확정된 해석으로 표를 정리하고, 다음 단계가 쓸 요약을 만든다."""
+        plan = report["plan"]
+        target = plan["target"]
+        report["passed"] = _fingerprint(state.file_id, report["answers"], target)
+        responses = dict(state.gate_responses or {})
+        # 답은 진단 결과에 옮겨 적었다. 여기 남겨 두면 나중에 2단계에서 바꾼 타깃을 옛 답이 되돌려 놓는다
+        seen = responses.get(self.gate_code) or {}
+        responses[self.gate_code] = {k: v for k, v in seen.items() if k != "user_choice"}
+        new = _with_diagnosis(state, report).with_update(
+            category=CATEGORY,
+            gate_responses=responses,
+            target_column=target,
+            task=report["target"]["type"],
+            validation=_validation(report),
+            current_gate=None,
+            re_loop_count=0,
+            error=None,
+            next_agent="gate_direction",
+        )
+        agent_report = (report.get("agent") or {}).get("report") or {}
+        domain = {
+            "domain": agent_report.get("domain", ""),
+            "dataset_summary": agent_report.get("summary", ""),
+            "column_meanings": agent_report.get("column_meanings") or {},
+            "target_insight": agent_report.get("target_reason", ""),
+        }
+
+        def build() -> tuple[Any, dict[str, Any], dict[str, Any] | None]:
+            table = apply_plan(df, info, plan)
+            profile, card = build_profile_and_card(table, new, domain)
+            profile["id_like_columns"] = [c for c in plan["id_columns"] if c in table.columns]
+            profile["sample_rows"] = masker.rows(profile.get("sample_rows") or [])
+            return table, profile, card
+
+        table, profile, card = await asyncio.to_thread(build)
+        new = new.with_update(data_profile=sanitize_for_serialization(profile), data_card=card)
+        new = contribute_dataset_and_domain(self, new, table, card, profile, domain, masker)
+        self._run_payload_extra["data_profile"] = {"rows": profile.get("rows"), "cols": profile.get("cols")}
+        await self._save_to_db(new, report)
+        if (new.gate_responses.get("G2") or {}).get("user_choice") is None:
+            _announce_next_screen(new)
+        return new
+
+    async def _save_to_db(self, state: PipelineState, report: dict[str, Any]) -> None:
+        """Job 에 타깃을 남기고, 다음 진단이 참고할 사례를 기억해 둔다. 실패해도 분석은 이어 간다."""
+        if self.session is None:
+            return
+        try:
+            import uuid
+
+            from ada.db.models import Job
+            from ada.memory.rag import KBRAG
+
+            job = await self.session.get(Job, uuid.UUID(str(state.job_id)))
+            if job is not None:
+                job.category, job.target_column = state.category, state.target_column
+            await KBRAG(self.session).remember_dataset(state.file_id, _case_summary(report))
+            await self.session.flush()
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("diagnosis_save_failed", error=str(e)[:200])
+
+
+# ---------------------------------------------------------------------------
+# 상태 읽고 쓰기
+# ---------------------------------------------------------------------------
+def saved_diagnosis(state: Any) -> dict[str, Any]:
+    tabular = (getattr(state, "category_extras", None) or {}).get("tabular") or {}
+    return tabular.get("diagnosis") or {}
+
+
+def _round(previous: dict[str, Any]) -> int:
+    """몇 번째 판정인지 — 화면이 방금 보낸 답의 결과인지 구분하는 데 쓴다."""
+    return int(previous.get("round") or 0) + 1
+
+
+def _with_diagnosis(state: PipelineState, report: dict[str, Any]) -> PipelineState:
+    extras = dict(state.category_extras or {})
+    extras["tabular"] = {**(extras.get("tabular") or {}), "diagnosis": sanitize_for_serialization(report)}
+    return state.with_update(category_extras=extras)
+
+
+def _input_problem(state: PipelineState) -> str | None:
+    if not state.file_id:
+        return "file_id 누락"
+    if state.category not in CATEGORIES and state.category not in ("pending", "auto"):
+        return f"유효하지 않은 카테고리: {state.category}"
+    return None
+
+
+def _merge_answers(state: PipelineState, previous: dict[str, Any]) -> tuple[dict[str, Any], str | None, bool]:
+    """(지금까지의 답, 사람이 정한 타깃, 타깃이 바뀌었는지)."""
+    choice = ((state.gate_responses or {}).get("G1") or {}).get("user_choice")
+    given = choice.get("answers") if isinstance(choice, dict) else None
+    # 답은 글자이거나 글자 목록이다. 모양이 다른 값은 버린다
+    given = {
+        str(k): v
+        for k, v in (given.items() if isinstance(given, dict) else ())
+        if isinstance(v, str) or (isinstance(v, list) and k == "future_cols" and all(isinstance(x, str) for x in v))
+    }
+    earlier = previous.get("answers") or {}
+    answers = {**earlier, **given}
+    settled = (previous.get("plan") or {}).get("target")
+    names = {c["name"] for c in previous.get("columns") or []}
+    if previous.get("passed") and state.target_column != settled and state.target_column in names:
+        answers["target"] = state.target_column  # 2단계에서 다른 열을 예측하기로 했다
+    target = answers.get("target") or (None if previous else state.target_column)
+    changed = bool(previous) and bool(target) and target != settled
+    if changed and settled:
+        answers = _for_new_target(answers, target)
+    return answers, target, changed
+
+
+def _for_new_target(answers: dict[str, Any], target: str) -> dict[str, Any]:
+    """앞 타깃을 두고 한 답은 새 타깃에 쓰지 않고 다시 묻는다. 빼기로 한 열만 계속 뺀다."""
+    later = list(answers.get("future_cols") or [])
+    later += [k.split(":", 1)[1] for k, v in answers.items() if k.startswith("leak:") and v != "known"]
+    kept = {
+        k: v
+        for k, v in answers.items()
+        if not k.startswith("leak:")
+        and not (k.startswith("agent:") and v == "keep")
+        and k not in ("target_kind", "rare", "independent", "future_cols")
+    }
+    later = [c for c in dict.fromkeys(later) if c != target]
+    return {**kept, "future_cols": later} if later else kept
+
+
+def _texts(value: Any) -> list[str]:
+    """LLM 이 목록 대신 다른 모양을 줘도 글자 목록으로 읽는다."""
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def _agent_part(
+    status: str, steps: list[dict[str, Any]], answer: dict[str, Any], kit: DiagnosisTools, report: dict[str, Any]
+) -> dict[str, Any]:
+    """에이전트의 마지막 답을 정해진 모양으로 옮긴다. 자료에 없는 열과 모양이 다른 값은 버린다."""
+    meanings = answer.get("column_meanings")
+    meanings = meanings if isinstance(meanings, dict) else {}
+    target = answer.get("target")
+    return {
+        "status": status,
+        "steps": steps,
+        "report": {
+            "domain": str(answer.get("domain") or "")[:80],
+            "summary": str(answer.get("summary") or "")[:400],
+            "row_meaning": str(answer.get("row_meaning") or "")[:200],
+            "target": target if isinstance(target, str) and target in report["target_options"] else None,
+            "target_reason": str(answer.get("target_reason") or "")[:300],
+            "column_meanings": {str(k): str(v)[:120] for k, v in meanings.items() if str(k) in kit.facts},
+            "unsure_columns": [c for c in _texts(answer.get("unsure_columns")) if c in kit.facts],
+        },
+        "questions": kit.questions,
+        "cautions": kit.notes,
+        "past_cases": [c for c in _texts(answer.get("past_cases")) if c in kit.cited],
+    }
+
+
+def _joined(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, Any]:
+    """타깃이 바뀌어 다시 조사해도 앞 조사에서 묻고 적어 둔 것은 남긴다 — 사람이 뺀 열이 되살아나지 않게."""
+    if not old:
+        return new
+    asked = {q["column"] for q in new["questions"]}
+    noted = {c["text"] for c in new["cautions"]}
+    before, after = old.get("report") or {}, new["report"]
+    return {
+        **new,
+        "questions": [q for q in old.get("questions") or [] if q["column"] not in asked] + new["questions"],
+        "cautions": [c for c in old.get("cautions") or [] if c["text"] not in noted] + new["cautions"],
+        "past_cases": list(dict.fromkeys([*(old.get("past_cases") or []), *new["past_cases"]])),
+        "report": {
+            **{k: after[k] or before.get(k) for k in ("domain", "summary", "row_meaning")},
+            "target": after["target"],
+            "target_reason": after["target_reason"],
+            "column_meanings": {**(before.get("column_meanings") or {}), **after["column_meanings"]},
+            "unsure_columns": list(dict.fromkeys([*(before.get("unsure_columns") or []), *after["unsure_columns"]])),
+        },
+    }
+
+
+def _fingerprint(file_id: str, answers: dict[str, Any], target: str | None) -> str:
+    body = json.dumps([file_id, {**answers, "target": target}], ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+
+
+def _validation(report: dict[str, Any]) -> dict[str, Any]:
+    level = report["verdict"]["level"]
+    return {
+        "is_valid": level in ("pass", "caution"),
+        "errors": list(report["verdict"]["reasons"]),
+        "warnings": [f["text"] for f in report["findings"] if f["level"] in ("caution", "strong")],
+        "verdict": level,
+    }
+
+
+def _unreadable(reason: str) -> dict[str, Any]:
+    """표로 읽을 수 없는 파일 — 오류가 아니라 '거절'이라는 진단 결과다."""
+    return {
+        "verdict": {"level": "reject", "label": "거절", "reasons": [reason]},
+        "table": {}, "columns": [], "target": None, "target_options": [], "inputs": [], "questions": [], "answers": {},
+        "assumptions": [], "plan": {}, "agent": None, "gate": "G1",
+        "findings": [{"step": 1, "code": "unreadable", "level": "reject", "text": reason, "columns": [],
+                      "fix": "엑셀에서 CSV(UTF-8)로 다시 저장해 올려 주세요."}],
+    }  # fmt: skip
+
+
+def _case_summary(report: dict[str, Any]) -> str:
+    """다음 진단이 참고할 한 덩어리 글. 실제 값은 넣지 않고 열 이름과 결정만 남긴다."""
+    agent = (report.get("agent") or {}).get("report") or {}
+    plan, target = report["plan"], report["target"] or {}
+    answered = [q for q in report["questions"] if q["answer"] is not None and q["id"] != "target"]
+    decisions = [f"{q['title']} → {_label(q)}" for q in answered]
+    parts = [
+        f"분야: {agent.get('domain') or '미확인'}. {agent.get('summary') or ''}",
+        f"열: {', '.join(c['name'] for c in report['columns'][:25])}",
+        f"예측: {target.get('name')} ({target.get('type')}), {report['table'].get('rows')}행",
+        f"뺀 열: {', '.join(plan.get('exclude') or []) or '없음'}",
+        f"사람의 결정: {' / '.join(decisions[:8]) or '없음'}",
+    ]
+    return "\n".join(parts)[:1000]
+
+
+def _label(q: dict[str, Any]) -> str:
+    labels = {o["value"]: o["label"] for o in q["options"]}
+    picked = q["answer"] if isinstance(q["answer"], list) else [q["answer"]]
+    return ", ".join(str(labels.get(v, v)) for v in picked) or "없음"
+
+
+# ---------------------------------------------------------------------------
+# 에이전트에게 줄 자료 · 화면에 보일 자료
+# ---------------------------------------------------------------------------
+def _briefing(report: dict[str, Any], masker: Masker, asked: str, kit: DiagnosisTools) -> str:
+    """기본 검진 요약. 개인정보 값은 들어가지 않는다."""
+    lines = []
+    for c in report["columns"][:80]:
+        bits = [c["kind"], c["role"], f"종류 {c['n_unique']}", f"빈 값 {c['missing']:.0%}"]
+        if c.get("pii"):
+            bits.append(f"개인정보({c['pii']})")
+        if c.get("stats"):
+            bits.append(f"{c['stats']['min']:g}~{c['stats']['max']:g}")
+        elif c.get("top"):
+            bits.append("예: " + ", ".join(str(masker.value(c["name"], v, limit=20)) for v, _ in c["top"][:4]))
+        lines.append(f"- {c['name']}: {' | '.join(bits)}")
+    if len(report["columns"]) > 80:
+        lines.append(f"- … 외 {len(report['columns']) - 80}개 열")
+    table = report["table"]
+    return "\n".join(
+        [
+            f"사용자가 적은 목적: {asked[:300] or '없음'}",
+            f"크기: {table['rows']:,}행 x {table['cols']}열",
+            "열:",
+            *lines,
+            "자동 검진에서 찾은 것:",
+            *(f"- [{f['level']}] {f['text']}" for f in report["findings"] if f["code"] not in ("label_variants",)),
+            "사람에게 이미 묻기로 한 것: " + (" / ".join(q["title"] for q in report["questions"]) or "없음"),
+            f"예측할 값으로 쓸 수 있는 열: {report['target_options'][:40]}",
+            f"이름으로 짐작한 예측 대상: {(report['target'] or {}).get('name') or '정하지 못함'}",
+        ]
+    )
+
+
+_TOOL_LABEL = {
+    "look_at_columns": "열 살펴보기",
+    "show_rows": "실제 행 보기",
+    "compare": "두 열 비교",
+    "look_at_repeats": "반복 확인",
+    "check_target": "예측 대상 점검",
+    "check_leak": "정답이 새는지 확인",
+    "test_formula": "계산식인지 확인",
+    "search_past_cases": "과거 사례 찾기",
+    "ask_person": "사람에게 질문",
+    "add_caution": "주의 사항 기록",
+}
+
+
+def _step_for_screen(record: dict[str, Any]) -> dict[str, Any]:
+    def args(a: dict[str, Any]) -> str:
+        keys = ("names", "column", "name", "a", "b", "target", "query", "columns")
+        shown = [v for k, v in a["args"].items() if k in keys]
+        return ", ".join(str(x) for v in shown for x in (v if isinstance(v, list) else [v]))[:120]
+
+    return {
+        "step": record["step"],
+        "thought": record["thought"],
+        "actions": [
+            {"label": _TOOL_LABEL.get(a["tool"], a["tool"]), "on": args(a), "ok": "error" not in a}
+            for a in record["actions"]
+        ],
+        "finished": bool(record.get("finished")),
+    }
+
+
+def _publish_steps(job_id: str, steps: list[dict[str, Any]]) -> None:
+    try:
+        from orchestrator.runner import AGENT_PHASE_MAP, publish_progress, publish_stage_partial
+
+        publish_stage_partial(job_id, {"diagnosis_steps": steps})
+        low, high = AGENT_PHASE_MAP["data_diagnosis"]
+        share = min(0.9, 0.2 + 0.7 * len(steps) / DataDiagnosisAgent.max_steps)
+        publish_progress(job_id, "data_diagnosis", "자료를 조사하는 중", progress=int(low + (high - low) * share))
+    except Exception:  # noqa: BLE001 — 화면 표시는 진단에 영향을 주지 않는다
+        pass
+
+
+def _announce_next_screen(state: PipelineState) -> None:
+    """2단계 화면을 먼저 띄울 수 있게 요약을 저장한다(후보를 만드는 동안 사람이 읽는다)."""
+    try:
+        from orchestrator.runner import _get_redis
+
+        dp = state.data_profile or {}
+        keys = ("rows", "cols", "columns", "target_dtype", "class_distribution", "domain_analysis", "date_col")
+        payload = {
+            "gate": "G2", "proposals": [], "g2_pending": True, "category": state.category,
+            "target_column": state.target_column, "data_profile": {k: dp.get(k) for k in keys},
+            "diagnosis": saved_diagnosis(state), "requested_outputs": [], "output_paths": {},
+        }  # fmt: skip
+        r = _get_redis()
+        r.set(f"ada:gate_data:{state.job_id}", json.dumps(payload, ensure_ascii=False, default=str), ex=86400)
+        r.set(f"ada:category:{state.job_id}", state.category, ex=86400)
+    except Exception:  # noqa: BLE001
+        pass

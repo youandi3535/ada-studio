@@ -14,7 +14,7 @@ def test_smoke_imports():
     from outputs import GENERATORS
     from pipelines.factory import PipelineFactory
 
-    assert len(ALL_AGENT_CLASSES) == 26
+    assert len(ALL_AGENT_CLASSES) == 23
     assert PipelineFactory.supported_categories() == ["tabular_ml"]
     assert set(GENERATORS) == {"OUT-01"}
     assert celery_app.conf.task_routes["ada.pipeline.run"]["queue"] == "pipeline"

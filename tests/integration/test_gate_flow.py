@@ -21,7 +21,7 @@ import pytest
 
 @pytest.mark.integration
 def test_graph_builds_with_all_gates():
-    """build_graph 가 5게이트 + 25노드 + 모든 conditional edge 를 무사히 구성."""
+    """build_graph 가 5게이트 + 1단계 확인 + 22노드 + 모든 conditional edge 를 무사히 구성."""
     pytest.importorskip("langgraph")
     from orchestrator.graph import GATE_NODES, INTERRUPT_AFTER, build_graph
 
@@ -33,11 +33,11 @@ def test_graph_builds_with_all_gates():
         "gate_best_model",
         "gate_outputs",
     }
-    assert set(INTERRUPT_AFTER) == set(GATE_NODES)
+    assert set(INTERRUPT_AFTER) == {"data_diagnosis", *GATE_NODES}
     # 컴파일 성공
     g = build_graph()
     nodes = list(g.get_graph().nodes) if hasattr(g, "get_graph") else getattr(g, "nodes", [])
-    assert len(nodes) >= 25
+    assert len(nodes) >= 22
 
 
 @pytest.mark.integration
@@ -233,16 +233,16 @@ def test_gate_detail_returns_full_fields():
 
 
 # =============================================================================
-# 6) 26 에이전트 + next_agent 매트릭스
+# 6) 23 에이전트 + next_agent 매트릭스
 # =============================================================================
 
 
 @pytest.mark.integration
-def test_26_agents_registered():
+def test_23_agents_registered():
     from agents.stubs import AGENT_NAME_TO_CLASS, ALL_AGENT_CLASSES
 
-    assert len(ALL_AGENT_CLASSES) == 26
-    assert len(AGENT_NAME_TO_CLASS) == 26
+    assert len(ALL_AGENT_CLASSES) == 23
+    assert len(AGENT_NAME_TO_CLASS) == 23
 
 
 @pytest.mark.integration

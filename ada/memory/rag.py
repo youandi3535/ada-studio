@@ -255,6 +255,76 @@ class KBRAG:
         """데이터셋 요약을 dataset_embeddings 에 색인."""
         await self._insert_embedding("index_dataset", _INSERT_DATASET_SQL, upload_id, summary)
 
+    # ------------------------------------------------------------------
+    # 과거 진단 사례 — 1단계 에이전트가 쓰는 기억
+    # ------------------------------------------------------------------
+    async def remember_dataset(self, file_id: str, summary: str) -> None:
+        """진단이 끝난 자료의 요약을 남긴다. 임베딩은 작업이 끝난 뒤 ``embed_pending_datasets`` 가 채운다.
+
+        진단 중에 임베딩 모델(약 1GB)을 올리면 사람이 다음 화면을 기다리게 되므로 나눈다.
+        """
+        params = {"file_id": str(file_id), "target": summary[:1000]}
+        await self.session.execute(
+            text("DELETE FROM dataset_embeddings WHERE upload_id = (SELECT id FROM uploads WHERE file_id = :file_id)"),
+            {"file_id": params["file_id"]},
+        )
+        await self.session.execute(
+            text(
+                "INSERT INTO dataset_embeddings (id, upload_id, target, created_by, created_at) "
+                "SELECT gen_random_uuid(), id, :target, user_id, now() FROM uploads WHERE file_id = :file_id"
+            ),
+            params,
+        )
+
+    async def embed_pending_datasets(self, limit: int = 20) -> int:
+        """임베딩이 비어 있는 사례를 채운다. 채운 개수를 돌려준다."""
+        rows = (
+            await self.session.execute(
+                text("SELECT id, target FROM dataset_embeddings WHERE embedding IS NULL LIMIT :n"), {"n": limit}
+            )
+        ).all()
+        if not rows or self._skip_without_embedder("embed_pending_datasets"):
+            return 0
+        for row in rows:
+            await self.session.execute(
+                text("UPDATE dataset_embeddings SET embedding = CAST(:emb AS vector) WHERE id = :id"),
+                {"emb": str(self.embed(row.target or "")), "id": row.id},
+            )
+        return len(rows)
+
+    async def search_datasets(self, query: str, top_k: int = 3) -> list[dict[str, Any]]:
+        """비슷한 과거 진단 사례. 기억이 비어 있으면 임베딩 모델을 올리지 않고 바로 끝낸다."""
+        try:
+            known = await self.session.scalar(
+                text("SELECT count(*) FROM dataset_embeddings WHERE embedding IS NOT NULL")
+            )
+            if not known or self._skip_without_embedder("search_datasets"):
+                return []
+            # 색인이 자료가 쌓이기 전에 만들어져 기본 설정으로는 가까운 사례를 놓칠 수 있다 — 전부 훑는다
+            await self.session.execute(text("SET LOCAL ivfflat.probes = 100"))
+            rows = await self.session.execute(
+                text(
+                    "SELECT id, target, 1 - (embedding <=> CAST(:emb AS vector)) AS similarity "
+                    "FROM dataset_embeddings WHERE embedding IS NOT NULL "
+                    "ORDER BY embedding <=> CAST(:emb AS vector) LIMIT :k"
+                ),
+                {"emb": str(self.embed(query)), "k": top_k},
+            )
+            found = [
+                {"id": f"case-{str(r.id)[:8]}", "case": r.target, "similarity": round(float(r.similarity), 2)}
+                for r in rows
+                if float(r.similarity) >= 0.5
+            ]
+        except Exception as e:  # noqa: BLE001
+            log.warning("rag_dataset_search_failed", error=str(e))
+            return []
+        if found:
+            from ada.observability.metrics import record_kb_citation
+
+            for _ in found:
+                record_kb_citation(source="dataset_cases")
+        return found
+
     async def _insert_embedding(self, action: str, sql: str, key: Any, target_text: str) -> None:
         """target_text 를 임베딩해 sql(:key, :target, :emb)로 한 행 넣는다. 임베더가 없으면 건너뛴다."""
         if self._skip_without_embedder(action):

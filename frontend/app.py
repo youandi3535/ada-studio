@@ -195,6 +195,25 @@ _FLOW_HTML = """
   .topicfoot{display:flex;justify-content:flex-end;margin-top:28px;flex:0 0 auto;}
   .topicbtn{display:inline-flex;align-items:center;gap:8px;background:#1f3e5c;color:#fff;border:none;border-radius:999px;padding:11px 26px;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer;box-shadow:0 8px 18px rgba(31,62,92,.26);}
   .topicbtn:disabled{opacity:.45;cursor:default;box-shadow:none;}
+  .dgverdict{border:2px solid;border-radius:18px;padding:20px 26px;margin:18px 0;}
+  .dgvt{font-size:28px;font-weight:800;} .dgvt span{font-size:20px;font-weight:600;margin-left:10px;}
+  .dgverdict ul{margin:12px 0 0;padding-left:24px;font-size:19px;line-height:1.6;color:#33445a;}
+  .dgnote{background:#f4f1fb;border:1px solid #d9d0ee;color:#4d3f7a;border-radius:12px;padding:12px 18px;font-size:18px;margin-bottom:16px;}
+  .dgfacts{display:grid;grid-template-columns:150px 1fr;gap:10px 18px;border:1px solid var(--line);border-radius:16px;background:#f7faff;padding:20px 26px;font-size:19px;line-height:1.5;}
+  .dgfacts .k{color:var(--muted);font-weight:600;} .dgfacts .v{color:var(--ink);overflow-wrap:anywhere;min-width:0;}
+  .dgh{font-size:23px;font-weight:800;color:var(--ink);margin:28px 0 12px;}
+  .dgq{border:1px solid var(--line);border-radius:16px;padding:18px 22px;margin-bottom:12px;background:#fff;}
+  .dgq.need{border:2px solid #1f4e8c;}
+  .dgqt{font-size:20px;font-weight:700;color:var(--ink);overflow-wrap:anywhere;} .dgqw{font-size:17px;color:#52647d;line-height:1.5;margin:6px 0 12px;overflow-wrap:anywhere;}
+  .dgtag{font-size:14px;font-weight:700;color:#fff;background:#1f4e8c;border-radius:999px;padding:3px 11px;margin-right:9px;vertical-align:middle;}
+  .dgopts{display:flex;flex-wrap:wrap;gap:10px;}
+  .dgopt{font-family:inherit;font-size:18px;font-weight:600;color:var(--deep);background:#fff;border:1px solid var(--line2);border-radius:12px;padding:11px 18px;cursor:pointer;text-align:left;max-width:100%;overflow-wrap:anywhere;}
+  .dgopt:hover{background:#f3f8ff;} .dgopt.on{background:var(--deep);color:#fff;border-color:var(--deep);}
+  .dgsel{font-family:inherit;font-size:18px;color:var(--ink);border:1px solid var(--line2);border-radius:12px;padding:11px 16px;background:#fff;max-width:100%;}
+  .dglist{margin:0;padding-left:24px;font-size:18px;line-height:1.6;color:#33445a;} .dglist li{margin-bottom:8px;overflow-wrap:anywhere;}
+  .dglist .fx{color:#6b7c95;font-size:17px;} .dglist .lv-strong,.dglist .lv-reject{color:#9b2c1f;font-weight:600;} .dglist .lv-strong .fx,.dglist .lv-reject .fx{font-weight:400;}
+  .dgfold{margin-top:14px;border-top:1px solid var(--line);padding-top:12px;} .dgfoldbtn{font-family:inherit;font-size:19px;font-weight:700;color:var(--deep);background:none;border:none;cursor:pointer;padding:4px 0;} .dgfoldin{margin-top:10px;}
+  .dgtblw{overflow-x:auto;} .dgtbl{border-collapse:collapse;width:100%;font-size:16px;} .dgtbl th,.dgtbl td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top;} .dgtbl th{color:var(--muted);}
   .footer{display:flex;align-items:center;gap:16px;margin-top:28px;padding-top:24px;border-top:1px solid #eef2f8;}
   .spacer{flex:1;}
   .btn{font-family:inherit;font-weight:600;border-radius:999px;cursor:pointer;font-size:24px;white-space:nowrap;display:inline-flex;align-items:center;gap:10px;}
@@ -346,7 +365,7 @@ _FLOW_HTML = """
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
-const steps=[{label:'업로드',sub:'G1 · 데이터 파악'},{label:'분석 방향',sub:'G2 · EDA'},{label:'방법론',sub:'G3 · 전처리·피처링'},{label:'모델 전략',sub:'G4 · 모델학습·하이퍼파라미터'},{label:'모델 선택',sub:'G5 · 모델튜닝·평가'},{label:'산출물',sub:'G6 · 리포트'},{label:'완료',sub:'G7 · 인사이트'}];
+const steps=[{label:'데이터 진단',sub:'G1 · 업로드·점검'},{label:'분석 목표 설정',sub:'G2 · EDA'},{label:'방법론',sub:'G3 · 전처리·피처링'},{label:'모델 전략',sub:'G4 · 모델학습·하이퍼파라미터'},{label:'모델 선택',sub:'G5 · 모델튜닝·평가'},{label:'산출물',sub:'G6 · 리포트'},{label:'완료',sub:'G7 · 인사이트'}];
 const N=steps.length, LAST=N-1;
 const ANALYZE_EST=45;  // 분석 중 진행률 추정용(초)
 // 단계(cur 0~5)별 백엔드 글로벌 progress_pct 의 범위.
@@ -354,7 +373,7 @@ const ANALYZE_EST=45;  // 분석 중 진행률 추정용(초)
 // 백엔드는 전체 파이프라인 0~100% 로 publish 하지만, 화면은 각 단계의 0~100% 로 보여줘야
 // 사용자가 "G1 안에서 14% 천장 찍고 점프" 같은 혼란을 안 겪는다.
 const STAGE_RANGE=[
-  [0, 18],   // G1: supervisor → schema_validator → gate_direction
+  [0, 18],   // G1: data_diagnosis → gate_direction
   [18, 33],  // G2: eda_agent → gate_methodology
   [33, 50],  // G3: preprocessing → feature_engineer → gate_model_strategy
   [50, 85],  // G4: model_selection → training → metrics → gate_best_model
@@ -453,6 +472,7 @@ var AUTH_TOKEN="__AUTH_TOKEN__", AUTH_ROLE="__AUTH_ROLE__";
 let cur=0, frontier=0, maxReached=0, paused=false, follow=true, busy=false, polling=false, pollTimer=null;
 // 정지 토글: 눌림(navUnlocked=true) 상태에서만 이전/다음 단계 활성. 1~6단계(cur=0~5) 적용.
 let navUnlocked=false;
+let diagAnswers={}, diagOpen={}, _diagSentRound=0;  // 1단계 — 고른 답, 펼친 칸, 답을 보낸 진단의 회차
 let _suppressG1Advance=false; // 사용자가 뒤로가기로 G1 으로 이동했을 때 자동 G1→G2 전환 억제
 let jobId=null, fileId=null, selectedFile=null, intentText='', status={}, errMsg='';
 // G1 단축 Phase 4 — θ-B prefetch state.
@@ -622,7 +642,8 @@ function saveState(){
   if(isFailed()){ clearState(); return; }  // 완료 시엔 유지 — F5 새로고침 후 결과 화면 복원
   // G2 Sub-1 (주제 팝업) 상태도 보존 (F5 새로고침 시 복원)
   var d=JSON.stringify({jobId:jobId,fileId:fileId,cur:cur,maxReached:maxReached,
-    g2SubStage:g2SubStage,selectedTopic:selectedTopic,topicCustomText:topicCustomText,g2DirectionsReady:g2DirectionsReady});
+    g2SubStage:g2SubStage,selectedTopic:selectedTopic,topicCustomText:topicCustomText,g2DirectionsReady:g2DirectionsReady,
+    diagSent:_diagSentRound,diagAnswers:diagAnswers});
   try{
     var u=window.parent.location;
     window.parent.history.replaceState({}, '', u.pathname+u.search+'#ada='+encodeURIComponent(d));
@@ -688,6 +709,8 @@ function resetAll(){
   status={}; gateData={}; selId=null; selectedFile=null;
   intentText=''; errMsg=''; analyzeStart=null; animatedGate=null;
   gateCache={}; lastSubmittedGate=null; selGate=null; g5Checked={}; _g5ContinueChosen=false;
+  diagAnswers={}; diagOpen={}; _diagSentRound=0; _suppressG1Advance=false;
+  prefetchSig=null; prefetchResult=null; prefetchPreview=null;
   _progressKey=null; _shownPct=0; _sawAnalyzingAfterSubmit=false; _stageStart=null; _barFlowPct=0;
   _awaitingResume=0; _resumeSubmitMs=0;
   // 전체 초기화 시에도 G2 주제 sub-stage 상태를 디폴트('topic')로 되돌려, 다음 분석이
@@ -697,13 +720,13 @@ function resetAll(){
   _twState={}; _twAllDoneAt=null; _twDotsShownAt=0;  // 전체 초기화 — 이전 타자기 잔존 제거
   render();
 }
-const AGENT_KO={supervisor:'작업 분류',intent_elicitor:'분석 의도 파악',data_profiler:'데이터 프로파일링',schema_validator:'스키마 검증',gate_direction:'분석 방향 제안 생성',eda_agent:'탐색적 분석(EDA)',gate_methodology:'방법론 제안',preprocessing_strategist:'전처리 전략',feature_engineer:'피처 엔지니어링',preprocessing_choice:'전처리 옵션 확정',gate_model_strategy:'모델 전략 제안',model_selection:'모델 선택',hyperparameter_tuner:'하이퍼파라미터 튜닝',training_executor:'모델 학습',training_monitor:'학습 모니터링',metrics_aggregator:'지표 집계',gate_best_model:'최적 모델 선정',fine_tune_executor:'파인튜닝 실행',eval_agent:'평가',explainability:'설명가능성',insight:'인사이트 생성',gate_outputs:'산출물 선택',report_composer:'리포트 생성',
+const AGENT_KO={data_diagnosis:'데이터 진단',gate_direction:'분석 방향 제안 생성',eda_agent:'탐색적 분석(EDA)',gate_methodology:'방법론 제안',preprocessing_strategist:'전처리 전략',feature_engineer:'피처 엔지니어링',preprocessing_choice:'전처리 옵션 확정',gate_model_strategy:'모델 전략 제안',model_selection:'모델 선택',hyperparameter_tuner:'하이퍼파라미터 튜닝',training_executor:'모델 학습',training_monitor:'학습 모니터링',metrics_aggregator:'지표 집계',gate_best_model:'최적 모델 선정',fine_tune_executor:'파인튜닝 실행',eval_agent:'평가',explainability:'설명가능성',insight:'인사이트 생성',gate_outputs:'산출물 선택',report_composer:'리포트 생성',
   G2:'분석 방향 제안 완료',G3:'방법론 제안 완료',G4:'모델 전략 제안 완료',G5:'최적 모델 선정 완료',G6:'산출물 선택 완료',
   error_recovery:'오류 복구 중',self_learning_dispatch:'학습 결과 저장 중'};
 // 마일스톤 진행률 sub-step (단계별 5~7개 descriptive 라벨).
 // backend agent 가 1~2개뿐인 단계도 내부적으로 여러 sub-task 거치므로 그걸 시각화.
 // active sub-step 은 backend progress_pct → STAGE_RANGE 매핑으로 결정 (current_agent 매칭 X).
-//   화면 단계 1 (cur=0, G1): 5 단계 — 데이터 파악
+//   화면 단계 1 (cur=0, G1): 5 단계 — 데이터 진단
 //   화면 단계 2 (cur=1, G2): 6 단계 — EDA·방법론
 //   화면 단계 3 (cur=2, G3): 6 단계 — 전처리·피처
 //   화면 단계 4 (cur=3, G4): 7 단계 — 모델 학습
@@ -713,11 +736,11 @@ const STAGE_AGENT_FLOW={
   // 각 단계의 "도착지" 항목 (분석 방향 제안 생성 / 방법론 카드 생성 등) 은 처리 시간 없는 endpoint 라 제외.
   // G1·G6 은 5개, 그 외는 5~6개.
   G1:[
-    '작업 분류',
-    '분석 의도 파악',
-    '데이터 프로파일링',
-    '스키마 검증',
-    '도메인 분석'
+    '자료 읽기',
+    '구조·품질 검사',
+    '에이전트 조사',
+    '판정',
+    '분석 방향 준비'
   ],
   G2:[
     '통계 산출',
@@ -785,12 +808,12 @@ function _curAgentLabel(){
 }
 // 단계별 동적 로딩 메시지 6개씩. 10초마다 순환. 각 단계의 실제 작업 내용을 반영.
 const STAGE_LOAD_MSGS={
-  0:[  // 1단계 (G1 — 데이터 파악)
-    '데이터의 도메인을 파악하는 중입니다',
-    '스키마와 데이터 품질을 검증하고 있습니다',
-    'AI가 컬럼 의미를 해석하는 중입니다',
-    '카테고리와 타겟을 자동 판정하는 중입니다',
-    '분석 방향 카드를 생성하는 중입니다',
+  0:[  // 1단계 (G1 — 데이터 진단)
+    '파일을 표로 읽고 있습니다',
+    '표 구조와 값의 품질을 검사하고 있습니다',
+    '어떤 자료인지 조사하고 있습니다',
+    '예측할 값과 정답이 새는 열을 점검하고 있습니다',
+    '분석할 수 있는 자료인지 판정하고 있습니다',
     '거의 다 왔습니다. 잠시만 기다려 주세요'
   ],
   1:[  // 2단계 (G2 — EDA·방법론)
@@ -1043,7 +1066,7 @@ function curGate(){
   const g=(gateData.gate)||(status.current_gate);
   if(!(g && /^G[2-6]$/.test(g))) return null;
   // '1단계 분석중 → 2단계 분석중' 조기 전환 버그 수정.
-  //   schema_validator(G1 마지막 에이전트)가 gate_direction(분석 방향 카드 생성, ~55초) 진입 직전
+  //   data_diagnosis 가 gate_direction(분석 방향 카드 생성, ~55초) 진입 직전
   //   gate_data 에 gate:"G2" + g2_pending=True + proposals:[] 를 미리 써둔다. 이 구간은 '실제론
   //   1단계 마무리(분석 방향 생성) 중'인데, curGate()가 'G2'를 반환하면 analyzing()=false·frontier=1
   //   이 되어 보여줄 카드도 없이 step 2('2단계 분석중')로 조기 전환된다. proposals·topic 이 하나도
@@ -1067,7 +1090,110 @@ function isCompleted(){
   if(gateData.pipeline_status==='completed') return true;
   return false;
 }
-function analyzing(){ return !!(jobId && !curGate() && !isCompleted() && !isFailed()); }
+function analyzing(){ return !!(jobId && !curGate() && !atDiagnosis() && !isCompleted() && !isFailed()); }
+// ── 1단계 데이터 진단 화면 ─────────────────────────────────────
+// 지금 답을 기다리는 진단. 방금 보낸 답의 결과가 아직 안 왔으면(회차가 그대로면) null.
+function waitingDiagnosis(){
+  const d=gateData.diagnosis;
+  return (gateData.gate==='G1' && d && (d.round||0)>_diagSentRound) ? d : null;
+}
+function atDiagnosis(){ return !!(jobId && !isFailed() && waitingDiagnosis()); }
+// 화면에 그릴 진단 — 기다리는 것, 또는 뒤 단계에서 1단계로 되돌아왔을 때의 마지막 결과.
+function shownDiagnosis(){
+  if(!jobId) return null;
+  return waitingDiagnosis() || (_suppressG1Advance ? (gateData.diagnosis||(gateCache.G1||{}).diagnosis||null) : null);
+}
+function diagChanged(){ return Object.keys(diagAnswers).length>0; }
+function diagUnanswered(d){
+  return (d.questions||[]).filter(function(q){ return q.blocking && q.answer==null && diagAnswers[q.id]==null; });
+}
+function diagReady(d){
+  const lv=(d.verdict||{}).level;
+  if(diagUnanswered(d).length) return false;
+  return diagChanged() || ((lv==='pass'||lv==='caution') && !!waitingDiagnosis());
+}
+function diagPicked(q, d){
+  if(diagAnswers[q.id]!=null) return diagAnswers[q.id];
+  if(q.answer!=null) return q.answer;
+  if(q.blocking) return null;   // 꼭 답해야 하는 질문은 직접 고르기 전까지 비워 둔다(추천은 글로만 표시)
+  if(q.id==='target') return (d.target||{}).name;
+  return q.default;
+}
+function diagPick(qi, oi){
+  const d=shownDiagnosis(); if(!d||busy) return;
+  const q=d.questions[qi], v=q.options[oi].value;
+  if(q.kind==='multi'){
+    const now=(diagPicked(q,d)||[]).slice(), at=now.indexOf(v);
+    if(at>=0) now.splice(at,1); else now.push(v);
+    diagAnswers[q.id]=now;
+  } else diagAnswers[q.id]=v;
+  saveState(); render();
+}
+function diagToggle(key){ diagOpen[key]=!diagOpen[key]; render(); }
+function diagActions(s){
+  return (s.actions||[]).map(function(a){ return a.label+(a.on?' ('+a.on+')':'')+(a.ok?'':' — 다시 확인'); }).join(' · ');
+}
+function diagFold(key, title, inner){
+  return '<div class="dgfold"><button class="dgfoldbtn" onclick="diagToggle(&quot;'+key+'&quot;)" aria-expanded="'+(!!diagOpen[key])+'">'
+    +(diagOpen[key]?'▾ ':'▸ ')+esc(title)+'</button>'+(diagOpen[key]?'<div class="dgfoldin">'+inner+'</div>':'')+'</div>';
+}
+function diagQuestion(q, i, d){
+  const picked=diagPicked(q,d);
+  const label=function(o){ return esc(o.label)+(q.blocking&&q.default!=null&&q.id!=='target'&&o.value===q.default?' · 추천':''); };
+  const isOn=function(v){ return q.kind==='multi' ? (picked||[]).indexOf(v)>=0 : picked===v; };
+  let box;
+  if(q.kind!=='multi' && q.options.length>6){
+    box='<select class="dgsel" onchange="diagPick('+i+',+this.value)">'+(picked==null?'<option value="" selected disabled>골라 주세요</option>':'')
+      +q.options.map(function(o,j){ return '<option value="'+j+'"'+(isOn(o.value)?' selected':'')+'>'+label(o)+'</option>'; }).join('')+'</select>';
+  } else {
+    box='<div class="dgopts">'+q.options.map(function(o,j){
+      return '<button class="dgopt'+(isOn(o.value)?' on':'')+'" aria-pressed="'+isOn(o.value)+'" onclick="diagPick('+i+','+j+')">'+(isOn(o.value)?'✓ ':'')+label(o)+'</button>';
+    }).join('')+'</div>';
+  }
+  const need=q.blocking && picked==null;
+  return '<div class="dgq'+(need?' need':'')+'"><div class="dgqt">'+(q.blocking?'<span class="dgtag">꼭 필요</span>':'')+esc(q.title)+'</div>'
+    +'<div class="dgqw">'+esc(q.why)+(q.kind==='multi'?' (여러 개 고를 수 있습니다)':'')+'</div>'+box+'</div>';
+}
+const DIAG_LOOK={pass:['✅','#1f7a52','#eefbf4','분석할 수 있는 자료입니다.'],caution:['⚠️','#9a6200','#fff8e8','분석할 수 있지만 조심해서 읽어야 합니다.'],
+  hold:['✋','#1f4e8c','#eef4fd','아래 질문에 답해 주시면 이어서 판정합니다.'],reject:['⛔','#b3261e','#fdf0ef','이 자료로는 분석할 수 없습니다.']};
+const DIAG_AI={offline:'AI 에게 연결하지 못해 계산으로만 진단했습니다. 열의 뜻은 직접 확인해 주세요.',
+  failed:'AI 조사가 중간에 끊겨 계산 결과와 그때까지 확인한 것만 보여 드립니다.',
+  out_of_steps:'AI 가 정해진 횟수 안에 조사를 끝내지 못했습니다. 확인한 것만 보여 드립니다.'};
+function diagnosisScreen(d){
+  const v=d.verdict||{}, look=DIAG_LOOK[v.level]||DIAG_LOOK.hold, ag=d.agent||{}, rep=ag.report||{}, t=d.table||{}, tg=d.target||{};
+  let h='<div class="ahdr"><h2>데이터 진단 결과</h2><div class="en">G1 — Data Diagnosis</div></div>';
+  h+='<div class="dgverdict" style="border-color:'+look[1]+';background:'+look[2]+'"><div class="dgvt" style="color:'+look[1]+'">'+look[0]+' '+esc(v.label||'')+' <span>'+look[3]+'</span></div>'
+    +((v.reasons||[]).length?'<ul>'+v.reasons.map(function(r){return '<li>'+esc(r)+'</li>';}).join('')+'</ul>':'')+'</div>';
+  if(DIAG_AI[ag.status]) h+='<div class="dgnote">'+DIAG_AI[ag.status]+'</div>';
+  const facts=[];
+  if(rep.summary) facts.push(['무슨 자료', rep.summary]);
+  if(rep.row_meaning) facts.push(['한 행의 뜻', rep.row_meaning]);
+  if(t.rows) facts.push(['크기', Number(t.rows).toLocaleString()+'행 × '+t.cols+'열']);
+  if(tg.name) facts.push(['예측할 값', tg.name+' ('+(tg.type==='regression'?'숫자 맞히기':'종류 맞히기')+')'+(rep.target===tg.name&&rep.target_reason?' — '+rep.target_reason:'')]);
+  if((d.inputs||[]).length) facts.push(['예측에 쓸 열', d.inputs.length+'개 — '+d.inputs.slice(0,8).join(', ')+(d.inputs.length>8?' …':'')]);
+  const ex=(d.plan||{}).exclude||[]; if(ex.length) facts.push(['빼는 열', ex.slice(0,8).join(', ')+(ex.length>8?' …':'')]);
+  if(facts.length) h+='<div class="dgfacts">'+facts.map(function(f){return '<div class="k">'+f[0]+'</div><div class="v">'+esc(f[1])+'</div>';}).join('')+'</div>';
+  const qs=(d.questions||[]).map(function(q,i){return [q,i];});
+  const must=qs.filter(function(x){return x[0].blocking;}), more=qs.filter(function(x){return !x[0].blocking;});
+  const draw=function(x){return diagQuestion(x[0],x[1],d);};
+  if(must.length) h+='<h3 class="dgh">꼭 답해 주세요</h3>'+must.map(draw).join('');
+  if(more.length) h+='<h3 class="dgh">맞는지 확인해 주세요</h3>'+more.map(draw).join('');
+  const fs=d.findings||[], lv={reject:0,hold:1,strong:2,caution:3};
+  const big=fs.filter(function(f){return lv[f.level]!=null;}).sort(function(a,b){return lv[a.level]-lv[b.level];});
+  const small=fs.filter(function(f){return f.level==='info';});
+  const row=function(f){return '<li class="lv-'+esc(f.level)+'">'+esc(f.text)+(f.fix?'<div class="fx">→ '+esc(f.fix)+'</div>':'')+'</li>';};
+  if(big.length) h+='<h3 class="dgh">찾은 문제</h3><ul class="dglist">'+big.map(row).join('')+'</ul>';
+  if(small.length) h+=diagFold('info','참고 사항 '+small.length+'개','<ul class="dglist">'+small.map(row).join('')+'</ul>');
+  if((d.assumptions||[]).length) h+=diagFold('assume','확인하지 못해 가정한 것 '+d.assumptions.length+'개','<ul class="dglist">'+d.assumptions.map(function(a){return '<li>'+esc(a)+'</li>';}).join('')+'</ul>');
+  if((ag.steps||[]).length) h+=diagFold('steps','에이전트가 조사한 과정 '+ag.steps.length+'차례','<ol class="dglist">'+ag.steps.map(function(s){return '<li>'+esc(s.thought||'')+(s.actions&&s.actions.length?'<div class="fx">🔧 '+esc(diagActions(s))+'</div>':'')+'</li>';}).join('')+'</ol>');
+  if((d.columns||[]).length){
+    const KO={number:'숫자',category:'종류',text:'글',date:'날짜',empty:'빈 열'}, RO={input:'입력',id:'번호',target:'예측할 값',date:'날짜',constant:'값이 하나',unusable:'쓸 수 없음'}, cm=rep.column_meanings||{}, un=rep.unsure_columns||[];
+    h+=diagFold('cols','열 '+d.columns.length+'개 자세히','<div class="dgtblw"><table class="dgtbl"><tr><th>열</th><th>뜻</th><th>종류</th><th>쓰임</th><th>빈 값</th><th>값의 가짓수</th></tr>'
+      +d.columns.slice(0,200).map(function(c){ return '<tr><td><b>'+esc(c.name)+'</b></td><td>'+esc(cm[c.name]||'')+(un.indexOf(c.name)>=0?' <i>(확실하지 않음)</i>':'')+'</td><td>'+esc(KO[c.kind]||c.kind)+'</td><td>'+esc(c.pii?'개인정보 — 뺌':ex.indexOf(c.name)>=0?'뺌':c.name===tg.name?'예측할 값':(RO[c.role]||c.role))+'</td><td>'+(100*(c.missing||0)).toFixed(0)+'%</td><td>'+esc(c.n_unique)+'</td></tr>'; }).join('')+'</table></div>');
+  }
+  h+='<div style="margin-top:22px"><button class="dgopt" onclick="resetAll()">📁 다른 파일 올리기</button></div>';
+  return h;
+}
 // 이전 단계(뒤로가기) 게이트 표시. 정지 후 prev 로 지난 단계로 가면
 //   분석/로딩 화면이 아니라 그 단계의 옵션 카드(첫 화면)가 떠야 한다.
 //   기존엔 상위 단계 분석이 계속 도는 동안 analyzing()=true 라 캐시를 버리고 로딩을 띄웠다.
@@ -1173,7 +1299,7 @@ async function startPrefetch(file){
       resp=await api('/upload/prefetch',{
         method:'POST',
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({columns:columns, dtypes:dtypes, sample:sample, signature:prefetchSig, user_intent:intentText||null})
+        body:JSON.stringify({columns:columns, dtypes:dtypes, signature:prefetchSig, user_intent:intentText||null})
       });
     }catch(e){ console.warn('prefetch failed:', e.message); return; }
     if(resp && resp.cached && resp.category){
@@ -1235,7 +1361,8 @@ async function doUpload(){
     // G1 단축 fix — busy=false 직후 render() 로 G1 진행 화면 즉시 표시.
     // render() 없으면 첫 poll() 완료(~2.5s)까지 업로드 화면이 그대로 남는다.
     jobId=stt.job_id; follow=false; cur=0; frontier=0; maxReached=0; busy=false;
-    gateData={}; analyzeStart=Date.now();
+    gateData={}; analyzeStart=Date.now(); gateCache={}; lastSubmittedGate=null;
+    diagAnswers={}; diagOpen={}; _diagSentRound=0;
     // 새 분석 시작 시 G2 주제 sub-stage 상태 초기화. 이전 분석에서 'direction' 으로
     //   넘어간 g2SubStage 가 남아 있으면 새 job 이 G2 에 도달할 때 주제 선택 팝업을 건너뛰고 바로
     //   방향 분석으로 빠지던 버그 방지(주제 화면 → 옵션 화면 순서 복원).
@@ -1262,7 +1389,10 @@ async function doResume(){
     render(); return;
   }
   let choice;
-  if(tg==='G6'){
+  if(tg==='G1'){
+    const _dg=shownDiagnosis(); if(!_dg||!diagReady(_dg)) return;
+    choice={answers:diagAnswers};
+  } else if(tg==='G6'){
     const outs=[];
     props.forEach(function(p){ if(g5Checked[p.id]&&p.outputs){ p.outputs.forEach(function(o){outs.push(o);}); } });
     if(!outs.length){ errMsg='최소 1개 이상 산출물을 선택하세요.'; render(); return; }
@@ -1280,6 +1410,12 @@ async function doResume(){
     await api('/pipeline/resume/'+jobId,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({gate:gate,choice:choice})});
     lastSubmittedGate=gate;
+    if(gate==='G1'){
+      _diagSentRound=(shownDiagnosis()||{}).round||0; diagAnswers={}; _suppressG1Advance=false; modalDismissed=false;
+      // 진단이 바뀌면 2단계는 주제 고르기부터 다시 한다(앞 실행의 '방향 고르기' 상태가 남으면 로딩에서 멈춘다)
+      g2SubStage='topic'; selectedTopic={id:1}; topicCustomText=''; g2DirectionsReady=false;
+      g2DirectionsBusy=false; topicDismissed=false; _topicDismissedCur=-1; window._g2_selectedTopicText=null; _g2PrefetchedJob=null;
+    }
     _awaitingResume=Date.now();  // 재실행 가드: 직전 완료 status(stale)에 latch 차단
     _resumeSubmitMs=Date.now();  // 재실행 고착 방지 안전망(폴백) 기준 시각
     // 제출 게이트 이후 캐시 삭제 — 현재 게이트(tg) 캐시는 유지(뒤로가기 복원용)
@@ -1312,6 +1448,7 @@ async function poll(){
   // G2 주제 선정은 proposals 없이 topic_proposals 만 있으므로 함께 캐시한다.
   //   (미캐싱 시 polling 중 gateData.gate 가 한 번이라도 비면 _gateBack 이 {} 를 반환 →
   //    d.topic_proposals 가 사라져 주제 팝업이 깜빡이며 없어지던 버그.)
+  if(gateData.gate==='G1' && gateData.diagnosis) gateCache.G1=gateData;
   if(gateData.gate && ((gateData.proposals||[]).filter(function(p){return !p.is_custom;}).length || (gateData.topic_proposals||[]).length)){
     gateCache[gateData.gate]=gateData;
   }
@@ -1348,7 +1485,7 @@ async function poll(){
   // 백엔드가 일시적으로 stale gate (예: 4단계 진행 중 G2 로 publish) 를 반환해도
   // 사용자 진행 상태를 절대 regress 시키지 않도록 보호. maxReached 는 위로만 갱신.
   maxReached=Math.max(maxReached,frontier,cur);
-  if(cur===0 && jobId && !_suppressG1Advance && curGate()==='G2'){
+  if(cur===0 && jobId && !_suppressG1Advance && curGate()==='G2' && !(lastSubmittedGate && !_sawAnalyzingAfterSubmit)){
     const _g1Done=(gateData.proposals||[]).filter(function(p){return !p.is_custom;}).length;
     // Sub-1 흐름: topic_proposals 도착도 G1 종료 신호로 인정
     const _topicReady=(gateData.topic_proposals||[]).length;
@@ -1409,6 +1546,13 @@ async function poll(){
   // G1→G2 자동 전환 대기 중에는 polling 을 유지해야 한다.
   // 백엔드가 G2 게이트 도달 시점에 analyzing()=false 가 되어 기존 조건만으론 폴링이 멈추고,
   // 그 결과 _shownPct 가 99 에 도달해도 cur 전환을 못 한 채 화면이 stuck 된다(2026-06-04 발견).
+  if(atDiagnosis()){
+    // 2단계에서 예측할 열을 바꿔 다시 확인할 것이 생기면 1단계 화면으로 돌아온다.
+    const moved=cur>0;
+    lastSubmittedGate=null; cur=0; frontier=0; maxReached=0;
+    if(moved) errMsg='예측할 값이 바뀌어 1단계에서 다시 확인할 것이 생겼습니다. 아래 질문에 답해 주세요.';
+    saveState(); polling=false; render(); return;
+  }
   const g0Pending = (cur===0 && jobId && _shownPct < 100);
   // 게이트 코드는 잡혔는데 proposals 이 아직 비어있는 상태 — analyzing()=false 이지만 폴링 유지 필요
   // (예: G6 gate 도달 후 eval/insight 완료 전에 gate_data 가 먼저 저장된 경우)
@@ -1424,7 +1568,7 @@ function startPolling(){ if(polling){ render(); return; } polling=true; clearTim
 // poll() 다음 cycle 까지 기다리지 않고 즉시 화면 전환.
 setInterval(function(){
   if(paused) return;
-  if(cur===0 && jobId && !_suppressG1Advance && curGate()==='G2'){
+  if(cur===0 && jobId && !_suppressG1Advance && curGate()==='G2' && !(lastSubmittedGate && !_sawAnalyzingAfterSubmit)){
     const _p=(gateData.proposals||[]).filter(function(p){return !p.is_custom;}).length;
     // proposals 도착해도 모달 타자기 끝까지 안 적혔으면 자동 cur 전환 차단.
     // 타자기 완료 후 3초 추가 hold — _typingHoldComplete() 로 통합.
@@ -1436,6 +1580,7 @@ setInterval(function(){
       return;
     }
   }
+  if(cur===0 && shownDiagnosis() && !busy) return;  // 진단 결과를 읽는 중
   if(!jobId && cur===0) return;  // 업로드 대기 화면 — textarea 포커스 보호
   // g2DirectionsBusy 동안에도 render → "분석 방향 생성 중 (N초)" 라벨 1초 단위 갱신.
   if(analyzing() || _shownPct < 100 || (cur===0 && jobId) || g2DirectionsBusy) render();
@@ -1612,7 +1757,7 @@ function isGateLoading(){
 function progressBar(forceShow){
   if(isFailed()) return '';
   if(cur===LAST && isCompleted()) return '';                       // G7 완료 페이지 (결과 표시) — 바 숨김
-  if(cur===0 && !jobId) return '';                                 // 업로드 전
+  if(cur===0 && (!jobId || shownDiagnosis())) return '';            // 업로드 전 · 진단 결과를 읽는 중
   if(cur>=1 && cur<=5 && !isGateLoading() && !forceShow) return '';  // proposals 표시 중 (모달 내부는 forceShow 로 항상 표시)
   // 본인 명시 "팝업에는 무조건 주제만". 팝업 활성 시 진행률 바 숨김.
   if(cur===1 && g2SubStage==='topic' && (gateData.topic_proposals||[]).length) return '';
@@ -1748,16 +1893,14 @@ function g6ReportBlock(d){
 }
 
 // G1 단축 Z' — G2 "주제 선정" 영역 렌더링.
-// schema_validator 가 _save_g2_screen_ready 로 도메인·column_meanings 사전 저장.
+// data_diagnosis 가 통과할 때 도메인·column_meanings 를 미리 저장한다.
 // gate_direction LLM (~55s) 진행 동안 사용자가 도메인 보면서 주제 고민 → 시간 흡수.
 function g2TopicArea(d){
   const dp=(d&&d.data_profile)||{};
   const da=dp.domain_analysis||{};
-  // domain_partial 캐시도 fallback (도메인 LLM streaming 중간 상태)
-  const dpart=(d&&d.domain_partial)||{};
-  const domain=da.domain||dpart.domain||'';
-  const summary=da.dataset_summary||dpart.dataset_summary||'';
-  const tInsight=da.target_insight||dpart.target_insight||'';
+  const domain=da.domain||'';
+  const summary=da.dataset_summary||'';
+  const tInsight=da.target_insight||'';
   const cm=da.column_meanings||{};
   if(!domain && !summary && !Object.keys(cm).length) return '';
   let cmHtml='';
@@ -1778,7 +1921,7 @@ function g2TopicArea(d){
 }
 
 // G2 Sub-1 (주제 선정) 팝업 모달 본문.
-// gateData.topic_proposals (백엔드 schema_validator 가 prefetch 한 5개) 렌더링.
+// gateData.topic_proposals 렌더링.
 // 사용자가 카드 선택 후 "선택 완료" 클릭 → POST /pipeline/gate/G2/directions/{job_id}
 // 호출되어 분석 방향 LLM 이 호출되고 g2SubStage='direction' 으로 전환.
 function g2TopicCards(d){
@@ -1872,6 +2015,7 @@ function _modalShouldBeActive(){
   // 41% 단일 하드게이트 → '41% OR 시간폴백'(_modalGateReady) 으로 완화. G4/G5 모달 스킵 fix.
   if(cur>=0 && cur<=5 && !_modalGateReady() && !_rbActive) return false;
   if(cur===0){
+    if(atDiagnosis()) return false;  // 진단 결과가 나왔다 — 본문에서 읽고 답한다
     const _p0=(gateData.proposals||[]).filter(function(p){return !p.is_custom;});
     if(_p0.length && curGate()==='G2' && _typingHoldComplete()) return false;
     return true;
@@ -1909,10 +2053,9 @@ function inModalLoading(){
 function modalTopicArea(d){
   const dp=(d&&d.data_profile)||{};
   const da=dp.domain_analysis||{};
-  const dpart=(d&&d.domain_partial)||{};
-  const domain=da.domain||dpart.domain||'';
-  const summary=da.dataset_summary||dpart.dataset_summary||'';
-  const tInsight=da.target_insight||dpart.target_insight||'';
+  const domain=da.domain||'';
+  const summary=da.dataset_summary||'';
+  const tInsight=da.target_insight||'';
   const cm=da.column_meanings||{};
   if(!domain && !summary && !Object.keys(cm).length) return '';
   let cmHtml='';
@@ -2145,19 +2288,23 @@ function modalInsightArea(d){
   // 모달 표시 후 5초 경과 전에는 콘텐츠 숨김 (호출처가 cur 별 placeholder 노출).
   // 5초 경과 후 데이터 있으면 즉시 작성, 데이터 늦으면 도착한 render 주기에 자동 작성.
   if(!_modalContentReady()) return '';
-  // 1단계 (G1, cur=0): 데이터 도메인 정보 — domain_partial streaming
+  // 1단계 (G1, cur=0): 에이전트가 무엇을 왜 확인하는지 차례대로 보여 준다
   if(cur===0){
     var _g1=modalTopicArea(d);
     if(_g1) return _g1;
-    // domain_partial 도착 전(데이터 로드·카테고리 감지 구간)에도 G1 이 '빈 화면'처럼
-    //   보이지 않도록 G2~G6 과 동일한 '▶ 현재 작업' 라이브 상태줄(10초 회전 메시지)을 보장한다.
-    //   (기존엔 modalTopicArea 가 ''를 반환해 정적 플레이스홀더만 떠 타이핑이 0 인 것처럼 보였다.)
     var _r=[]; var _sp=(d&&d.stage_partial)||{};
+    if((_sp.diagnosis_steps||[]).length){
+      _sp.diagnosis_steps.forEach(function(s){
+        if(s.thought) _r.push(_labelRow(s.finished?'✅ 결론':'💭 '+s.step, s.thought, {fs:22, mt:16, twk:'g1-th-'+s.step}));
+        if((s.actions||[]).length) _r.push(_labelRow('　🔧', diagActions(s), {fs:20, mt:6, twk:'g1-ac-'+s.step}));
+      });
+      return _stageBox('🔎','에이전트가 조사하고 있습니다', _r);
+    }
     _r.push(_labelRow('▶ 현재 작업', _sp.g1_status || loadMsg(), {fs:22, mt:8, twk:'g1-status'}));
     if(d.category&&d.category!=='pending') _r.push(_labelRow('카테고리', d.category, {bold:true, mt:14}));
     if(d.target_column) _r.push(_labelRow('타깃', d.target_column, {bold:true, mt:8}));
     var _h1=_liveHintRows(0); if(_h1) _r.push(_h1);
-    return _stageBox('📊','데이터 도메인 분석', _r);
+    return _stageBox('🔎','데이터 진단', _r);
   }
   const dp=(d&&d.data_profile)||{};
   // 2단계 (G2 — EDA·방법론 분석)
@@ -2488,9 +2635,9 @@ function modalHtml(){
   //   cur=2 (G2→G3 팝업) = cur=2 loading 헤더와 동기화 (카테고리별)
   //   그 외 cur (1/3/4/5) = 기존 'N단계 분석 중'
   if(cur===0){
-    body+='<div class="modal-title">데이터를 파악하는 중입니다</div>';
-    body+='<div class="modal-en">G1 — Data Understanding</div>';
-    body+='<div class="desc" style="text-align:center;font-size:20px;color:#6b7c95;margin:14px 0 0;line-height:1.5">출처·스키마·도메인 의미·데이터 품질·카테고리 판정·PII 점검까지 마치는 중입니다. 끝나면 자동으로 분석 방향 추천이 표시됩니다.</div>';
+    body+='<div class="modal-title">데이터를 진단하는 중입니다</div>';
+    body+='<div class="modal-en">G1 — Data Diagnosis</div>';
+    body+='<div class="desc" style="text-align:center;font-size:20px;color:#6b7c95;margin:14px 0 0;line-height:1.5">분석할 수 있는 자료인지 표 구조·열의 뜻·품질·정답이 새는 열을 확인합니다. 확인이 필요한 것이 있으면 질문으로 보여 드립니다.</div>';
   } else {
     // 단계별 동기화 수정. cur(화면 N단계)의 "분석 중"은 G(cur+1) 작업이므로
     //   loading[cur+1] 헤더를 쓴다(cur=1→G2 EDA, 2→G3 전처리, 3→G4 학습, 4→G5 평가, 5→G6 산출물).
@@ -2544,7 +2691,7 @@ function contentGate(){
   if(inModalLoading()) return gateHeader(tg);
   // 방금 제출한 게이트이고 다음 게이트 미도착(분석 중) → 캐시 proposals 재표시 방지
   // G3 진행 시 G3 선택카드로 regress 하는 버그 fix.
-  //   resume 재실행 중 backend(schema_validator)가 stale 이전 게이트 'G2' 를 publish 하면 ag='G2'.
+  //   resume 재실행 중 backend 가 stale 이전 게이트 'G2' 를 publish 하면 ag='G2'.
   //   cur=2(tg='G3') 에선 ag='G2'<'G3' 라 기존 `!ag` 가드를 못 타고 d=gateCache['G3'] → G3 카드 regress.
   //   제출한 게이트(tg)로 분석 중인데 ag 가 그와 같거나(stale republish) 더 낮은 stale 게이트면 카드 대신 로딩 표시.
   // 도메인(프록시) 한정 '선택화면 되돌아옴' 버그 핵심 수정: '<' → '<='.
@@ -2666,33 +2813,18 @@ function content(i){
     // 정지 후 prev 로 G1 복귀(_suppressG1Advance) 시엔 분석 화면이 아니라
     //   업로드 첫 화면(드롭존)을 띄운다. 사용자가 다른 파일·의도로 새로 분석할 수 있게.
     //   (라이브 G1 분석 중에는 _suppressG1Advance=false 라 기존 분석 화면 유지.)
+    const _dg=shownDiagnosis();
+    if(_dg) return diagnosisScreen(_dg);
     if(jobId && !_suppressG1Advance){
       // 모달 활성 시 카드 본문은 헤더만 (모달이 partial domain·loadingBlock 모두 표시).
       if(inModalLoading()){
-        return '<div class="ahdr" style="opacity:.55"><h2>데이터를 파악하는 중입니다</h2>'
-          +'<div class="en">G1 — Data Understanding</div></div>';
+        return '<div class="ahdr" style="opacity:.55"><h2>데이터를 진단하는 중입니다</h2>'
+          +'<div class="en">G1 — Data Diagnosis</div></div>';
       }
-      // 모달 미활성 (실패 등 폴백) — 기존 인라인 표시 유지
-      // G1 단축 γ — partial domain 점진 표시.
-      // 도메인 LLM 의 streaming 콜백이 첫 필드 도착 시점부터 partial 값을 보냄.
-      // 사용자가 71초를 빈 화면으로 보내지 않고 "도메인: 이커머스 ★" 같이 점진 확인.
-      const dp=gateData.domain_partial||{};
-      let partialHtml='';
-      if(dp.domain || dp.dataset_summary || dp.target_insight){
-        let lines=[];
-        if(dp.domain) lines.push('<div><span style="opacity:.7">도메인</span> &nbsp;<b>'+esc(dp.domain)+'</b></div>');
-        if(dp.dataset_summary) lines.push('<div style="margin-top:6px"><span style="opacity:.7">데이터셋</span> &nbsp;'+esc(dp.dataset_summary)+'</div>');
-        if(dp.target_insight) lines.push('<div style="margin-top:6px"><span style="opacity:.7">타깃 인사이트</span> &nbsp;'+esc(dp.target_insight)+'</div>');
-        if(dp.column_meanings_count) lines.push('<div style="margin-top:6px;opacity:.7">컬럼 의미 분석 중 ('+dp.column_meanings_count+'개 도착)</div>');
-        partialHtml='<div style="background:#f1f5f9;border-left:3px solid #10b981;padding:10px 14px;margin:12px 0;border-radius:4px;font-size:18px">'
-          +'<div style="font-weight:600;color:#10b981;font-size:18px;margin-bottom:6px">🟢 실시간 분석 결과</div>'
-          +lines.join('')+'</div>';
-      }
-      return '<div class="ahdr"><h2>데이터를 파악하는 중입니다</h2>'
-        +'<div class="en">G1 — Data Understanding</div></div>'
-        +'<p class="desc">출처·스키마·도메인 의미·데이터 품질·카테고리 판정·PII 점검까지 마치는 중입니다. '
-        +'끝나면 자동으로 분석 방향 추천이 표시됩니다.</p>'
-        +partialHtml
+      // 모달이 뜨기 전이거나 닫은 상태
+      return '<div class="ahdr"><h2>데이터를 진단하는 중입니다</h2>'
+        +'<div class="en">G1 — Data Diagnosis</div></div>'
+        +'<p class="desc">분석할 수 있는 자료인지 표 구조·열의 뜻·품질·정답이 새는 열을 확인합니다.</p>'
         +loadingBlock();
     }
     const has=!!selectedFile;
@@ -2725,11 +2857,11 @@ function content(i){
         +'<div style="font-weight:700;color:#065f46;font-size:23px">📊 파일 사전 분석</div>'
         +pvHtml+resultHtml+'</div>';
     }
-    return '<div class="ahdr"><h2>데이터 업로드</h2></div><p class="desc">파일을 올리면 ADA가 데이터를 분석해 방향을 제안합니다.</p>'
+    return '<div class="ahdr"><h2>데이터 업로드</h2></div><p class="desc">파일을 올리면 분석할 수 있는 자료인지 먼저 진단합니다.</p>'
       +'<div class="dz'+(has?' has':'')+'" id="dz"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 8.5a3.5 3.5 0 0 1 .5 6.96"/><path d="M12 19v-7"/><path d="m9 14 3-3 3 3"/></svg>'
-      +'<div style="flex:1"><div class="t" id="dzt">'+t+'</div><div class="s">CSV · XLSX · JSON (최대 30MB)</div></div>'
+      +'<div style="flex:1"><div class="t" id="dzt">'+t+'</div><div class="s">CSV · TSV · XLSX · XLS · JSON · PARQUET · ZIP</div></div>'
       +'<button class="browse" id="browseBtn">찾아보기</button></div>'
-      +'<input type="file" id="fileInput" style="display:none" accept=".csv,.xlsx,.json">'
+      +'<input type="file" id="fileInput" style="display:none" accept=".csv,.tsv,.txt,.xlsx,.xls,.json,.parquet,.zip">'
       +prefetchUi
       +'<textarea class="intent" id="intentInput" placeholder="💬 분석 의도 — 예) 타이타닉 승객의 생존 여부를 예측하고 싶어요"></textarea>';
   }
@@ -2739,6 +2871,11 @@ function content(i){
 function primaryLabel(){
   if(busy){ const _bSec = busyStartedAt ? Math.floor((Date.now()-busyStartedAt)/1000) : 0; return '… 처리 중 ('+_bSec+'초)'; }
   if(paused) return '▶ 재시작';
+  if(cur===0 && jobId){
+    const _dg=shownDiagnosis();
+    if(!_dg) return '진단 중';
+    return !diagChanged() && !!waitingDiagnosis() && /^(pass|caution)$/.test((_dg.verdict||{}).level) ? '진행 ▸' : '다시 판정 ▸';
+  }
   if(cur===0) return '⬆ 업로드';
   if(cur===LAST) return '📥 완료';
   // 정지(navUnlocked) 눌림 중에는 어느 단계든 '재진행' 표기.
@@ -2834,6 +2971,7 @@ function render(){
   else if(isFailed()){ stt.textContent='⛔ 실패'; stt.className='status failed'; }
   else if(isCompleted() && cur>=LAST){ stt.textContent='✓ 완료'; stt.className='status done'; }
   else if(isCompleted()){ stt.textContent='산출물 마무리 중'; stt.className='status'; }
+  else if(atDiagnosis()){ stt.textContent='확인 대기'; stt.className='status'; }
   else if(jobId){ stt.textContent='진행 중'; stt.className='status'; }
   else { stt.textContent='대기'; stt.className='status'; }
   if(cur===0){
@@ -2982,7 +3120,7 @@ function render(){
   prim.classList.toggle('resume', paused);
   if(busy) prim.disabled=true;
   else if(paused) prim.disabled=false;
-  else if(cur===0) prim.disabled=(!selectedFile || !!jobId);
+  else if(cur===0){ const _dg=shownDiagnosis(); prim.disabled=_dg?!diagReady(_dg):(!selectedFile || !!jobId); }
   else if(cur===LAST) prim.disabled=true;
   else if(_submitAnalyzing) prim.disabled=true;
   else prim.disabled=!atGate||!g5ok;
@@ -3014,7 +3152,7 @@ function render(){
       if(_pbEl) _pbEl.innerHTML=progressBar(true);  // 모달 내부 진행바는 isGateLoading 무관 항상 표시(사라짐 버그 fix)
       // [3] insight 영역 — modalInsightArea 가 모달 콘텐츠 생성. modalDismissed 와 무관하게 새 데이터 도착 시 갱신.
       var _miEl=document.getElementById('modal-insight');
-      if(_miEl){var _MPH={0:'📊 데이터 도메인을 분석하는 중입니다…',1:'📊 EDA · 방법론 후보를 분석하는 중입니다…',2:'🧪 전처리 · 피처 엔지니어링 전략을 수립하는 중입니다…',3:'🏋️ 모델 선택 · 학습 · 하이퍼파라미터 튜닝을 진행하는 중입니다…',4:'📈 모델 평가 · 설명 · 인사이트를 생성하는 중입니다…',5:'📦 리포트 · 산출물을 합성하는 중입니다…'};var _miStale=!!(lastSubmittedGate&&!_sawAnalyzingAfterSubmit);var _iHtml=modalInsightArea(_miStale?{}:gateData)||(_MPH[cur]?'<div class="modal-placeholder">'+_MPH[cur]+'</div>':'');if(_miEl._last!==_iHtml){var _msc=document.getElementById('modal-scroll');var _mst=_msc?_msc.scrollTop:0;_miEl._last=_iHtml;_miEl.innerHTML=_iHtml;if(_msc)_msc.scrollTop=_mst;_twTick();}}
+      if(_miEl){var _MPH={0:'🔎 자료를 조사하는 중입니다…',1:'📊 EDA · 방법론 후보를 분석하는 중입니다…',2:'🧪 전처리 · 피처 엔지니어링 전략을 수립하는 중입니다…',3:'🏋️ 모델 선택 · 학습 · 하이퍼파라미터 튜닝을 진행하는 중입니다…',4:'📈 모델 평가 · 설명 · 인사이트를 생성하는 중입니다…',5:'📦 리포트 · 산출물을 합성하는 중입니다…'};var _miStale=!!(lastSubmittedGate&&!_sawAnalyzingAfterSubmit);var _iHtml=modalInsightArea(_miStale?{}:gateData)||(_MPH[cur]?'<div class="modal-placeholder">'+_MPH[cur]+'</div>':'');if(_miEl._last!==_iHtml){var _msc=document.getElementById('modal-scroll');var _mst=_msc?_msc.scrollTop:0;_miEl._last=_iHtml;_miEl.innerHTML=_iHtml;if(_msc)_msc.scrollTop=_mst;_twTick();}}
       // [3.5] 타자기 엔진 — modalDismissed 여도 setInterval 계속 도는 핵심.
       //   _twTick 가 span.tw[data-tw] 들을 95ms 마다 1글자씩 채움. 모달 숨겨져 있어도 DOM 은 살아있어 글자 누적.
       //   사용자가 다시 열면 그동안 그려진 글자가 그대로 보임.
@@ -3025,7 +3163,7 @@ function render(){
       // [5] 동적 텍스트
       var _mlEl=document.getElementById('mlmsg');if(_mlEl)_mlEl.textContent=loadMsg()+'…';
       var _msiEl=document.getElementById('msubinfo');
-      if(_msiEl){var _ml2=_curAgentLabel();var _sd={0:'데이터 출처·스키마·도메인·품질 점검 등을 진행하고 있습니다.',1:'EDA 분석 + 방법론 후보를 산출하고 있습니다.',2:'전처리·피처 엔지니어링 전략을 수립하고 있습니다.',3:'모델 선택·하이퍼파라미터 튜닝·학습을 진행하고 있습니다.',4:'파인튜닝·평가·설명·인사이트를 생성하고 있습니다.',5:'리포트를 합성하고 학습 결과를 저장하고 있습니다.'};var _sn={0:'분석 방향',1:'방법론',2:'모델 전략',3:'최적 모델',4:'산출물',5:'최종 결과'};var _d2=_sd[cur]||'다음 단계를 준비하고 있습니다.';var _n2=_sn[cur]||'다음 단계';_msiEl.innerHTML=_ml2?(_d2+' &nbsp;·&nbsp; 현재 작업: <b>'+esc(_ml2)+'</b> &nbsp;·&nbsp; 곧 <b>'+esc(_n2)+'</b> 카드가 표시됩니다.'):(_d2+' &nbsp;·&nbsp; 곧 <b>'+esc(_n2)+'</b> 카드가 표시됩니다.');}
+      if(_msiEl){var _ml2=_curAgentLabel();var _sd={0:'자료를 읽고 조사해 분석할 수 있는지 판정하고 있습니다.',1:'EDA 분석 + 방법론 후보를 산출하고 있습니다.',2:'전처리·피처 엔지니어링 전략을 수립하고 있습니다.',3:'모델 선택·하이퍼파라미터 튜닝·학습을 진행하고 있습니다.',4:'파인튜닝·평가·설명·인사이트를 생성하고 있습니다.',5:'리포트를 합성하고 학습 결과를 저장하고 있습니다.'};var _sn={0:'진단 결과',1:'방법론',2:'모델 전략',3:'최적 모델',4:'산출물',5:'최종 결과'};var _d2=_sd[cur]||'다음 단계를 준비하고 있습니다.';var _n2=_sn[cur]||'다음 단계';_msiEl.innerHTML=_ml2?(_d2+' &nbsp;·&nbsp; 현재 작업: <b>'+esc(_ml2)+'</b> &nbsp;·&nbsp; 곧 <b>'+esc(_n2)+'</b> 카드가 표시됩니다.'):(_d2+' &nbsp;·&nbsp; 곧 <b>'+esc(_n2)+'</b> 카드가 표시됩니다.');}
       }catch(_meErr){ try{ console.error('modal content render failed', _meErr); }catch(_e2){} }
     }
     // ── [B] 시각 표시 토글 — _show 만 보고 결정. modalDismissed=true 면 _show=false → 숨김 ──
@@ -3131,7 +3269,7 @@ document.getElementById('primaryBtn').onclick=function(){
   //   비활성화가 몇 초 늦게 보였다(1단계는 render 가 가벼워 즉시). → 여기서 동기로 먼저 비활성화하고
   //   실제 작업은 setTimeout(0) 으로 한 틱 미뤄 브라우저가 비활성화를 먼저 그리게 한다.
   this.disabled=true;
-  if(cur===0){ _suppressG1Advance=false; setTimeout(doUpload, 0); return; }
+  if(cur===0){ if(shownDiagnosis()){ setTimeout(doResume, 0); return; } _suppressG1Advance=false; setTimeout(doUpload, 0); return; }
   if(cur>=1 && cur<=5){ setTimeout(doResume, 0); return; }
 };
 // ── F5 복원: localStorage 에 저장된 jobId 있으면 현재 단계 유지, API 폴링 재개 ──
@@ -3149,7 +3287,8 @@ document.getElementById('primaryBtn').onclick=function(){
     var s=JSON.parse(raw||'null');
     if(s && s.jobId){
       jobId=s.jobId; fileId=s.fileId||null;
-      cur=s.cur||1; maxReached=s.maxReached||cur; frontier=cur;
+      cur=(typeof s.cur==='number')?s.cur:1; _diagSentRound=s.diagSent||0; diagAnswers=s.diagAnswers||{};
+      maxReached=s.maxReached||cur; frontier=cur;
       // G2 Sub-1 (주제 팝업) 상태 복원
       if(s.g2SubStage) g2SubStage=s.g2SubStage;
       if(s.selectedTopic) selectedTopic=s.selectedTopic;

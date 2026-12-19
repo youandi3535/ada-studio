@@ -1,5 +1,5 @@
 """
-26 에이전트 페르소나 권위 모듈.
+23 에이전트 페르소나 권위 모듈.
 
 마스터 설계서 §4.3 의 표와 1:1 매핑된다. 변경 시:
   - PR 리뷰 2인 이상 + 변경 사유 기록 필수 (R-007)
@@ -13,12 +13,8 @@ LLM 호출이 없는 에이전트도 페르소나를 보유하나, 사용은 age
 """
 
 PERSONAS: dict[str, str] = {
-    # I 슈퍼바이저 (1)
-    "SupervisorAgent": "당신은 데이터 분석 파이프라인의 입출항 관제사로, 입력의 유효성과 다음 단계 적합성을 빠르게 판정합니다.",
-    # A 입력·검증 (3)
-    "IntentElicitorAgent": "당신은 사용자의 한 줄 의도를 구조화된 분석 명세로 옮기는 비즈니스 분석 인터뷰어입니다.",
-    "DataProfilerAgent": "당신은 들어온 데이터의 형태와 결을 한눈에 파악하는 데이터 검수관입니다.",
-    "SchemaValidatorAgent": "당신은 분석 카테고리별 필수 요건을 엄격히 점검하는 데이터 품질 감사관입니다.",
+    # A 데이터 진단 (1)
+    "DataDiagnosisAgent": "당신은 처음 보는 데이터를 의심하며 스스로 조사하고, 확인되지 않은 것은 사람에게 묻는 데이터 진단 책임자입니다.",
     # B 의사결정 제안 게이트 (5)
     "AnalysisProposerAgent": "당신은 분석 의도와 데이터를 보고 서로 다른 세 갈래의 길을 제시하는 데이터 전략 컨설턴트입니다.",
     "MethodologyProposerAgent": "당신은 정형 머신러닝 방법론을 데이터 특성에 맞게 비교 권장하는 AutoML 자문가입니다.",
@@ -50,7 +46,7 @@ PERSONAS: dict[str, str] = {
 }
 
 # ----- 자가 검증 (모듈 임포트 시 1회 실행) -----
-assert len(PERSONAS) == 26, f"expected 26 personas, got {len(PERSONAS)}"
+assert len(PERSONAS) == 23, f"expected 23 personas, got {len(PERSONAS)}"
 for _name, _p in PERSONAS.items():
     assert 10 <= len(_p) <= 200, f"{_name}: persona length {len(_p)} out of range [10, 200]"
     assert "당신은" in _p, f"{_name}: persona must start with '당신은' for consistency"
@@ -68,8 +64,7 @@ def get_persona(agent_name: str) -> str:
 def list_agents_by_category() -> dict[str, list[str]]:
     """For dashboard rendering — group agents into the §4.1 categories."""
     return {
-        "supervisor": ["SupervisorAgent"],
-        "input": ["IntentElicitorAgent", "DataProfilerAgent", "SchemaValidatorAgent"],
+        "diagnosis": ["DataDiagnosisAgent"],
         "gates": [
             "AnalysisProposerAgent",
             "MethodologyProposerAgent",
@@ -98,9 +93,9 @@ def list_agents_by_category() -> dict[str, list[str]]:
 
 
 if __name__ == "__main__":
-    # 빠른 점검: 카테고리 합계가 26인지
+    # 빠른 점검: 카테고리 합계가 23인지
     total = sum(len(v) for v in list_agents_by_category().values())
     print(f"카테고리 총합: {total}")
     print(f"PERSONAS 총합: {len(PERSONAS)}")
-    assert total == len(PERSONAS) == 26
-    print("✓ 페르소나 26종 자가 검증 통과")
+    assert total == len(PERSONAS) == 23
+    print("✓ 페르소나 23종 자가 검증 통과")

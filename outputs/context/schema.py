@@ -202,7 +202,7 @@ class NotebookCell:
 
 @dataclass
 class DatasetProfile:
-    """① 데이터 프로파일 — DataProfilerAgent 적립."""
+    """① 데이터 프로파일 — DataDiagnosisAgent 적립."""
 
     dataset_name: str = ""
     dataset_hash: str = ""
@@ -348,7 +348,7 @@ class CodeArtifacts:
 
 @dataclass
 class Meta:
-    """⑫ 메타 — Orchestrator + IntentElicitor + UI 적립."""
+    """⑫ 메타 — Orchestrator + UI 적립."""
 
     job_id: str = ""
     user_intent: str = ""
