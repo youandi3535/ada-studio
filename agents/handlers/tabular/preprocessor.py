@@ -1,6 +1,6 @@
 """agents.handlers.tabular.preprocessor — 정형 ML/DL 전처리 카탈로그.
 
-Day 2: transform catalog 15종 (구현 8 + TODO 등록 7).
+transform catalog 15종.
 apply() → (df, state) 튜플 반환 (contract).
 """
 
@@ -1613,7 +1613,7 @@ def _pca_apply(df, step, state):
     return out, {"pca_info": artifact}
 
 
-# Register 7 newly implemented transforms (replacing planned stubs)
+# 변환 7종 추가 등록
 register_transform(
     TransformSpec(
         name="missing_indicator",
@@ -1917,7 +1917,7 @@ def plan(state: Any) -> list[dict[str, Any]]:
     steps: list[dict] = []
     log: list[dict] = []
 
-    # Phase 1+2: Evaluate catalog triggers
+    # 1+2) Evaluate catalog triggers
     candidates: list[tuple[TransformSpec, float]] = []
     for spec in TRANSFORM_REGISTRY.values():
         triggered = spec.trigger_fn(profile, hints, category, task_type, target)
@@ -1928,7 +1928,7 @@ def plan(state: Any) -> list[dict[str, Any]]:
             continue
         candidates.append((spec, spec.score_fn(profile)))
 
-    # Phase 3: Mutex resolution (step-level and algo-level)
+    # 3) Mutex resolution (step-level and algo-level)
     selected_names: set[str] = set()
     selected: list[tuple[TransformSpec, float]] = []
     for spec, score in sorted(candidates, key=lambda x: -x[1]):
@@ -1942,7 +1942,7 @@ def plan(state: Any) -> list[dict[str, Any]]:
             selected.append((spec, score))
             selected_names.add(spec.name)
 
-    # Phase 4+5: Build step dicts
+    # 4+5) Build step dicts
     catalog_steps = []
     for spec, score in selected:
         try:
@@ -1997,7 +1997,7 @@ def plan(state: Any) -> list[dict[str, Any]]:
 
     steps.extend(catalog_steps)
 
-    # ── honest gap closure (Day 11++) — archetype 룰 반영 ────────────────────
+    # ── archetype 룰 반영 ────────────────────
     # archetype.EXPECTED_DECISIONS 의 preprocessing_must / preprocessing_should_not
     # 가 그동안 룰만 있고 실제 plan 에 영향 없었음. 여기서 후처리 적용:
     #   - preprocessing_should_not: plan 에서 해당 transform 제거
@@ -2203,14 +2203,14 @@ def apply(
 
 
 # ===========================================================================
-# Day 11 — leakage-safe 진입점 (apply_split)
+# leakage-safe 진입점 (apply_split)
 # ---------------------------------------------------------------------------
 # 기존 apply() 는 전체 df 에 fit_transform → val 통계가 train scaler/imputer 등
 # 에 새 들어감 (data leakage). apply_split() 은 split 을 먼저 한 뒤 train 만으로
 # fit → val 엔 transform 만 적용해 평가 점수의 신뢰성을 보장한다.
 #
 # 진입점은 feature_engineer 가 우선 시도 (없으면 기존 apply 폴백).
-# 1단계 (Day 11) — 핵심 변환(impute / scale / encode / label / vif drop 등)
+# 1단계 — 핵심 변환(impute / scale / encode / label / vif drop 등)
 #   은 정확한 transform-only 처리. 일부 복잡 변환(SMOTE / KNN-impute) 은
 #   train 에만 적용되며 val 엔 안전한 fallback (의도된 동작, _transform_only
 #   docstring 참조). 향후 단계에서 변환별 정밀 transform 경로 보강.
@@ -2228,7 +2228,7 @@ def apply_split(
 ) -> tuple[Any, Any, Any, Any]:
     """누수 방지 전처리 — train/val/test 3분할 후 train 으로만 fit, val·test 는 transform.
 
-    Day 12 — 2분할(train/val) → 3분할(train/val/test) 격리로 강화.
+    2분할(train/val) → 3분할(train/val/test) 격리로 강화.
     test 는 평가 전용 holdout 으로 완전히 봉인되어 fit·튜닝·재시도 어디에도
     관여하지 않는다 (evaluator 가 마지막 1회만 측정). 누수 경로를 train 한 곳으로
     좁혀, val 점수뿐 아니라 test 점수까지 신뢰 가능하게 만든다.

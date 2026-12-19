@@ -142,7 +142,7 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
     except Exception as e:
         extra["tabular_warning"] = str(e)
 
-    # Day 11 — EDA 보강: id-like / target leakage / mutual_info
+    # EDA 보강: id-like / target leakage / mutual_info
     try:
         extra.update(_detect_id_like_and_leakage(df, target))
     except Exception as e:
@@ -193,7 +193,7 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
 
 
 # ───────────────────────────────────────────────────────────────────────────
-# Day 11 — EDA 보강 헬퍼
+# EDA 보강 헬퍼
 # ───────────────────────────────────────────────────────────────────────────
 
 

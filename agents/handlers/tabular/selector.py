@@ -28,7 +28,7 @@ def _infer_task_type(state: Any) -> str:
 def _baselines_for(state: Any) -> list[str]:
     """task 유형별 베이스라인 모델 목록.
 
-    Day 11 — Dummy + 선형 베이스라인을 항상 비교군에 포함.
+    Dummy + 선형 베이스라인을 항상 비교군에 포함.
     "강모델이 더미보다 얼마나 나은가" 격차가 모델 가치를 정의함.
 
     """
@@ -41,7 +41,7 @@ def _baselines_for(state: Any) -> list[str]:
 def _extract_signals(state: Any) -> dict[str, Any]:
     """data_profile 에서 모델 추천에 쓸 신호 4개 추출.
 
-    Day 11 — 단순 if-else 룰 대신 신호 기반 점수 매트릭스로 전환.
+    단순 if-else 룰 대신 신호 기반 점수 매트릭스로 전환.
 
     신호:
         n_rows : 행 수
@@ -172,7 +172,7 @@ def _apply_archetype_constraints(
     - selector_top1_in 에 있는 기존 모델은 +0.20 * confidence.
     - selector_top1_not_in 모델은 -0.30 * confidence.
 
-    Day 11++ — primary_confidence 를 보정 폭에 곱함. 경계선 매칭(conf≈0.5)이면
+    primary_confidence 를 보정 폭에 곱함. 경계선 매칭(conf≈0.5)이면
     보정이 약화돼 archetype 룰이 점수표를 강제로 뒤집지 않음.
     """
     expected = archetype_info.get("expected") or {}
@@ -230,9 +230,9 @@ def score(state: Any, recipes: list[dict[str, Any]]) -> dict[str, Any]:
         archetype : profile["archetype"] 의 primary/matched/expected 요약 (insight·
                     output_extras 가 동일 ground truth 사용)
 
-    Day 11 — 단순 if-else 룰 → 신호 기반 점수 매트릭스 전환.
+    단순 if-else 룰 → 신호 기반 점수 매트릭스 전환.
 
-    Day 11+ — 신호 4개 → archetype 분류 → 점수 보정 추가.
+    신호 4개 → archetype 분류 → 점수 보정 추가.
         예: target_leakage_suspected → 보수적 모델(RF/LR/Ridge/Dummy) 가산, GBDT 배제.
         예: p_gg_n → 정규화 선형(LR/Ridge/Lasso) 가산, 트리/DL 배제.
         archetype 매칭 안 되면 (clean_balanced) 기존 점수 그대로.

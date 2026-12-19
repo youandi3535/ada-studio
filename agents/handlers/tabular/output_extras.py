@@ -1,8 +1,8 @@
 """agents.handlers.tabular.output_extras — 정형 산출물 추가.
 
-Day 9: ROC Curve, Calibration Curve, Confusion Matrix 3종 차트 구현.
-Day 11: Learning Curve · Residual + diagnostics (Permutation/PDP/QQ).
-Day 11+: archetype 기반 운영 권고 표 4 종 (tables 키).
+ROC Curve, Calibration Curve, Confusion Matrix 3종 차트 구현.
+Learning Curve · Residual + diagnostics (Permutation/PDP/QQ).
+archetype 기반 운영 권고 표 4 종 (tables 키).
 
 진입함수 (dispatcher 자동 등록, "assets" capability):
   - assets(state, ctx=None) -> dict  {charts, tables, text_blocks}
@@ -292,7 +292,7 @@ def _build_calibration_chart(state: Any) -> str | None:
 def _build_residual_chart(state: Any) -> str | None:
     """Residual 분포 차트 (회귀 task 만) → 저장소 키.
 
-    Day 11 — 잔차 진단:
+    잔차 진단:
       - 잔차 분포가 0 중심 정규분포면 모델 양호
       - 한쪽으로 치우치면 편향, 두꺼운 꼬리면 이상치
       - 잔차 vs 예측값 scatter 로 패턴(이분산성) 확인 보조
@@ -365,7 +365,7 @@ def _build_residual_chart(state: Any) -> str | None:
 def _build_learning_curve_chart(state: Any) -> str | None:
     """Learning Curve 차트 → 저장소 키.
 
-    Day 11 — overfit/underfit 진단:
+    overfit/underfit 진단:
       - train_score 와 val_score 가 모두 낮으면 underfit (모델/피처 부족)
       - 격차가 크면 overfit (regularization 부족, 데이터 적음)
       - 둘 다 높고 가까우면 sweet spot
@@ -610,7 +610,7 @@ def _build_deployment_checklist(state: Any) -> dict[str, Any] | None:
         "imbalanced_moderate": "10%",
     }.get(archetype, "20% (표준)")
 
-    # Day 11++ — 캘리브레이션 실측치 인용 (calibrate() 가 채웠으면)
+    # 캘리브레이션 실측치 인용 (calibrate() 가 채웠으면)
     cat_extras_local = _tab_extras(state)
     cal = cat_extras_local.get("calibration") or {}
     if cal.get("method") and cal.get("ece_before") is not None and cal.get("ece_after") is not None:
@@ -629,7 +629,7 @@ def _build_deployment_checklist(state: Any) -> dict[str, Any] | None:
         ["데이터 누수 가드", "leakage_safe_split=True 확인 (preprocessor)"],
     ]
 
-    # Day 11++ — archetype 매칭 근거를 표에 명시 (투명성).
+    # archetype 매칭 근거를 표에 명시 (투명성).
     # confidence < 0.5 면 노출 생략, ≥ 0.5 면 신호값 + confidence 표시.
     if archetype and archetype != "clean_balanced" and archetype_conf >= 0.5:
         signal_summary = _format_archetype_signals(archetype, archetype_signals)
@@ -702,7 +702,7 @@ def _build_monitoring_kpi_table(state: Any) -> dict[str, Any] | None:
     drift_cadence = "주 1회" if archetype == "extreme_imbalance" else "월 1회"
     perf_cadence = "일 1회" if archetype in ("extreme_imbalance", "target_leakage_suspected") else "주 1회"
 
-    # Day 11++ — 캘리브레이션 초기값을 실측치로 채움 (calibrate() 결과)
+    # 캘리브레이션 초기값을 실측치로 채움 (calibrate() 결과)
     cal = _tab_extras(state).get("calibration") or {}
     ece_after = cal.get("ece_after")
     ece_init_str = f"{float(ece_after):.3f} ({cal.get('method')})" if ece_after is not None else "최초 측정 필요"
@@ -723,7 +723,7 @@ def _build_monitoring_kpi_table(state: Any) -> dict[str, Any] | None:
 def _build_threshold_strategy_table(state: Any) -> dict[str, Any] | None:
     """임계치 전략 비교 표 — F1-max / cost-min / Youden J / recall-min.
 
-    Day 11++ — 기존 simple 추정 자리를 threshold_optimizer 실측치로 교체.
+    기존 simple 추정 자리를 threshold_optimizer 실측치로 교체.
     category_extras["tabular"]["threshold_strategies"] 가 있으면 사용, 없으면
     재계산 시도 (보정된 확률 위에서 honest expected_cost).
     """
@@ -893,17 +893,17 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     if cm_path:
         charts.append(cm_path)
 
-    # Day 11 — Learning Curve (overfit/underfit 진단)
+    # Learning Curve (overfit/underfit 진단)
     lc_path = _build_learning_curve_chart(state)
     if lc_path:
         charts.append(lc_path)
 
-    # Day 11 — 회귀 task 잔차 진단 차트 (5번째)
+    # 회귀 task 잔차 진단 차트 (5번째)
     res_path = _build_residual_chart(state)
     if res_path:
         charts.append(res_path)
 
-    # Day 11 — 해석성·진단 차트 3종 (diagnostics 모듈로 분리).
+    # 해석성·진단 차트 3종 (diagnostics 모듈로 분리).
     # 가드는 각 함수가 자체 처리 (baseline/DL/대용량/재로드 실패 → None).
     try:
         from agents.handlers.tabular import diagnostics as _diag
@@ -918,7 +918,7 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("diagnostics_module_import_failed: %s", exc)
 
-    # Day 11++ — 분석 모듈 3종 fan-out 병렬 실행.
+    # 분석 모듈 3종 fan-out 병렬 실행.
     # 이전: SHAP → Calibration → Threshold sequential (≈ 50s)
     # 이후: SHAP + Calibration 병렬, Threshold 는 Calibration 직후 (≈ 28s)
     # threshold 가 calibration calibrator 를 활용하므로 의존성 보존.
@@ -967,7 +967,7 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     color = "#2563eb" if getattr(state, "category", "") == "tabular_ml" else "#0891b2"
     label = "정형 ML" if getattr(state, "category", "") == "tabular_ml" else "정형 DL"
 
-    # Day 11+ — 운영 권고 표 4 종.
+    # 운영 권고 표 4 종.
     # 차트만 있던 것에서 carrier 가 표 슬롯(PPT slide 19 모니터링 KPI 등) 을 채울 수 있게 함.
     tables = _build_operational_tables(state)
 

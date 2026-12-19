@@ -1,11 +1,7 @@
 """agents.handlers.tabular.insight — 정형 인사이트.
 
-Day 11 — SYSTEM_PROMPT 풀 보강:
-    오늘 추가한 모든 메타데이터(model_scores, optimal_threshold, per-class F1,
-    id-like/leakage 경고, mutual_info, 잔차, 다중 지표)를 LLM 이 산출물에
-    인용할 수 있도록 prompt_payload 와 SYSTEM_PROMPT 를 보강.
-
-    "코드는 만들었는데 사용자 보고서엔 안 나타나는" 갭을 닫는 작업.
+LLM 이 보고서에 인용할 값(모델 점수, 권장 임계값, 클래스별 F1, 식별자·누수 경고,
+상호정보량, 잔차, 다중 지표)을 prompt_payload 로 모으고, 인용 규칙은 SYSTEM_PROMPT 에 둔다.
 """
 
 from __future__ import annotations
@@ -63,7 +59,7 @@ def _safe_get(obj: Any, *keys: str, default: Any = None) -> Any:
 def prompt_payload(state: Any) -> dict[str, Any]:
     """LLM 이 인용할 모든 메타데이터를 한 dict 에 노출.
 
-    Day 11 — 오늘 작업으로 추가된 메타데이터:
+    payload 에 넣는 메타데이터:
       - cv_stats / baseline_cv_stats          (CV 통계)
       - improvement_over_baseline + lift_significant + baseline_used  (베이스라인 격차)
       - model_scores                          (selector 신호 점수 매트릭스)
@@ -84,7 +80,7 @@ def prompt_payload(state: Any) -> dict[str, Any]:
     best_model = state.best_model or {}
     best_metrics = best_model.get("metrics") or {}
 
-    # Day 11++ — SHAP top features. state.explanations (dispatcher 가 채워야 정식)
+    # SHAP top features. state.explanations (dispatcher 가 채워야 정식)
     # 가 비어있으면 category_extras["tabular"]["shap"] 캐시 fallback (output_extras
     # 가 SHAP 계산해 저장한 결과). 미연결 환경에서도 insight 가 실제 SHAP 인용.
     shap_top = _safe_get(state.explanations, "shap_top_features")
@@ -120,14 +116,14 @@ def prompt_payload(state: Any) -> dict[str, Any]:
         "n_rows": data_profile.get("rows"),
         # 누수 가드 사용 여부
         "leakage_safe_split_used": bool(cat_extras.get("leakage_safe_split")),
-        # Day 11+ — archetype 인용
+        # archetype 인용
         # selector·proposer 와 동일한 ground truth 를 insight 도 인용 → 일관성 보장.
         "archetype": data_profile.get("archetype") or {},
-        # Day 11++ — 확률 캘리브레이션 결과 (ECE before/after, method).
+        # 확률 캘리브레이션 결과 (ECE before/after, method).
         # output_extras.calibrate() 가 category_extras 에 저장. LLM 이 인용해
         # "확률 80% 가 진짜 80% 의미인가" 에 답할 수 있게 함.
         "calibration": cat_extras.get("calibration") or {},
-        # Day 11++ — Cost-sensitive 임계치 4 전략 결과.
+        # Cost-sensitive 임계치 4 전략 결과.
         # cost_matrix 입력 시 expected_cost 정식 계산. 권고 전략 + 비교표.
         "threshold_strategies": cat_extras.get("threshold_strategies") or {},
     }
@@ -140,7 +136,7 @@ def _archetype_insight_line(archetype: dict[str, Any]) -> str | None:
     confidence 0.5~0.8 → 추정 톤 ("가능성", "의심")
     confidence ≥ 0.8  → 단정 톤
 
-    Day 11++ — 정적 메시지 cliff 제거 + 실제 signals 인용으로 투명성 확보.
+    정적 메시지 cliff 제거 + 실제 signals 인용으로 투명성 확보.
     """
     primary = archetype.get("primary")
     if not primary or primary == "clean_balanced":
@@ -213,7 +209,7 @@ def _archetype_insight_line(archetype: dict[str, Any]) -> str | None:
 def fallback(state: Any) -> str:
     """LLM 실패 시 결정적 인사이트 텍스트 생성.
 
-    Day 11 — 신규 메타데이터 조건부 인용:
+    신규 메타데이터 조건부 인용:
       - cv_stats : "F1 0.83 ± 0.04" 형식
       - improvement_over_baseline + lift_significant : "Dummy 대비 +0.32 (유의)"
       - target_leakage_suspects : 경고 1문장
@@ -229,13 +225,13 @@ def fallback(state: Any) -> str:
     parts: list[str] = [f"본 분석은 {bm.get('model_name', '미정')} 모델이 가장 우수한 성능을 보였습니다."]
 
     # 0) archetype 1 문장 (clean_balanced 면 생략, confidence < 0.5 면 생략)
-    #    Day 11++ — 정적 메시지 대신 실제 signals 값을 인용 + confidence 톤 조절.
+    #    정적 메시지 대신 실제 signals 값을 인용 + confidence 톤 조절.
     archetype_line = _archetype_insight_line(data_profile.get("archetype") or {})
     if archetype_line:
         parts.append(archetype_line)
 
     # 0-2) 캘리브레이션 결과 인용 (적용됐고 의미있는 개선이면 1문장)
-    #    Day 11++ — predict_proba 가 진짜 확률에 가까운지 사용자에게 알림.
+    #    predict_proba 가 진짜 확률에 가까운지 사용자에게 알림.
     cat_key = "tabular" if str(getattr(state, "category", "")).startswith("tabular") else getattr(state, "category", "")
     cat_extras_local = (getattr(state, "category_extras", None) or {}).get(cat_key, {})
     cal = cat_extras_local.get("calibration") or {}
@@ -251,7 +247,7 @@ def fallback(state: Any) -> str:
             )
 
     # 0-3) Cost-sensitive 임계치 권고 (cost_matrix 있을 때만)
-    #    Day 11++ — FN/FP 비용 비대칭 시 expected_cost 최소화 임계치 안내.
+    #    FN/FP 비용 비대칭 시 expected_cost 최소화 임계치 안내.
     ts = cat_extras_local.get("threshold_strategies") or {}
     strategies = ts.get("strategies") or {}
     recommended_key = ts.get("recommended")
@@ -309,7 +305,7 @@ def fallback(state: Any) -> str:
             f"{sign}{float(primary_lift):.2f} 향상되었습니다{sig_suffix}."
         )
 
-    # 3) Day 11 신규 — target leakage 경고 (가장 중요)
+    # 3) target leakage 경고 (가장 중요)
     leak = data_profile.get("target_leakage_suspects") or []
     if leak:
         first = leak[0]
@@ -318,18 +314,18 @@ def fallback(state: Any) -> str:
             f"{float(first.get('correlation', 0)):.2f} 로 데이터 누수가 의심되니 학습 제외를 검토하세요."
         )
 
-    # 4) Day 11 신규 — id-like 경고
+    # 4) id-like 경고
     id_like = data_profile.get("id_like_columns") or []
     if id_like:
         parts.append(f"식별자로 추정되는 컬럼({', '.join(id_like[:3])})은 학습에서 제외하는 것이 안전합니다.")
 
-    # 5) Day 11 신규 — 분류 임계값 권장
+    # 5) 분류 임계값 권장
     opt_thr = metrics.get("val_optimal_threshold")
     opt_f1 = metrics.get("val_f1_at_optimal_threshold")
     if opt_thr is not None and opt_f1 is not None:
         parts.append(f"기본 임계값 0.5 대신 {float(opt_thr):.2f} 적용 시 F1이 {float(opt_f1):.2f} 까지 향상됩니다.")
 
-    # 6) Day 11 신규 — multiclass per-class F1 약점
+    # 6) multiclass per-class F1 약점
     per_class = metrics.get("val_f1_per_class")
     if isinstance(per_class, dict) and len(per_class) > 2:
         weak_class, weak_f1 = min(per_class.items(), key=lambda kv: kv[1])
@@ -338,7 +334,7 @@ def fallback(state: Any) -> str:
                 f"단 클래스 '{weak_class}' F1이 {float(weak_f1):.2f} 로 약하니 추가 데이터/리샘플링을 고려하세요."
             )
 
-    # 7) Day 11 신규 — 회귀 잔차 편향
+    # 7) 회귀 잔차 편향
     resid_mean = metrics.get("val_residual_mean")
     if resid_mean is not None and abs(float(resid_mean)) > 0.1:
         parts.append(f"잔차 평균이 {float(resid_mean):.2f} 로 예측에 체계적 편향이 의심됩니다.")

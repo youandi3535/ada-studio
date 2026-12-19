@@ -361,7 +361,7 @@ _FLOW_HTML = """
     cursor:pointer;box-shadow:0 20px 48px rgba(31,62,92,.4);align-items:center;justify-content:center;gap:16px;transition:transform .15s,box-shadow .2s">
     🔍 분석 모달 다시 열기
   </button>
-<!-- G1 단축 Phase 4 — client-side 파일 파싱 (PapaParse: CSV, SheetJS: XLSX) -->
+<!-- client-side 파일 파싱 (PapaParse: CSV, SheetJS: XLSX) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
@@ -475,7 +475,7 @@ let navUnlocked=false;
 let diagAnswers={}, diagOpen={}, _diagSentRound=0;  // 1단계 — 고른 답, 펼친 칸, 답을 보낸 진단의 회차
 let _suppressG1Advance=false; // 사용자가 뒤로가기로 G1 으로 이동했을 때 자동 G1→G2 전환 억제
 let jobId=null, fileId=null, selectedFile=null, intentText='', status={}, errMsg='';
-// G1 단축 Phase 4 — θ-B prefetch state.
+// θ-B prefetch state.
 // 파일 선택 시점에 client-side 파싱 → 백엔드 /upload/prefetch → 카테고리 LLM 미리 시작.
 // G1 시작 전에 사용자가 의도 입력하는 ~10s 동안 카테고리 LLM (~15s) 흡수.
 let prefetchSig=null;                  // 현재 파일의 signature
@@ -1230,7 +1230,7 @@ async function api(path, opts){
   if(!r.ok) throw new Error('HTTP '+r.status+' '+txt.slice(0,180));
   return txt ? JSON.parse(txt) : {};
 }
-// G1 단축 Phase 4 — client-side 파일 헤더+sample 파싱 + prefetch.
+// client-side 파일 헤더+sample 파싱 + prefetch.
 // 파일 선택 시 즉시 실행 (fire-and-forget). 실패해도 정식 업로드는 정상 동작.
 async function startPrefetch(file){
   if(!file) return;
@@ -1356,7 +1356,7 @@ async function doUpload(){
     fileId=up.file_id;
     const stt=await api('/pipeline/start',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({file_id:fileId,user_intent:intentText||null,requested_outputs:[]})});
-    // Phase 1 — G1 데이터 파악 단계 유지. cur=0 으로 두고 follow=false 로 자동 전환 방지.
+    // G1 데이터 파악 단계 유지. cur=0 으로 두고 follow=false 로 자동 전환 방지.
     // G2 proposals 도착 시점에 poll() 안에서 명시적으로 cur=1 전환 + follow=true 부여.
     // G1 단축 fix — busy=false 직후 render() 로 G1 진행 화면 즉시 표시.
     // render() 없으면 첫 poll() 완료(~2.5s)까지 업로드 화면이 그대로 남는다.
@@ -2806,7 +2806,7 @@ function contentResult(){
 }
 function content(i){
   if(i===0){
-    // Phase 1 — G1 단계가 두 가지 상태를 가진다.
+    // G1 단계가 두 가지 상태를 가진다.
     //   (a) jobId 없음 → 파일 선택·의도 입력 화면(기존)
     //   (b) jobId 있음 + 분석 중 → 데이터 파악 진행 화면(15단계 백엔드 작업).
     //       이 화면을 끝까지 보여주다 G2 proposals 도착 시 poll() 이 cur=1 로 전환.
@@ -2829,7 +2829,7 @@ function content(i){
     }
     const has=!!selectedFile;
     const t=has?('선택됨: '+esc(selectedFile.name)):'파일을 끌어다 놓거나 선택';
-    // G1 단축 Phase 4 — 사전 분석 UI (사용자 자연 연장).
+    // 사전 분석 UI (사용자 자연 연장).
     let prefetchUi='';
     if(has && prefetchPreview){
       let pvHtml='';
@@ -2979,7 +2979,7 @@ function render(){
           br=document.getElementById('browseBtn'), it=document.getElementById('intentInput');
     if(br&&fi) br.onclick=function(e){ e.stopPropagation(); fi.click(); };
     if(dz&&fi) dz.onclick=function(){ fi.click(); };
-    // G1 단축 Phase 4 — 파일 선택 즉시 client 파싱 + prefetch.
+    // 파일 선택 즉시 client 파싱 + prefetch.
     if(fi) fi.onchange=function(){ if(fi.files[0]){ selectedFile=fi.files[0]; render(); startPrefetch(fi.files[0]); } };
     if(dz){ dz.ondragover=function(e){ e.preventDefault(); }; dz.ondrop=function(e){ e.preventDefault(); if(e.dataTransfer.files[0]){ selectedFile=e.dataTransfer.files[0]; render(); startPrefetch(e.dataTransfer.files[0]); } }; }
     if(it){

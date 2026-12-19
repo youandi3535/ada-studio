@@ -1,15 +1,14 @@
-"""tests.handlers.tabular.test_honest_gap — 약속 ↔ 행동 일치 검증.
+"""tests.handlers.tabular.test_calibration_and_archetype_rules — 확률 보정 적용과 archetype 룰 반영 검증.
 
-honest gap closure 검증:
-  Gap 1: calibration 이 측정만 하고 실제 serving 에 적용 안 되던 거짓말 해소
-    - apply_calibration(state, raw_proba) 가 보정된 확률 반환
-    - pipeline.predict_proba_calibrated(model, X, state) 가 보정 결과 반환
+1. calibration 이 측정만 하고 실제 serving 에 적용 안 되던 거짓말 해소
+  - apply_calibration(state, raw_proba) 가 보정된 확률 반환
+  - pipeline.predict_proba_calibrated(model, X, state) 가 보정 결과 반환
 
-  Gap 2: archetype 의 preprocessing_must/should_not 룰이 plan 에 반영 안 되던
-    상태 해소
-    - preprocessor.plan(state) 이 forbid 룰로 step 제거
-    - preprocessor.plan(state) 이 must 룰로 step 강제 추가
-    - confidence < 0.5 인 경계선 매칭은 룰 무시 (cliff 회피)
+2. archetype 의 preprocessing_must/should_not 룰이 plan 에 반영 안 되던
+  상태 해소
+  - preprocessor.plan(state) 이 forbid 룰로 step 제거
+  - preprocessor.plan(state) 이 must 룰로 step 강제 추가
+  - confidence < 0.5 인 경계선 매칭은 룰 무시 (cliff 회피)
 """
 
 from __future__ import annotations

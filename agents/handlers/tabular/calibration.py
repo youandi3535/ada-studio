@@ -274,7 +274,7 @@ def _skipped_result(reason: str) -> dict[str, Any]:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Honest gap closure — calibrator 직렬화 + 적용 (Day 11++ 후속)
+# calibrator 직렬화 + 적용
 # ──────────────────────────────────────────────────────────────────────────────
 
 
@@ -464,7 +464,7 @@ def calibrate(state: Any) -> dict[str, Any]:
         # reliability diagram 차트
         chart_path = _build_reliability_chart(y_true, y_proba, methods_tried, best_method, ece_before, state)
 
-        # honest gap closure — best method 로 전체 val 에 fit 한 calibrator 직렬화
+        # best method 로 전체 val 에 fit 한 calibrator 직렬화
         # → 파일 저장소 업로드. apply_calibration() 이 이걸 읽어 serving 시점에 적용.
         if best_method == "platt":
             best_calibrator = fit_platt(y_true, y_proba)

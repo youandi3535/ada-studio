@@ -90,7 +90,7 @@ def charts(df: Any, state: Any) -> tuple[list[str], list[dict]]:
         except Exception:
             pass
 
-    # 4) Day 11 — target ↔ feature 관계 차트
+    # 4) target ↔ feature 관계 차트
     target = getattr(state, "target_column", None)
     if target and target in df.columns and len(num_cols):
         try:

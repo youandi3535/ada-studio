@@ -100,7 +100,7 @@ class TestSkipGuards:
         # is_baseline_model 이 True 반환 → skip
         state = _make_state_with_model("LogisticRegression")
         result = shap_mod.explain(state)
-        # Day 11+ — LogisticRegression 은 baseline 으로 분류 (selector 와 일관)
+        # LogisticRegression 은 baseline 으로 분류 (selector 와 일관)
         # baseline_skip 이면 통과, 아니면 model_reload_failed 도 OK (테스트 환경 무모델)
         assert result["skipped_reason"] in ("baseline_skip", "model_reload_failed", "shap_import_failed")
 

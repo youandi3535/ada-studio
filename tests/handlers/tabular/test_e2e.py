@@ -2,15 +2,13 @@
 
 DoD: 3 데이터 모두 val_f1 / val_r2 임계 통과.
 
-설계 요지 (작업설계/Day10_jh_tabular_E2E_detailed_design.md):
+설계 요지:
   - 오프라인·결정적: vendored CSV(tests/handlers/tabular/data/) 있으면 사용, 없으면 합성 fallback.
     Iris 는 sklearn 내장.
-  - 모델은 RandomForest 고정(sklearn-only → CI 이식성). 데모(tabular_demo.py)는 다른 모델도 시연.
+  - 모델은 RandomForest 고정(sklearn-only → CI 이식성).
   - 회귀는 evaluator 에 val_r2 임계가 없어(공허 통과) 본 테스트가 직접 assert 한다.
 
-주의(P0): 본 테스트는 run_scenario 안에서 ``import agents.handlers.tabular`` 로 핸들러를 로드한다.
-  해당 패키지가 import 가능해야 하며(현재 작업 사본의 preprocessor truncation / NUL 패딩 복구 후),
-  불가 시 collection 또는 실행 단계에서 실패한다.
+핸들러는 run_scenario 안에서 ``import agents.handlers.tabular`` 로 등록한다.
 """
 
 from __future__ import annotations

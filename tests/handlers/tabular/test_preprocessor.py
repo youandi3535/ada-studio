@@ -1,4 +1,4 @@
-"""tests.handlers.tabular.test_preprocessor — Day 2 변환 카탈로그 단위+통합 테스트."""
+"""tests.handlers.tabular.test_preprocessor — 변환 카탈로그 단위+통합 테스트."""
 
 from __future__ import annotations
 
@@ -637,7 +637,7 @@ class TestIntegration:
 
 
 # ---------------------------------------------------------------------------
-# Day 11 — apply_split: leakage-safe entry tests
+# apply_split: leakage-safe entry tests
 # ---------------------------------------------------------------------------
 
 

@@ -1,6 +1,6 @@
 """agents.handlers.tabular.explainability — 정형 모델 SHAP 본구현.
 
-Day 11++ — insight payload 의 shap_top 키가 빈값이던 문제 해결.
+insight payload 의 shap_top 키가 빈값이던 문제 해결.
 실제 SHAP 값으로 채워 산출물(insight 텍스트, PPT 슬라이드 14)에
 "왜 이 예측이 나왔는지" 정보 노출.
 

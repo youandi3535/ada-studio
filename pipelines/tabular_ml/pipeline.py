@@ -1,4 +1,4 @@
-"""tabular_ml.pipeline — 정형 ML 파이프라인 (Day07 §1).
+"""tabular_ml.pipeline — 정형 ML 파이프라인.
 
 4 모델: RandomForest / XGBoost / LightGBM / CatBoost
 - classification + regression 자동 분기
@@ -25,7 +25,7 @@ def _is_classification(y: Any) -> bool:
 
 
 def _build_model(model_name: str, task: str, params: dict[str, Any]) -> Any:
-    # Day 11 — 베이스라인 3종: Dummy / LogisticRegression / Ridge.
+    # 베이스라인 3종: Dummy / LogisticRegression / Ridge.
     # "강모델이 더미보다 얼마나 나은가" 격차가 모델 가치를 정의.
     if model_name == "Dummy":
         if task == "classification":
@@ -86,7 +86,7 @@ def _take_rows(data: Any, idx: Any) -> Any:
     return data.iloc[idx] if hasattr(data, "iloc") else data[idx]
 
 
-# Day 11 — 베이스라인 식별 헬퍼. evaluator / insight 가 격차 계산 시 사용.
+# 베이스라인 식별 헬퍼. evaluator / insight 가 격차 계산 시 사용.
 BASELINE_MODELS: frozenset[str] = frozenset({"Dummy", "LogisticRegression", "Ridge"})
 
 
@@ -98,7 +98,7 @@ def is_baseline_model(model_name: str) -> bool:
 class TabularMLPipeline(BasePipeline):
     experiment_name = "ada-tabular-ml"
 
-    # Day 11 — 베이스라인 3종 추가. 학습 비용 거의 0, 비교 가치 큼.
+    # 베이스라인 3종 추가. 학습 비용 거의 0, 비교 가치 큼.
     SUPPORTED_MODELS = (
         "Dummy",
         "LogisticRegression",
@@ -131,7 +131,7 @@ class TabularMLPipeline(BasePipeline):
     ) -> list[dict[str, Any]]:
         """여러 모델을 joblib Parallel 로 동시 학습.
 
-        Day 11++ honest gap closure — 기존 training_executor 가 4 모델을 for 루프로
+        기존 training_executor 가 4 모델을 for 루프로
         순차 학습하던 병목 해소. RF/XGB/LGB/CB 가 서로 독립적이라 동시 학습 가능.
 
         Args:
@@ -189,7 +189,7 @@ class TabularMLPipeline(BasePipeline):
     def predict_proba_calibrated(self, model: Any, X: Any, state: Any) -> np.ndarray:
         """honest predict_proba — calibration 결과가 있으면 보정 적용.
 
-        Day 11++ honest gap closure — 산출물에 "Isotonic 적용 ECE 0.018" 약속한
+        산출물에 "Isotonic 적용 ECE 0.018" 약속한
         시스템이 실제 serving 에선 raw proba 반환하던 거짓말 해소.
 
         흐름:
@@ -210,7 +210,7 @@ class TabularMLPipeline(BasePipeline):
             return self.predict(model, X)
 
         raw = model.predict_proba(X)
-        # 이진 분류만 보정 적용 (Day 11++ 시점)
+        # 이진 분류만 보정 적용
         if raw.ndim != 2 or raw.shape[1] != 2:
             return raw
 
@@ -225,7 +225,7 @@ class TabularMLPipeline(BasePipeline):
             return raw_positive
 
     def evaluate(self, model: Any, X_val: Any, y_val: Any, task: str) -> dict[str, float]:
-        """val 평가 — Day 11 다중 지표 보강.
+        """val 평가 — 다중 지표 보강.
 
         분류 추가 지표:
           - val_pr_auc      : 불균형에 ROC AUC 보다 더 적합한 PR AUC
@@ -390,7 +390,7 @@ class TabularMLPipeline(BasePipeline):
             scores.append(float(m.get(key, 0.0)))
         return {"fold_scores": scores, "mean": float(np.mean(scores)), "std": float(np.std(scores))}
 
-    # Day 11 — fold 별 모든 metric + mean + std 반환.
+    # fold 별 모든 metric + mean + std 반환.
     # train_with_cv 는 단일 primary metric mean 만 (Optuna HPO 용). evaluate_with_cv 는
     # evaluator 가 best_model 의 신뢰구간을 보고하기 위해 모든 metric 의 fold 통계 노출.
     def evaluate_with_cv(
