@@ -97,23 +97,23 @@ class ReportComposerAgent(BaseAgent):
             # G2 의 eda_insights 패턴 — 산출물별 결과를 한 줄씩 publish.
             try:
                 _done_ko = [_OUTPUT_KO.get(c, c) for c in results.keys()]
-                _g6_insights: list[str] = []
+                output_insights: list[str] = []
                 # 산출물별 성공/실패 표시
                 for code in requested:
                     ko = _OUTPUT_KO.get(code, code)
                     if code in results:
-                        _g6_insights.append(f"산출물 생성: {ko} ✓ 완료")
+                        output_insights.append(f"산출물 생성: {ko} ✓ 완료")
                     else:
-                        _g6_insights.append(f"산출물 생성: {ko} ✗ 실패")
+                        output_insights.append(f"산출물 생성: {ko} ✗ 실패")
                 # 종합 요약 한 줄
-                _g6_insights.append(
+                output_insights.append(
                     f"종합: 요청 {len(requested)}종 중 {len(results)}종 생성 완료 "
                     f"({(len(results) / max(len(requested), 1) * 100):.0f}%)"
                 )
                 # 산출물 결과 윤색은 단순 작업이라 Ollama+백그라운드로 (토큰 절약 + 즉시 전진).
                 #   산출물 생성 자체는 _gen()이 수행, 윤색은 성공/실패 목록에 해석 붙이는 보조라 품질 무영향.
                 self._spawn_insight_polish(
-                    list(_g6_insights),
+                    list(output_insights),
                     backend="ollama",
                     context="G6 산출물 합성",
                     job_id=state.job_id,
@@ -126,7 +126,7 @@ class ReportComposerAgent(BaseAgent):
                         "g6_status": f"리포트 합성 완료 — {len(results)}/{len(requested)} 산출물 생성",
                         "report_done_count": len(results),
                         "report_done_names": _done_ko,
-                        "g6_output_insights": _g6_insights,
+                        "g6_output_insights": output_insights,
                     },
                 )
             except Exception as e:  # noqa: BLE001

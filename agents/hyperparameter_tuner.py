@@ -82,7 +82,7 @@ class HyperparameterTunerAgent(BaseAgent):
                     "hpo_trials_per_model": self.n_trials,
                 },
             )
-            _g4_hpo_insights: list[str] = []
+            hpo_insights: list[str] = []
 
             # 모델별 튜닝 병렬 + 실시간 publish.
             #   각 Optuna study 는 독립(study_name 에 model_name 포함, TPESampler(seed=회차별))이라
@@ -128,17 +128,17 @@ class HyperparameterTunerAgent(BaseAgent):
                 try:
                     if best:
                         _p_pairs = [f"{k}={v}" for k, v in list(best.items())[:4]]
-                        _g4_hpo_insights.append(f"튜닝 결과: {model_name} → {', '.join(_p_pairs)}")
+                        hpo_insights.append(f"튜닝 결과: {model_name} → {', '.join(_p_pairs)}")
                     else:
-                        _g4_hpo_insights.append(f"튜닝 결과: {model_name} → 기본 파라미터 사용")
-                    _done = len(_g4_hpo_insights)
+                        hpo_insights.append(f"튜닝 결과: {model_name} → 기본 파라미터 사용")
+                    _done = len(hpo_insights)
                     _safe_publish_stage_partial(
                         state.job_id,
                         {
                             "g4_phase": "hpo_progress",
                             "g4_status": f"튜닝 완료 ({_done}/{n_models}) — {model_name}",
                             "hpo_done_count": _done,
-                            "g4_hpo_insights": list(_g4_hpo_insights),
+                            "g4_hpo_insights": list(hpo_insights),
                         },
                     )
                 except Exception:  # noqa: BLE001
@@ -153,7 +153,7 @@ class HyperparameterTunerAgent(BaseAgent):
             #   윤색 결과는 _dynamic_insights 가 job_id+key 로 직접 모달에 publish(교체)하며,
             #   미완분은 게이트 도달 직전 runner.drain_background_insights() 가 회수한다.
             self._spawn_insight_polish(
-                list(_g4_hpo_insights),
+                list(hpo_insights),
                 backend="ollama",
                 context="G4 하이퍼파라미터 튜닝",
                 job_id=state.job_id,

@@ -1,6 +1,7 @@
 """이름 규칙 검사 — docs/CONVENTIONS.md 의 "이름" 절을 기계로 지킨다.
 
 허용 목록(ALLOWED_*)은 규칙을 만들기 전부터 있던 이름이다. 새 이름을 더하지 말고, 고치면 목록에서 뺀다.
+정형 ML 영역(NY_FOLDERS)은 NY 와 합의하기 전까지 검사하지 않는다.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("ada", "agents", "api", "frontend", "orchestrator", "outputs", "pipelines", "tools", "tests")
+NY_FOLDERS = ("agents/handlers/tabular/", "pipelines/tabular_ml/", "tests/handlers/tabular/")
 
 # 하는 일을 말해 주지 않는 낱말, 만든 순서·판 번호
 VAGUE_FILE = re.compile(
@@ -25,8 +27,6 @@ ALLOWED_FILES = {
 # 다른 파일에서 import 하는 밑줄 이름
 ALLOWED_PRIVATE_IMPORTS = {
     "ada.core.logger._pii_mask",
-    "agents.handlers._base._auto_register_from_module",
-    "agents.handlers.tabular.output_extras._try_reload_model_and_data",
     "agents.handlers.tabular.preprocessor._transform_only",
     "agents.preprocessing_strategist._plan_to_insights",
     "agents.training_executor._leakage_split_bounds",
@@ -37,7 +37,8 @@ ALLOWED_PRIVATE_IMPORTS = {
 
 
 def _py_files() -> list[Path]:
-    return [p for pkg in PACKAGES for p in sorted((ROOT / pkg).rglob("*.py")) if "__pycache__" not in p.parts]
+    found = [p for pkg in PACKAGES for p in sorted((ROOT / pkg).rglob("*.py"))]
+    return [p for p in found if "__pycache__" not in p.parts and not _rel(p).startswith(NY_FOLDERS)]
 
 
 def _rel(path: Path) -> str:
@@ -67,17 +68,22 @@ def test_agent_in_file_name_means_real_agent():
     assert not bad, f"진짜 에이전트가 아닌데 이름에 agent 가 있음: {bad}"
 
 
-def test_functions_and_classes_have_no_gate_or_version_numbers():
+def _defined_name(node: ast.AST) -> str:
+    """이 자리에서 새로 짓는 이름. 이름을 짓는 자리가 아니면 빈 글자."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return node.name
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+        return node.id
+    return node.arg if isinstance(node, ast.arg) else ""
+
+
+def test_names_have_no_gate_or_version_numbers():
     """게이트 번호(g2_)·판 번호(_v2)·일정(day3) 대신 하는 일을 이름에 쓴다."""
     bad = []
     for path in _py_files():
         for node in ast.walk(_tree(path)):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and VAGUE_DEF.search(node.name):
-                if _rel(path).startswith("tests/handlers/tabular/"):
-                    continue  # NY 영역 시험
-                # g1·g2 는 NY 핸들러의 기능 이름(_auto_register_from_module 이 이 이름으로 찾는다)
-                if node.name not in ("g1", "g2"):
-                    bad.append(f"{_rel(path)}:{node.lineno} {node.name}")
+            if VAGUE_DEF.search(_defined_name(node)):
+                bad.append(f"{_rel(path)}:{node.lineno} {_defined_name(node)}")
     assert not bad, f"번호가 들어간 이름: {bad}"
 
 

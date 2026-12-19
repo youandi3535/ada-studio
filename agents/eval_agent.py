@@ -109,10 +109,10 @@ class EvalAgent(BaseAgent):
             # G5 모달 라이브 피드: 평가 결과 자연어 인사이트 publish.
             # G2 의 eda_insights 패턴 — passed/메트릭/rationale/violations 자연어로.
             try:
-                _g5_eval_insights: list[str] = []
+                eval_insights: list[str] = []
                 bm_name = (state.best_model or {}).get("model_name", "?")
                 passed_txt = "✓ 통과" if eval_result.get("passed") else "✗ 미달"
-                _g5_eval_insights.append(f"평가 결과: {bm_name} → {passed_txt}")
+                eval_insights.append(f"평가 결과: {bm_name} → {passed_txt}")
                 metrics = eval_result.get("metrics") or {}
                 if metrics:
                     _m_pairs = []
@@ -122,7 +122,7 @@ class EvalAgent(BaseAgent):
                             _m_pairs.append(f"{k}={float(v):.3f}")
                         except (TypeError, ValueError):
                             _m_pairs.append(f"{k}={v}")
-                    _g5_eval_insights.append(f"평가 메트릭: {', '.join(_m_pairs)}")
+                    eval_insights.append(f"평가 메트릭: {', '.join(_m_pairs)}")
                 # 사용자 지시: 임계치는 고정값이 아니라 데이터·카테고리 적응형.
                 #   적응형 임계값과 지표 충족 여부(✓/✗)·산출 근거를 모달에 함께 표시해 비교 가능하게 한다.
                 _thr = eval_result.get("thresholds") or {}
@@ -135,22 +135,22 @@ class EvalAgent(BaseAgent):
                             _t_pairs.append(f"{_tk}≥{float(_tv):.3f} {_ok}")
                         except (TypeError, ValueError):
                             _t_pairs.append(f"{_tk}≥{_tv}")
-                    _g5_eval_insights.append(f"적응형 임계: {', '.join(_t_pairs)}")
+                    eval_insights.append(f"적응형 임계: {', '.join(_t_pairs)}")
                 _thr_basis = str(eval_result.get("threshold_basis") or "").strip()
                 if _thr_basis:
-                    _g5_eval_insights.append(f"임계 기준: {_thr_basis[:160]}")
+                    eval_insights.append(f"임계 기준: {_thr_basis[:160]}")
                 rt = str(eval_result.get("rationale") or "").strip()
                 if rt:
-                    _g5_eval_insights.append(f"평가 요약: {rt[:200]}")
+                    eval_insights.append(f"평가 요약: {rt[:200]}")
                 violations = eval_result.get("threshold_violations") or []
                 if violations:
                     _vs = [str(v)[:100] for v in violations[:3]]
-                    _g5_eval_insights.append(f"임계치 미달: {' / '.join(_vs)}")
+                    eval_insights.append(f"임계치 미달: {' / '.join(_vs)}")
                 # 윤색(규칙 기반 사실에 해석 한 문장)은 단순 작업이라 Ollama 로 전환
                 #   (Claude 토큰 절약) + 백그라운드로(critical path 제거). 핵심 평가 판정·rationale 은
                 #   EvalAgent 본 LLM(Claude)이 이미 생성했고, 윤색은 publish 전용(state 무관)이라 품질 무영향.
                 self._spawn_insight_polish(
-                    list(_g5_eval_insights),
+                    list(eval_insights),
                     backend="ollama",
                     context="G5 평가",
                     job_id=state.job_id,
@@ -161,7 +161,7 @@ class EvalAgent(BaseAgent):
                     {
                         "g5_phase": "eval_done",
                         "g5_status": f"평가 완료 — {bm_name} {passed_txt}",
-                        "g5_eval_insights": _g5_eval_insights,
+                        "g5_eval_insights": eval_insights,
                     },
                 )
             except Exception as e:  # noqa: BLE001

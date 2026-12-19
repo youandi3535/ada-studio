@@ -799,7 +799,7 @@ async def storage_overview(
 
     # ── 8) API 운영 비용 (분석 단계별 LLM 추정비용 + 인프라 고정비) ───────────
     #   ⚠️ LLM 비용 = agent_runs 토큰 × 단가(추정). Ollama(1~3단계)=로컬·무료. 4~6단계=Claude(유료).
-    #   ⚠️ 인프라 고정비(서버 등)는 데이터로 알 수 없어 '설정값' — 아래 _INFRA_MONTHLY_USD 에 실제 금액 입력.
+    #   ⚠️ 인프라 고정비(서버 등)는 데이터로 알 수 없어 '설정값' — 아래 infra_monthly_usd 에 실제 금액 입력.
     cost_overview: dict[str, Any] = {}
     try:
         from sqlalchemy import text as _sqltext

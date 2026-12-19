@@ -248,8 +248,8 @@ def route_after_gate_best_model(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
         return "END"
-    g5 = state.gate_responses.get("G5", {})
-    if g5.get("user_choice", {}).get("requires_finetune"):
+    response = state.gate_responses.get("G5", {})
+    if response.get("user_choice", {}).get("requires_finetune"):
         return "fine_tune_executor"
     return "eval_agent"
 

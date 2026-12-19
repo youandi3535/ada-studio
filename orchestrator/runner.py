@@ -709,12 +709,12 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
     async def _start() -> dict:
         # G1 baseline — DB 실측 평균 우선, 부족하면 file_size + 확장자 기반 baseline.
         # _invoke 와 동일 이벤트 루프에서 계산해야 DB 커넥션 풀이 루프 간에 어긋나지 않는다.
-        g1_eta = None
+        diagnosis_eta = None
         try:
-            g1_eta = await _stage_eta_now("G0", file_size_bytes=file_size)
+            diagnosis_eta = await _stage_eta_now("G0", file_size_bytes=file_size)
         except Exception as e:  # noqa: BLE001
             log.warning("g1_baseline_failed", error=str(e))
-        publish_progress(job_id, "data_diagnosis", "파이프라인 시작", progress=0, eta_sec=g1_eta)
+        publish_progress(job_id, "data_diagnosis", "파이프라인 시작", progress=0, eta_sec=diagnosis_eta)
         return await _invoke(job_id=job_id, state=state, resume=False)
 
     # 멈춤(hang) 안전망: soft time limit 초과 시 파이썬 예외(SoftTimeLimitExceeded)가

@@ -1,11 +1,7 @@
-"""agents.pipeline_node_registry — 23 에이전트 canonical 등록 + ALL_AGENT_CLASSES (전수 검증 후 재구성).
+"""파이프라인 에이전트 클래스 23개의 목록 — 그래프 노드가 쓰는 22개와 SecurityGuardAgent.
 
-본 모듈은 **단일 권위 진입점** 이다:
-  - 본격 구현(agents/<name>.py) 이 있으면 그것을 그대로 re-export
-  - 본격 구현이 없으면 미니멀 통과 stub 을 정의 (현재는 모두 본격 구현 보유)
-
-LangGraph (orchestrator/graph.py) 는 본 모듈에서 클래스를 임포트하므로,
-이 파일 한 군데만 보면 어떤 클래스가 어디로 매핑되는지 확인 가능하다.
+orchestrator/graph.py 가 여기서 클래스를 import 한다. 클래스는 저마다의 파일에 있고,
+이 파일은 모아서 세고(ALL_AGENT_CLASSES) 이름으로 찾게(AGENT_NAME_TO_CLASS) 할 뿐이다.
 """
 
 from __future__ import annotations

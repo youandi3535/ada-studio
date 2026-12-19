@@ -26,7 +26,7 @@ from outputs.fallback_ppt import FallbackPresentationGenerator
 
 
 class ReportPlanPresentationGenerator(OutputGenerator):
-    """Architect 기반 PPT 생성기 (OUT-01 V2)."""
+    """Architect 기반 PPT 생성기 (OUT-01)."""
 
     output_code = "OUT-01"
     extension = "pptx"
@@ -43,7 +43,7 @@ class ReportPlanPresentationGenerator(OutputGenerator):
         state: Any = None,
     ) -> str:
         # ADR-008 L2 — PII 마스킹 (designer 호출 전).
-        # V1 폴백 시 V1 의 generate() 가 자체 reattach 하므로 중복 호출되지만,
+        # 단순판으로 폴백하면 그쪽 generate() 가 자체 reattach 하므로 중복 호출되지만,
         # PIIAnonymizer.reattach 는 idempotent.
         insights = reattach_pii(state, insights)
         user_intent = reattach_pii(state, user_intent)
@@ -59,7 +59,7 @@ class ReportPlanPresentationGenerator(OutputGenerator):
                 plan_dict = None
 
         if not plan_dict:
-            # state.report_plan 없음 → 즉시 V1
+            # state.report_plan 없음 → 바로 단순판
             return self._generate_fallback(
                 insights=insights,
                 best_model=best_model,
@@ -103,7 +103,7 @@ class ReportPlanPresentationGenerator(OutputGenerator):
         """
         self.logger_warn("ppt_v2_fallback_v1", "디자인 PPT 대신 단순판으로 생성")
         if os.environ.get("ADA_STRICT_PPT") == "1":
-            raise RuntimeError("ADA_STRICT_PPT=1 — V1 폴백 금지")
+            raise RuntimeError("ADA_STRICT_PPT=1 — 단순판 폴백 금지")
         legacy = FallbackPresentationGenerator(self.job_id)
         return legacy.generate(**kwargs)
 

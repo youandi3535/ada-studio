@@ -611,7 +611,7 @@ async def propose_directions_for_topic(job_id: str, req: dict) -> dict:
     return {"proposals": new_proposals, "topic": topic}
 
 
-async def _prefetch_eda_insights(state) -> None:
+async def _dispatch_eda_insights_prefetch(state) -> None:
     """C′-1 — EDA 인사이트 선계산을 worker Celery 태스크로 위임.
 
     api 컨테이너엔 pandas 가 없어 직접 계산 불가 → worker(pandas 보유)에서 실행, 결과는 Redis 캐시.
@@ -743,7 +743,7 @@ async def prefetch_directions_for_topics(job_id: str, req: dict) -> dict:
                 # C′-1·C′-2: 추천 주제 directions 직후 EDA·방법론 선계산(resume-임계 최우선).
                 if idx == 0:
                     try:
-                        await _prefetch_eda_insights(state)
+                        await _dispatch_eda_insights_prefetch(state)
                     except Exception as e:  # noqa: BLE001
                         log.warning("g2_eda_prefetch_failed", error=str(e))
                     try:

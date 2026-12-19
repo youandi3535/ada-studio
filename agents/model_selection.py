@@ -139,17 +139,17 @@ class ModelSelectionAgent(BaseAgent):
             # G4 모달 라이브 피드: top3 모델 + LLM rationale 자연어 인사이트 publish.
             # G2 의 methodology_candidates 와 동일 패턴 — 사용자가 어떤 모델이 왜 선정됐는지 즉시 확인.
             try:
-                _g4_model_insights: list[str] = []
+                model_insights: list[str] = []
                 for i, m in enumerate(top3, start=1):
                     fam = _infer_family(str(m))
-                    _g4_model_insights.append(f"모델 후보 {i}: {m} (계열: {fam})")
+                    model_insights.append(f"모델 후보 {i}: {m} (계열: {fam})")
                 if rationale:
-                    _g4_model_insights.append(f"선정 근거: {str(rationale)[:200]}")
+                    model_insights.append(f"선정 근거: {str(rationale)[:200]}")
                 if baselines:
-                    _g4_model_insights.append(f"베이스라인: {', '.join(str(b) for b in baselines[:3])} (비교군)")
+                    model_insights.append(f"베이스라인: {', '.join(str(b) for b in baselines[:3])} (비교군)")
                 # Claude 윤색은 백그라운드로(critical path 제거) → 튜닝 즉시 전진.
                 self._spawn_insight_polish(
-                    list(_g4_model_insights),
+                    list(model_insights),
                     backend="ollama",
                     context="G4 모델 선택",
                     job_id=state.job_id,
@@ -160,7 +160,7 @@ class ModelSelectionAgent(BaseAgent):
                     {
                         "g4_phase": "model_selection_done",
                         "g4_status": f"모델 후보 {len(top3)}개 선정 완료 — 하이퍼파라미터 튜닝 단계로 이동",
-                        "g4_model_insights": list(_g4_model_insights),
+                        "g4_model_insights": list(model_insights),
                         "g4_top3": [str(m) for m in top3[:5]],
                     },
                 )

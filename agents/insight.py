@@ -158,13 +158,13 @@ class InsightAgent(BaseAgent):
                     for s in re.split(r"\.(?=\s|$)", text.replace("\n", " "))
                     if s.strip() and len(s.strip()) > 5
                 ]
-                _g5_final_insights = [f"인사이트: {s[:200]}" for s in _sentences[:6]]
+                final_insights = [f"인사이트: {s[:200]}" for s in _sentences[:6]]
                 _safe_publish_stage_partial(
                     state.job_id,
                     {
                         "g5_phase": "insight_done",
                         "g5_status": "인사이트 생성 완료 — 산출물 단계로 이동",
-                        "g5_final_insights": _g5_final_insights,
+                        "g5_final_insights": final_insights,
                     },
                 )
             except Exception as e:  # noqa: BLE001

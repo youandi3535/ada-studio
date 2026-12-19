@@ -263,17 +263,17 @@ class PreprocessingStrategistAgent(BaseAgent):
                 plan = cached.get("plan") or []
                 rationale = str(cached.get("rationale") or "")
                 leakage_risks = cached.get("leakage_risks") or []
-                g3_insights = list(cached.get("insights") or [])
-                self.logger.info("g3_pre_cache_hit", n=len(g3_insights), steps=len(plan))
+                plan_insights = list(cached.get("insights") or [])
+                self.logger.info("g3_pre_cache_hit", n=len(plan_insights), steps=len(plan))
             else:
                 # 캐시 미스(빠른 제출·prefetch 미완) — plan 생성 후 윤색은 백그라운드로(critical
-                #   path 제거). 규칙기반 g3_insights 즉시 표시, 윤색 완료분은 _dynamic_insights 가
+                #   path 제거). 규칙기반 plan_insights 즉시 표시, 윤색 완료분은 _dynamic_insights 가
                 #   job_id+key="g3_insights" 로 교체 publish(best-effort), 게이트 직전 drain 회수.
                 #   윤색은 모달 표시용 설명일 뿐 preprocessing_plan(다음 단계 입력)과 무관.
                 plan, rationale, leakage_risks = await self._generate_plan(state)
-                g3_insights = _plan_to_insights(plan, state.data_profile or {})
+                plan_insights = _plan_to_insights(plan, state.data_profile or {})
                 self._spawn_insight_polish(
-                    list(g3_insights),
+                    list(plan_insights),
                     backend="ollama",
                     context="G3 전처리 전략",
                     job_id=state.job_id,
@@ -287,7 +287,7 @@ class PreprocessingStrategistAgent(BaseAgent):
                     {
                         "g3_phase": "preprocessing_strategist_done",
                         "g3_status": f"전처리 전략 수립 완료 (step {len(plan)}개) — 피처 엔지니어링 시작",
-                        "g3_insights": g3_insights,
+                        "g3_insights": plan_insights,
                         "g3_rationale": rationale[:300],
                         "g3_leakage_risks": [str(r)[:200] for r in leakage_risks][:5],
                         "g3_plan_count": len(plan),

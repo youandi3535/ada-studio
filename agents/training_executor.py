@@ -139,7 +139,7 @@ class TrainingExecutorAgent(BaseAgent):
             task = "classification" if state.category == "tabular_ml" and len(set(y.tolist())) <= 20 else "regression"
 
             trained: list[dict[str, Any]] = []
-            _g4_train_insights: list[str] = []
+            train_insights: list[str] = []
             n_models = len(state.model_candidates)
             loop = asyncio.get_event_loop()
             # 학습 시작 publish.
@@ -167,16 +167,16 @@ class TrainingExecutorAgent(BaseAgent):
                             _m_pairs.append(f"{k}={float(v):.3f}")
                         except (TypeError, ValueError):
                             _m_pairs.append(f"{k}={v}")
-                    _g4_train_insights.append(f"학습 결과: {mn} → {', '.join(_m_pairs)}")
+                    train_insights.append(f"학습 결과: {mn} → {', '.join(_m_pairs)}")
                 else:
-                    _g4_train_insights.append(f"학습 결과: {mn} (메트릭 미산출)")
+                    train_insights.append(f"학습 결과: {mn} (메트릭 미산출)")
                 _safe_publish_stage_partial(
                     state.job_id,
                     {
                         "g4_phase": "training_progress",
                         "g4_status": f"학습 완료 ({len(trained)}/{n_models}) — {mn}",
                         "training_done_count": len(trained),
-                        "g4_train_insights": list(_g4_train_insights),
+                        "g4_train_insights": list(train_insights),
                     },
                 )
 
@@ -222,7 +222,7 @@ class TrainingExecutorAgent(BaseAgent):
             # Claude 윤색은 백그라운드로(critical path 제거) → 메트릭 집계 즉시 전진.
             try:
                 self._spawn_insight_polish(
-                    list(_g4_train_insights),
+                    list(train_insights),
                     backend="ollama",
                     context="G4 학습 결과",
                     job_id=state.job_id,

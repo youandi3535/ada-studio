@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import importlib.util
 from pathlib import Path
 
@@ -99,6 +100,13 @@ def test_module_paths_kept_as_strings_exist():
         assert importlib.util.find_spec(path), path
 
 
+def _is_module(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:  # 앞부분이 폴더가 아니라 파일일 때
+        return False
+
+
 def test_names_used_by_tabular_owner_exist():
     """정형 ML 영역(NY)이 공용 코드에서 import 하는 이름. 함수 안 import 라 깨져도 예외 처리에 묻힌다."""
     missing = []
@@ -111,6 +119,6 @@ def test_names_used_by_tabular_owner_exist():
                     continue
                 module = importlib.import_module(node.module)
                 for alias in node.names:
-                    if not hasattr(module, alias.name) and not importlib.util.find_spec(f"{node.module}.{alias.name}"):
+                    if not hasattr(module, alias.name) and not _is_module(f"{node.module}.{alias.name}"):
                         missing.append(f"{path.relative_to(ROOT)}:{node.lineno} {node.module}.{alias.name}")
     assert not missing

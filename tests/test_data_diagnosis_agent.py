@@ -78,8 +78,8 @@ def _agent(monkeypatch, replies=None):
 
 def _reply(state, answers):
     """runner._resume 이 하는 일 — 답을 넣고 처음부터 다시 실행한다."""
-    g1 = {**state.gate_responses.get("G1", {}), "user_choice": {"answers": answers}}
-    return state.with_update(gate_responses={**state.gate_responses, "G1": g1}, current_gate=None)
+    response = {**state.gate_responses.get("G1", {}), "user_choice": {"answers": answers}}
+    return state.with_update(gate_responses={**state.gate_responses, "G1": response}, current_gate=None)
 
 
 FINISH = {
