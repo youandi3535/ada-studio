@@ -292,7 +292,8 @@ def _cw_apply(df, step, state):
 
     # Check if SMOTE is in plan (by checking state extras)
     extras = (getattr(state, "category_extras", None) or {}).get("tabular", {})
-    smote_active = extras.get("preprocess_artifacts", {}).get("smote_meta", {}).get("applied", False)
+    # 앞 실행이 SMOTE 를 쓰지 않았으면 smote_meta 가 None 으로 남아 있다
+    smote_active = ((extras.get("preprocess_artifacts") or {}).get("smote_meta") or {}).get("applied", False)
 
     if hints.get("class_weight_force_uniform"):
         weights = {int(c): 1.0 for c in classes}

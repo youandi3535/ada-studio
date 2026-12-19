@@ -130,6 +130,14 @@ class TestClassWeight:
         cw = _artifacts(state_out)["class_weight"]
         assert cw["strategy"] == "disabled_due_to_smote"
 
+    def test_class_weight_computed_again_on_rerun(self, tab_df, tab_state):
+        """재시도로 전처리를 다시 돌려도 앞 실행이 남긴 빈 SMOTE 기록(None) 때문에 멈추지 않는다."""
+        step = {"name": "class_weight_compute", "params": {"cap_value": 100}, "severity_if_fail": "abort"}
+        _, after_first = _apply_step(tab_df, step, tab_state)
+        assert _artifacts(after_first)["smote_meta"] is None
+        _, after_second = _apply_step(tab_df, step, after_first)
+        assert _artifacts(after_second)["class_weight"]["strategy"] == "balanced"
+
 
 # ---------------------------------------------------------------------------
 # SMOTE: #11~#17 — SMOTE Resample
