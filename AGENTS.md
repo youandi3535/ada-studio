@@ -6,7 +6,7 @@
 ## 범위
 
 - 분석 카테고리: `tabular_ml` (정형 머신러닝) 하나.
-- 산출물: `OUT-01` PPT(.pptx) 하나 — `outputs/ppt_v2.py` → `outputs/carriers/pptx_designer.py`.
+- 산출물: `OUT-01` PPT(.pptx) 하나 — `outputs/report_plan_ppt.py` → `outputs/pptx_rendering/pptx_designer.py`.
 - 오케스트레이션: LangGraph 그래프 (`orchestrator/graph.py`) + Celery 워커 (`orchestrator/runner.py`).
 - 하네스(파이프라인을 감싸는 시스템 전체): 자기학습 기억 (`ada/memory/`) + 실패 기록 (`ada/failures/`) + 주기 관리 (`orchestrator/guardian_tasks.py`).
 
@@ -43,7 +43,7 @@
 - **R-704** 모델 SHA256 무결성 — `models.model_sha256` 을 비우지 않는다.
 - **R-707** JWT 는 RS256 권장 (HS256 은 로컬 개발용) — `ada/security/jwt.py`.
 - **R-708** 간접 프롬프트 인젝션 가드 — 입력 가드를 통과한 내용만 LLM 에 넣는다.
-- **R-709** 외부 호출(Anthropic·Langfuse 등)은 pybreaker 회로차단기로 감싼다 — `ada/core/breaker.py`.
+- **R-709** 외부 호출(Anthropic·Langfuse 등)은 pybreaker 회로차단기로 감싼다 — `ada/core/circuit_breaker.py`.
 
 ## R-901 ~ R-902 백업
 

@@ -1,4 +1,4 @@
-"""ada.core.breaker — pybreaker 회로차단기 팩토리 (R-709).
+"""ada.core.circuit_breaker — pybreaker 회로차단기 팩토리 (R-709).
 
 외부 의존(Anthropic, Langfuse) 호출에서 적용.
 """

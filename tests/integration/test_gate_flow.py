@@ -239,7 +239,7 @@ def test_gate_detail_returns_full_fields():
 
 @pytest.mark.integration
 def test_23_agents_registered():
-    from agents.stubs import AGENT_NAME_TO_CLASS, ALL_AGENT_CLASSES
+    from agents.pipeline_node_registry import AGENT_NAME_TO_CLASS, ALL_AGENT_CLASSES
 
     assert len(ALL_AGENT_CLASSES) == 23
     assert len(AGENT_NAME_TO_CLASS) == 23

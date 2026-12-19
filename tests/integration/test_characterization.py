@@ -46,7 +46,7 @@ def _deck_signature(tmp_path: Path) -> dict:
 
     from outputs.architect.plan import ReportPlan
     from outputs.architect.skeletons import ml_pitch
-    from outputs.carriers.pptx_designer import generate_pptx_designed
+    from outputs.pptx_rendering.pptx_designer import generate_pptx_designed
     from tests.integration._skeleton_ctx_factory import make_rich_ctx
 
     decks = {}

@@ -1,4 +1,4 @@
-"""agents.stubs — 23 에이전트 canonical 등록 + ALL_AGENT_CLASSES (전수 검증 후 재구성).
+"""agents.pipeline_node_registry — 23 에이전트 canonical 등록 + ALL_AGENT_CLASSES (전수 검증 후 재구성).
 
 본 모듈은 **단일 권위 진입점** 이다:
   - 본격 구현(agents/<name>.py) 이 있으면 그것을 그대로 re-export

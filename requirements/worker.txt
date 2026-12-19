@@ -60,7 +60,7 @@ matplotlib>=3.7.0,<4         # EDA·평가 차트 (outputs/visuals/render.py)
 # 산출물 carrier (outputs/*.py) — Day12 산출물 생성용 핵심 패키지
 # 도커 외부에서 호스트 venv 에 따로 설치하면 worker 컨테이너에서 또 실패하므로
 # 반드시 본 파일에 핀하여 모든 팀원·운영 환경에 동일 적용.
-python-pptx==0.6.23          # OUT-01  PPT 발표자료     (outputs/ppt.py)
+python-pptx==0.6.23          # OUT-01  PPT 발표자료     (outputs/fallback_ppt.py)
 cairosvg==2.7.1              # Lucide SVG 아이콘 → PNG (tools/visual/svg_tool.py)
 # Stock image API 는 stdlib (urllib) 만 사용 — 추가 의존성 0
 

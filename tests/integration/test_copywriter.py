@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 
-from outputs.carriers.llm_copywriter import _SKIP_LAYOUTS, LLMCopywriter
+from outputs.pptx_rendering.llm_copywriter import _SKIP_LAYOUTS, LLMCopywriter
 
 
 class TestInstantiable:

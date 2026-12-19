@@ -1,4 +1,4 @@
-"""outputs.carriers.templates_init - Register all infographic templates.
+"""outputs.pptx_rendering.infographic_catalog - Register all infographic templates.
 
 This module is imported by pptx_designer to populate the registry.
 Each entry: (name, draw_fn, fit_fn, tags).
@@ -6,8 +6,8 @@ Each entry: (name, draw_fn, fit_fn, tags).
 
 from __future__ import annotations
 
-from outputs.carriers import pptx_infographics as I
-from outputs.carriers.template_registry import (
+from outputs.pptx_rendering import pptx_infographics as I
+from outputs.pptx_rendering.template_registry import (
     REGISTRY,
     combine,
     has_body_min,
@@ -682,7 +682,7 @@ def t_bento(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 
 
 def register_phase10() -> None:
-    from outputs.carriers.template_registry import (
+    from outputs.pptx_rendering.template_registry import (
         REGISTRY,
         combine,
         has_body_min,
@@ -767,7 +767,7 @@ def t_chart_key_insights(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     draw 코드는 legacy ``_draw_chart_callout`` 재사용 — 기존엔 레지스트리 미등록이라
     REGISTRY 가 다른 템플릿으로 가로채 도달 불가였음 (카탈로그 보강 ②).
     """
-    from outputs.carriers.pptx_designer import _draw_chart_callout
+    from outputs.pptx_rendering.pptx_designer import _draw_chart_callout
     from outputs.visuals.render import render_visual_to_png
 
     # 세그먼트 슬라이드 타이밍 보정 (carrier-body-우선).
@@ -1378,7 +1378,7 @@ def t_icon_columns(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 
 
 def register_phase12() -> None:
-    from outputs.carriers.template_registry import (
+    from outputs.pptx_rendering.template_registry import (
         REGISTRY,
         combine,
         has_body_min,

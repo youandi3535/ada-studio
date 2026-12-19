@@ -4,7 +4,7 @@ ReportArchitect 가 ``ReportContext`` + 청중 + 출력형식 으로부터 보�
 생성. 등록된 Skeleton 중 적합 1개 선정 + 길이 조정 + Pyramid/MECE 검증.
 
 핵심:
-    architect.py             — 메인 진입점 + Skeleton 선정 로직
+    plan_builder.py          — 메인 진입점 + Skeleton 선정 로직
     audience_adapter.py      — 청중 자동 추정 (c_level/manager/analyst/external_client)
     skeletons/               — Skeleton 1종 (ML Pitch, tabular_ml)
     plan.py                  — ReportPlan / SectionSpec / SlideSpec dataclass

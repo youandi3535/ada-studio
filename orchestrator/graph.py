@@ -14,7 +14,7 @@ from functools import wraps
 from typing import Any
 
 from ada.core.state import PipelineState
-from agents.stubs import (
+from agents.pipeline_node_registry import (
     AnalysisProposerAgent,
     DataDiagnosisAgent,
     EDAAgent,

@@ -1,4 +1,4 @@
-"""outputs.ppt — OUT-01 PowerPoint 발표자료 (python-pptx). ADR-008 L2 reattach 통합."""
+"""outputs.fallback_ppt — OUT-01 PowerPoint 발표자료 (python-pptx). ADR-008 L2 reattach 통합."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def _set_background(slide: Any, rgb: tuple[int, int, int]) -> None:
         pass
 
 
-class PresentationGenerator(OutputGenerator):
+class FallbackPresentationGenerator(OutputGenerator):
     output_code = "OUT-01"
     extension = "pptx"
 

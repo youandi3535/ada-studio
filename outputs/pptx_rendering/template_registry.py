@@ -1,4 +1,4 @@
-"""outputs.carriers.template_registry - Extensible template selection engine.
+"""outputs.pptx_rendering.template_registry - Extensible template selection engine.
 
 Adding a new template:
     REGISTRY.register("my_template", draw_my_template, fit=my_fit_fn)

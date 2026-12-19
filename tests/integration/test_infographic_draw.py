@@ -1,4 +1,4 @@
-"""tests.integration.test_step7_draw_integration — Step 7-1/7-2/7-3 통합 회귀.
+"""tests.integration.test_infographic_draw — Step 7-1/7-2/7-3 통합 회귀.
 
 draw 함수가 design_hint 를 *실제로 우선* 적용하는지 검증.
 
@@ -16,8 +16,8 @@ from unittest.mock import patch
 import pytest
 
 from outputs.architect.plan import SlideSpec
-from outputs.carriers.pptx_designer import _icon_name_for_sl
 from outputs.context.schema import ReportContext
+from outputs.pptx_rendering.pptx_designer import _icon_name_for_sl
 
 # ==============================================================
 # Step 7-1 — palette_override 단일 진입점 (정적 확인)
@@ -30,7 +30,7 @@ def test_draw_slide_calls_check_and_log_miss_at_entry():
     palette_override 호출은 그라데이션/carrier-body-우선 색상
     방식으로 대체되어 제거됨. check_and_log_miss 카운터는 유지.
     """
-    from outputs.carriers import pptx_designer as m
+    from outputs.pptx_rendering import pptx_designer as m
 
     src = Path(m.__file__).read_text(encoding="utf-8")
     assert "check_and_log_miss(sl)" in src, "부족 신호 카운터 호출 누락"
@@ -83,7 +83,7 @@ class TestPaletteOverrideRuntime:
     """palette_override 가 실제 색을 바꾸는지."""
 
     def test_warning_hint_changes_primary(self):
-        from outputs.carriers.design_hint_helpers import palette_override
+        from outputs.pptx_rendering.design_hints import palette_override
 
         sl = SlideSpec(id="x", layout="", role="", title_ko="", body_outline=[])
         sl._design_hint = {"palette_hint": "warning"}
@@ -95,7 +95,7 @@ class TestPaletteOverrideRuntime:
         assert result["primary"].lower() == "#d97706"
 
     def test_no_hint_keeps_default(self):
-        from outputs.carriers.design_hint_helpers import palette_override
+        from outputs.pptx_rendering.design_hints import palette_override
 
         sl = SlideSpec(id="x", layout="", role="", title_ko="", body_outline=[])
         default = {"primary": "#0F172A", "accent": "#0EA5E9", "secondary": "#1E293B"}
@@ -116,7 +116,7 @@ class TestLLMDesignerInstantiable:
     """
 
     def test_designer_instantiates(self):
-        from outputs.carriers.llm_designer import LLMDesigner
+        from outputs.pptx_rendering.llm_designer import LLMDesigner
 
         designer = LLMDesigner()  # abstract 미구현이면 여기서 TypeError
         assert designer.model_name
@@ -126,7 +126,7 @@ class TestLLMDesignerInstantiable:
         """__call__ 은 그래프 노드가 아니므로 state 를 변경 없이 반환."""
         import asyncio
 
-        from outputs.carriers.llm_designer import LLMDesigner
+        from outputs.pptx_rendering.llm_designer import LLMDesigner
 
         designer = LLMDesigner()
         sentinel = object()
@@ -134,7 +134,7 @@ class TestLLMDesignerInstantiable:
 
     def test_parse_json_extracts_wrapped_json(self):
         """한국어 가드로 인한 'JSON 앞뒤 잡설' 케이스에서 JSON 블록 추출."""
-        from outputs.carriers.llm_designer import LLMDesigner
+        from outputs.pptx_rendering.llm_designer import LLMDesigner
 
         d = LLMDesigner()
         wrapped = '다음과 같이 선택했습니다.\n{"chosen_template": "kpi_cards", "nested": {"a": 1}}\n이상입니다.'
@@ -143,7 +143,7 @@ class TestLLMDesignerInstantiable:
 
     def test_parse_json_truncated_returns_none(self):
         """max_tokens 절단으로 닫히지 않은 JSON 은 None (폴백 경로)."""
-        from outputs.carriers.llm_designer import LLMDesigner
+        from outputs.pptx_rendering.llm_designer import LLMDesigner
 
         d = LLMDesigner()
         assert d._parse_json_object('{"chosen_template": "kpi_cards", "palette') is None

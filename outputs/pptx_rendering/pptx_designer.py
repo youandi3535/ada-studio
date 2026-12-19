@@ -1,4 +1,4 @@
-"""outputs.carriers.pptx_designer - Consulting-grade PPTX design layer.
+"""outputs.pptx_rendering.pptx_designer - Consulting-grade PPTX design layer.
 
 Builds slides with proper shapes/typography/visuals matching enterprise reports:
   - Cover: full-bleed color block + large typography + dot pattern motif
@@ -15,13 +15,13 @@ from pathlib import Path
 
 from ada.core.intent_tags import strip_intent_tags
 from outputs.architect.plan import ReportPlan, SlideSpec
+from outputs.context.schema import ReportContext
 
 # Step 7-1 — LLM 디자인 힌트 적용 헬퍼 (palette/photo/icon)
-from outputs.carriers.design_hint_helpers import (
+from outputs.pptx_rendering.design_hints import (
     check_and_log_miss,
     icon_name as design_icon_name,
 )
-from outputs.context.schema import ReportContext
 from outputs.style.visual_kit import (
     GLYPHS,
     add_glyph,
@@ -512,8 +512,8 @@ def _draw_slide(
 
     # Try registry-based selection first
     try:
-        from outputs.carriers.template_registry import REGISTRY
-        from outputs.carriers.templates_init import init_registry
+        from outputs.pptx_rendering.infographic_catalog import init_registry
+        from outputs.pptx_rendering.template_registry import REGISTRY
 
         init_registry()
         spec = REGISTRY.best_for(sl, ctx)
@@ -714,7 +714,7 @@ def _metric_caption(metric_name: str, ctx) -> str:
 def _draw_kpi_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     _draw_header(slide, sl, primary, ink, muted)
     # Use statistics_grid infographic for 4 metrics
-    from outputs.carriers.pptx_infographics import draw_statistics_grid
+    from outputs.pptx_rendering.pptx_infographics import draw_statistics_grid
 
     metrics = ctx.evaluation.metrics or {}
     items_stats = []
@@ -1255,7 +1255,7 @@ def _fb(plan, output_path):
 def _draw_percentage_grid(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """2x2 percentage card grid (Samsung Pay style)."""
     _draw_header(slide, sl, primary, ink, muted)
-    from outputs.carriers.pptx_infographics import draw_percentage_grid_4
+    from outputs.pptx_rendering.pptx_infographics import draw_percentage_grid_4
 
     metrics = ctx.evaluation.metrics or {}
     items = []
@@ -1288,7 +1288,7 @@ def _draw_percentage_grid(slide, sl, ctx, primary, accent, ink, muted, light_bg)
 def _draw_as_is_to_be(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """AS-IS / TO-BE 2-column comparison."""
     _draw_header(slide, sl, primary, ink, muted)
-    from outputs.carriers.pptx_infographics import draw_as_is_to_be
+    from outputs.pptx_rendering.pptx_infographics import draw_as_is_to_be
 
     # Extract AS-IS / TO-BE from body_outline
     half = max(1, len(sl.body_outline) // 2)
@@ -1327,7 +1327,7 @@ def _draw_as_is_to_be(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def _draw_timeline(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """Timeline milestones with alternating labels."""
     _draw_header(slide, sl, primary, ink, muted)
-    from outputs.carriers.pptx_infographics import draw_timeline_milestones
+    from outputs.pptx_rendering.pptx_infographics import draw_timeline_milestones
 
     milestones = []
     for i, line in enumerate(sl.body_outline[:5]):
@@ -1351,7 +1351,7 @@ def _draw_timeline(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def _draw_checklist(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """4 horizontal big-check cards for action/recommendation slides."""
     _draw_header(slide, sl, primary, ink, muted)
-    from outputs.carriers.pptx_infographics import draw_checklist_4
+    from outputs.pptx_rendering.pptx_infographics import draw_checklist_4
 
     items = []
     for line in sl.body_outline[:4]:
@@ -1377,7 +1377,7 @@ def _draw_checklist(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def _draw_step_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """Vertical STEP cards for roadmap/ROI."""
     _draw_header(slide, sl, primary, ink, muted)
-    from outputs.carriers.pptx_infographics import draw_step_cards_vertical
+    from outputs.pptx_rendering.pptx_infographics import draw_step_cards_vertical
 
     items = []
     for line in sl.body_outline[:4]:
@@ -1402,7 +1402,7 @@ def _draw_step_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def _draw_strategy_4(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """4 strategy circles around central product."""
     _draw_header(slide, sl, primary, ink, muted)
-    from outputs.carriers.pptx_infographics import draw_strategy_4_circular
+    from outputs.pptx_rendering.pptx_infographics import draw_strategy_4_circular
 
     items = []
     for line in sl.body_outline[:4]:
@@ -1421,7 +1421,7 @@ def _draw_strategy_4(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def _draw_chevron_seq(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """5 chevron arrows for model candidates."""
     _draw_header(slide, sl, primary, ink, muted)
-    from outputs.carriers.pptx_infographics import draw_chevron_strategies
+    from outputs.pptx_rendering.pptx_infographics import draw_chevron_strategies
 
     cands = ctx.model_selection.candidates or []
     items = []
@@ -1446,7 +1446,7 @@ def _draw_chevron_seq(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def _draw_index_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """4 Index cards with big numbers (Index 01-04)."""
     _draw_header(slide, sl, primary, ink, muted)
-    from outputs.carriers.pptx_infographics import draw_index_cards
+    from outputs.pptx_rendering.pptx_infographics import draw_index_cards
 
     items = []
     for line in sl.body_outline[:4]:
@@ -1470,7 +1470,7 @@ def _draw_index_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 def _draw_big_stats(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """Big numbers (Executive Summary)."""
     _draw_header(slide, sl, primary, ink, muted)
-    from outputs.carriers.pptx_infographics import draw_big_stats
+    from outputs.pptx_rendering.pptx_infographics import draw_big_stats
 
     pm = ctx.evaluation.primary_metric or {}
     items = []
@@ -1522,7 +1522,7 @@ def _prefill_copy(slides_flat: list, ctx) -> None:
     """
     import asyncio
 
-    from outputs.carriers.llm_copywriter import LLMCopywriter
+    from outputs.pptx_rendering.llm_copywriter import LLMCopywriter
 
     writer = LLMCopywriter()
 
@@ -1552,11 +1552,11 @@ def _prepick_designs(slides_flat: list, ctx) -> None:
     """
     import asyncio
 
-    from outputs.carriers.template_registry import REGISTRY
-    from outputs.carriers.templates_init import init_registry
+    from outputs.pptx_rendering.infographic_catalog import init_registry
+    from outputs.pptx_rendering.template_registry import REGISTRY
 
     try:
-        from outputs.carriers.llm_designer import LLMDesigner
+        from outputs.pptx_rendering.llm_designer import LLMDesigner
     except Exception:
         return  # LLM 의존성 못 가져오면 룰 기반으로 폴백
 

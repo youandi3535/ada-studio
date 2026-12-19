@@ -1,4 +1,4 @@
-"""outputs.carriers.pptx_infographics - Advanced infographic layouts.
+"""outputs.pptx_rendering.pptx_infographics - Advanced infographic layouts.
 
 Templated infographic layouts that replace plain text slides:
   - statistics_grid: 4 big numbers + icons + captions

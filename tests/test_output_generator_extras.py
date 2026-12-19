@@ -1,4 +1,4 @@
-"""outputs/base.py, ppt.py — 카테고리 테마 + extras 훅 테스트.
+"""outputs/base.py, fallback_ppt.py — 카테고리 테마 + extras 훅 테스트.
 
 DoD:
     1) get_theme 이 tabular_ml 테마 반환, 미지정 카테고리는 기본 테마
@@ -101,7 +101,7 @@ def test_call_extras_handler_exception(monkeypatch):
 # ----- 6) PPT 가 extras 의 차트 슬라이드를 추가 ---------------------------------
 def test_ppt_embeds_extras_charts(monkeypatch):
     pytest.importorskip("pptx")
-    from outputs.ppt import PresentationGenerator
+    from outputs.fallback_ppt import FallbackPresentationGenerator
 
     # _upload, _download_chart 우회
     saved: dict[str, str] = {}
@@ -110,8 +110,8 @@ def test_ppt_embeds_extras_charts(monkeypatch):
         saved[self.output_code] = p
         return f"s3://test/{self.output_code}"
 
-    monkeypatch.setattr(PresentationGenerator, "_upload", _fake_upload)
-    monkeypatch.setattr(PresentationGenerator, "_download_chart", lambda self, p: None)
+    monkeypatch.setattr(FallbackPresentationGenerator, "_upload", _fake_upload)
+    monkeypatch.setattr(FallbackPresentationGenerator, "_download_chart", lambda self, p: None)
 
     # extras 가 차트 + 텍스트 블록 + 테이블 반환하도록
     def fake_extras(self, state=None, ctx=None):
@@ -121,9 +121,9 @@ def test_ppt_embeds_extras_charts(monkeypatch):
             "text_blocks": ["이 데이터의 핵심 통찰..."],
         }
 
-    monkeypatch.setattr(PresentationGenerator, "_call_extras", fake_extras)
+    monkeypatch.setattr(FallbackPresentationGenerator, "_call_extras", fake_extras)
 
-    gen = PresentationGenerator(job_id="job-ml")
+    gen = FallbackPresentationGenerator(job_id="job-ml")
     gen.generate(
         insights="요약",
         best_model={"model_name": "XGBoost", "metrics": {"val_f1": 0.8}},
@@ -155,19 +155,19 @@ def test_ppt_embeds_extras_charts(monkeypatch):
 def test_ppt_survives_chart_download_failure(monkeypatch):
     pytest.importorskip("pptx")
 
-    from outputs.ppt import PresentationGenerator
+    from outputs.fallback_ppt import FallbackPresentationGenerator
 
     saved: dict[str, str] = {}
     monkeypatch.setattr(
-        PresentationGenerator,
+        FallbackPresentationGenerator,
         "_upload",
         lambda self, p: saved.__setitem__(self.output_code, p) or f"s3://test/{self.output_code}",
     )
-    monkeypatch.setattr(PresentationGenerator, "_call_extras", lambda self, state=None, ctx=None: {})
+    monkeypatch.setattr(FallbackPresentationGenerator, "_call_extras", lambda self, state=None, ctx=None: {})
     # 모든 차트 다운로드 실패 시뮬레이션
-    monkeypatch.setattr(PresentationGenerator, "_download_chart", lambda self, p: None)
+    monkeypatch.setattr(FallbackPresentationGenerator, "_download_chart", lambda self, p: None)
 
-    gen = PresentationGenerator(job_id="job-chart-fail")
+    gen = FallbackPresentationGenerator(job_id="job-chart-fail")
     # eda_charts 4개 전달 — 모두 다운로드 실패하지만 carrier 는 죽지 않아야
     result = gen.generate(
         insights="요약",

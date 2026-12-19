@@ -1,4 +1,4 @@
-"""outputs.carriers.design_hint_helpers — slide._design_hint 활용 헬퍼.
+"""outputs.pptx_rendering.design_hints — slide._design_hint 활용 헬퍼.
 
 LLMDesigner 가 ``slide._design_hint`` 에 attach 한 디자인 힌트:
 

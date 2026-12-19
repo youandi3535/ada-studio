@@ -37,13 +37,13 @@ LangGraph 그래프([orchestrator/graph.py](orchestrator/graph.py))가 에이전
 
 ## PPT 생성
 
-[outputs/ppt_v2.py](outputs/ppt_v2.py) 가 진입점입니다.
+[outputs/report_plan_ppt.py](outputs/report_plan_ppt.py) 가 진입점입니다.
 
 1. `agents/report_architect.py` 가 분석 결과로 보고서 설계(report plan)를 만듭니다.
 2. `outputs/architect/skeletons/ml_pitch.py` 가 슬라이드 뼈대를 채웁니다.
-3. `outputs/carriers/pptx_designer.py` 가 python-pptx 로 슬라이드를 그립니다 (Pretendard 글꼴, Lucide 아이콘).
+3. `outputs/pptx_rendering/pptx_designer.py` 가 python-pptx 로 슬라이드를 그립니다 (Pretendard 글꼴, Lucide 아이콘).
 
-설계 단계가 실패하면 단순 버전(`outputs/ppt.py`)으로 대신 만들고 경고 로그를 남깁니다. `ADA_STRICT_PPT=1` 이면 대신 만들지 않고 오류를 냅니다.
+설계 단계가 실패하면 단순 버전(`outputs/fallback_ppt.py`)으로 대신 만들고 경고 로그를 남깁니다. `ADA_STRICT_PPT=1` 이면 대신 만들지 않고 오류를 냅니다.
 
 ## 하네스
 
@@ -179,7 +179,7 @@ ada/            핵심 모듈 — 설정·상태·DB·보안·자기학습 기�
 agents/         에이전트 (BaseAgent 상속), gates/ 게이트, handlers/tabular/ 정형 ML 핸들러
 orchestrator/   LangGraph 그래프 + Celery 워커
 pipelines/      학습 파이프라인 (tabular_ml)
-outputs/        PPT 생성 (ppt_v2 → architect → carriers)
+outputs/        PPT 생성 (report_plan_ppt → architect → pptx_rendering)
 api/            FastAPI 라우트
 frontend/       Streamlit 화면
 tools/          파일 저장소·글꼴·아이콘 도구

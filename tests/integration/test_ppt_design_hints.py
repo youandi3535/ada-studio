@@ -1,9 +1,9 @@
-"""tests.integration.test_carrier_design_integration — carrier 디자인 통합 회귀.
+"""tests.integration.test_ppt_design_hints — carrier 디자인 통합 회귀.
 
 Step 6-1 ~ 6-4 에서 추가한 항목 검증:
     - REGISTRY.candidates_for() 가 합당한 후보 반환
     - LLMDesigner._build_payload() 페이로드 구조
-    - design_hint_helpers 의 palette/photo/icon 적용
+    - design_hints 의 palette/photo/icon 적용
     - 부족 신호 카운터 누적
 
 LLM 실제 호출은 별도 (PR CI 에서 환경변수 + 통합 테스트). 본 모듈은 *룰·로직*
@@ -15,7 +15,8 @@ from __future__ import annotations
 import pytest
 
 from outputs.architect.plan import SlideSpec
-from outputs.carriers.design_hint_helpers import (
+from outputs.context.schema import ReportContext
+from outputs.pptx_rendering.design_hints import (
     catalog_miss_summary,
     check_and_log_miss,
     icon_name,
@@ -24,9 +25,8 @@ from outputs.carriers.design_hint_helpers import (
     record_catalog_miss,
     reset_catalog_miss,
 )
-from outputs.carriers.template_registry import REGISTRY
-from outputs.carriers.templates_init import init_registry
-from outputs.context.schema import ReportContext
+from outputs.pptx_rendering.infographic_catalog import init_registry
+from outputs.pptx_rendering.template_registry import REGISTRY
 
 init_registry()
 
@@ -92,7 +92,7 @@ class TestCandidatesFor:
 
 
 # ==============================================================
-# design_hint_helpers — Step 6-4
+# design_hints — Step 6-4
 # ==============================================================
 
 

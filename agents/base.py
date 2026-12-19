@@ -20,7 +20,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ada.core.breaker import get_breaker
+from ada.core.circuit_breaker import get_breaker
 from ada.core.config import settings
 from ada.core.logger import bind_context, get_logger, log_agent_run
 from ada.core.state import REPORT_CONTEXT_STAGES, PipelineState

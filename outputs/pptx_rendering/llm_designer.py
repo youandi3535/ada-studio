@@ -1,4 +1,4 @@
-"""outputs.carriers.llm_designer — LLM 기반 슬라이드 디자인 선택기.
+"""outputs.pptx_rendering.llm_designer — LLM 기반 슬라이드 디자인 선택기.
 
 `pptx_designer._draw_slide` 가 호출. 후보 N개 + ctx 요약 + slide 메타 를 받아
 LLM 한테 *어떤 카탈로그 디자인이 이 데이터·분석방향에 가장 어울리나* 판단시킴.

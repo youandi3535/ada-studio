@@ -1,4 +1,4 @@
-"""tests.integration.test_phase12_templates — 카탈로그 보강 (Phase 12) 회귀.
+"""tests.integration.test_infographic_catalog — 카탈로그 보강 (Phase 12) 회귀.
 
 견본 덱 레이아웃 이식 4종: chart_key_insights (legacy 등록) +
 solution_overview / lineage_2col / icon_columns (신규).
@@ -9,9 +9,9 @@ from __future__ import annotations
 import pytest
 
 from outputs.architect.plan import SlideSpec, VisualSpec
-from outputs.carriers.template_registry import REGISTRY
-from outputs.carriers.templates_init import _split_label, init_registry
 from outputs.context.schema import ReportContext
+from outputs.pptx_rendering.infographic_catalog import _split_label, init_registry
+from outputs.pptx_rendering.template_registry import REGISTRY
 
 # CI 등 python-pptx 미설치 환경에서는 이 모듈 전체 skip (collection 차단 방지).
 # 런타임 carrier 코드는 pptx 를 함수 내부에서 lazy import 하므로 무관. .
@@ -169,14 +169,14 @@ class TestVisualFixes20260612:
         assert len(out) <= 44
 
     def test_cover_title_size_shrinks(self):
-        from outputs.carriers.pptx_designer import _cover_title_size
+        from outputs.pptx_rendering.pptx_designer import _cover_title_size
 
         # 사이즈 사다리 재보정(48→40) 동기화: 짧은 제목 40, 34자 초과 24
         assert _cover_title_size("짧은 제목") == 40
         assert _cover_title_size("가" * 44) == 24
 
     def test_clip_sentence_no_midword_cut(self):
-        from outputs.carriers.templates_init import _clip_sentence
+        from outputs.pptx_rendering.infographic_catalog import _clip_sentence
 
         s = (
             "데이터 특성 기반 점수 매트릭스로 상위 3종 자동 선정, 고카디널리티 변수 처리 강점이 결정적이었으며 추가 "
@@ -191,7 +191,7 @@ class TestVisualFixes20260612:
         """편집자 QA v1 — 박스보다 큰 텍스트의 폰트 자동 축소."""
         from pptx.util import Cm, Pt
 
-        from outputs.carriers.pptx_designer import _qa_shrink_overflow
+        from outputs.pptx_rendering.pptx_designer import _qa_shrink_overflow
 
         slide, prs = _blank_slide()
         box = slide.shapes.add_textbox(Cm(1), Cm(1), Cm(8), Cm(2))
@@ -206,7 +206,7 @@ class TestVisualFixes20260612:
     def test_qa_leaves_fitting_text_alone(self):
         from pptx.util import Cm, Pt
 
-        from outputs.carriers.pptx_designer import _qa_shrink_overflow
+        from outputs.pptx_rendering.pptx_designer import _qa_shrink_overflow
 
         slide, prs = _blank_slide()
         box = slide.shapes.add_textbox(Cm(1), Cm(1), Cm(20), Cm(5))
@@ -219,7 +219,7 @@ class TestVisualFixes20260612:
     def test_chevron_dedupes_identical_justifications(self):
         from types import SimpleNamespace
 
-        from outputs.carriers.templates_init import t_chevron_5
+        from outputs.pptx_rendering.infographic_catalog import t_chevron_5
 
         init_registry()
         slide, _ = _blank_slide()

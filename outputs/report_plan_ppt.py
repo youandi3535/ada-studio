@@ -1,8 +1,8 @@
-"""outputs.ppt_v2 — OUT-01 V2: Architect-driven PPT (Phase 2).
+"""outputs.report_plan_ppt — OUT-01 V2: Architect-driven PPT (Phase 2).
 
-기존 ``outputs/ppt.py::PresentationGenerator`` (V1) 는 고정 10 슬라이드 단순 PPT.
+기존 ``outputs/fallback_ppt.py::FallbackPresentationGenerator`` (V1) 는 고정 10 슬라이드 단순 PPT.
 V2 는 ``state.report_plan`` (ReportArchitect 가 생성한 동적 목차) 을 받아
-``outputs/carriers/pptx_designer.generate_pptx_designed`` 로 렌더링.
+``outputs/pptx_rendering/pptx_designer.generate_pptx_designed`` 로 렌더링.
 
 디자이너 내부에서 자동 동작:
     - init_registry() 호출 → 30+ 인포그래픽 템플릿 등록
@@ -22,10 +22,10 @@ import os
 from typing import Any
 
 from outputs.base import OutputGenerator, reattach_pii
-from outputs.ppt import PresentationGenerator as _LegacyPresentationGenerator
+from outputs.fallback_ppt import FallbackPresentationGenerator
 
 
-class PresentationGeneratorV2(OutputGenerator):
+class ReportPlanPresentationGenerator(OutputGenerator):
     """Architect 기반 PPT 생성기 (OUT-01 V2)."""
 
     output_code = "OUT-01"
@@ -73,8 +73,8 @@ class PresentationGeneratorV2(OutputGenerator):
         # 2) Architect designer 시도 — 30+ 인포그래픽 자동 매칭
         try:
             from outputs.architect.plan import ReportPlan
-            from outputs.carriers.pptx_designer import generate_pptx_designed
             from outputs.context.builder import build_report_context
+            from outputs.pptx_rendering.pptx_designer import generate_pptx_designed
 
             plan = ReportPlan.from_dict(plan_dict)
             ctx = build_report_context(state)
@@ -96,7 +96,7 @@ class PresentationGeneratorV2(OutputGenerator):
 
     # ------------------------------------------------------------------
     def _fallback_v1(self, **kwargs: Any) -> str:
-        """V1 PresentationGenerator 위임. 동일 job_id·output_code 유지.
+        """V1 FallbackPresentationGenerator 위임. 동일 job_id·output_code 유지.
 
         V1 폴백은 디자인 PPT 가 깨진 신호이므로 항상 경고를 남기고,
         ADA_STRICT_PPT=1 이면 폴백 대신 예외로 드러낸다 (테스트·점검용).
@@ -104,7 +104,7 @@ class PresentationGeneratorV2(OutputGenerator):
         self.logger_warn("ppt_v2_fallback_v1", "디자인 PPT 대신 V1 로 생성")
         if os.environ.get("ADA_STRICT_PPT") == "1":
             raise RuntimeError("ADA_STRICT_PPT=1 — V1 폴백 금지")
-        legacy = _LegacyPresentationGenerator(self.job_id)
+        legacy = FallbackPresentationGenerator(self.job_id)
         return legacy.generate(**kwargs)
 
     # ------------------------------------------------------------------
@@ -113,6 +113,6 @@ class PresentationGeneratorV2(OutputGenerator):
         try:
             from ada.core.logger import get_logger
 
-            get_logger("PresentationGeneratorV2").warning(event, error=msg)
+            get_logger("ReportPlanPresentationGenerator").warning(event, error=msg)
         except Exception:  # noqa: BLE001
             pass

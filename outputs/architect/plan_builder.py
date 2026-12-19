@@ -1,4 +1,4 @@
-"""outputs.architect.architect — Skeleton 선정 + ReportPlan 종합 빌더 (Phase 2 메인).
+"""outputs.architect.plan_builder — Skeleton 선정 + ReportPlan 종합 빌더 (Phase 2 메인).
 
 진입점: ``build_plan(ctx, output_form="pptx") -> ReportPlan``.
 

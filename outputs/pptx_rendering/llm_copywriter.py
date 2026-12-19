@@ -1,4 +1,4 @@
-"""outputs.carriers.llm_copywriter — 슬라이드 문장 LLM 채움 (Phase 3 — 카피라이팅 레이어).
+"""outputs.pptx_rendering.llm_copywriter — 슬라이드 문장 LLM 채움 (Phase 3 — 카피라이팅 레이어).
 
 흐름:
     템플릿 소환 (state.report_plan → SlideSpec 20장)
