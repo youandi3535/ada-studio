@@ -1,6 +1,6 @@
 """data_profile_and_card — 다음 단계가 쓸 자료 요약(data_profile)과 데이터 카드(data_card) 만들기.
 
-에이전트가 아니라 계산 함수 모음이다. 1단계 에이전트(``agents.data_diagnosis_agent``)가 진단을 통과시킬 때 부른다.
+에이전트가 아니라 계산 함수 모음이다. 1단계 에이전트(``agents.data_diagnosis``)가 진단을 통과시킬 때 부른다.
 """
 
 from __future__ import annotations

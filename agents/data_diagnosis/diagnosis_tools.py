@@ -1,4 +1,4 @@
-"""tools.data_diagnosis_tools — 데이터 진단 에이전트가 쓰는 도구 모음 (계산만 하고 판단하지 않는다).
+"""agents.data_diagnosis.diagnosis_tools — 데이터 진단 에이전트가 쓰는 도구 모음 (계산만 하고 판단하지 않는다).
 
 도구가 돌려주는 값은 모두 가려진다: 개인정보 열은 ``<이름_3>`` 같은 가명으로, 긴 글은 앞부분만.
 """
@@ -23,6 +23,20 @@ from tools.tool_definition import Tool
 
 MAX_QUESTIONS = 3  # '나중에 적는 값' 은 놓치면 안 되므로 세지 않는다
 MAX_NOTES = 5
+
+# 화면에 보일 도구 이름. 도구를 더하면 여기에도 적는다
+TOOL_LABEL = {
+    "look_at_columns": "열 살펴보기",
+    "show_rows": "실제 행 보기",
+    "compare": "두 열 비교",
+    "look_at_repeats": "반복 확인",
+    "check_target": "예측 대상 점검",
+    "check_leak": "정답이 새는지 확인",
+    "test_formula": "계산식인지 확인",
+    "search_past_cases": "과거 사례 찾기",
+    "ask_person": "사람에게 질문",
+    "add_caution": "주의 사항 기록",
+}
 
 
 class DiagnosisTools:

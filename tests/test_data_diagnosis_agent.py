@@ -9,7 +9,8 @@ import pandas as pd
 import pytest
 
 from ada.core.state import PipelineState
-from agents.data_diagnosis_agent import DataDiagnosisAgent, saved_diagnosis
+from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
+from agents.data_diagnosis.saved_diagnosis import saved_diagnosis
 from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
 JOB = "00000000-0000-0000-0000-0000000000d1"
@@ -260,7 +261,9 @@ async def test_answers_lead_to_pass_and_every_stage_reads_the_same_table(monkeyp
 
 async def test_passed_diagnosis_is_not_repeated(monkeypatch, put):
     agent, prompts, out = await _passed(monkeypatch, put)
-    monkeypatch.setattr("agents.data_diagnosis_agent.load_raw_table", lambda *a, **k: pytest.fail("다시 읽음"))
+    monkeypatch.setattr(
+        "agents.data_diagnosis.data_diagnosis_agent.load_raw_table", lambda *a, **k: pytest.fail("다시 읽음")
+    )
     again = PipelineState(**json.loads(json.dumps(out.model_dump(), default=str)))  # full_state 왕복
     again = await agent(again)
     assert again.error is None and again.current_gate is None and len(prompts) == 2
@@ -451,7 +454,7 @@ async def test_late_llm_does_not_change_the_target_the_person_saw(monkeypatch, p
 
 
 async def test_keep_answer_to_agent_question_is_asked_again_for_a_new_target(monkeypatch, put):
-    from agents.data_diagnosis_agent import _for_new_target
+    from agents.data_diagnosis.person_answers import _for_new_target
 
     given = {"agent:fee": "keep", "agent:tenure": "exclude", "leak:a": "later", "leak:b": "known", "sheet": "S"}
     before = {"questions": [{"id": k, "by_target": k.startswith("leak:")} for k in given]}
@@ -679,7 +682,7 @@ async def test_agent_may_say_another_analysis_fits(monkeypatch, put):
 
 
 async def test_real_target_values_are_not_kept_in_past_cases(monkeypatch, put):
-    from agents.data_diagnosis_agent import _case_summary
+    from agents.data_diagnosis.saved_diagnosis import case_summary
 
     df = _frame().drop(columns=["close_code"])
     df["churn"] = np.where(df["churn"] == 1, "비밀값;공개값", "공개값")
@@ -688,4 +691,4 @@ async def test_real_target_values_are_not_kept_in_past_cases(monkeypatch, put):
     assert _ids(out) == ["target_tags"]
     out = await agent(_reply(out, {"target_tags": "has:0"}))
     d = saved_diagnosis(out)
-    assert "비밀값" not in _case_summary({**d, "answers": d["answers"]})
+    assert "비밀값" not in case_summary({**d, "answers": d["answers"]})

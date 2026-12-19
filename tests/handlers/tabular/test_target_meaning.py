@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
 from pipelines.tabular_ml.diagnosis.target_meaning import (
@@ -15,7 +16,6 @@ from pipelines.tabular_ml.diagnosis.target_meaning import (
     may_have_few_kinds,
     same_words,
 )
-from tools.data_diagnosis_tools import DiagnosisTools
 from tools.table_reader import read_table
 
 N = 1200

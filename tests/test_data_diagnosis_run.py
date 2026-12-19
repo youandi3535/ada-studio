@@ -40,7 +40,7 @@ def redis(monkeypatch):
     import orchestrator.graph as graph
     import orchestrator.runner as runner
     from agents.base import BaseAgent
-    from agents.data_diagnosis_agent import DataDiagnosisAgent
+    from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
 
     r = _MemoryRedis()
     monkeypatch.setattr(runner, "get_redis", lambda: r)
@@ -130,7 +130,7 @@ async def test_upload_stops_at_stage_one_then_answer_reaches_stage_two(redis):
 
 async def test_stage_two_never_opens_without_the_agent(redis, monkeypatch):
     """AI 연결이 안 되면 답을 다 해도 1단계에 머물고, 연결된 뒤 '다시 진단'을 누르면 이어진다."""
-    from agents.data_diagnosis_agent import DataDiagnosisAgent
+    from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
     from orchestrator.runner import _resume
 
     async def no_llm(self, **kw):

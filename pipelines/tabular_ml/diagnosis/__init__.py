@@ -13,5 +13,5 @@
 - classify_data_archetype : 잰 신호로 자료 유형을 나누고 유형별 권장 결정을 담는다
 - data_profile_and_card : 통과한 표의 요약(data_profile)과 데이터 카드(data_card)를 만든다
 
-조사는 ``agents.data_diagnosis_agent`` 의 에이전트가 이 함수들을 도구로 써서 하고, 판정 기준은 여기 코드에 고정한다.
+조사는 ``agents.data_diagnosis`` 의 에이전트가 이 함수들을 도구로 써서 하고, 판정 기준은 여기 코드에 고정한다.
 """
