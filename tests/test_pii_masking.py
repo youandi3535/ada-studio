@@ -1,11 +1,11 @@
-"""ada.security.pii_rules — 개인정보 열을 찾아 값을 가린다."""
+"""ada.security.pii_masking — 개인정보 열을 찾아 값을 가린다."""
 
 from __future__ import annotations
 
 import pandas as pd
 import pytest
 
-from ada.security.pii_rules import Masker, find_pii_columns
+from ada.security.pii_masking import Masker, find_pii_columns
 
 
 def _people(n: int = 60) -> pd.DataFrame:
@@ -77,7 +77,7 @@ def test_product_barcodes_are_not_personal():
 
 
 def test_phone_inside_free_text_is_masked():
-    from ada.security.pii_rules import Masker
+    from ada.security.pii_masking import Masker
 
     shown = Masker({}).value("memo", "홍보 문의 010 1234 5678입니다")
     assert "5678" not in shown

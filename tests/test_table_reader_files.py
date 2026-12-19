@@ -7,7 +7,7 @@ import io
 import pandas as pd
 import pytest
 
-from pipelines.tabular_ml.diagnosis.engine import diagnose
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
 from tools.table_reader import read_table
 
 

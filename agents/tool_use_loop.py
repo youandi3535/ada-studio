@@ -1,4 +1,4 @@
-"""agents.tool_agent — 스스로 조사하는 에이전트의 공통 틀.
+"""agents.tool_use_loop — 스스로 조사하는 에이전트의 공통 틀.
 
 이 프로젝트에서 '에이전트'는 아래 순서를 스스로 반복하는 것만 가리킨다.
 
@@ -69,7 +69,7 @@ def _short(value: Any, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + " …(뒤 생략)"
 
 
-class ToolAgent(BaseAgent):
+class ToolUsingAgent(BaseAgent):
     """생각 → 도구 → 관찰을 반복하는 에이전트."""
 
     max_steps: int = 10
@@ -132,7 +132,7 @@ class ToolAgent(BaseAgent):
                     retried = True
                     text = await ask(prompt)
             except Exception as e:  # noqa: BLE001 — 연결이 안 되면 지금까지 본 것만으로 돌아간다
-                self.logger.warning("tool_agent_llm_unavailable", step=step, error=str(e)[:200])
+                self.logger.warning("tool_use_loop_llm_unavailable", step=step, error=str(e)[:200])
                 out.status = "offline" if step == 1 else "failed"
                 break
             out.calls += 1

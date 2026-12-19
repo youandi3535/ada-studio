@@ -11,8 +11,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from pipelines.tabular_ml.diagnosis.columns import is_number, parse_dates
-from pipelines.tabular_ml.diagnosis.structure import find_unlabeled_totals
+from pipelines.tabular_ml.diagnosis.column_checks import is_number, parse_dates
+from pipelines.tabular_ml.diagnosis.row_checks import find_unlabeled_totals
 
 
 def clean_rows(df: pd.DataFrame, info: dict[str, Any], plan: dict[str, Any]) -> pd.DataFrame:

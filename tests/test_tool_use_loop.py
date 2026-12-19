@@ -1,4 +1,4 @@
-"""agents.tool_agent — 생각 → 도구 → 관찰 → 판단을 스스로 반복하는 틀."""
+"""agents.tool_use_loop — 생각 → 도구 → 관찰 → 판단을 스스로 반복하는 틀."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ import json
 
 import pytest
 
-from agents.tool_agent import Tool, ToolAgent
+from agents.tool_use_loop import Tool, ToolUsingAgent
 
 
-class _Agent(ToolAgent):
+class _Agent(ToolUsingAgent):
     max_steps = 5
 
     def __init__(self, replies):

@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from pipelines.tabular_ml.diagnosis.columns import ENTITY_NAME, has_decimals, is_date, is_number
+from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, has_decimals, is_date, is_number
 
 
 def row_hash(df: pd.DataFrame, columns: list[str], rng: np.random.Generator | None = None) -> np.ndarray:
