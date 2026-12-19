@@ -1,4 +1,4 @@
-"""Day 8 — InsightAgent 가드레일 (수치 인용 + 한국어 강제 + 3~5문장 + top 피처).
+"""InsightAgent 가드레일 (수치 인용 + 한국어 강제 + 3~5문장 + top 피처).
 
 DoD:
     - insight_must_cite 가 4 위반 모두 잡음
@@ -145,7 +145,7 @@ def test_insight_agent_uses_fallback_after_retry(monkeypatch):
     assert out.insights and out.insights != "completely english nothing relevant"
 
 
-# ----- 5) Day 4 PII reattach 가 insight 결과에도 적용 ---------------------------
+# ----- 5) PII reattach 가 insight 결과에도 적용 ---------------------------
 def test_insight_reattaches_pii(monkeypatch):
     from agents.insight import InsightAgent
 
@@ -170,7 +170,7 @@ def test_insight_reattaches_pii(monkeypatch):
     assert "***" in (out.insights or "")
 
 
-# ─── Day 8 V3 보강 테스트 (P1/P2 가드 + ★A-5/A-6/A-7 회귀) ─────────────────
+# ─── 보강 테스트 (P1/P2 가드 + ★A-5/A-6/A-7 회귀) ─────────────────
 
 
 # ----- P1) require_metric_keyword 옵트인 — 의미 없는 숫자 거부 -------------------

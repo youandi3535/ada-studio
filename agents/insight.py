@@ -1,8 +1,8 @@
-"""agents.insight — Day 0 dispatcher + Day 8 가드레일.
+"""agents.insight — 결과 해설 문장 생성 + 가드레일.
 
 카테고리별 프롬프트는 ``handlers/{cat}/insight.{prompt_payload,fallback,SYSTEM_PROMPT}`` 사용.
 
-Day 8 가드:
+가드레일:
     (a) 정확한 수치 1개+ (예: 12%, 0.83)
     (b) top3 피처 1개+ (state.eval_result['feature_importance'] 상위 키)
     (c) 3~5 문장
@@ -170,7 +170,7 @@ class InsightAgent(BaseAgent):
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("g5_final_insights_publish_failed", error=str(e))
 
-            # Day 4 — PII reattach (LLM 응답에 토큰이 남았을 가능성 대비)
+            # PII reattach (LLM 응답에 토큰이 남았을 가능성 대비)
             try:
                 pii_meta = (state.category_extras or {}).get("_pii") or {}
                 mapping = pii_meta.get("mapping") or {}
@@ -184,7 +184,7 @@ class InsightAgent(BaseAgent):
 
             new_state = state.with_update(insights=text.strip(), next_agent="gate_outputs")
 
-            # Phase 1.4 — ReportContext ⑨ interpretation 보조 적립.
+            # ReportContext ⑨ interpretation 보조 적립.
             # 본격적 SHAP/PDP 는 Explainability agent 가 글로벌 importance 적립.
             # 여기서는 top_feats 와 인사이트 텍스트의 피처별 요약을 간단 저장.
             try:

@@ -1,6 +1,6 @@
 """tests.integration.test_ppt_design_hints — carrier 디자인 통합 회귀.
 
-Step 6-1 ~ 6-4 에서 추가한 항목 검증:
+검증 항목:
     - REGISTRY.candidates_for() 가 합당한 후보 반환
     - LLMDesigner._build_payload() 페이로드 구조
     - design_hints 의 palette/photo/icon 적용
@@ -32,7 +32,7 @@ init_registry()
 
 
 # ==============================================================
-# REGISTRY.candidates_for — Step 6-1
+# REGISTRY.candidates_for
 # ==============================================================
 
 
@@ -92,7 +92,7 @@ class TestCandidatesFor:
 
 
 # ==============================================================
-# design_hints — Step 6-4
+# design_hints
 # ==============================================================
 
 
@@ -144,7 +144,7 @@ class TestDesignHintHelpers:
 
 
 # ==============================================================
-# 부족 신호 카운터 — Step 6-4
+# 부족 신호 카운터
 # ==============================================================
 
 

@@ -1,4 +1,4 @@
-"""outputs.context.builder — PipelineState ↔ ReportContext 정규화 (Phase 1.5).
+"""outputs.context.builder — PipelineState ↔ ReportContext 정규화.
 
 목적:
     1. 분산 적립된 ``state.report_context`` (dict) 를 ``ReportContext`` dataclass 로 정규화.
@@ -73,12 +73,12 @@ def build_report_context(state: PipelineState) -> ReportContext:
     _augment_interpretation(ctx, state)
     _augment_limitations(ctx, state)
     _augment_from_assets(ctx, state)
-    # ⑪ code 는 CodeArtifactExtractor (Phase 1.9) 가 직접 적립. 빈 상태 유지가 정상.
+    # ⑪ code 는 CodeArtifactExtractor 가 직접 적립. 빈 상태 유지가 정상.
 
     # 4) meta 는 항상 state 의 최신값으로 덮어씀 (단일 진실원).
     ctx.meta = _build_meta(state, ctx.meta)
 
-    # 5) citations 는 CitationManager (Phase 1.6) 가 채움. 빈 상태가 정상.
+    # 5) citations 는 CitationManager 가 채움. 빈 상태가 정상.
     if not isinstance(ctx.citations, CitationIndex):
         ctx.citations = CitationIndex()
 

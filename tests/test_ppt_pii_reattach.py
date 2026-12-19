@@ -1,4 +1,4 @@
-"""Day 4 — Output Carrier reattach 통합 테스트 (ADR-008 L2)."""
+"""Output Carrier reattach 통합 테스트 (ADR-008 L2)."""
 
 from __future__ import annotations
 

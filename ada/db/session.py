@@ -1,6 +1,6 @@
 """ada.db.session — SQLAlchemy 비동기 엔진/세션.
 
-Day02 §3 + v2.2 RLS 미들웨어 진입점.
+RLS 미들웨어 진입점.
 """
 
 from __future__ import annotations

@@ -89,7 +89,7 @@ def log_agent_run(
     output_tokens: int = 0,
     error: str | None = None,
 ) -> None:
-    """편의 함수 — Day02 agent_runs 테이블과 1:1 매칭되는 구조 출력."""
+    """편의 함수 — agent_runs 테이블과 1:1 매칭되는 구조 출력."""
     log = get_logger("agent_run").bind(
         job_id=job_id,
         agent_name=agent_name,

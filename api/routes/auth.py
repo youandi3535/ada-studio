@@ -1,4 +1,4 @@
-"""api.routes.auth — 로그인 / 토큰 발급 + 현재 사용자 조회 (Day17 + Day18)."""
+"""api.routes.auth — 로그인 / 토큰 발급 + 현재 사용자 조회."""
 
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ async def register(req: LoginRequest, db: AsyncSession = Depends(get_db)) -> Log
     )
 
 
-# ----- 현재 사용자 (Day 18 — 사이드바 표시용) -----
+# ----- 현재 사용자 -----
 class MeResponse(BaseModel):
     user_id: str
     email: str

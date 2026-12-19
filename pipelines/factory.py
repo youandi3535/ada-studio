@@ -1,4 +1,4 @@
-"""pipelines.factory — 카테고리별 파이프라인 팩토리 (Day04 §4).
+"""pipelines.factory — 카테고리별 파이프라인 팩토리.
 
 정형 머신러닝(tabular_ml) 1 카테고리만 지원.
 """

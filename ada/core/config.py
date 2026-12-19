@@ -73,7 +73,7 @@ class Settings(BaseSettings):
     environment: str = Field(default="development", validation_alias="ENVIRONMENT")
     max_daily_llm_usd: float = Field(default=20.0, validation_alias="MAX_DAILY_LLM_USD")
 
-    # ----- Langfuse (Day03 §1.1 v2.4) -----
+    # ----- Langfuse -----
     langfuse_host: str = Field(default="", validation_alias="LANGFUSE_HOST")
     langfuse_public_key: str = Field(default="", validation_alias="LANGFUSE_PUBLIC_KEY")
     langfuse_secret_key: str = Field(default="", validation_alias="LANGFUSE_SECRET_KEY")

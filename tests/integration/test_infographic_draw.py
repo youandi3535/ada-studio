@@ -1,4 +1,4 @@
-"""tests.integration.test_infographic_draw — Step 7-1/7-2/7-3 통합 회귀.
+"""tests.integration.test_infographic_draw — 디자인 힌트 적용 회귀.
 
 draw 함수가 design_hint 를 *실제로 우선* 적용하는지 검증.
 
@@ -20,7 +20,7 @@ from outputs.context.schema import ReportContext
 from outputs.pptx_rendering.pptx_designer import _icon_name_for_sl
 
 # ==============================================================
-# Step 7-1 — palette_override 단일 진입점 (정적 확인)
+# palette_override 단일 진입점 (정적 확인)
 # ==============================================================
 
 
@@ -37,12 +37,12 @@ def test_draw_slide_calls_check_and_log_miss_at_entry():
 
 
 # ==============================================================
-# Step 7-2 — _draw_cover 의 photo_keyword 통합 (정적 확인)
+# _draw_cover 의 photo_keyword 통합 (정적 확인)
 # ==============================================================
 
 
 # ==============================================================
-# Step 7-3 — _icon_name_for_sl 의 design_icon_name 우선
+# _icon_name_for_sl 의 design_icon_name 우선
 # ==============================================================
 
 
@@ -75,7 +75,7 @@ class TestIconNamePriority:
 
 
 # ==============================================================
-# Step 7-1 — palette 실제 override 효과 (런타임)
+# palette 실제 override 효과 (런타임)
 # ==============================================================
 
 

@@ -1,4 +1,4 @@
-"""ada.core — 공통 모듈 (Day03).
+"""ada.core — 공통 모듈.
 
 서브 모듈:
     ada.core.config     pydantic-settings 기반 설정

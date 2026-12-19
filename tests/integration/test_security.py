@@ -1,4 +1,4 @@
-"""보안 통합 테스트 (Day20 침투 테스트 자체 변형)."""
+"""보안 통합 테스트."""
 
 from __future__ import annotations
 

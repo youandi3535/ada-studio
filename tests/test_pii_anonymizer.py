@@ -1,4 +1,4 @@
-"""Day 4 — LLM Guard 풀 통합 (PII anonymize → re-attach).
+"""LLM Guard 풀 통합 (PII anonymize → re-attach).
 
 DoD:
     - DataFrame 의 이메일/전화/주민 PII 컬럼이 자동 감지 + 마스킹

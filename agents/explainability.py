@@ -1,4 +1,4 @@
-"""agents.explainability — ExplainabilityAgent (Day11).
+"""agents.explainability — ExplainabilityAgent.
 
 SHAP 기반 설명가능성.
 SHAP 층화 샘플링(R-501) — 큰 데이터에서 stratified sample 1000 row.

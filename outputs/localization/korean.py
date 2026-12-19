@@ -1,4 +1,4 @@
-"""outputs.localization.korean — 한국어 포맷·종결어미 (Phase 5, Part 12-2).
+"""outputs.localization.korean — 한국어 포맷·종결어미.
 
 기능:
     - 날짜 (YYYY-MM-DD / YYYY년 M월 D일)

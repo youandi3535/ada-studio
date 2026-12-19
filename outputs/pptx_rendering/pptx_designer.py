@@ -17,7 +17,7 @@ from ada.core.intent_tags import strip_intent_tags
 from outputs.architect.plan import ReportPlan, SlideSpec
 from outputs.context.schema import ReportContext
 
-# Step 7-1 — LLM 디자인 힌트 적용 헬퍼 (palette/photo/icon)
+# LLM 디자인 힌트 적용 헬퍼 (palette/photo/icon)
 from outputs.pptx_rendering.design_hints import (
     check_and_log_miss,
     icon_name as design_icon_name,
@@ -173,7 +173,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
     total = len(slides_flat)
     page_num = 0
 
-    # === LLM 카피라이팅 (Phase 3) ===
+    # === LLM 카피라이팅 ===
     # 템플릿 구성 (SlideSpec 슬롯) + ctx 데이터로 덱 전체 문장 1회 채움.
     # 실패 시 skeleton 초안 문장 유지.
     try:
@@ -186,7 +186,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
     # 카피라이터가 제목을 다듬은 뒤 목차를 최종 제목으로 재구성
     _rebuild_agenda()
 
-    # === LLM 디자인 일괄 선택 (Step 6-3) ===
+    # === LLM 디자인 일괄 선택 ===
     # 각 슬라이드의 후보 N개를 LLM 한테 보여주고 1개 선택 받음.
     # 결과는 slide.preferred_template 에 저장 — REGISTRY.best_for() 가 1순위로 인식.
     # 실패해도 deck 빌드는 진행 (휴리스틱 폴백).
@@ -595,7 +595,7 @@ def _draw_slide(
 def _icon_name_for_sl(sl: SlideSpec) -> str:
     """SlideSpec 으로부터 Lucide 아이콘 이름 추출 (없으면 빈 문자열).
 
-    Step 7-3 — LLM 디자인 힌트의 icon_concept 가 1순위:
+    LLM 디자인 힌트의 icon_concept 가 1순위:
         sl._design_hint.icon_concept = "warning" → "alert-circle"
         sl._design_hint.icon_concept = "kpi"     → "trending-up"
     힌트가 없거나 매핑 안 되면 기존 icon_for_slide (slide_id + role 기반) 로 폴백.
@@ -1510,12 +1510,12 @@ def _draw_big_stats(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 
 
 # ==============================================================
-# LLM 디자인 일괄 선택 (Step 6-3)
+# LLM 디자인 일괄 선택
 # ==============================================================
 
 
 def _prefill_copy(slides_flat: list, ctx) -> None:
-    """덱 전체 문장 LLM 채움 (Phase 3) — 결과를 SlideSpec 에 in-place 반영.
+    """덱 전체 문장 LLM 채움 — 결과를 SlideSpec 에 in-place 반영.
 
     템플릿 소환 → 구성 파악 → 데이터 수집 → 문장 채움 순서의 마지막 단계.
     실패 시 조용히 두지 않고 호출측에서 warning 로깅 (skeleton 초안 유지).

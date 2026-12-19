@@ -1,4 +1,4 @@
-"""agents.preprocessing_strategist — Day 0 dispatcher 패턴.
+"""agents.preprocessing_strategist — 공통 흐름은 여기, 카테고리별 계산은 handlers 에 맡긴다.
 
 LLM 으로 plan 시도 → 실패 시 ``handlers/{cat}/preprocessor.plan()`` fallback.
 """
@@ -298,7 +298,7 @@ class PreprocessingStrategistAgent(BaseAgent):
 
             new_state = state.with_update(preprocessing_plan=plan, next_agent="feature_engineer")
 
-            # Phase 1.4 — ReportContext ③ preprocessing 적립.
+            # ReportContext ③ preprocessing 적립.
             # plan 의 각 step 을 PreprocessingStep dict 로 변환. before/after_stats 는
             # feature_engineer 가 실제 적용 시 보강 가능 (현재는 placeholder).
             try:

@@ -1,4 +1,4 @@
-"""outputs.architect.length_adjuster — ReportPlan 슬라이드 수 조정 (Phase 2).
+"""outputs.architect.length_adjuster — ReportPlan 슬라이드 수 조정.
 
 10~20 hard limit 강제. 고정 5장 (Cover/ExecSummary/Agenda/Closing + 결론·핵심) 은
 절대 압축 불가.

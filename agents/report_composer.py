@@ -1,4 +1,4 @@
-"""agents.report_composer — Day 0 dispatcher 패턴. ADR-008 L2 state 전달."""
+"""agents.report_composer — 등록된 생성기로 산출물을 만든다."""
 
 from __future__ import annotations
 

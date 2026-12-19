@@ -1,4 +1,4 @@
-"""ada.memory — 3-Stack 자체학습 (Day09).
+"""ada.memory — 3-Stack 자체학습.
 
 Stack 1: PostgreSQL KB (self_learning_kb 5종)
 Stack 2: 파일 저장소 아티팩트 (data_profiles, shap_values, learning_curves)

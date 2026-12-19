@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 CATEGORIES = ("tabular_ml",)
 
 
-# Phase 1.1 — report_context 13묶음 (Skeleton·SlideSpec 의 데이터 진실원)
+# report_context 13묶음 (Skeleton·SlideSpec 의 데이터 진실원)
 # 각 묶음은 outputs/context/schema.py 의 dataclass 직렬화 형태로 저장된다.
 # BaseAgent.contribute_to_context(state, stage, payload) 가 적립 진입점.
 REPORT_CONTEXT_STAGES: tuple[str, ...] = (
@@ -35,7 +35,7 @@ REPORT_CONTEXT_STAGES: tuple[str, ...] = (
 
 
 class PipelineState(BaseModel):
-    """LangGraph 그래프 상태 모델 (Day03 §1).
+    """LangGraph 그래프 상태 모델.
 
     모든 에이전트가 이 상태를 입력으로 받아 새 상태를 반환한다.
     """
@@ -66,7 +66,7 @@ class PipelineState(BaseModel):
     preprocessing_plan: list[dict[str, Any]] | None = None
     preprocessed_data_id: str | None = None
 
-    # Phase 2 (2026-06-04) — G1 데이터 파악 종합 산출물 "Data Card v1".
+    # G1 데이터 파악 종합 산출물 "Data Card v1".
     # 11 섹션 dict: identity / schema / dictionary / granularity / dq_score /
     # category_target / category_specific / pii_legal / temporal_drift /
     # reproducibility / next_steps. data_diagnosis 가 채우고 다음 단계가 참조.
@@ -116,12 +116,12 @@ class PipelineState(BaseModel):
     # 자체학습 — KB 인용 (R-501)
     kb_citations: list[str] = Field(default_factory=list)
 
-    # 카테고리별 격리 컨테이너 (Day 0 H0-4)
+    # 카테고리별 격리 컨테이너
     # 멤버 카테고리 핸들러 가 자기 카테고리 키 안에만 쓰기 → 충돌 0건.
     category_extras: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
     # ==========================================================
-    # 보고서 파이프라인 (Phase 1.1 — 산출물 컨설팅 퀄리티 업그레이드)
+    # 보고서 파이프라인
     # ----------------------------------------------------------
     # report_context : 분석 全단계의 메타 정보 (13묶음). outputs/context/schema.py
     #                  의 ReportContext dataclass 직렬화 형태.

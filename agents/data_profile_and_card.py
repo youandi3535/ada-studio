@@ -47,7 +47,7 @@ def contribute_dataset_and_domain(
     domain_analysis: dict[str, Any],
     masker: Any,
 ) -> Any:
-    """ReportContext ① dataset + ② domain 적립 (Phase 1.4).
+    """ReportContext ① dataset + ② domain 적립.
 
     data_card 가 있으면 정규화된 형태에서 추출, 없으면 profile 에서 추출.
     카테고리 4종 모두 동일 스키마 — outputs.context.schema.DatasetProfile.
@@ -130,14 +130,14 @@ def contribute_dataset_and_domain(
         "inferred_industry": (domain_analysis or {}).get("domain") or None,
         "inferred_use_case": (domain_analysis or {}).get("dataset_summary") or None,
         "glossary": glossary,
-        # audience_inference 는 AudienceAdapter (Phase 2) 가 보강 — 여기서는 기본값 유지.
+        # audience_inference 는 AudienceAdapter 가 보강 — 여기서는 기본값 유지.
     }
     new_state = agent.contribute_to_context(new_state, "domain", domain_payload)
     return new_state
 
 
 # ============================================================================
-# Phase 3·4 (2026-06-04) — Data Card v1 빌더 + 카테고리 4종 특화 점검
+# Data Card v1 빌더 + 카테고리 4종 특화 점검
 # ----------------------------------------------------------------------------
 # 데이터 파악 15 단계의 결과를 11 섹션 dict 로 통합하여 state.data_card 에 저장.
 # 다음 단계(EDA·전처리·게이트) 가 이 dict 를 참조한다.

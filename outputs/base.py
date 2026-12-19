@@ -1,6 +1,6 @@
 """outputs.base — 산출물 생성기 추상 클래스.
 
-Day 9: _call_extras() 본구현 (카테고리 핸들러의 build/assets 호출).
+_call_extras() 본구현 (카테고리 핸들러의 build/assets 호출).
 ADR-008 L2: reattach_pii() 헬퍼 — carrier 의 사용자 노출 직전 PII 마스킹.
 """
 
@@ -23,7 +23,7 @@ OUTPUT_EXTRAS_KEYS: tuple[str, ...] = (
 
 
 # ==============================================================
-# 카테고리 테마 (Day 9)
+# 카테고리 테마
 # ==============================================================
 CATEGORY_THEME: dict[str, dict[str, Any]] = {
     "tabular_ml": {

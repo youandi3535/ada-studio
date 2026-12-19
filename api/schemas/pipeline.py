@@ -54,7 +54,7 @@ class PipelineStatusResponse(BaseModel):
     output_paths: dict[str, str] = {}
 
 
-# ----- /pipeline/result 응답 스키마 (Day 11 — 웹 대시보드 표시) -----
+# ----- /pipeline/result 응답 스키마 -----
 class OutputItem(BaseModel):
     """outputs 테이블 한 행 + 다운로드 주소.
 

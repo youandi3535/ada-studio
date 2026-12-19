@@ -1,7 +1,7 @@
-"""outputs.report_plan_ppt — OUT-01 V2: Architect-driven PPT (Phase 2).
+"""outputs.report_plan_ppt — OUT-01 PPT 를 report_plan(동적 목차)대로 만든다.
 
-기존 ``outputs/fallback_ppt.py::FallbackPresentationGenerator`` (V1) 는 고정 10 슬라이드 단순 PPT.
-V2 는 ``state.report_plan`` (ReportArchitect 가 생성한 동적 목차) 을 받아
+기존 ``outputs/fallback_ppt.py::FallbackPresentationGenerator`` (단순판) 는 고정 10 슬라이드 단순 PPT.
+이 생성기는 ``state.report_plan`` (ReportArchitect 가 생성한 동적 목차) 을 받아
 ``outputs/pptx_rendering/pptx_designer.generate_pptx_designed`` 로 렌더링.
 
 디자이너 내부에서 자동 동작:
@@ -10,9 +10,9 @@ V2 는 ``state.report_plan`` (ReportArchitect 가 생성한 동적 목차) 을 �
     - 카테고리별 palette·classification·footer 자동 적용
 
 폴백 정책:
-    1. state.report_plan 없음           → V1 으로 폴백 (경고 로그)
-    2. report_plan 있으나 designer 실패 → V1 으로 폴백 (경고 로그)
-    3. V1 도 예외                       → ReportComposer 가 catch (None path)
+    1. state.report_plan 없음           → 단순판으로 폴백 (경고 로그)
+    2. report_plan 있으나 designer 실패 → 단순판으로 폴백 (경고 로그)
+    3. 단순판도 예외                       → ReportComposer 가 catch (None path)
     ADA_STRICT_PPT=1 이면 1·2 를 예외로 드러낸다.
 """
 

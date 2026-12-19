@@ -1,4 +1,4 @@
-"""outputs.style.typography — Pretendard 타이포 스케일 (Phase 4, Part 8-2)."""
+"""outputs.style.typography — Pretendard 타이포 스케일."""
 
 from __future__ import annotations
 

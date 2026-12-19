@@ -4,7 +4,7 @@
 마스터 설계서 §4.3 의 표와 1:1 매핑된다. 변경 시:
   - PR 리뷰 2인 이상 + 변경 사유 기록 필수 (R-007)
   - agent_registry 테이블의 persona_version 컬럼 bump
-  - Day20 통합 테스트의 KP12 (페르소나 효과) 재측정 권장
+  - 페르소나 효과 재측정 권장
 
 BaseAgent (`agents/base.py`) 가 인스턴스 생성 시 이 딕셔너리에서 자동 로딩한다.
 LLM 호출이 없는 에이전트도 페르소나를 보유하나, 사용은 agent_registry / 대시보드 표시용으로만 한정된다.

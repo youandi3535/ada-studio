@@ -1,4 +1,4 @@
-"""outputs.style.iconography — lucide-icons 매핑 (Phase 4, Part 8-5).
+"""outputs.style.iconography — lucide-icons 매핑.
 
 카테고리당 대표 아이콘 6개 사전 매핑. carrier 는 lucide → SVG/PNG 경로 해석.
 """

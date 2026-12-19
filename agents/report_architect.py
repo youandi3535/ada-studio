@@ -1,4 +1,4 @@
-"""agents.report_architect — ReportArchitectAgent (Phase 2 통합 노드).
+"""agents.report_architect — ReportArchitectAgent.
 
 G6 진입 전 호출돼 `state.report_plan` 을 채운다.
 

@@ -1,4 +1,4 @@
-"""agents.eval_agent — Day 0 dispatcher 패턴.
+"""agents.eval_agent — 공통 흐름은 여기, 카테고리별 계산은 handlers 에 맡긴다.
 
 카테고리별 임계치는 ``handlers/{cat}/evaluator.evaluate(state)`` 가 담당.
 """
@@ -243,7 +243,7 @@ class EvalAgent(BaseAgent):
                     new_state = state.with_update(**_u2)
                     _publish_rollback(False)
 
-            # Phase 1.4 — ReportContext ⑧ evaluation + ⑩ limitations 적립.
+            # ReportContext ⑧ evaluation + ⑩ limitations 적립.
             try:
                 new_state = _contribute_evaluation_and_limitations(self, new_state, eval_result)
             except Exception as e:  # noqa: BLE001
@@ -252,7 +252,7 @@ class EvalAgent(BaseAgent):
 
 
 # ==============================================================
-# Phase 1.4 — ReportContext 적립 헬퍼 (module-level)
+# ReportContext 적립 헬퍼 (module-level)
 # ==============================================================
 
 
@@ -260,7 +260,7 @@ def _contribute_evaluation_and_limitations(agent: Any, state: Any, eval_result: 
     """eval_result + best_model.metrics → evaluation + limitations 적립.
 
     primary_metric 은 best_model.metrics 의 첫 항목 또는 카테고리 기본 후보로 추정.
-    BusinessImpactQuantifier (Phase 2) 가 business_kpi 를 나중에 보강.
+    BusinessImpactQuantifier 가 business_kpi 를 나중에 보강.
     """
     bm = getattr(state, "best_model", None) or {}
     metrics_raw = bm.get("metrics") or {}

@@ -1,4 +1,4 @@
-"""Day 6 — HyperparameterTunerAgent + TrainingExecutor 의 best_params 사용 테스트.
+"""HyperparameterTunerAgent + TrainingExecutor 의 best_params 사용 테스트.
 
 DoD:
     - Titanic 학습 → best_params['XGBoost'] 비어있지 않음

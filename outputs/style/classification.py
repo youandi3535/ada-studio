@@ -1,4 +1,4 @@
-"""outputs.style.classification — 분류 마킹 (Phase 4, Part 8-7).
+"""outputs.style.classification — 분류 마킹.
 
 Public / Internal / Confidential / Strictly Confidential 4 등급.
 각 등급별 footer 표시·헤더 띠·워터마크 정책.

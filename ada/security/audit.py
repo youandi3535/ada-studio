@@ -1,4 +1,4 @@
-"""ada.security.audit — security_audit_log 헬퍼 (Day17)."""
+"""ada.security.audit — security_audit_log 헬퍼."""
 
 from __future__ import annotations
 

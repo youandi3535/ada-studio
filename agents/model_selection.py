@@ -1,4 +1,4 @@
-"""agents.model_selection — Day 0 dispatcher 패턴.
+"""agents.model_selection — 공통 흐름은 여기, 카테고리별 계산은 handlers 에 맡긴다.
 
 LLM top3 선정 → 실패 시 ``handlers/{cat}/selector.score(state, recipes)`` fallback.
 """
@@ -28,7 +28,7 @@ _MODEL_FAMILY_MAP: dict[str, str] = {
 
 
 def _infer_family(model_name: Any) -> str:
-    """모델명 → family 매핑 (Phase 1.4 기여 보조)."""
+    """모델명 → family 매핑."""
     name = str(model_name or "")
     return _MODEL_FAMILY_MAP.get(name, "Other")
 
@@ -167,7 +167,7 @@ class ModelSelectionAgent(BaseAgent):
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("g4_model_insights_publish_failed", error=str(e))
 
-            # Day 11 — KB 인용 시 per-agent 카운터 증가 (KP9 측정 정확도)
+            # KB 인용 시 per-agent 카운터 증가
             if citations:
                 try:
                     from ada.observability.metrics import record_kb_citation
@@ -199,7 +199,7 @@ class ModelSelectionAgent(BaseAgent):
                 next_agent="hyperparameter_tuner",
             )
 
-            # Phase 1.4 — ReportContext ⑥ model_selection 적립.
+            # ReportContext ⑥ model_selection 적립.
             try:
                 candidates_payload = [
                     {"name": str(m), "family": _infer_family(m), "why_tried": rationale or "후보 풀에서 선정"}

@@ -1,4 +1,4 @@
-"""agents.base — BaseAgent 추상 클래스 (Day03 §4).
+"""agents.base — BaseAgent 추상 클래스.
 
 R-003 모든 에이전트는 이 클래스를 상속한다.
 R-004 LLM 호출은 ``_call_llm()`` 헬퍼만 사용.
@@ -157,7 +157,7 @@ class BaseAgent(abc.ABC):
         """진입점."""
 
     # ==============================================================
-    # Phase 1.2 — ReportContext 적립 표준 진입점
+    # ReportContext 적립 표준 진입점
     # --------------------------------------------------------------
     # 모든 에이전트는 자기 stage 에 contribute_to_context() 로 적립.
     # 13묶음 stage 키는 ada.core.state.REPORT_CONTEXT_STAGES 가 진실원.
@@ -228,7 +228,7 @@ class BaseAgent(abc.ABC):
 
         bind_context(job_id=state.job_id, agent_name=self.__class__.__name__)
         self._current_job_id = state.job_id
-        # Day 11 — per-agent KB 인용 카운터 리셋 (KP9 측정용)
+        # per-agent KB 인용 카운터 리셋
         reset_kb_citation_counter()
         self._run_payload_extra = {}  # 에이전트가 자기 run payload 에 보존할 키(예: best_params)
 
@@ -313,7 +313,7 @@ class BaseAgent(abc.ABC):
                 record_agent_run(self.__class__.__name__, duration_ms / 1000.0, err_type)
             except Exception:
                 pass
-            # Day 11 — per-agent KB 인용 횟수 (KP9 정확도)
+            # per-agent KB 인용 횟수
             kb_count = get_kb_citation_count()
             if self.session is not None:
                 # 주입 세션의 audit UPDATE 도 best-effort(분석 성공 우선).

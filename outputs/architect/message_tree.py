@@ -1,4 +1,4 @@
-"""outputs.architect.message_tree — Pyramid Principle 강제 (Phase 2).
+"""outputs.architect.message_tree — Pyramid Principle 강제.
 
 ReportPlan 의 모든 슬라이드가 parent_message_id 를 갖고 root 까지 추적 가능한지 확인.
 ExecSummary 가 모든 핵심 결론을 선언하는지 점검.

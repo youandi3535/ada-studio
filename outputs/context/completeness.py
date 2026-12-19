@@ -1,4 +1,4 @@
-"""outputs.context.completeness — ReportContext 완전성 게이트 (Phase 1.7).
+"""outputs.context.completeness — ReportContext 완전성 게이트.
 
 ReportArchitect 가 보고서 목차를 짜기 전·후에 호출. ``ReportContext`` 가 보고서를
 만들 만큼 충분한지 점검하고, 결과를 **차단 사유 / 경고 / 통과** 3 단계로 분류.
@@ -20,7 +20,7 @@ ReportArchitect 가 보고서 목차를 짜기 전·후에 호출. ``ReportConte
 
 설계:
     - 결과는 ``CompletenessReport`` dataclass 로 통일 — QA / Architect 모두 같은 API.
-    - 완전성 규칙은 카테고리·청중·skeleton 별 차등 가능 (Phase 2 확장 hook).
+    - 완전성 규칙은 카테고리·청중·skeleton 별 차등 가능.
 """
 
 from __future__ import annotations

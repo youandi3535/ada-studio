@@ -1,4 +1,4 @@
-"""ada.memory.rag — pgvector 기반 RAG (Day09 Stack 3).
+"""ada.memory.rag — pgvector 기반 RAG (Stack 3).
 
 dataset_embeddings / intent_embeddings / lesson_embeddings 3 컬렉션.
 임베딩 모델: SentenceTransformer (KB 인용 R-501).
@@ -149,7 +149,7 @@ class KBRAG:
         except Exception as e:
             log.warning("rag_search_failed", error=str(e))
             return []
-        # Day11/KP9 — 관련 매칭(유사도>=0.7)을 KB 인용으로 카운트 (RAG 공통 단일 집계점)
+        # 관련 매칭(유사도>=0.7)을 KB 인용으로 카운트 (RAG 공통 단일 집계점)
         if cite and results:
             try:
                 from ada.observability.metrics import record_kb_citation

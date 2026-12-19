@@ -1,4 +1,4 @@
-"""tests.integration.test_infographic_catalog — 카탈로그 보강 (Phase 12) 회귀.
+"""tests.integration.test_infographic_catalog — 카탈로그 보강 회귀.
 
 견본 덱 레이아웃 이식 4종: chart_key_insights (legacy 등록) +
 solution_overview / lineage_2col / icon_columns (신규).

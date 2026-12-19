@@ -1,4 +1,4 @@
-"""pipelines.base — BasePipeline 추상 클래스 (Day04 §3)."""
+"""pipelines.base — BasePipeline 추상 클래스."""
 
 from __future__ import annotations
 

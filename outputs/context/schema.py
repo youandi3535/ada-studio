@@ -1,4 +1,4 @@
-"""outputs.context.schema — ReportContext 13묶음 dataclass (Phase 1.3).
+"""outputs.context.schema — ReportContext 13묶음 dataclass.
 
 분석 파이프라인 全 단계의 메타 정보를 정규화된 형태로 보관한다. Architect / Slide /
 Visual Generator / Carrier / QA 모두 이 dataclass 만 참조한다 — **단일 진실원**.
@@ -7,7 +7,7 @@ Visual Generator / Carrier / QA 모두 이 dataclass 만 참조한다 — **단�
     1. 모든 필드는 기본값 제공 → 부분 채움도 안전 (Architect 가 풍부도로 가중치 조정).
     2. ``to_dict() / from_dict()`` 로 PipelineState.report_context (dict) 와 양방향 변환.
     3. Pydantic 대신 dataclass — Pipeline 직렬화 오버헤드 최소화·import 비용 감소.
-    4. ref_id 는 ``CitationManager`` (Phase 1.6) 가 사후 발급 — 여기서는 ``str | None``.
+    4. ref_id 는 ``CitationManager`` 가 사후 발급 — 여기서는 ``str | None``.
     5. 카테고리는 tabular_ml 1종.
 
 13묶음 (state.REPORT_CONTEXT_STAGES 와 1:1 매핑):

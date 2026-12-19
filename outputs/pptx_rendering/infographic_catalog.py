@@ -483,7 +483,7 @@ def init_registry() -> None:
         min_score=15.0,
         tags=["dashboard"],
     )
-    # Phase 10 batch
+    # 가설·인사이트·벤토 묶음
     try:
         register_phase10()
     except Exception:
@@ -504,7 +504,7 @@ def init_registry() -> None:
     ):
         REGISTRY._specs.pop(redundant, None)
 
-    # Phase 12 — 수작업 견본 덱 레이아웃 이식 (카탈로그 보강)
+    # 수작업 견본 덱 레이아웃 이식 (카탈로그 보강)
     try:
         register_phase12()
     except Exception:
@@ -512,7 +512,7 @@ def init_registry() -> None:
 
 
 # ==============================================================
-# Phase 10 additions - hypothesis/insight + 5 new bento patterns
+# hypothesis/insight + 5 new bento patterns
 # ==============================================================
 
 
@@ -745,7 +745,7 @@ def register_phase10() -> None:
 
 
 # ==============================================================
-# Phase 12 — 수작업 견본 덱 레이아웃 이식
+# 수작업 견본 덱 레이아웃 이식
 # 견본: 2026-06-10 수정본 20장. 기하는 실측 좌표 기반 (pptx_infographics).
 # ==============================================================
 

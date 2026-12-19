@@ -1,4 +1,4 @@
-"""api.routes.pipeline — 파이프라인 라우터 (Day06).
+"""api.routes.pipeline — 파이프라인 라우터.
 
 POST /pipeline/start         → 새 job 시작
 GET  /pipeline/status/{job}  → 진행 상황

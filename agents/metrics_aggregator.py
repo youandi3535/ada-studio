@@ -1,4 +1,4 @@
-"""agents.metrics_aggregator — MetricsAggregatorAgent (Day08).
+"""agents.metrics_aggregator — MetricsAggregatorAgent.
 
 후보별 메트릭 정규화 후 best_model 선정.
 classification : val_f1 최대

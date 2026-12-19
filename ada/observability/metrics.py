@@ -1,4 +1,4 @@
-"""ada.observability.metrics — Prometheus 카운터/히스토그램 (Day 1).
+"""ada.observability.metrics — Prometheus 카운터/히스토그램.
 
 핵심 지표:
     - ada_agent_duration_seconds (Histogram, by agent)
@@ -7,7 +7,7 @@
     - ada_llm_tokens_total       (Counter,   by model + direction)
     - ada_kb_citations_total     (Counter,   by source)
 
-Day 11 — per-agent KB 인용 카운터 (KP9 정확도 위해):
+per-agent KB 인용 카운터:
     - kb_citation_counter (ContextVar) — record_kb_citation 호출 시 증가
     - reset_kb_citation_counter()      — agent 시작 시 0 으로 리셋
     - get_kb_citation_count()          — agent 종료 시 누적값 조회
@@ -138,7 +138,7 @@ def record_llm_tokens(model: str, input_tokens: int, output_tokens: int) -> None
         pass
 
 
-# ----- Day 11 — per-agent KB 인용 카운터 (ContextVar 기반) -------------------
+# ----- per-agent KB 인용 카운터 (ContextVar 기반) -------------------
 # 비동기 태스크별 격리. BaseAgent.log_agent_run 가 진입 시 0 으로 리셋,
 # 종료 시 누적값을 AgentRun.payload['kb_citations'] 에 기록한다.
 _kb_citation_counter: ContextVar[int] = ContextVar("ada_kb_citation_count", default=0)

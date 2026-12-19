@@ -1,4 +1,4 @@
-"""agents.eda_agent — Day 0 dispatcher 패턴.
+"""agents.eda_agent — 공통 흐름은 여기, 카테고리별 계산은 handlers 에 맡긴다.
 
 카테고리별 차트 생성은 ``handlers/{cat}/eda.charts(df, state)`` 가 담당.
 """
@@ -301,7 +301,7 @@ class EDAAgent(BaseAgent):
                 next_agent="gate_methodology",
             )
 
-            # Phase 1.4 — ReportContext ⑤ eda 적립.
+            # ReportContext ⑤ eda 적립.
             # 핸들러가 meta 를 주면 그대로 사용 (path 기준 매칭),
             # 없으면 기존처럼 빈 메타. (구주석의 ChartAnnotator 는 미구현 — meta 채널로 대체)
             try:

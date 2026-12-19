@@ -1,8 +1,8 @@
-"""Day 11 — AgentRun.payload['kb_citations'] 자동 기록 검증.
+"""AgentRun.payload['kb_citations'] 자동 기록 검증.
 
 설계:
     record_kb_citation() 호출 시 ContextVar 증가 → BaseAgent.log_agent_run finally
-    에서 AgentRun.payload 에 누적값 기록. KP9 측정 정확도 위함.
+    에서 AgentRun.payload 에 누적값 기록.
 
 검증 범위:
     1. ContextVar — record_kb_citation 후 get_kb_citation_count 증가

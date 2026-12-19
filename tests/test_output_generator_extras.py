@@ -148,7 +148,7 @@ def test_ppt_embeds_extras_charts(monkeypatch):
     assert "[정형 ML]" in joined
 
 
-# ─── Day 9 V3 보강 테스트 (★T-9 ~ T-12) ────────────────────────────────────
+# ─── 보강 테스트 (★T-9 ~ T-12) ────────────────────────────────────
 
 
 # ----- ★T-11) _download_chart 실패 → carrier 죽지 않고 슬라이드 skip -----------

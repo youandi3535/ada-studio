@@ -1,7 +1,7 @@
 """ada.db.seeds — agent_registry 23행 시드.
 
-Day02 §5 (v2 §5.5) — 23 에이전트 메타데이터 + persona 일괄 INSERT.
-ReportArchitectAgent 추가 (Phase 2 통합).
+23 에이전트 메타데이터 + persona 일괄 INSERT.
+ReportArchitectAgent 추가.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ AGENT_META: list[tuple[str, str, str, str]] = [
 
 assert len(AGENT_META) == 23, f"expected 23 agents, got {len(AGENT_META)}"
 
-# I/O 시그니처 — Day05~13 본문에서 본 형식대로 일관 유지
+# I/O 시그니처 — 모든 에이전트가 같은 형식
 AGENT_IO: dict[str, dict[str, list[str]]] = {
     "DataDiagnosisAgent": {"inputs": ["file_id", "user_intent"], "outputs": ["diagnosis", "target_column", "task"]},
     "AnalysisProposerAgent": {"inputs": ["intent_spec", "profile"], "outputs": ["proposals_3"]},

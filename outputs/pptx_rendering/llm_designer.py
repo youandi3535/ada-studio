@@ -163,7 +163,7 @@ class LLMDesigner(BaseAgent):
             "_source": "llm",
         }
 
-        # 부족 신호 로깅 — Step 6-4 에서 더 자세히 다룸
+        # 부족 신호 로깅
         if result["fallback_reason"]:
             self.logger.info(
                 "designer_catalog_miss_hint",

@@ -1,4 +1,4 @@
-"""Day 7 — TrainingMonitorAgent 본격화.
+"""TrainingMonitorAgent 본격화.
 
 DoD (3 합성 케이스):
     1) NaN/Inf in all models → error_recovery

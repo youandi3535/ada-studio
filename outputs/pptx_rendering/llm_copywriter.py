@@ -1,4 +1,4 @@
-"""outputs.pptx_rendering.llm_copywriter — 슬라이드 문장 LLM 채움 (Phase 3 — 카피라이팅 레이어).
+"""outputs.pptx_rendering.llm_copywriter — 슬라이드 문장 LLM 채움.
 
 흐름:
     템플릿 소환 (state.report_plan → SlideSpec 20장)
@@ -10,7 +10,7 @@
     - LLM 호출은 덱당 1회. 슬라이드별 호출 금지 (디자이너 18회와 달리 문장은
       덱 전체 서사 일관성이 필요).
     - 수치 인용 제한 — 입력 데이터에 있는 수치만 사용 지시. 위반 의심 시
-      로깅 (완전 차단 가드레일은 Day 8 InsightAgent 와 통합 예정).
+      로깅 (완전 차단 가드레일은 InsightAgent 와 통합 예정).
     - 실패 시 기존 skeleton 문장 유지 (안전 폴백) + 로그 1줄 (침묵 금지).
     - cover/agenda/section_divider/closing 은 채움 대상 제외.
 

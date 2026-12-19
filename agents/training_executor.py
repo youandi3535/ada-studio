@@ -1,9 +1,9 @@
-"""agents.training_executor — TrainingExecutorAgent (Day08 + Day 6 best_params 연결).
+"""agents.training_executor — TrainingExecutorAgent.
 
 PipelineFactory 로 tabular_ml 파이프라인을 만들고,
 ModelSelectionAgent 가 선정한 후보 3종을 이 워커에서 모델별 스레드로 병렬 학습한다.
 
-Day 6 계약: state.best_params[model] 가 있으면 그 값을 params 로 흘려준다.
+계약: state.best_params[model] 가 있으면 그 값을 params 로 흘려준다.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ def _split_xy(df: Any, target: str | None) -> tuple[Any, Any]:
 def _leakage_split_bounds(state: Any) -> tuple[int, int] | None:
     """leakage_safe_split 메타에서 (n_train, n_val) 경계. parquet 순서 [train|val|test].
 
-    Fix 1(키 정합): 카테고리별로 경계 키 이름이 달랐다.
+    키 정합: 카테고리별로 경계 키 이름이 달랐다.
       - tabular(feature_engineer): train_row_count_for_reorder / val_row_count
       - 그 외(apply_split):        n_train / n_val
     두 키 네이밍을 모두 인정해 경계를 소비한다(tabular 키 1순위).
@@ -66,7 +66,7 @@ def _leakage_split_bounds(state: Any) -> tuple[int, int] | None:
 def _has_leakage_split_marker(state: Any) -> bool:
     """leakage_safe_split 메타(=split-first 전처리로 train-fit 된 흔적)가 있는지.
 
-    Fix 3(fail-closed) 판단용. 마커가 있으면 데이터는 이미
+    fail-closed 판단용. 마커가 있으면 데이터는 이미
     [train|val(|test)] 순서로 train-fit 전처리된 것이라, 무작위 셔플 재분할은
     train 통계를 val 에 재유입(누수)시킨다 → 위치 기반 holdout 으로 안전 분할해야 한다.
     마커가 없으면(split 기반 전처리가 아니었던 레거시 경로) 기존 무작위 분할 유지(무회귀)."""
@@ -109,7 +109,7 @@ class TrainingExecutorAgent(BaseAgent):
                 X_tr, y_tr = X[:n_tr], y[:n_tr]
                 X_val, y_val = X[n_tr : n_tr + n_val], y[n_tr : n_tr + n_val]
             elif _has_leakage_split_marker(state):
-                # Fix 3(fail-closed): split 기반 전처리(train-fit) 흔적은 있는데
+                # fail-closed: split 기반 전처리(train-fit) 흔적은 있는데
                 #   경계 메타가 불완전한 경우. 무작위 셔플 분할은 train-fit 통계를 val 에 재유입시켜
                 #   스케일 민감 모델만 부풀리는 누수를 만든다. parquet 행 순서가 [train|val(|test)]
                 #   이므로 위치 기반 holdout(끝 20%)으로 안전 분할한다(전처리된 val 영역=transform-only).
@@ -193,7 +193,7 @@ class TrainingExecutorAgent(BaseAgent):
                 return info
 
             async def _train_one(model_name: str) -> None:
-                # Day 6 계약: HyperparameterTuner 가 채운 best_params 우선 사용.
+                # 계약: HyperparameterTuner 가 채운 best_params 우선 사용.
                 params = (state.best_params or {}).get(model_name, {}) or {}
                 # ── CPU 인라인 학습 — 모델별 스레드 병렬 ─────────────
                 try:

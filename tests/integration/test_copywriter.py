@@ -1,4 +1,4 @@
-"""tests.integration.test_copywriter — Phase 3 카피라이터 회귀 (LLM 비호출 부분).
+"""tests.integration.test_copywriter — 카피라이터 회귀 (LLM 비호출 부분).
 
 2026-06-11 사고 교훈 반영: 인스턴스화 테스트 필수.
 """

@@ -1,7 +1,5 @@
 """orchestrator.graph — LangGraph v2 (22 노드). 노드 오류는 END 로 가고 runner 가 failed 로 끝낸다.
 
-Day04 v2 §1~§4 + ADR-006 Phase 1.
-PostgresSaver checkpointer 로 영속화.
 report_architect 노드 추가 (insight → report_architect → gate_outputs).
 """
 
@@ -60,7 +58,7 @@ INTERRUPT_AFTER = ["data_diagnosis", *GATE_NODES]
 
 
 # ---------------------------------------------------------------------------
-# ADR-006 Phase 1 — safe_node 어댑터
+# safe_node 어댑터
 # ---------------------------------------------------------------------------
 def _coerce_to_pipeline_state(state) -> PipelineState:
     """LangGraph resume 시 dict/AddableValuesDict 로 복원된 state 를 PipelineState 로 변환.
@@ -302,7 +300,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
     _add_agent_node(g, "eval_agent", EvalAgent())
     _add_agent_node(g, "explainability", ExplainabilityAgent())
     _add_agent_node(g, "insight", InsightAgent())
-    # Phase 2 통합: ReportArchitect 가 state.report_plan 채움.
+    # ReportArchitect 가 state.report_plan 채움.
     # silent-safe (실패해도 state.error 안 세우고 gate_outputs 로 통과).
     _add_agent_node(g, "report_architect", ReportArchitectAgent())
     _add_agent_node(g, "gate_outputs", GATE_NODES["gate_outputs"](), wrapper=safe_gate_node)

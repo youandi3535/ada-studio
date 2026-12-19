@@ -1,4 +1,4 @@
-"""agents.hyperparameter_tuner — HyperparameterTunerAgent (Day 6 본구현).
+"""agents.hyperparameter_tuner — HyperparameterTunerAgent.
 
 Optuna trial 별 실제 학습 + CV 호출 → best_params 산출.
 각 카테고리 selector 의 search space 를 그대로 사용. 결과는
@@ -30,7 +30,7 @@ def _resolve_task(category: str, y: Any) -> str:
 
 
 class HyperparameterTunerAgent(BaseAgent):
-    """trial 별 실제 학습 + CV — Day 6 본구현."""
+    """trial 별 실제 학습 + CV."""
 
     # KB warm-start map 을 HPO 초기값에 반영. rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.
     uses_db_session = True

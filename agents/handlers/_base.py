@@ -26,7 +26,7 @@ HANDLER_REGISTRY: dict[str, dict[str, Callable[..., Any]]] = {
 
 
 def register_handler(category: str, capability: str, fn: Callable[..., Any]) -> None:
-    """런타임에 핸들러 함수 등록 (Day 1+ 멤버가 호출)."""
+    """런타임에 핸들러 함수 등록."""
     if category not in HANDLER_REGISTRY:
         HANDLER_REGISTRY[category] = {}
     HANDLER_REGISTRY[category][capability] = fn
@@ -41,7 +41,7 @@ def _auto_register_from_module(category: str, module: Any) -> None:
     """모듈의 'profile/plan/apply/charts/score/evaluate/generate/assets/build/g1/g2'
     함수를 자동으로 카테고리 핸들러에 등록.
 
-    Day 9 V3 P1 보강: 'build' 추가 — outputs/base.py 의 _call_extras 가
+    'build' 추가 — outputs/base.py 의 _call_extras 가
     get_handler(.., 'build') 를 먼저 시도하므로, 카테고리 모듈이 build() 를
     노출하면 자동 등록되어야 함 (monkeypatch 외 운영 경로 보장).
     """
@@ -49,13 +49,13 @@ def _auto_register_from_module(category: str, module: Any) -> None:
         "profile",
         "plan",
         "apply",
-        "apply_split",  # Day 11 — leakage-safe entry (split-first → train fit → val transform)
+        "apply_split",  # leakage-safe entry (split-first → train fit → val transform)
         "charts",
         "score",
         "evaluate",
         "generate",
         "assets",
-        "build",  # Day 9 V3 P1
+        "build",
         "g1",
         "g2",
     )

@@ -1,4 +1,4 @@
-"""agents.training_monitor — TrainingMonitorAgent (Day 7 본격화).
+"""agents.training_monitor — TrainingMonitorAgent.
 
 발산 / NaN / 시간 초과 / 메모리 압박 신호를 조기 감지하고,
 심각도 따라 warning 적재 또는 next_agent='error_recovery'.

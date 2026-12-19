@@ -1,4 +1,4 @@
-"""outputs.architect.mece_validator — MECE 자가 검증 (Phase 2).
+"""outputs.architect.mece_validator — MECE 자가 검증.
 
 각 섹션 안의 슬라이드 So-What 이 상호 배타 + 집합 완전인지 점검.
 LLM 호출은 안 하고 휴리스틱 (단어 중첩 / 길이 / 키워드 분포).

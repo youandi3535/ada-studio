@@ -1,4 +1,4 @@
-"""agents.feature_engineer — Day 0 dispatcher 패턴.
+"""agents.feature_engineer — 공통 흐름은 여기, 카테고리별 계산은 handlers 에 맡긴다.
 
 카테고리별 step 적용은 ``handlers/{cat}/preprocessor.apply(df, plan, state)`` 가 담당.
 """
@@ -42,7 +42,7 @@ _STEP_KO: dict[str, str] = {
 
 
 def _leakage_safe_fallback(df, plan, state):
-    """Fix 4: apply_split 예외 시 누수 있는 full apply() 대신 인라인 안전 분할.
+    """apply_split 예외 시 누수 있는 full apply() 대신 인라인 안전 분할.
 
     위치 기반 train/val 분할 → train 으로만 apply()(fit) → val 은 카테고리 transform-only.
     성공 시 (df_concat, new_state) 반환(leakage_safe_split 경계 기록 → training 위치분할 소비).
@@ -211,7 +211,7 @@ class FeatureEngineerAgent(BaseAgent):
             except Exception as e:  # noqa: BLE001
                 self.logger.debug("fe_before_capture_failed", error=str(e))
 
-            # Day 11 — leakage-safe 진입점 우선 시도.
+            # leakage-safe 진입점 우선 시도.
             # apply_split 이 등록돼 있으면 split-first → train fit → val transform
             # 흐름으로 fitted statistics 가 train 에만 갇히도록 강제.
             # 미등록이면 기존 apply 폴백 (회귀 방지).
@@ -258,7 +258,7 @@ class FeatureEngineerAgent(BaseAgent):
                             cat_extras = dict(extras.get(cat_key, {}))
                             split_meta = dict(cat_extras.get("leakage_safe_split") or {})
                             split_meta["train_row_count_for_reorder"] = n_tr
-                            # Fix 1: val_row_count 도 기록해야 _leakage_split_bounds 가
+                            # val_row_count 도 기록해야 _leakage_split_bounds 가
                             #   경계를 완성(둘 다 필요)한다. 누락 시 None → 무작위 재분할 누수 폴백.
                             split_meta["val_row_count"] = n_val
                             cat_extras["leakage_safe_split"] = split_meta
@@ -282,7 +282,7 @@ class FeatureEngineerAgent(BaseAgent):
                     used_leakage_safe = False
 
             if not used_leakage_safe and handler is not None:
-                # Fix 4: full apply()(전체 fit_transform=누수) 직전, 인라인 안전 분할
+                # full apply()(전체 fit_transform=누수) 직전, 인라인 안전 분할
                 #   폴백을 먼저 시도. 성공 시 누수 없이 진행, 실패(None)면 기존 full apply()로 폴백.
                 _safe = _leakage_safe_fallback(df, state.preprocessing_plan or [], state)
                 if _safe is not None:
@@ -356,7 +356,7 @@ class FeatureEngineerAgent(BaseAgent):
             get_store().save_dataframe(df, object_name, fmt="parquet")
             new_state = state.with_update(preprocessed_data_id=object_name, next_agent="gate_model_strategy")
 
-            # Phase 1.4 — ReportContext ④ features 적립.
+            # ReportContext ④ features 적립.
             # 핸들러가 명시 created 리스트를 안 주므로 최종 컬럼 수만 적립.
             try:
                 final_count = int(df.shape[1])
