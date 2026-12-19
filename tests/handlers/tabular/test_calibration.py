@@ -269,31 +269,7 @@ class TestReliabilityDiagramData:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# 7. 캐시 재사용
-# ──────────────────────────────────────────────────────────────────────────────
-
-
-class TestCacheReuse:
-    """category_extras 캐시 있으면 재계산 안 함."""
-
-    def test_reliability_chart_uses_cache(self):
-        state = _SimpleState(
-            best_model={"model_name": "RandomForest", "metrics": {"val_f1": 0.8}},
-            category_extras={
-                "tabular": {
-                    "calibration": {
-                        "reliability_chart_path": "s3://cached/cal.png",
-                        "method": "platt",
-                    }
-                }
-            },
-        )
-        path = cal_mod.reliability_diagram_chart(state)
-        assert path == "s3://cached/cal.png"
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 8. is_nan helper
+# 7. is_nan helper
 # ──────────────────────────────────────────────────────────────────────────────
 
 

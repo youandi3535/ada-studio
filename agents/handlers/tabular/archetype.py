@@ -7,7 +7,7 @@
 그러다 보니 다음이 깨졌다:
 
   - extreme imbalance (1:1000+) 인데도 selector 는 그냥 LightGBM 추천하고 끝.
-  - target leakage suspect 가 있어도 selector·proposer 는 그대로 진행.
+  - target leakage suspect 가 있어도 selector 는 그대로 진행.
   - p≫n (피처 >> 행) 데이터에 RandomForest/XGBoost 강하게 추천하는 어색함.
   - id_like 컬럼이 학습 피처에 그대로 남아 있어도 별도 가드 없음.
 
@@ -401,8 +401,3 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
         "signals": signals,
         "expected": dict(EXPECTED_DECISIONS.get(primary, {})),
     }
-
-
-def get_expected_decisions(archetype: str) -> dict[str, Any]:
-    """archetype 이름 → expected_decisions dict (decision audit 헬퍼)."""
-    return dict(EXPECTED_DECISIONS.get(archetype, {}))

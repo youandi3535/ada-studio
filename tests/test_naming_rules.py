@@ -66,7 +66,7 @@ def test_names_have_no_gate_or_version_numbers():
     bad = []
     for path in _py_files():
         for node in ast.walk(_tree(path)):
-            if VAGUE_DEF.search(_defined_name(node)) and _defined_name(node) not in ("g1", "g2"):
+            if VAGUE_DEF.search(_defined_name(node)):
                 bad.append(f"{_rel(path)}:{node.lineno} {_defined_name(node)}")
     assert not bad, f"번호가 들어간 이름: {bad}"
 

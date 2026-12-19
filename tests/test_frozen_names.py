@@ -51,7 +51,7 @@ CELERY_TASKS = {
     "ada.backup.if_due",
 }
 TABULAR_CAPABILITIES = {
-    "profile", "plan", "apply", "apply_split", "charts", "score", "evaluate", "assets", "g1", "g2",
+    "profile", "plan", "apply", "apply_split", "charts", "score", "evaluate", "assets",
 }  # fmt: skip
 NY_FOLDERS = ("agents/handlers/tabular", "pipelines/tabular_ml", "tests/handlers/tabular")
 

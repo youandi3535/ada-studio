@@ -278,7 +278,7 @@ def test_e2e_handlers_registered():
     import agents.handlers.tabular  # noqa: F401
     from agents.handlers import HANDLER_REGISTRY
 
-    caps = {"profile", "plan", "apply", "charts", "score", "evaluate", "g1", "g2"}
+    caps = {"profile", "plan", "apply", "charts", "score", "evaluate"}
     missing = caps - set(HANDLER_REGISTRY.get("tabular_ml", {}))
     assert not missing, f"미등록 capability: {missing}"
 

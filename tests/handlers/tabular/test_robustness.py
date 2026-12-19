@@ -34,7 +34,6 @@ from agents.handlers.tabular import (
     archetype as archetype_mod,
     calibration as cal_mod,
     explainability as shap_mod,
-    proposer as proposer_mod,
     threshold_optimizer as ts_mod,
 )
 
@@ -341,7 +340,7 @@ class TestExtremeImbalanceMemorySafety:
 
     def test_expected_decisions_forbids_smote_for_extreme(self):
         """EXPECTED_DECISIONS['extreme_imbalance'] 에 smote_resample 차단 룰 존재."""
-        ed = archetype_mod.get_expected_decisions("extreme_imbalance")
+        ed = archetype_mod.EXPECTED_DECISIONS["extreme_imbalance"]
         forbid = ed.get("preprocessing_should_not") or []
         assert "smote_resample" in forbid, (
             f"extreme_imbalance 의 preprocessing_should_not 에 smote_resample 없음: {forbid}"
@@ -361,7 +360,7 @@ class TestExtremeImbalanceMemorySafety:
 
         start = time.time()
         arch = archetype_mod.classify_archetypes(profile, state)
-        ed = archetype_mod.get_expected_decisions(arch["primary"])
+        ed = archetype_mod.EXPECTED_DECISIONS[arch["primary"]]
         _ = arch, ed  # 사용 표시
         elapsed = time.time() - start
         assert elapsed < 5.0, f"극단 imbalance archetype 처리 {elapsed:.2f}s — 5s 초과"

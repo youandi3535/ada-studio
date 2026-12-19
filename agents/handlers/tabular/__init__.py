@@ -8,10 +8,9 @@ from agents.handlers.tabular import (
     output_extras,
     preprocessor,
     profiler,
-    proposer,
     selector,
 )
 
 for _cat in ("tabular_ml",):
-    for _mod in (profiler, preprocessor, eda, selector, evaluator, insight, output_extras, proposer):
+    for _mod in (profiler, preprocessor, eda, selector, evaluator, insight, output_extras):
         register_module_capabilities(_cat, _mod)

@@ -58,7 +58,6 @@ logger = logging.getLogger(__name__)
 # 상수
 _THRESHOLD_GRID = 99  # 0.01 ~ 0.99 단위 0.01
 _DEFAULT_TARGET_RECALL = 0.9
-_DEFAULT_COST_MATRIX = {"tp": 0.0, "tn": 0.0, "fp": 1.0, "fn": 1.0}  # 비용 대칭
 _MIN_VAL_SAMPLES = 50
 
 
@@ -422,17 +421,3 @@ def _build_strategy_chart(y_true: Any, y_proba: Any, strategies: dict[str, Any],
     except Exception as exc:
         logger.warning("threshold_chart_failed: %s", exc)
         return None
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 편의 함수
-# ──────────────────────────────────────────────────────────────────────────────
-
-
-def threshold_strategies_chart(state: Any) -> str | None:
-    """output_extras 가 호출. category_extras 캐시 우선."""
-    cached = (getattr(state, "category_extras", None) or {}).get("tabular", {}).get("threshold_strategies")
-    if isinstance(cached, dict) and cached.get("chart_path"):
-        return cached["chart_path"]
-    result = optimize_thresholds(state)
-    return result.get("chart_path")

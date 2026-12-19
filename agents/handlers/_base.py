@@ -9,7 +9,6 @@
     evaluator.evaluate(state) -> dict          # eval_result
     insight.generate(state) -> str             # 인사이트 텍스트
     output_extras.assets(state) -> dict        # PPT 에 넣을 추가 자산
-    proposer.g1(state)/g2(state) -> list[dict] # 게이트 fallback 제안
 
 핸들러는 모두 ``async`` 함수가 권장이지만 동기 함수도 허용. dispatcher 가 awaitable 확인.
 """
@@ -55,8 +54,6 @@ def register_module_capabilities(category: str, module: Any) -> None:
         "generate",
         "assets",
         "build",
-        "g1",
-        "g2",
     )
     for cap in capabilities:
         fn = getattr(module, cap, None)

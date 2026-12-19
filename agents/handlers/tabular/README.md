@@ -18,7 +18,6 @@ ADA 의 tabular 핸들러는 다음 honest 분석 체인을 제공합니다:
 [2] archetype       → 데이터 종류 1 개 분류 + confidence
     ↓
 [3] selector        → archetype 보정 점수 → top-3 모델 (G4)
-[3] proposer        → 극단 imbalance 시 클래스 가중치·비용 기반 임계값 권고 (G2)
     ↓
 [4] preprocessor    → archetype 의 preprocessing_must/should_not 룰 반영
     ↓
@@ -50,7 +49,6 @@ ADA 의 tabular 핸들러는 다음 honest 분석 체인을 제공합니다:
 | `preprocessor.py` | `plan`, `apply`, `apply_split` | `plan(state)` / `apply(df, plan, state)` | 15 transforms registry + 누수 가드 split |
 | `eda.py` | `charts` | `charts(df, state)` | missing/hist/corr 3 차트 |
 | `selector.py` | `score` | `score(state, recipes)` | archetype 보정 점수 → top-3 + baselines |
-| `proposer.py` | `g1`, `g2` | `g1(state)` / `g2(state)` | G1/G2 fallback 제안, extreme_imbalance 라우팅 |
 | `evaluator.py` | `evaluate` | `evaluate(state)` | 임계치 + CV 통계 + improvement_over_baseline |
 | `insight.py` | (dispatcher 호출) | `prompt_payload(state)` / `fallback(state)` | LLM 페이로드 + 결정적 fallback 텍스트 |
 | `output_extras.py` | `assets` | `assets(state, ctx=None)` | 차트·표 + SHAP/calibration/threshold 통합 |
@@ -120,7 +118,7 @@ _cache_in_state(state, "threshold_strategies",  ts_result)
 | Priority | Archetype | 매칭 조건 | 핵심 결정 |
 |---|---|---|---|
 | 0 (긴급) | `target_leakage_suspected` | `target_leakage_suspects` 비어있지 않음 | selector top1 ∈ {RF/LR/Ridge/Dummy}, insight 누수 경고 |
-| 0 (긴급) | `extreme_imbalance` | `class_imbalance_ratio ≥ 1000` | proposer → 클래스 가중치·비용 기반 임계값, smote_resample 차단 |
+| 0 (긴급) | `extreme_imbalance` | `class_imbalance_ratio ≥ 1000` | smote_resample 차단 |
 | 1 (구조) | `p_gg_n` | `n_features / n_rows ≥ 0.5` | selector top1 ∈ {LR/Ridge/Lasso}, 트리 배제 |
 | 1 (구조) | `id_overload` | `id_like_columns / n_cols ≥ 0.30` | id 컬럼 학습 제외 권고 |
 | 1 (구조) | `multicollinear_heavy` | `corr_clusters ≥ 2` OR `cond ≥ 100` | VIF drop, LR 배제 |
@@ -162,7 +160,7 @@ insight 가 톤 조절 (`< 0.5` 인용 생략, `0.5~0.8` 추정 톤, `≥ 0.8` �
 
 `test_decision_quality.py::SCENARIOS`:
 - `clean_balanced` — false positive 검증
-- `extreme_imbalance` — SMOTE 차단·가중치 권고 검증
+- `extreme_imbalance` — SMOTE 차단 검증
 - `target_leakage` — 보수적 모델 강제 검증
 - `p_gg_n` — 선형 모델 강제 검증
 - `high_cardinality` — Cat/LGB 우선 검증

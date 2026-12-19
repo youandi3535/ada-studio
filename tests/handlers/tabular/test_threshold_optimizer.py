@@ -285,27 +285,3 @@ class TestSkippedResultShape:
         result = ts_mod._skipped_result("test_reason")
         assert isinstance(result["strategies"], dict)
         assert result["strategies"] == {}
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 9. 캐시 재사용
-# ──────────────────────────────────────────────────────────────────────────────
-
-
-class TestCacheReuse:
-    """threshold_strategies_chart 가 캐시 우선 사용."""
-
-    def test_chart_uses_cache(self):
-        state = _SimpleState(
-            best_model={"model_name": "RandomForest", "metrics": {"val_f1": 0.8}},
-            category_extras={
-                "tabular": {
-                    "threshold_strategies": {
-                        "chart_path": "s3://cached/threshold.png",
-                        "strategies": {},
-                    }
-                }
-            },
-        )
-        path = ts_mod.threshold_strategies_chart(state)
-        assert path == "s3://cached/threshold.png"

@@ -117,7 +117,7 @@ def prompt_payload(state: Any) -> dict[str, Any]:
         # 누수 가드 사용 여부
         "leakage_safe_split_used": bool(cat_extras.get("leakage_safe_split")),
         # archetype 인용
-        # selector·proposer 와 동일한 ground truth 를 insight 도 인용 → 일관성 보장.
+        # selector 와 동일한 ground truth 를 insight 도 인용 → 일관성 보장.
         "archetype": data_profile.get("archetype") or {},
         # 확률 캘리브레이션 결과 (ECE before/after, method).
         # output_extras.calibrate() 가 category_extras 에 저장. LLM 이 인용해

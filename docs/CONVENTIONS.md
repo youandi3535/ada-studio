@@ -34,7 +34,7 @@
 | Celery 작업 이름 (`ada.pipeline.run` 등)·큐 이름 | api 와 워커 사이 |
 | Redis 키 (`ada:full_state:*`, `ada:gate_data:*` 등) | api·워커·화면, 실행 중인 작업 |
 | `PipelineState` 필드, `g4_status` 같은 중간 결과 키 | 저장된 상태, 화면 |
-| 핸들러 기능 이름 (`profile`, `score`, `g1`, `g2` 등) | `agents/handlers/_base.py` 자동 등록 |
+| 핸들러 기능 이름 (`profile`, `score`, `apply` 등) | `agents/handlers/_base.py` 자동 등록 |
 | 문자열로 적은 모듈 경로 | `agents/insight.py`, `agents/hyperparameter_tuner.py` |
 | 정형 ML 영역(NY)이 import 하는 공용 이름 | `agents/handlers/tabular/`, `pipelines/tabular_ml/` |
 

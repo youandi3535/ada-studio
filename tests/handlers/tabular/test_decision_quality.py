@@ -9,8 +9,7 @@ F1·AUC 같은 outcome 메트릭이 아니라 **decision match rate** 가 측정
   1. archetype 특성을 만족하는 합성 데이터 생성 (seed 고정, 결정론)
   2. profiler.profile() 호출 → archetype 분류
   3. selector.score() 호출 → 모델 추천
-  4. proposer.g2() 호출 → 카테고리 권고
-  5. expected_decisions 와 비교 → match_rate 산출
+  4. expected_decisions 와 비교 → match_rate 산출
 
 KPI:
   - KP_tab1 (평균 match_rate) ≥ 0.85
@@ -28,7 +27,6 @@ import pytest
 from agents.handlers.tabular import (
     archetype as archetype_mod,
     profiler as profiler_mod,
-    proposer as proposer_mod,
     selector as selector_mod,
 )
 
@@ -197,7 +195,7 @@ SCENARIOS = {
 
 
 class _SimpleState:
-    """profile/selector/proposer 호출용 최소 state."""
+    """profile/selector 호출용 최소 state."""
 
     def __init__(self, target: str, category: str = "tabular_ml"):
         self.target_column = target
@@ -213,7 +211,7 @@ class _SimpleState:
 
 
 def _build_decisions(df: pd.DataFrame, target: str) -> dict[str, Any]:
-    """전체 파이프라인 일부 (profile → selector → proposer.g2) 실행 결과 수집."""
+    """전체 파이프라인 일부 (profile → selector) 실행 결과 수집."""
     state = _SimpleState(target=target)
     # profile() 의 결과로 state.data_profile 을 즉시 구성 (정상 흐름 모방)
     profile_extra = profiler_mod.profile(df, state)
@@ -225,19 +223,16 @@ def _build_decisions(df: pd.DataFrame, target: str) -> dict[str, Any]:
     }
     # selector 호출
     selector_result = selector_mod.score(state, recipes=[])
-    # proposer.g2 호출
-    proposals = proposer_mod.g2(state)
     return {
         "archetype_primary": (profile_extra.get("archetype") or {}).get("primary"),
         "selector_top3": selector_result["top3"],
         "selector_archetype": selector_result.get("archetype", {}),
-        "proposer_top": (proposals[0] if proposals else {}).get("title"),
     }
 
 
 def _audit(decisions: dict[str, Any], expected_archetype: str) -> tuple[int, int, list[str]]:
     """decisions vs expected_decisions 비교 → (matched, total, missed[])."""
-    expected = archetype_mod.get_expected_decisions(expected_archetype)
+    expected = archetype_mod.EXPECTED_DECISIONS[expected_archetype]
     matched = 0
     total = 0
     missed: list[str] = []
@@ -268,15 +263,6 @@ def _audit(decisions: dict[str, Any], expected_archetype: str) -> tuple[int, int
             matched += 1
         else:
             missed.append(f"selector_top1_not_in: expected∉{sel_out}, got={top1}")
-
-    # check 4: proposer_recommends_category 만족
-    proposer_rec = expected.get("proposer_recommends_category")
-    if proposer_rec:
-        total += 1
-        if decisions["proposer_top"] == proposer_rec:
-            matched += 1
-        else:
-            missed.append(f"proposer_recommends_category: expected={proposer_rec}, got={decisions['proposer_top']}")
 
     return matched, total, missed
 

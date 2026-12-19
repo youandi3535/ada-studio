@@ -578,20 +578,3 @@ def _build_reliability_chart(
     except Exception as exc:
         logger.warning("reliability_chart_failed: %s", exc)
         return None
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 편의 함수 — caller (output_extras) 가 호출
-# ──────────────────────────────────────────────────────────────────────────────
-
-
-def reliability_diagram_chart(state: Any) -> str | None:
-    """output_extras 가 charts 리스트에 추가하기 위해 호출.
-
-    category_extras 캐시 우선. 없으면 calibrate() 한 번 실행.
-    """
-    cached = (getattr(state, "category_extras", None) or {}).get("tabular", {}).get("calibration")
-    if isinstance(cached, dict) and cached.get("reliability_chart_path"):
-        return cached["reliability_chart_path"]
-    result = calibrate(state)
-    return result.get("reliability_chart_path")

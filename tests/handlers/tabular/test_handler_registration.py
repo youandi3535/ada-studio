@@ -9,7 +9,7 @@ def test_handlers_registered_ml():
 
     for cat in ("tabular_ml",):
         reg = HANDLER_REGISTRY[cat]
-        for cap in ("profile", "plan", "apply", "charts", "score", "evaluate", "g1", "g2"):
+        for cap in ("profile", "plan", "apply", "charts", "score", "evaluate"):
             assert cap in reg, f"missing {cap} for {cat}"
 
 
