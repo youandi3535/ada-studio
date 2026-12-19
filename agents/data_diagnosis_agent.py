@@ -27,7 +27,7 @@ from agents.data_profile_and_card import (
     contribute_dataset_and_domain,
     sanitize_for_serialization,
 )
-from agents.handlers.common.shared import load_raw_table
+from agents.handlers.table_and_chart_io import load_raw_table
 from agents.tool_use_loop import Investigation, ToolUsingAgent
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
@@ -534,7 +534,7 @@ def _publish_steps(job_id: str, steps: list[dict[str, Any]]) -> None:
 def _announce_next_screen(state: PipelineState) -> None:
     """2단계 화면을 먼저 띄울 수 있게 요약을 저장한다(후보를 만드는 동안 사람이 읽는다)."""
     try:
-        from orchestrator.runner import _get_redis
+        from orchestrator.runner import get_redis
 
         dp = state.data_profile or {}
         keys = ("rows", "cols", "columns", "target_dtype", "class_distribution", "domain_analysis", "date_col")
@@ -543,7 +543,7 @@ def _announce_next_screen(state: PipelineState) -> None:
             "target_column": state.target_column, "data_profile": {k: dp.get(k) for k in keys},
             "diagnosis": saved_diagnosis(state), "requested_outputs": [], "output_paths": {},
         }  # fmt: skip
-        r = _get_redis()
+        r = get_redis()
         r.set(f"ada:gate_data:{state.job_id}", json.dumps(payload, ensure_ascii=False, default=str), ex=86400)
         r.set(f"ada:category:{state.job_id}", state.category, ex=86400)
     except Exception:  # noqa: BLE001

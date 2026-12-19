@@ -122,7 +122,8 @@ def diagnose(
     if pii:
         r.find(
             3, "pii", "info",
-            f"개인정보로 보이는 열 {len(pii)}개({', '.join(f'{c}: {k}' for c, k in pii.items())})는 가렸고, 학습에서도 뺍니다.",
+            f"개인정보로 보이는 열 {len(pii)}개({', '.join(f'{c}: {k}' for c, k in pii.items())})는 "
+            "가렸고, 학습에서도 뺍니다.",
             columns=pii,
         )  # fmt: skip
     plan["id_columns"] = [c["name"] for c in columns if c["role"] == "id"]
@@ -134,7 +135,8 @@ def diagnose(
         choice = r.ask(
             "copies",
             "같은 행이 여러 번 들어 있습니다. 실제로 따로 일어난 일인가요?",
-            f"{copies['rows']:,}행 가운데 서로 다른 행은 {copies['distinct']:,}개뿐입니다. 복사된 행이면 점수가 실제보다 높게 나옵니다.",
+            f"{copies['rows']:,}행 가운데 서로 다른 행은 "
+            f"{copies['distinct']:,}개뿐입니다. 복사된 행이면 점수가 실제보다 높게 나옵니다.",
             [
                 ("keep", "네, 모두 따로 일어난 일입니다"),
                 ("dedupe", "아니요, 하나만 남기고 분석합니다"),
@@ -177,7 +179,8 @@ def diagnose(
 
     inputs = [
         c["name"] for c in columns
-        if c["role"] in ("input", "date") and c["name"] != chosen and c["name"] not in pii and c["name"] not in plan["exclude"]
+        if c["role"] in ("input", "date") and c["name"] != chosen
+        and c["name"] not in pii and c["name"] not in plan["exclude"]
     ]  # fmt: skip
     if n < MIN_ROWS:
         r.find(
@@ -300,7 +303,8 @@ def _step_read(r: _Report, info: dict[str, Any]) -> None:
     if info.get("header_guess"):
         r.find(
             1, "header_guess", "caution",
-            f"첫 줄({info['header_guess']})을 숫자로 된 열 이름으로 보고 읽었습니다. 자료의 첫 행이라면 제목 줄을 넣어 다시 올려 주세요.",
+            f"첫 줄({info['header_guess']})을 숫자로 된 열 이름으로 "
+            "보고 읽었습니다. 자료의 첫 행이라면 제목 줄을 넣어 다시 올려 주세요.",
         )  # fmt: skip
     if info.get("unit_row"):
         r.find(1, "unit_row", "info", f"제목 아래 단위 줄({info['unit_row']})은 자료에서 뺐습니다.")
@@ -314,7 +318,8 @@ def _step_read(r: _Report, info: dict[str, Any]) -> None:
     if info.get("merged_numbers"):
         r.find(
             1, "merged_numbers", "caution",
-            f"합쳐진 칸 {info['merged_numbers']:,}곳은 숫자입니다. 여러 행의 합계를 한 칸에 적은 것이면 값이 행마다 반복돼 실제보다 커집니다.",
+            f"합쳐진 칸 {info['merged_numbers']:,}곳은 숫자입니다. "
+            "여러 행의 합계를 한 칸에 적은 것이면 값이 행마다 반복돼 실제보다 커집니다.",
             "합계라면 행별 값으로 나눠 적어 다시 올려 주세요.",
         )  # fmt: skip
     if info.get("renamed_columns"):
@@ -385,7 +390,8 @@ def _ask_names(r: _Report, df: pd.DataFrame, pii: dict[str, str]) -> dict[str, s
         if 0 < distinct <= 50 and distinct * 3 <= len(df) and not mixed:
             answer = r.ask(
                 f"pii:{name}", f"'{name}' 은(는) 개인의 {kind}인가요?",
-                f"값 {distinct}가지가 반복됩니다. {kind}처럼 보여 가리고 분석에서 뺐습니다. 직급·지역 같은 분류 값이면 알려 주세요.",
+                f"값 {distinct}가지가 반복됩니다. {kind}처럼 보여 "
+                "가리고 분석에서 뺐습니다. 직급·지역 같은 분류 값이면 알려 주세요.",
                 [("personal", "네, 개인정보입니다(뺍니다)"), ("keep", "아니요, 분류 값입니다(분석에 씁니다)")],
                 blocking=False, default="personal",
             )  # fmt: skip
@@ -407,7 +413,8 @@ def _ask_columns(r: _Report, columns: list[dict[str, Any]], plan: dict[str, Any]
         if len(names) > 3:
             answer = r.ask(
                 f"codes:{v:g}", f"열 {len(names)}개에 나오는 {v:g} 은(는) 실제 값인가요, '무응답' 표시인가요?",
-                f"{_names(names)} 에서 다른 값과 떨어져 {v:g} 만 반복됩니다. 무응답인데 숫자로 쓰면 평균과 관계가 틀어집니다.",
+                f"{_names(names)} 에서 다른 값과 떨어져 {v:g} "
+                "만 반복됩니다. 무응답인데 숫자로 쓰면 평균과 관계가 틀어집니다.",
                 [("missing", "모두 무응답·해당 없음 표시입니다"), ("real", "모두 실제 값입니다"), (UNKNOWN, "모름")],
                 blocking=True, unknown_ok="빈 값으로 보고 진행합니다.",
             )  # fmt: skip
@@ -440,7 +447,9 @@ def _ask_columns(r: _Report, columns: list[dict[str, Any]], plan: dict[str, Any]
             answer = r.ask(
                 f"unit:{name}", f"'{name}' 에 단위가 섞여 있습니다. 어떻게 할까요?",
                 f"{shown}. 단위가 다르면 숫자 크기를 비교할 수 없습니다.",
-                [("exclude", "이 열을 빼고 분석합니다"), ("text", "글자 그대로 둡니다"), (UNKNOWN, "모름 — 단위를 맞춰 다시 올리겠습니다")],
+                [("exclude", "이 열을 빼고 분석합니다"),
+                 ("text", "글자 그대로 둡니다"),
+                 (UNKNOWN, "모름 — 단위를 맞춰 다시 올리겠습니다")],
                 blocking=True,
             )  # fmt: skip
             if answer == "exclude":
@@ -492,13 +501,16 @@ def _ask_row_unit(
     if hidden:
         r.find(
             2, "hidden_entity", "strong",
-            f"{_names(hidden['columns'])} 값이 몇 행씩 함께 이어집니다({hidden['runs']:,}묶음). 같은 대상을 여러 번 적은 기록일 수 있습니다.",
+            f"{_names(hidden['columns'])} 값이 몇 행씩 함께 "
+            f"이어집니다({hidden['runs']:,}묶음). 같은 대상을 여러 번 적은 기록일 수 있습니다.",
             columns=hidden["columns"],
         )  # fmt: skip
         answer = r.ask(
             "hidden_entity", "이어진 행들이 같은 사람·설비의 반복 기록인가요?",
             "그렇다면 대상을 구별하는 번호 열이 있어야 바르게 평가할 수 있습니다.",
-            [("separate", "아니요, 행마다 다른 대상입니다"), ("repeated", "네, 같은 대상의 반복 기록입니다"), (UNKNOWN, "모름")],
+            [("separate", "아니요, 행마다 다른 대상입니다"),
+             ("repeated", "네, 같은 대상의 반복 기록입니다"),
+             (UNKNOWN, "모름")],
             blocking=True,
         )  # fmt: skip
         if answer == "repeated":
@@ -528,7 +540,8 @@ def _ask_row_unit(
         if target and (work.groupby(name)[target].nunique() <= 1).mean() >= 0.99:
             r.find(
                 7, "target_per_entity", "strong",
-                f"'{target}' 값이 '{name}' 마다 하나로 정해져 있습니다. 실제 사례 수는 행 수보다 적습니다.", columns=[name],
+                f"'{target}' 값이 '{name}' 마다 하나로 "
+                "정해져 있습니다. 실제 사례 수는 행 수보다 적습니다.", columns=[name],
             )  # fmt: skip
         if answer in ("new", "same"):
             plan["group_column"], plan["group_purpose"] = name, answer
@@ -576,7 +589,9 @@ def _ask_row_unit(
         answer = r.ask(
             "wide_years", "연도가 열로 펼쳐져 있습니다. 이대로 분석할까요?",
             f"{_names(years)} 열은 같은 값을 해마다 적은 것으로 보입니다.",
-            [("keep", "네, 지난 연도들로 다른 열을 예측합니다"), ("reshape", "아니요, 한 행에 한 해씩 바꿔 다시 올리겠습니다"), (UNKNOWN, "모름")],
+            [("keep", "네, 지난 연도들로 다른 열을 예측합니다"),
+             ("reshape", "아니요, 한 행에 한 해씩 바꿔 다시 올리겠습니다"),
+             (UNKNOWN, "모름")],
             blocking=True,
         )  # fmt: skip
         r.find(2, "wide_years", "caution", f"연도가 열로 펼쳐져 있습니다({_names(years)}).")
@@ -716,7 +731,8 @@ def _step_target(
     if order["few_runs"] is not None:
         answer = r.ask(
             "independent", f"이어진 '{target}' 구간은 각각 별개의 사건인가요?",
-            f"같은 값이 한 덩어리로 길게 이어지고, 적은 쪽은 {order['few_runs']}덩어리뿐입니다. 한 덩어리가 사건 하나라면 배울 사례가 {order['few_runs']}건인 셈입니다.",
+            f"같은 값이 한 덩어리로 길게 이어지고, 적은 쪽은 {order['few_runs']}덩어리뿐입니다. "
+            f"한 덩어리가 사건 하나라면 배울 사례가 {order['few_runs']}건인 셈입니다.",
             [("rows", "행마다 별개의 사건입니다"), ("runs", "한 덩어리가 사건 하나입니다"), (UNKNOWN, "모름")],
             blocking=order["few_runs_sure"], default=None if order["few_runs_sure"] else "rows",
         )  # fmt: skip
@@ -745,7 +761,8 @@ def _step_target(
     group = plan.get("group_column")
     if group or order["ordered"]:
         r.assumptions.append(
-            "학습·평가 단계는 아직 행을 무작위로 나눕니다. 대상이나 시간이 이어지는 자료라 점수가 실제보다 높게 나올 수 있습니다."
+            "학습·평가 단계는 아직 행을 무작위로 나눕니다. 대상이나 "
+            "시간이 이어지는 자료라 점수가 실제보다 높게 나올 수 있습니다."
         )
     return kept, out
 
@@ -755,7 +772,9 @@ def _ask_leak(r: _Report, column: str, score: float | None, kind: str) -> None:
         f"leak:{column}", f"'{column}' 은(는) 예측하기 전에 이미 아는 값인가요?",
         "이 열 하나로 답을 거의 맞힙니다. 답이 나온 뒤에 적힌 값이면 실제로는 쓸 수 없습니다."
         + (f" (맞힌 정도 {score:.0%})" if score is not None else ""),
-        [("known", "네, 미리 알 수 있습니다"), ("later", "아니요 — 빼고 분석합니다"), (UNKNOWN, "모름 — 빼고 분석합니다")],
+        [("known", "네, 미리 알 수 있습니다"),
+         ("later", "아니요 — 빼고 분석합니다"),
+         (UNKNOWN, "모름 — 빼고 분석합니다")],
         blocking=kind == "classification", default=None if kind == "classification" else "known",
         unknown_ok="예측 시점을 확인할 때까지 이 열을 빼고 진행합니다.",
     )  # fmt: skip
@@ -781,7 +800,9 @@ def _ask_extra(r: _Report, q: dict[str, Any], plan: dict[str, Any], by_name: dic
         return
     answer = r.ask(
         f"agent:{column}", str(q["title"]), str(q["why"]),
-        [("keep", "문제 없습니다 — 그대로 씁니다"), ("exclude", "이 열을 빼고 분석합니다"), (UNKNOWN, "모름 — 빼고 분석합니다")],
+        [("keep", "문제 없습니다 — 그대로 씁니다"),
+         ("exclude", "이 열을 빼고 분석합니다"),
+         (UNKNOWN, "모름 — 빼고 분석합니다")],
         blocking=bool(q.get("blocking")), default=None if q.get("blocking") else "keep",
         unknown_ok="확인할 때까지 이 열을 빼고 진행합니다.",
     )  # fmt: skip

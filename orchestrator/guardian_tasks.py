@@ -71,9 +71,9 @@ def _analysis_active() -> bool:
     TTL 만료로 비정상 종료 시에도 자동 해제 → guardian 이 영구 차단되지 않는다.
     """
     try:
-        from orchestrator.runner import _get_redis
+        from orchestrator.runner import get_redis
 
-        return bool(_get_redis().exists("ada:analysis_active"))
+        return bool(get_redis().exists("ada:analysis_active"))
     except Exception:  # noqa: BLE001
         return False
 

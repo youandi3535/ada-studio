@@ -39,7 +39,8 @@ state.category_extras["tabular"]["calibration"] = {
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import matplotlib  # noqa: WPS433
 
@@ -353,11 +354,11 @@ def apply_calibration(state: Any, raw_proba: Any) -> Any:
         except Exception as exc:
             logger.debug("calibrator_download_failed: %s → fallback 재학습 시도", exc)
 
-    # 경로 2: val 데이터로 재학습 (output_extras._try_reload_model_and_data 활용)
+    # 경로 2: val 데이터로 재학습 (output_extras.reload_model_and_data 활용)
     try:
-        from agents.handlers.tabular.output_extras import _try_reload_model_and_data
+        from agents.handlers.tabular.output_extras import reload_model_and_data
 
-        reload = _try_reload_model_and_data(state)
+        reload = reload_model_and_data(state)
         if reload is None:
             return raw
         model_obj, X_val, y_val = reload
@@ -406,9 +407,9 @@ def calibrate(state: Any) -> dict[str, Any]:
         return _skipped_result("baseline_skip")
 
     # 가드 4: 모델 + 데이터 재로드
-    from agents.handlers.tabular.output_extras import _try_reload_model_and_data
+    from agents.handlers.tabular.output_extras import reload_model_and_data
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return _skipped_result("model_reload_failed")
 
@@ -515,7 +516,7 @@ def _build_reliability_chart(
         import matplotlib.pyplot as plt
         import numpy as np
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         model_name = (getattr(state, "best_model", None) or {}).get("model_name", "모델")
 
@@ -537,13 +538,13 @@ def _build_reliability_chart(
         ax.plot([0, 1], [0, 1], "k--", lw=1, alpha=0.6, label="완벽 보정")
 
         # raw
-        raw_x = [x for x, c in zip(raw_data["bin_centers"], raw_data["bin_count"]) if c > 0]
-        raw_y = [y for y, c in zip(raw_data["bin_actual"], raw_data["bin_count"]) if c > 0]
+        raw_x = [x for x, c in zip(raw_data["bin_centers"], raw_data["bin_count"], strict=False) if c > 0]
+        raw_y = [y for y, c in zip(raw_data["bin_actual"], raw_data["bin_count"], strict=False) if c > 0]
         ax.plot(raw_x, raw_y, "o-", color="#dc2626", lw=2, label=f"보정 전 (ECE={ece_before:.3f})")
 
         # calibrated
-        cal_x = [x for x, c in zip(cal_data["bin_centers"], cal_data["bin_count"]) if c > 0]
-        cal_y = [y for y, c in zip(cal_data["bin_actual"], cal_data["bin_count"]) if c > 0]
+        cal_x = [x for x, c in zip(cal_data["bin_centers"], cal_data["bin_count"], strict=False) if c > 0]
+        cal_y = [y for y, c in zip(cal_data["bin_actual"], cal_data["bin_count"], strict=False) if c > 0]
         ax.plot(
             cal_x,
             cal_y,

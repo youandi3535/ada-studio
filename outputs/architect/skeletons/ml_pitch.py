@@ -51,7 +51,7 @@ from outputs.architect.plan import (
     SlideSpec,
     VisualSpec,
 )
-from outputs.architect.skeleton_helpers import (
+from outputs.architect.slide_builders import (
     auto_label as _auto_label,
     build_derived_features_slide as _build_derived_features_slide,
     build_eda_placeholder as _build_eda_placeholder,

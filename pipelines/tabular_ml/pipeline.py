@@ -135,10 +135,11 @@ class TabularMLPipeline(BasePipeline):
         순차 학습하던 병목 해소. RF/XGB/LGB/CB 가 서로 독립적이라 동시 학습 가능.
 
         Args:
-            X_train, y_train : 학습 데이터
-            specs            : [{"model_name": str, "params": dict}, ...]
+            X_train: 학습 입력
+            y_train: 학습 정답
+            specs: [{"model_name": str, "params": dict}, ...]
                                순차 호출 시 동일한 단위 입력.
-            n_jobs           : joblib 워커 수. -1 면 가용 CPU 전체. 기본 -1.
+            n_jobs: joblib 워커 수. -1 면 가용 CPU 전체. 기본 -1.
 
         Returns:
             [{"model_name": str, "params": dict, "model": fitted_obj, "error": str | None}, ...]
@@ -270,7 +271,7 @@ class TabularMLPipeline(BasePipeline):
                 unique_y = sorted(set(y_val.tolist() if hasattr(y_val, "tolist") else list(y_val)))
                 if len(unique_y) > 2:
                     per_class = f1_score(y_val, y_pred, average=None, zero_division=0)
-                    metrics["val_f1_per_class"] = {str(c): float(v) for c, v in zip(unique_y, per_class)}
+                    metrics["val_f1_per_class"] = {str(c): float(v) for c, v in zip(unique_y, per_class, strict=False)}
             except Exception:
                 pass
 
@@ -405,7 +406,7 @@ class TabularMLPipeline(BasePipeline):
     ) -> dict[str, Any]:
         """fold 별 모든 metric + mean + std 반환.
 
-        Returns
+        Returns:
         -------
         dict
             {

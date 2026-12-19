@@ -47,7 +47,7 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
             return None, None
         uniq = pd.Series(values.unique())
         parsed = pd.to_datetime(uniq.astype("int64").astype(str), format="%Y%m%d", errors="coerce")
-        return (s.map(dict(zip(uniq, parsed))), None) if parsed.notna().mean() >= 0.99 else (None, None)
+        return (s.map(dict(zip(uniq, parsed, strict=False))), None) if parsed.notna().mean() >= 0.99 else (None, None)
     uniq = pd.Series(values.unique(), dtype=object).astype(str).str.strip()
     head = uniq.head(2000)
     issue, day_first = None, False
@@ -72,7 +72,7 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
         parsed = parsed.dt.tz_localize(None)
     if parsed.notna().mean() < 0.95:
         return None, None
-    lookup = dict(zip(values.unique(), parsed))
+    lookup = dict(zip(values.unique(), parsed, strict=False))
     return pd.to_datetime(s.map(lookup), errors="coerce"), issue
 
 

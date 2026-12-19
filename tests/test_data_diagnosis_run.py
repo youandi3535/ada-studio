@@ -42,7 +42,7 @@ def redis(monkeypatch):
     from agents.base import BaseAgent
 
     r = _MemoryRedis()
-    monkeypatch.setattr(runner, "_get_redis", lambda: r)
+    monkeypatch.setattr(runner, "get_redis", lambda: r)
 
     async def nothing(*a, **k):
         return None

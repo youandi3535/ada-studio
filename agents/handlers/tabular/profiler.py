@@ -104,10 +104,10 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
             from numpy.linalg import LinAlgError, inv
 
             try:
-                M = df[num_cols].fillna(0).corr().values
-                if not np.isnan(M).any():
-                    vif = np.diag(inv(M))
-                    extra["vif_top"] = {col: round(float(v), 2) for col, v in zip(num_cols, vif)}
+                corr_values = df[num_cols].fillna(0).corr().values
+                if not np.isnan(corr_values).any():
+                    vif = np.diag(inv(corr_values))
+                    extra["vif_top"] = {col: round(float(v), 2) for col, v in zip(num_cols, vif, strict=False)}
             except LinAlgError:
                 pass
 
@@ -318,7 +318,7 @@ def _compute_mutual_info_top(df: Any, target: str | None, top_k: int = 10) -> di
 
     # top_k 정렬
     pairs = sorted(
-        zip(feature_cols, mi.tolist()),
+        zip(feature_cols, mi.tolist(), strict=False),
         key=lambda kv: kv[1],
         reverse=True,
     )[:top_k]

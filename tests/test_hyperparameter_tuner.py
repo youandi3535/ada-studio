@@ -66,9 +66,9 @@ def test_tuner_fills_best_params(monkeypatch, base_state, titanic_df):
     # _load_xy 가 파일 저장소 를 우회하도록 monkeypatch
     async def _fake_load_xy(self, state):
         df = titanic_df
-        from agents.training_executor import _split_xy
+        from agents.training_executor import split_xy
 
-        return _split_xy(df, state.target_column)
+        return split_xy(df, state.target_column)
 
     monkeypatch.setattr(HyperparameterTunerAgent, "_load_xy", _fake_load_xy)
     # PipelineFactory 가 _DummyPipeline 을 반환하도록
@@ -96,9 +96,9 @@ def test_tuner_xgboost_populated(monkeypatch, base_state, titanic_df):
 
     async def _fake_load_xy(self, state):
         df = titanic_df
-        from agents.training_executor import _split_xy
+        from agents.training_executor import split_xy
 
-        return _split_xy(df, state.target_column)
+        return split_xy(df, state.target_column)
 
     monkeypatch.setattr(HyperparameterTunerAgent, "_load_xy", _fake_load_xy)
     from pipelines import factory as factory_mod
@@ -130,9 +130,9 @@ def test_executor_uses_best_params(monkeypatch, base_state, titanic_df):
     )
 
     # load_dataframe_from_state 직접 monkeypatch (파일 저장소 우회)
-    import agents.handlers.common.shared as shared_mod
+    import agents.handlers.table_and_chart_io as table_and_chart_io
 
-    monkeypatch.setattr(shared_mod, "load_dataframe_from_state", lambda state: titanic_df)
+    monkeypatch.setattr(table_and_chart_io, "load_dataframe_from_state", lambda state: titanic_df)
     from pipelines import factory as factory_mod
 
     monkeypatch.setattr(factory_mod.PipelineFactory, "create", staticmethod(lambda cat: _DummyPipeline()))

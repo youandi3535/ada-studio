@@ -12,7 +12,7 @@ from ada.core.state import PipelineState
 from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
 from agents.handlers import get_handler
-from agents.handlers.common.shared import load_dataframe_from_state
+from agents.handlers.table_and_chart_io import load_dataframe_from_state
 from tools.file_store import get_store
 
 # 전처리 plan step 이름 → 사용자 친화 한국어 라벨.
@@ -65,9 +65,9 @@ def _leakage_safe_fallback(df, plan, state):
         kind = None
         to_fn = None
         if cat.startswith("tabular"):
-            from agents.handlers.tabular.preprocessor import _transform_only as _to
+            from agents.handlers.tabular.preprocessor import transform_only
 
-            kind, to_fn = "tabular", _to
+            kind, to_fn = "tabular", transform_only
         else:
             ah = get_handler(cat, "apply_transform")
             if ah is not None:
@@ -258,7 +258,7 @@ class FeatureEngineerAgent(BaseAgent):
                             cat_extras = dict(extras.get(cat_key, {}))
                             split_meta = dict(cat_extras.get("leakage_safe_split") or {})
                             split_meta["train_row_count_for_reorder"] = n_tr
-                            # val_row_count 도 기록해야 _leakage_split_bounds 가
+                            # val_row_count 도 기록해야 leakage_split_bounds 가
                             #   경계를 완성(둘 다 필요)한다. 누락 시 None → 무작위 재분할 누수 폴백.
                             split_meta["val_row_count"] = n_val
                             cat_extras["leakage_safe_split"] = split_meta

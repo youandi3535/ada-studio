@@ -140,9 +140,9 @@ class TestSmoteResample:
     def test_smote_applied_on_imbalanced(self, tab_state):
         """불균형 데이터(minority=10, majority=90) + gate 통과 → 행 수 증가."""
         try:
-            from imblearn.over_sampling import SMOTE as _SMOTE
+            from imblearn.over_sampling import SMOTE
 
-            _SMOTE(random_state=0).fit_resample([[0], [1]], [0, 1])
+            SMOTE(random_state=0).fit_resample([[0], [1]], [0, 1])
         except Exception:
             pytest.skip("imblearn version incompatible with installed sklearn")
 
@@ -691,7 +691,7 @@ class TestApplySplitLeakageGuard:
 
         profiler 가 id_like 를 감지해도 실행 핸들러가 없어
         PassengerId 류 PK 가 모델·SHAP 에 남던 결함의 회귀 방지. 핸들러가
-        apply()(train)·_transform_only(val/test) 양쪽에서 동일 컬럼을 제거해야 한다.
+        apply()(train)·transform_only(val/test) 양쪽에서 동일 컬럼을 제거해야 한다.
         """
         from agents.handlers.tabular.preprocessor import apply_split
 

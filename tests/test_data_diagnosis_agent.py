@@ -10,7 +10,7 @@ import pytest
 
 from ada.core.state import PipelineState
 from agents.data_diagnosis_agent import DataDiagnosisAgent, saved_diagnosis
-from agents.handlers.common.shared import load_dataframe_from_state
+from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
 JOB = "00000000-0000-0000-0000-0000000000d1"
 
@@ -23,7 +23,7 @@ def _no_redis(monkeypatch):
     def off():
         raise ConnectionError("redis off")
 
-    monkeypatch.setattr(runner, "_get_redis", off)
+    monkeypatch.setattr(runner, "get_redis", off)
 
 
 def _frame(n=900):

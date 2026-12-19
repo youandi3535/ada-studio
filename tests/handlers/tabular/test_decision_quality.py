@@ -226,12 +226,12 @@ def _build_decisions(df: pd.DataFrame, target: str) -> dict[str, Any]:
     # selector 호출
     selector_result = selector_mod.score(state, recipes=[])
     # proposer.g2 호출
-    g2_result = proposer_mod.g2(state)
+    proposals = proposer_mod.g2(state)
     return {
         "archetype_primary": (profile_extra.get("archetype") or {}).get("primary"),
         "selector_top3": selector_result["top3"],
         "selector_archetype": selector_result.get("archetype", {}),
-        "proposer_g2_top": (g2_result[0] if g2_result else {}).get("title"),
+        "proposer_top": (proposals[0] if proposals else {}).get("title"),
     }
 
 
@@ -273,10 +273,10 @@ def _audit(decisions: dict[str, Any], expected_archetype: str) -> tuple[int, int
     proposer_rec = expected.get("proposer_recommends_category")
     if proposer_rec:
         total += 1
-        if decisions["proposer_g2_top"] == proposer_rec:
+        if decisions["proposer_top"] == proposer_rec:
             matched += 1
         else:
-            missed.append(f"proposer_recommends_category: expected={proposer_rec}, got={decisions['proposer_g2_top']}")
+            missed.append(f"proposer_recommends_category: expected={proposer_rec}, got={decisions['proposer_top']}")
 
     return matched, total, missed
 

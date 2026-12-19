@@ -217,9 +217,9 @@ def test_call_extras_rejects_non_dict_return(monkeypatch):
 
 # ----- ★T-13) "build" capability 자동 등록 (P1 보강 검증) -----------------------
 def test_auto_register_includes_build_capability():
-    """_auto_register_from_module 이 'build' 키워드도 자동 등록 — base.py 의
+    """register_module_capabilities 이 'build' 키워드도 자동 등록 — base.py 의
     get_handler(.., 'build') 가 monkeypatch 외에서도 작동하도록 보장."""
-    from agents.handlers._base import HANDLER_REGISTRY, _auto_register_from_module
+    from agents.handlers._base import HANDLER_REGISTRY, register_module_capabilities
 
     # 임시 모듈처럼 동작하는 stub
     class FakeModule:
@@ -231,7 +231,7 @@ def test_auto_register_includes_build_capability():
 
     saved = HANDLER_REGISTRY.get("tabular_ml", {}).copy()
     try:
-        _auto_register_from_module("tabular_ml", FakeModule)
+        register_module_capabilities("tabular_ml", FakeModule)
         # build / assets 둘 다 등록되어야 함
         assert "build" in HANDLER_REGISTRY.get("tabular_ml", {}), (
             "P1 보강 누락: 'build' capability 가 _auto_register 에 없음"

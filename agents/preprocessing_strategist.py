@@ -61,7 +61,7 @@ _STEP_DESC: dict[str, str] = {
 }
 
 
-def _plan_to_insights(plan: list, profile: dict | None) -> list[str]:
+def plan_to_insights(plan: list, profile: dict | None) -> list[str]:
     """preprocessing plan 의 각 step 을 사용자 친화 자연어 인사이트로 변환.
 
     G2 의 eda_insights 와 동일 패턴 — 'prefix: 내용' 형식. frontend 가 prefix 별 그룹화.
@@ -271,7 +271,7 @@ class PreprocessingStrategistAgent(BaseAgent):
                 #   job_id+key="g3_insights" 로 교체 publish(best-effort), 게이트 직전 drain 회수.
                 #   윤색은 모달 표시용 설명일 뿐 preprocessing_plan(다음 단계 입력)과 무관.
                 plan, rationale, leakage_risks = await self._generate_plan(state)
-                plan_insights = _plan_to_insights(plan, state.data_profile or {})
+                plan_insights = plan_to_insights(plan, state.data_profile or {})
                 self._spawn_insight_polish(
                     list(plan_insights),
                     backend="ollama",

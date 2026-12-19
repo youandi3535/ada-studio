@@ -177,16 +177,16 @@ class HyperparameterTunerAgent(BaseAgent):
     async def _load_xy(self, state: PipelineState):
         """train+val 까지만 CV 사용 (test 격리). 메타 없으면 전체 폴백."""
         try:
-            from agents.handlers.common.shared import load_dataframe_from_state
+            from agents.handlers.table_and_chart_io import load_dataframe_from_state
             from agents.training_executor import (
-                _leakage_split_bounds,
-                _split_xy,
+                leakage_split_bounds,
+                split_xy,
             )
 
             df = load_dataframe_from_state(state)
             target_col = state.target_column
-            X, y = _split_xy(df, target_col)
-            bounds = _leakage_split_bounds(state)
+            X, y = split_xy(df, target_col)
+            bounds = leakage_split_bounds(state)
             if bounds is not None:
                 cut = bounds[0] + bounds[1]
                 if 0 < cut <= len(X):

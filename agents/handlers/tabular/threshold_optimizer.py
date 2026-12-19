@@ -193,7 +193,6 @@ def find_recall_min(
     cost_matrix: dict[str, float] | None = None,
 ) -> dict[str, Any] | None:
     """recall-min — recall ≥ target 조건에서 precision 최대. 달성 불가면 None."""
-
     grid = _grid()
     feasible: list[tuple[float, dict[str, float]]] = []
     for t in grid:
@@ -240,13 +239,13 @@ def _get_calibrated_proba(model_obj: Any, X_val: Any, y_val: Any, state: Any) ->
         return proba
 
     try:
-        from agents.handlers.tabular import calibration as _cal_mod
+        from agents.handlers.tabular import calibration
 
         y_arr = np.asarray(y_val).astype(float)
         if method == "platt":
-            calibrator = _cal_mod.fit_platt(y_arr, proba)
+            calibrator = calibration.fit_platt(y_arr, proba)
         elif method == "isotonic":
-            calibrator = _cal_mod.fit_isotonic(y_arr, proba)
+            calibrator = calibration.fit_isotonic(y_arr, proba)
         else:
             return proba
         return calibrator(proba)
@@ -296,9 +295,9 @@ def optimize_thresholds(
         return _skipped_result("regression_not_supported")
 
     # 모델 + 데이터 재로드
-    from agents.handlers.tabular.output_extras import _try_reload_model_and_data
+    from agents.handlers.tabular.output_extras import reload_model_and_data
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return _skipped_result("model_reload_failed")
 
@@ -375,7 +374,7 @@ def _build_strategy_chart(y_true: Any, y_proba: Any, strategies: dict[str, Any],
         import matplotlib.pyplot as plt
         from sklearn.metrics import precision_recall_curve
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         prec, rec, thr = precision_recall_curve(y_true, y_proba)
         # precision_recall_curve 는 thr 가 prec/rec 보다 1 짧음 — 마지막 점 보정

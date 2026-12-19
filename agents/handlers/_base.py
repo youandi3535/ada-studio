@@ -37,7 +37,7 @@ def get_handler(category: str, capability: str) -> Callable[..., Any] | None:
     return HANDLER_REGISTRY.get(category, {}).get(capability)
 
 
-def _auto_register_from_module(category: str, module: Any) -> None:
+def register_module_capabilities(category: str, module: Any) -> None:
     """모듈에 있는 기능 함수(아래 capabilities 이름)를 카테고리 핸들러에 자동 등록.
 
     'build' 가 필요한 이유 — outputs/base.py 의 _call_extras 가

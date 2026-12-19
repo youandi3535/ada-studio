@@ -1,4 +1,4 @@
-"""agents.handlers.tabular.diagnostics — 정형 진단 차트.
+"""agents.handlers.tabular.model_diagnostic_charts — 정형 진단 차트.
 
 해석성·설명가능성 보강을 위한 진단 차트 3종을 한 모듈에 모음.
 output_extras 가 점점 비대해지는 걸 막고, 진단 코드만 분리 테스트 가능하게 함.
@@ -74,9 +74,9 @@ def permutation_importance_chart(state: Any) -> str | None:
     if n_rows and n_rows > _PERMUTATION_MAX_ROWS:
         return None
 
-    from agents.handlers.tabular.output_extras import _try_reload_model_and_data
+    from agents.handlers.tabular.output_extras import reload_model_and_data
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return None
 
@@ -85,7 +85,7 @@ def permutation_importance_chart(state: Any) -> str | None:
         import numpy as np
         from sklearn.inspection import permutation_importance
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         model_obj, X_val, y_val = reload
         is_clf = _is_classification_from_state(state)
@@ -152,9 +152,9 @@ def pdp_chart(state: Any) -> str | None:
     if not _common_guards(state):
         return None
 
-    from agents.handlers.tabular.output_extras import _try_reload_model_and_data
+    from agents.handlers.tabular.output_extras import reload_model_and_data
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return None
 
@@ -163,7 +163,7 @@ def pdp_chart(state: Any) -> str | None:
         import numpy as np
         from sklearn.inspection import PartialDependenceDisplay
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         model_obj, X_val, y_val = reload
 
@@ -253,9 +253,9 @@ def qq_plot_chart(state: Any) -> str | None:
     if not _common_guards(state):
         return None
 
-    from agents.handlers.tabular.output_extras import _try_reload_model_and_data
+    from agents.handlers.tabular.output_extras import reload_model_and_data
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return None
 
@@ -263,7 +263,7 @@ def qq_plot_chart(state: Any) -> str | None:
         import matplotlib.pyplot as plt
         import numpy as np
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         model_obj, X_val, y_val = reload
         y_pred = model_obj.predict(X_val)
@@ -271,10 +271,10 @@ def qq_plot_chart(state: Any) -> str | None:
 
         # 정규성 검증: scipy.stats.probplot 사용 (scipy 는 test.txt 의존성)
         try:
-            from scipy import stats as _stats
+            from scipy import stats
 
             fig, ax = plt.subplots(figsize=(6.5, 5), dpi=100)
-            _stats.probplot(residuals, dist="norm", plot=ax)
+            stats.probplot(residuals, dist="norm", plot=ax)
             # probplot 의 기본 색을 본 프로젝트 톤으로 살짝 조정
             ax.get_lines()[0].set_markersize(4)
             ax.get_lines()[0].set_color("#2563eb")

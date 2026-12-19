@@ -1,4 +1,4 @@
-"""outputs.architect.skeleton_helpers — 공통 슬라이드 헬퍼.
+"""outputs.architect.slide_builders — 공통 슬라이드 헬퍼.
 
 ml_pitch skeleton 이 사용하는 generic 빌더·포매터·텍스트 헬퍼 모음.
 

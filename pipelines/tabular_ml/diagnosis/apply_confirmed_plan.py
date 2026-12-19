@@ -1,7 +1,7 @@
 """확정된 해석(plan)을 표에 적용한다.
 
 진단이 본 표와 이후 단계가 학습하는 표가 달라지면 판정이 무의미해지므로,
-원본을 읽는 곳(``agents.handlers.common.shared.load_dataframe_from_state``)은 모두 이 함수를 거친다.
+원본을 읽는 곳(``agents.handlers.table_and_chart_io.load_dataframe_from_state``)은 모두 이 함수를 거친다.
 """
 
 from __future__ import annotations

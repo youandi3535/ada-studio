@@ -53,9 +53,9 @@ def _mark_analysis_active(ttl: int = 300) -> None:
     막고, 분석 종료 후엔 ttl 경과 시 자동 해제(guardian 주기 작업 재개). 실패는 무시(분석 영향 0).
     """
     try:
-        from orchestrator.runner import _get_redis
+        from orchestrator.runner import get_redis
 
-        _get_redis().set("ada:analysis_active", "1", ex=ttl)
+        get_redis().set("ada:analysis_active", "1", ex=ttl)
     except Exception:  # noqa: BLE001
         pass
 
@@ -1082,9 +1082,9 @@ class BaseAgent(abc.ABC):
             if status is not None and status_key:
                 payload[status_key] = status
             try:
-                from orchestrator.runner import publish_stage_partial as _psp
+                from orchestrator.runner import publish_stage_partial
 
-                _psp(job_id, payload)
+                publish_stage_partial(job_id, payload)
             except Exception:  # noqa: BLE001
                 pass
 

@@ -63,8 +63,7 @@ ADA 의 tabular 핸들러는 다음 honest 분석 체인을 제공합니다:
 | `explainability.py` | `explain(state)` | TreeExplainer / LinearExplainer / KernelExplainer 자동 |
 | `calibration.py` | `calibrate(state)` | ECE + Platt/Isotonic K-fold CV honest 평가 |
 | `threshold_optimizer.py` | `optimize_thresholds(state)` | 4 전략 grid search + cost-sensitive |
-| `diagnostics.py` | `permutation_importance_chart`, `pdp_chart`, `qq_plot_chart` | 진단 차트 3 종 |
-| `_class_weight_adapters.py` | `to_sklearn/xgboost/...` | backbone 별 class weight 변환 |
+| `model_diagnostic_charts.py` | `permutation_importance_chart`, `pdp_chart`, `qq_plot_chart` | 진단 차트 3 종 |
 
 ---
 
@@ -206,7 +205,7 @@ insight 가 톤 조절 (`< 0.5` 인용 생략, `0.5~0.8` 추정 톤, `≥ 0.8` �
 ```
 tests/handlers/tabular/
 ├── conftest.py
-├── test_smoke.py                       (2)   — 핸들러 등록 검증
+├── test_handler_registration.py        (2)   — 핸들러 등록 검증
 ├── test_e2e.py                         (5)   — Titanic·Iris·Adult E2E
 ├── test_profiler.py                    (23)  — 신호 6 종
 ├── test_preprocessor.py                (57)  — 15 transforms + 누수 가드

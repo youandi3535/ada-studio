@@ -9,9 +9,76 @@ from typing import Any
 
 from ada.core.logger import get_logger
 from agents.handlers import get_handler
-from agents.handlers.common.shared import basic_dataframe_profile
 
 log = get_logger("data_profile_and_card")
+
+
+def basic_dataframe_profile(df: Any, *, target_column: str | None) -> dict[str, Any]:
+    """표의 기본 요약 — n_rows, n_cols, dtypes, missing, cardinality, memory."""
+    import numpy as np
+    import pandas as pd
+
+    n_rows = int(len(df))
+    n_cols = int(df.shape[1])
+    dtypes = {c: str(t) for c, t in df.dtypes.items()}
+    missing = {c: float(df[c].isnull().mean()) for c in df.columns}
+    cardinality = {c: int(df[c].nunique(dropna=True)) for c in df.columns}
+    memory_mb = float(df.memory_usage(deep=True).sum()) / (1024**2)
+
+    numeric_stats: dict[str, dict[str, float]] = {}
+    num_df = df.select_dtypes(include=[np.number])
+    if not num_df.empty:
+        desc = num_df.describe(percentiles=[0.25, 0.5, 0.75]).to_dict()
+        for c, stats in desc.items():
+            numeric_stats[c] = {k: float(v) for k, v in stats.items() if v is not None and not pd.isna(v)}
+
+    # date_col: datetime dtype 우선, 없으면 컬럼명 휴리스틱
+    _time_kws = ("date", "time", "ts", "timestamp", "일자", "시각", "날짜")
+    date_col: str | None = None
+    for _c in df.columns:
+        if df[_c].dtype.kind == "M":
+            date_col = str(_c)
+            break
+    if date_col is None:
+        for _c in df.columns:
+            if any(tok in str(_c).lower() for tok in _time_kws):
+                date_col = str(_c)
+                break
+
+    has_target = bool(target_column and target_column in df.columns)
+    target_dtype = str(df[target_column].dtype) if has_target else ""
+    class_distribution: dict[Any, float] = {}
+    if has_target:
+        try:
+            is_categorical_like = (
+                df[target_column].dtype.name in ("object", "category", "bool") or df[target_column].nunique() <= 50
+            )
+            if is_categorical_like:
+                vc = df[target_column].value_counts(dropna=False, normalize=True)
+                class_distribution = {str(k): float(v) for k, v in vc.items()}
+        except Exception:
+            pass
+
+    sample_rows = df.head(5).fillna("").to_dict(orient="records")
+    sample_rows = [
+        {k: (v if isinstance(v, (str, int, float, bool)) else str(v)) for k, v in row.items()} for row in sample_rows
+    ]
+
+    return {
+        "rows": n_rows,
+        "cols": n_cols,
+        "columns": list(map(str, df.columns)),
+        "dtypes": dtypes,
+        "missing": missing,
+        "numeric_stats": numeric_stats,
+        "cardinality": cardinality,
+        "memory_mb": memory_mb,
+        "sample_rows": sample_rows,
+        "has_target": has_target,
+        "target_dtype": target_dtype,
+        "class_distribution": class_distribution,
+        "date_col": date_col,
+    }
 
 
 def build_profile_and_card(df: Any, state: Any, domain: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:

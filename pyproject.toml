@@ -60,10 +60,6 @@ ignore = [
 "frontend/app.py" = ["E501"]                       # HTML·JS·CSS 문자열 (정적 파일로 분리하면 해제)
 "agents/personas.py" = ["E501"]                    # 에이전트 페르소나 프롬프트 (R-007)
 "outputs/pptx_rendering/llm_designer.py" = ["E501"]      # 디자이너 프롬프트
-# NY 영역은 NY 와 합의한 뒤 같은 규칙을 적용한다 (작업 충돌 방지).
-"agents/handlers/tabular/*" = ["N", "D", "PLW0603", "TID252", "UP", "B905", "SIM115", "E501"]
-"pipelines/tabular_ml/*" = ["N", "D", "PLW0603", "TID252", "UP", "B905", "SIM115", "E501"]
-"tests/handlers/tabular/*" = ["N", "D", "PLW0603", "TID252", "UP", "B905", "SIM115", "E501"]
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI 의 의존성 주입(Depends·File 등)은 기본 인자 자리에서 호출하는 것이 정상 사용법이다.

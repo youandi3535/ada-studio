@@ -171,7 +171,7 @@ def _params(model: str, task: str, seed: int = _SEED) -> dict:
     return {"random_state": seed}
 
 
-def _encode_Xy(df: pd.DataFrame, target: str):
+def _encode_features_and_target(df: pd.DataFrame, target: str):
     """범주형 one-hot + 수치 ndarray 반환."""
     y = df[target].to_numpy()
     X = pd.get_dummies(df.drop(columns=[target]), drop_first=True)
@@ -223,7 +223,7 @@ def run_scenario(name: str, *, model: str = "RandomForest", real: bool = False, 
             pass
 
     # S5 encode + split
-    X, y = _encode_Xy(df, target)
+    X, y = _encode_features_and_target(df, target)
     stratify = None
     if task == "classification" and pd.Series(y).value_counts().min() >= 2:
         stratify = y

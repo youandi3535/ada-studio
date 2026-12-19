@@ -11,7 +11,7 @@
   - 변경: val 통과했거나 마지막 재시도일 때만, best_model 을 train+val 에 재적합한
     뒤 봉인된 test 로 1회 평가해 passed 를 판정. 재시도 중(미통과·여유 있음)에는
     test 를 보지 않고 val 로만 판정해 test 불가침을 보장.
-  - test 경계는 agents.training_executor._leakage_split_bounds 가 반환하는
+  - test 경계는 agents.training_executor.leakage_split_bounds 가 반환하는
     (n_tr, n_val) 로 읽는다. parquet 행 순서는 [train | val | test].
     (해당 심볼이 아직 없거나 메타가 없으면 None → val 기반 2분할 폴백.)
 
@@ -121,15 +121,15 @@ def _read_leakage_bounds(state: Any) -> tuple[int, int] | None:
       - train+val 슬라이스 : [: n_tr + n_val]
       - test 슬라이스       : [n_tr + n_val :]
 
-    _leakage_split_bounds 심볼이 아직 없거나(ImportError) 메타가 없으면 None →
+    leakage_split_bounds 심볼이 아직 없거나(ImportError) 메타가 없으면 None →
     호출측은 test 격리를 건너뛰고 기존 val 기반 동작으로 폴백한다 (하위호환).
     """
     try:
-        from agents.training_executor import _leakage_split_bounds  # type: ignore
+        from agents.training_executor import leakage_split_bounds  # type: ignore
     except Exception:
         return None
     try:
-        bounds = _leakage_split_bounds(state)
+        bounds = leakage_split_bounds(state)
     except Exception:
         return None
     if not bounds:
@@ -184,9 +184,9 @@ def _compute_cv_stats_leakage_safe(state: Any, model_name: str, params: dict) ->
         import numpy as np  # noqa: WPS433
         from sklearn.model_selection import KFold, StratifiedKFold
 
-        from agents.handlers.common.shared import load_dataframe_from_state
+        from agents.handlers.table_and_chart_io import load_dataframe_from_state
         from agents.handlers.tabular.preprocessor import fit_transform_train_val
-        from agents.training_executor import _split_xy
+        from agents.training_executor import split_xy
         from pipelines.factory import PipelineFactory
 
         target = getattr(state, "target_column", None)
@@ -216,8 +216,8 @@ def _compute_cv_stats_leakage_safe(state: Any, model_name: str, params: dict) ->
             df_tr = df_raw.iloc[tr_idx].reset_index(drop=True)
             df_va = df_raw.iloc[val_idx].reset_index(drop=True)
             df_tr_proc, df_va_proc = fit_transform_train_val(df_tr, df_va, plan, state)
-            x_tr, y_tr = _split_xy(df_tr_proc, target)
-            x_va, y_va = _split_xy(df_va_proc, target)
+            x_tr, y_tr = split_xy(df_tr_proc, target)
+            x_va, y_va = split_xy(df_va_proc, target)
             if x_tr is None or x_va is None or len(x_tr) == 0 or len(x_va) == 0:
                 return {}  # 비정상 → 폴백
             model = pipeline.train(x_tr, y_tr, model_name=model_name, params=params or {})
@@ -266,8 +266,8 @@ def _compute_cv_stats(state: Any, model_name: str, params: dict) -> dict[str, An
     if _ls:
         return _ls
     try:
-        from agents.handlers.common.shared import load_dataframe_from_state
-        from agents.training_executor import _split_xy
+        from agents.handlers.table_and_chart_io import load_dataframe_from_state
+        from agents.training_executor import split_xy
         from pipelines.factory import PipelineFactory
 
         df = load_dataframe_from_state(state)
@@ -280,7 +280,7 @@ def _compute_cv_stats(state: Any, model_name: str, params: dict) -> dict[str, An
             if 0 < n_trval <= len(df):
                 df = df.iloc[:n_trval]
 
-        X, y = _split_xy(df, state.target_column)
+        X, y = split_xy(df, state.target_column)
         if X is None or y is None or len(X) == 0:
             return {}
 
@@ -319,8 +319,8 @@ def _compute_test_metrics(state: Any, model_name: str, params: dict) -> dict[str
     if bounds is None:
         return {}
     try:
-        from agents.handlers.common.shared import load_dataframe_from_state
-        from agents.training_executor import _split_xy
+        from agents.handlers.table_and_chart_io import load_dataframe_from_state
+        from agents.training_executor import split_xy
         from pipelines.factory import PipelineFactory
 
         n_tr, n_val = bounds
@@ -337,8 +337,8 @@ def _compute_test_metrics(state: Any, model_name: str, params: dict) -> dict[str
         if len(df_test) == 0:
             return {}
 
-        X_fit, y_fit = _split_xy(df_fit, state.target_column)
-        X_test, y_test = _split_xy(df_test, state.target_column)
+        X_fit, y_fit = split_xy(df_fit, state.target_column)
+        X_test, y_test = split_xy(df_test, state.target_column)
         if X_fit is None or y_fit is None or len(X_fit) == 0:
             return {}
         if X_test is None or y_test is None or len(X_test) == 0:

@@ -189,7 +189,7 @@ class ExplainabilityAgent(BaseAgent):
         # ── 2) 데이터 로드 — 학습과 동일한 전처리 데이터 우선(피처공간 일치의 핵심) ──
         df = None
         try:
-            from agents.handlers.common.shared import load_dataframe_from_state
+            from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
             df = load_dataframe_from_state(state)
         except Exception as e:  # noqa: BLE001

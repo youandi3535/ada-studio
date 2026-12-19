@@ -765,10 +765,10 @@ def _split_label(line: str, fallback: str = "") -> tuple[str, str]:
 def t_chart_key_insights(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """견본 주력 레이아웃 — 차트 (좌 60%) + KEY INSIGHTS 패널 (우 40%).
 
-    draw 코드는 legacy ``_draw_chart_callout`` 재사용 — 기존엔 레지스트리 미등록이라
+    draw 코드는 legacy ``draw_chart_callout`` 재사용 — 기존엔 레지스트리 미등록이라
     REGISTRY 가 다른 템플릿으로 가로채 도달 불가였음 (카탈로그 보강 ②).
     """
-    from outputs.pptx_rendering.pptx_designer import _draw_chart_callout
+    from outputs.pptx_rendering.pptx_designer import draw_chart_callout
     from outputs.visuals.render import render_visual_to_png
 
     # 세그먼트 슬라이드 타이밍 보정 (carrier-body-우선).
@@ -792,7 +792,7 @@ def t_chart_key_insights(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     except Exception:
         pass
 
-    _draw_chart_callout(slide, sl, ctx, primary, accent, ink, muted, light_bg, render_visual_to_png)
+    draw_chart_callout(slide, sl, ctx, primary, accent, ink, muted, light_bg, render_visual_to_png)
 
 
 def t_solution_overview(slide, sl, ctx, primary, accent, ink, muted, light_bg):

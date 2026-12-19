@@ -98,17 +98,19 @@ def _get_class_labels(state: Any) -> list[str] | None:
     return None
 
 
-def _try_reload_model_and_data(state: Any):
+def reload_model_and_data(state: Any):
     """best_model minio_path 에서 모델 재로드 + data 재구성.
 
     반환: (model_obj, X_val, y_val) 또는 None (실패 시).
     B-1: 예외는 모두 catch → None 반환.
     """
     try:
+        import io
+
         import joblib
 
-        from agents.handlers.common.shared import load_dataframe_from_state
-        from agents.training_executor import _split_xy
+        from agents.handlers.table_and_chart_io import load_dataframe_from_state
+        from agents.training_executor import split_xy
         from tools.file_store import get_store
 
         bm = getattr(state, "best_model", None) or {}
@@ -118,17 +120,10 @@ def _try_reload_model_and_data(state: Any):
 
         store = get_store()
         key = store.object_key(minio_path)  # 버킷명 무관 s3:// 접두 제거 (단일 진입점)
-        import tempfile
-
-        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".joblib")
-        tmp.close()
-        body = store.download_bytes(key)
-        with open(tmp.name, "wb") as f:
-            f.write(body)
-        model_obj = joblib.load(tmp.name)
+        model_obj = joblib.load(io.BytesIO(store.download_bytes(key)))
 
         df = load_dataframe_from_state(state)
-        X, y = _split_xy(df, state.target_column)
+        X, y = split_xy(df, state.target_column)
 
         from sklearn.model_selection import train_test_split
 
@@ -167,13 +162,13 @@ def _build_roc_chart(state: Any) -> str | None:
     try:
         import matplotlib.pyplot as plt
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         job_id = getattr(state, "job_id", "")
         model_name = bm.get("model_name", "모델")
 
         # Try real ROC curve via model reload
-        reload = _try_reload_model_and_data(state)
+        reload = reload_model_and_data(state)
         if reload is not None:
             model_obj, X_val, y_val = reload
             try:
@@ -219,7 +214,7 @@ def _build_roc_chart(state: Any) -> str | None:
         for spine in ["top", "right"]:
             ax.spines[spine].set_visible(False)
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         path = save_chart(fig, kind="tabular/roc_auc_summary", job_id=job_id)
         return path
@@ -243,7 +238,7 @@ def _build_calibration_chart(state: Any) -> str | None:
     if "val_roc_auc" not in metrics and "val_f1" not in metrics:
         return None
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return None
 
@@ -255,7 +250,7 @@ def _build_calibration_chart(state: Any) -> str | None:
         import matplotlib.pyplot as plt
         from sklearn.calibration import calibration_curve
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         job_id = getattr(state, "job_id", "")
         model_name = bm.get("model_name") or "모델"
@@ -314,7 +309,7 @@ def _build_residual_chart(state: Any) -> str | None:
     if not model_name or is_baseline_model(model_name):
         return None
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return None
 
@@ -322,7 +317,7 @@ def _build_residual_chart(state: Any) -> str | None:
         import matplotlib.pyplot as plt
         import numpy as np
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         model_obj, X_val, y_val = reload
         y_pred = model_obj.predict(X_val)
@@ -393,7 +388,7 @@ def _build_learning_curve_chart(state: Any) -> str | None:
     if n_rows and n_rows > 5000:
         return None
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return None
 
@@ -402,11 +397,11 @@ def _build_learning_curve_chart(state: Any) -> str | None:
         import numpy as np
         from sklearn.model_selection import learning_curve
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         model_obj, X_val, y_val = reload
         # 재학습용 모델은 같은 hyperparameter 로 새로 instantiate → fit 비용 정직.
-        # _try_reload_model_and_data 는 X_val/y_val 만 반환하므로, learning_curve 에
+        # reload_model_and_data 는 X_val/y_val 만 반환하므로, learning_curve 에
         # 같은 데이터를 X, y 로 넘긴다 (학습-평가 동일 데이터는 적절치 않지만,
         # 데모/검증용 — 운영에선 X_train+X_val 합쳐 넘기는 게 이상적이나
         # 본 헬퍼 시그니처 변경 비용 큼. 향후 보강).
@@ -495,7 +490,7 @@ def _build_confusion_matrix_chart(state: Any) -> str | None:
         import matplotlib.pyplot as plt
         import numpy as np
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         job_id = getattr(state, "job_id", "")
         model_name = bm.get("model_name", "모델")
@@ -505,7 +500,7 @@ def _build_confusion_matrix_chart(state: Any) -> str | None:
         cm = None
 
         # Attempt real confusion matrix via model reload
-        reload = _try_reload_model_and_data(state)
+        reload = reload_model_and_data(state)
         if reload is not None:
             model_obj, X_val, y_val = reload
             try:
@@ -738,9 +733,9 @@ def _build_threshold_strategy_table(state: Any) -> dict[str, Any] | None:
     # 캐시 미존재 시 직접 호출 (graceful)
     if not strategies:
         try:
-            from agents.handlers.tabular import threshold_optimizer as _ts_mod
+            from agents.handlers.tabular import threshold_optimizer
 
-            ts = _ts_mod.optimize_thresholds(state)
+            ts = threshold_optimizer.optimize_thresholds(state)
             strategies = ts.get("strategies") or {}
         except Exception as exc:
             logger.warning("threshold_table_compute_failed: %s", exc)
@@ -906,9 +901,13 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     # 해석성·진단 차트 3종 (diagnostics 모듈로 분리).
     # 가드는 각 함수가 자체 처리 (baseline/DL/대용량/재로드 실패 → None).
     try:
-        from agents.handlers.tabular import diagnostics as _diag
+        from agents.handlers.tabular import model_diagnostic_charts
 
-        for fn in (_diag.permutation_importance_chart, _diag.pdp_chart, _diag.qq_plot_chart):
+        for fn in (
+            model_diagnostic_charts.permutation_importance_chart,
+            model_diagnostic_charts.pdp_chart,
+            model_diagnostic_charts.qq_plot_chart,
+        ):
             try:
                 p = fn(state)
                 if p:
@@ -925,11 +924,11 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     from concurrent.futures import ThreadPoolExecutor
 
     try:
-        from agents.handlers.tabular import calibration as _cal_mod, explainability as _shap_mod
+        from agents.handlers.tabular import calibration, explainability
 
         with ThreadPoolExecutor(max_workers=2) as executor:
-            future_shap = executor.submit(_shap_mod.explain, state)
-            future_cal = executor.submit(_cal_mod.calibrate, state)
+            future_shap = executor.submit(explainability.explain, state)
+            future_cal = executor.submit(calibration.calibrate, state)
 
             # SHAP 결과 회수
             try:
@@ -955,9 +954,9 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
 
     # Threshold 는 calibration calibrator 활용 — sequential 로 cal 직후 실행.
     try:
-        from agents.handlers.tabular import threshold_optimizer as _ts_mod
+        from agents.handlers.tabular import threshold_optimizer
 
-        ts_result = _ts_mod.optimize_thresholds(state)
+        ts_result = threshold_optimizer.optimize_thresholds(state)
         if ts_result.get("chart_path"):
             charts.append(ts_result["chart_path"])
         _cache_in_state(state, "threshold_strategies", ts_result)
@@ -1002,14 +1001,14 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if not _is_classification(state):
         return out
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return out
     model_obj, X_val, y_val = reload
 
     import numpy as np
 
-    # _split_xy 가 .values(numpy) 를 반환해 X_val.columns 가
+    # split_xy 가 .values(numpy) 를 반환해 X_val.columns 가
     # 항상 없었음 → per_segment·사례별 SHAP 피처명이 통째로 스킵되던 결함.
     # 동일 seed/stratify 로 원본 df 의 val 행을 복원해 컬럼 정보를 되살린다.
     raw_val = None
@@ -1017,7 +1016,7 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
     try:
         from sklearn.model_selection import train_test_split
 
-        from agents.handlers.common.shared import load_dataframe_from_state
+        from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
         df_raw = load_dataframe_from_state(state)
         tgt = state.target_column
@@ -1172,7 +1171,7 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
             shap_vals = None
 
         # X_val 은 numpy 라 columns 없음. 학습 피처 순서는
-        # _split_xy 의 select_dtypes(number·bool) 와 동일 — 전처리본 기준 feat_cols 사용.
+        # split_xy 의 select_dtypes(number·bool) 와 동일 — 전처리본 기준 feat_cols 사용.
         if hasattr(X_val, "columns"):
             feat_names = list(X_val.columns)
         elif feat_cols:

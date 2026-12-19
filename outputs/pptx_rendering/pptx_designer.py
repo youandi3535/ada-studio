@@ -578,7 +578,7 @@ def _draw_slide(
         _draw_table_slide(slide, sl, ctx, primary, accent, ink, muted, light_bg, render_fn)
         return
     if layout == "chart_callout":
-        _draw_chart_callout(slide, sl, ctx, primary, accent, ink, muted, light_bg, render_fn)
+        draw_chart_callout(slide, sl, ctx, primary, accent, ink, muted, light_bg, render_fn)
         return
     if layout == "quote":
         _draw_quote(slide, sl, primary, accent, ink, muted)
@@ -972,7 +972,7 @@ def _draw_table_slide(slide, sl, ctx, primary, accent, ink, muted, light_bg, ren
     _draw_default_body(slide, sl, ctx, primary, accent, ink, muted, light_bg, render_fn)
 
 
-def _draw_chart_callout(slide, sl, ctx, primary, accent, ink, muted, light_bg, render_fn):
+def draw_chart_callout(slide, sl, ctx, primary, accent, ink, muted, light_bg, render_fn):
     _draw_header(slide, sl, primary, ink, muted)
     # Left: chart (60%); Right: so-what callout (40%)
     chart_w = (SLIDE_W - 3.0) * 0.6

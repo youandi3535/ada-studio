@@ -10,7 +10,7 @@ from ada.core.state import PipelineState
 from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
 from agents.handlers import get_handler
-from agents.handlers.common.shared import load_dataframe_from_state
+from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
 
 # C′-1: EDA 규칙 인사이트 계산을 모듈 함수로 추출(노드 + prefetch 선계산 공유).

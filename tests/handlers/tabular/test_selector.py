@@ -419,11 +419,11 @@ class TestCvStats:
 
         pipe = TabularMLPipeline()
         # n=0 X, y → 실패
-        import numpy as _np
+        import numpy as np
 
         result = pipe.evaluate_with_cv(
-            _np.array([]).reshape(0, 4),
-            _np.array([]),
+            np.array([]).reshape(0, 4),
+            np.array([]),
             model_name="RandomForest",
             params={},
             n_splits=3,
@@ -616,7 +616,7 @@ class TestLearningCurve:
         """파일 저장소 없는 환경에서 모델 재로드 실패 → None 반환 (예외 없음)."""
         from agents.handlers.tabular.output_extras import _build_learning_curve_chart
 
-        # 실 데이터 없는 단위 테스트 환경 → _try_reload_model_and_data 가 실패 → None
+        # 실 데이터 없는 단위 테스트 환경 → reload_model_and_data 가 실패 → None
         state = self._state(model_name="RandomForest")
         result = _build_learning_curve_chart(state)
         # 예외 없이 None 반환만 보장 (운영 환경에선 차트 생성됨)
@@ -993,20 +993,20 @@ class TestDiagnostics:
     # ───── permutation_importance_chart ─────
 
     def test_permutation_skips_when_baseline(self):
-        from agents.handlers.tabular.diagnostics import permutation_importance_chart
+        from agents.handlers.tabular.model_diagnostic_charts import permutation_importance_chart
 
         for name in ("Dummy", "LogisticRegression", "Ridge"):
             state = self._state(model_name=name)
             assert permutation_importance_chart(state) is None
 
     def test_permutation_skips_when_large_data(self):
-        from agents.handlers.tabular.diagnostics import permutation_importance_chart
+        from agents.handlers.tabular.model_diagnostic_charts import permutation_importance_chart
 
         state = self._state(n_rows=10000)
         assert permutation_importance_chart(state) is None
 
     def test_permutation_skips_gracefully_when_reload_fails(self):
-        from agents.handlers.tabular.diagnostics import permutation_importance_chart
+        from agents.handlers.tabular.model_diagnostic_charts import permutation_importance_chart
 
         state = self._state(model_name="RandomForest")
         # 파일 저장소 없는 단위 환경 → 재로드 실패 → None
@@ -1015,13 +1015,13 @@ class TestDiagnostics:
     # ───── pdp_chart ─────
 
     def test_pdp_skips_when_baseline(self):
-        from agents.handlers.tabular.diagnostics import pdp_chart
+        from agents.handlers.tabular.model_diagnostic_charts import pdp_chart
 
         state = self._state(model_name="Dummy")
         assert pdp_chart(state) is None
 
     def test_pdp_skips_gracefully_when_reload_fails(self):
-        from agents.handlers.tabular.diagnostics import pdp_chart
+        from agents.handlers.tabular.model_diagnostic_charts import pdp_chart
 
         state = self._state(model_name="RandomForest")
         assert pdp_chart(state) is None
@@ -1029,19 +1029,19 @@ class TestDiagnostics:
     # ───── qq_plot_chart ─────
 
     def test_qq_plot_skips_when_classification(self):
-        from agents.handlers.tabular.diagnostics import qq_plot_chart
+        from agents.handlers.tabular.model_diagnostic_charts import qq_plot_chart
 
         state = self._state(task="classification")
         assert qq_plot_chart(state) is None
 
     def test_qq_plot_skips_when_baseline(self):
-        from agents.handlers.tabular.diagnostics import qq_plot_chart
+        from agents.handlers.tabular.model_diagnostic_charts import qq_plot_chart
 
         state = self._state(task="regression", model_name="Ridge")
         assert qq_plot_chart(state) is None
 
     def test_qq_plot_skips_gracefully_when_reload_fails(self):
-        from agents.handlers.tabular.diagnostics import qq_plot_chart
+        from agents.handlers.tabular.model_diagnostic_charts import qq_plot_chart
 
         state = self._state(task="regression", model_name="RandomForest")
         assert qq_plot_chart(state) is None
@@ -1233,7 +1233,7 @@ class TestInsightFullPayload:
 
     # ───── prompt_payload — 모든 키 노출 ─────
 
-    def test_payload_includes_all_day11_keys(self):
+    def test_payload_includes_every_metadata_key(self):
         """우리가 추가한 모든 메타데이터 키가 payload에 노출."""
         from agents.handlers.tabular.insight import prompt_payload
 

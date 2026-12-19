@@ -20,7 +20,7 @@ from agents.base import BaseAgent, reloop_seed
 from pipelines.factory import PipelineFactory
 
 
-def _split_xy(df: Any, target: str | None) -> tuple[Any, Any]:
+def split_xy(df: Any, target: str | None) -> tuple[Any, Any]:
     """표를 모델 입력(X)과 정답(y)으로 나눈다.
 
     Args:
@@ -41,7 +41,7 @@ def _split_xy(df: Any, target: str | None) -> tuple[Any, Any]:
     return X.select_dtypes(include=[np.number, "bool"]).fillna(0), y.values
 
 
-def _leakage_split_bounds(state: Any) -> tuple[int, int] | None:
+def leakage_split_bounds(state: Any) -> tuple[int, int] | None:
     """leakage_safe_split 메타에서 (n_train, n_val) 경계. parquet 순서 [train|val|test].
 
     키 정합: 카테고리별로 경계 키 이름이 달랐다.
@@ -87,14 +87,14 @@ class TrainingExecutorAgent(BaseAgent):
             training_started = datetime.utcnow()
 
             try:
-                from agents.handlers.common.shared import load_dataframe_from_state
+                from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
                 df = load_dataframe_from_state(state)
             except Exception as e:
                 return state.with_update(error=f"학습 데이터 로딩 실패: {e}", next_agent="error_recovery")
 
             try:
-                X, y = _split_xy(df, state.target_column)
+                X, y = split_xy(df, state.target_column)
             except ValueError as e:
                 return state.with_update(error=f"학습 정답 열 확인 실패: {e}", next_agent="error_recovery")
             n_values = df[state.target_column].nunique(dropna=True)
@@ -105,7 +105,7 @@ class TrainingExecutorAgent(BaseAgent):
                 )
             # 누수 차단: preprocessor 가 기록한 [train|val|test] 경계 재사용. test 는 슬라이스
             # 하지도 않아 학습·early-stop 에 안 샌다. 메타 없으면 기존 split 폴백.
-            _bounds = _leakage_split_bounds(state)
+            _bounds = leakage_split_bounds(state)
             if _bounds is not None and (_bounds[0] + _bounds[1]) <= len(X):
                 n_tr, n_val = _bounds
                 X_tr, y_tr = X[:n_tr], y[:n_tr]

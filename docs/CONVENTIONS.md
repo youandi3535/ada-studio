@@ -69,7 +69,7 @@ pytest tests/ -q                   # 시험 (이름 규칙: test_naming_rules, t
 ```
 
 - 설정은 `pyproject.toml`(ruff)과 `pytest.ini`(pytest)에 있다.
-- 정형 ML 영역은 모양 검사만 같고, 이름·설명문 규칙(N·D, `test_naming_rules`)은 NY 와 합의한 뒤 켠다.
-- `tests/test_naming_rules.py` 의 허용 목록은 예전부터 있던 이름이다. 늘리지 않고, 고치면 뺀다.
+- 규칙은 정형 ML 영역을 포함한 저장소 전체에 똑같이 적용한다.
+- `tests/test_naming_rules.py` 에는 예외 목록이 없다. 걸리면 이름을 고친다.
 - 이름·모양만 바꾼 커밋은 `.git-blame-ignore-revs` 에 적는다. 로컬에서 쓰려면 한 번 설정한다:
   `git config blame.ignoreRevsFile .git-blame-ignore-revs`

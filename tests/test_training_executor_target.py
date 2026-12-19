@@ -23,18 +23,18 @@ def _state(target: str | None) -> PipelineState:
 
 @pytest.mark.parametrize("target", [None, "", "missing"])
 def test_split_xy_raises_without_target(target):
-    from agents.training_executor import _split_xy
+    from agents.training_executor import split_xy
 
     df = pd.DataFrame({"a": [1, 2, 3], "b": [0, 1, 0]})
     with pytest.raises(ValueError):
-        _split_xy(df, target)
+        split_xy(df, target)
 
 
 def test_split_xy_keeps_dataframe_and_numpy():
-    from agents.training_executor import _split_xy
+    from agents.training_executor import split_xy
 
     df = pd.DataFrame({"a": [1.0, None, 3.0], "flag": [True, False, True], "name": list("xyz"), "y": [0, 1, 0]})
-    X, y = _split_xy(df, "y")
+    X, y = split_xy(df, "y")
     assert isinstance(X, pd.DataFrame)
     assert list(X.columns) == ["a", "flag"]
     assert isinstance(y, np.ndarray)
@@ -47,11 +47,11 @@ def test_split_xy_keeps_dataframe_and_numpy():
 )
 def test_training_executor_stops(monkeypatch, target, values):
     from agents import training_executor
-    from agents.handlers.common import shared
+    from agents.handlers import table_and_chart_io
     from agents.training_executor import TrainingExecutorAgent
 
     df = pd.DataFrame({"a": range(20), "y": values})
-    monkeypatch.setattr(shared, "load_dataframe_from_state", lambda state: df)
+    monkeypatch.setattr(table_and_chart_io, "load_dataframe_from_state", lambda state: df)
     # 수정 전 코드가 학습까지 진행해도 외부(진행 알림·LLM 윤색)를 부르지 않게 막는다.
     monkeypatch.setattr(training_executor, "_safe_publish_stage_partial", lambda *a, **k: None)
     monkeypatch.setattr(TrainingExecutorAgent, "_spawn_insight_polish", lambda self, *a, **k: None)
