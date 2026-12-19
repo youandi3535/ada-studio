@@ -20,32 +20,25 @@ from agents.base import BaseAgent, reloop_seed
 from pipelines.factory import PipelineFactory
 
 
-def _split_xy(df: Any, target: str | None, state: Any = None) -> tuple[Any, Any]:
-    # 등급 2 #8  — target=None 시 profiler target_candidates top1 자동 채택
-    # 본인 정책: 최소 침습 + 회귀 0. 기존 분기 보존, 새 분기 1 개 추가.
-    if not (target and target in df.columns) and state is not None:
-        try:
-            profile = getattr(state, "data_profile", None) or {}
-            cands = profile.get("target_candidates") if isinstance(profile, dict) else None
-            if isinstance(cands, list) and cands:
-                cand_top = cands[0]
-                if isinstance(cand_top, dict):
-                    auto_col = cand_top.get("column")
-                    if auto_col and auto_col in df.columns:
-                        target = str(auto_col)  # 자동 승격
-        except (TypeError, AttributeError):
-            pass
-    if target and target in df.columns:
-        X = df.drop(columns=[target])
-        y = df[target]
-        # .values(numpy) 제거 → DataFrame 유지로 컬럼명 보존. 기존엔 여기서 이름이
-        #   소실돼 모델이 nameless 학습(feature_names_in_ 미설정)되고 X_val 도 numpy → SHAP/진단이
-        #   'feature_9' 폴백을 써 사용자가 실제 컬럼명을 못 봤다. DataFrame 으로 두면 학습 시
-        #   feature_names_in_ 설정 + X_val.columns 로 SHAP·인사이트·리포트·프론트 전부 실제/파생
-        #   이름(예: Sex_male, Age) 표시. 하류 슬라이싱은 X[:n]/X[n:] 위치 행슬라이스라 DataFrame 에서도
-        #   동일 동작(컬럼 위치 인덱싱 X[:,j] 없음) → 회귀 없음.
-        return X.select_dtypes(include=[np.number, "bool"]).fillna(0), y.values
-    return df.select_dtypes(include=[np.number]).fillna(0), np.zeros(len(df))
+def _split_xy(df: Any, target: str | None) -> tuple[Any, Any]:
+    """표를 모델 입력(X)과 정답(y)으로 나눈다.
+
+    Args:
+        df: 불러온 표(pandas DataFrame).
+        target: 정답 열 이름.
+
+    Returns:
+        ``(X, y)``. ``X`` 는 숫자·bool 열만 남기고 결측을 0 으로 채운 DataFrame 이라 열 이름이 그대로 남는다
+        (SHAP·리포트가 실제 열 이름을 보여 준다). ``y`` 는 정답 값의 numpy 배열.
+
+    Raises:
+        ValueError: ``target`` 이 비었거나 ``df`` 에 없는 열일 때. 0 으로 채운 가짜 정답으로 학습하지 않는다.
+    """
+    if not target or target not in df.columns:
+        raise ValueError(f"정답 열(target_column)이 정해지지 않았거나 데이터에 없습니다: {target!r}")
+    X = df.drop(columns=[target])
+    y = df[target]
+    return X.select_dtypes(include=[np.number, "bool"]).fillna(0), y.values
 
 
 def _leakage_split_bounds(state: Any) -> tuple[int, int] | None:
@@ -99,8 +92,16 @@ class TrainingExecutorAgent(BaseAgent):
             except Exception as e:
                 return state.with_update(error=f"학습 데이터 로딩 실패: {e}", next_agent="error_recovery")
 
-            target_col = state.target_column
-            X, y = _split_xy(df, target_col, state)  # 등급 2 #8 — state 유지(자동승격 이중 안전망)
+            try:
+                X, y = _split_xy(df, state.target_column)
+            except ValueError as e:
+                return state.with_update(error=f"학습 정답 열 확인 실패: {e}", next_agent="error_recovery")
+            n_values = df[state.target_column].nunique(dropna=True)
+            if n_values < 2:  # 값이 한 가지면 어떤 모델이든 점수가 1.0 으로 나와 결과가 무의미하다
+                return state.with_update(
+                    error=f"정답 열 '{state.target_column}' 의 값이 {n_values}가지뿐이라 학습할 수 없습니다.",
+                    next_agent="error_recovery",
+                )
             # 누수 차단: preprocessor 가 기록한 [train|val|test] 경계 재사용. test 는 슬라이스
             # 하지도 않아 학습·early-stop 에 안 샌다. 메타 없으면 기존 split 폴백.
             _bounds = _leakage_split_bounds(state)
