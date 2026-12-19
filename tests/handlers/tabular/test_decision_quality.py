@@ -7,7 +7,7 @@ F1·AUC 같은 outcome 메트릭이 아니라 **decision match rate** 가 측정
 
 각 시나리오:
   1. archetype 특성을 만족하는 합성 데이터 생성 (seed 고정, 결정론)
-  2. profiler.profile() 호출 → archetype 분류
+  2. measure_data_signals.profile() 호출 → archetype 분류
   3. selector.score() 호출 → 모델 추천
   4. expected_decisions 와 비교 → match_rate 산출
 
@@ -24,10 +24,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from agents.handlers.tabular import (
-    archetype as archetype_mod,
-    profiler as profiler_mod,
-    selector as selector_mod,
+from agents.handlers.tabular import selector as selector_mod
+from pipelines.tabular_ml.diagnosis import (
+    classify_data_archetype as archetype_mod,
+    measure_data_signals as profiler_mod,
 )
 
 # ──────────────────────────────────────────────────────────────────────────────

@@ -646,7 +646,7 @@ class TestIntegration:
     def test_plan_encodes_by_column_type(self, tab_state):
         """숫자 열은 그대로 두고, 글자 열은 값 종류가 많으면 target encoding, 적으면 one-hot."""
         from agents.handlers.tabular.preprocessor import apply, plan
-        from agents.handlers.tabular.profiler import profile
+        from pipelines.tabular_ml.diagnosis.measure_data_signals import profile
 
         n = 120
         df = pd.DataFrame(
@@ -718,7 +718,7 @@ class TestApplySplitLeakageGuard:
     def test_id_like_drop_removes_pk_from_all_splits(self):
         """★ S13 누수 가드 — id_like_drop 스텝이 train/val/test 모두에서 PK 제거.
 
-        profiler 가 id_like 를 감지해도 실행 핸들러가 없어
+        measure_data_signals 가 id_like 를 감지해도 실행 핸들러가 없어
         PassengerId 류 PK 가 모델·SHAP 에 남던 결함의 회귀 방지. 핸들러가
         apply()(train)·transform_only(val/test) 양쪽에서 동일 컬럼을 제거해야 한다.
         """

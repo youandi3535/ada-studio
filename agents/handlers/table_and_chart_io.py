@@ -1,7 +1,6 @@
 """agents.handlers.table_and_chart_io — 분석할 표 읽기와 차트 그림 저장.
 
 - load_dataframe_from_state(state): 전처리본이 있으면 그것을, 없으면 원본을 읽는다
-- load_raw_table(state): 올린 원본 파일을 표로 읽는다
 - save_chart(fig, kind, job_id): matplotlib 그림을 파일 저장소에 저장한다
 """
 
@@ -23,13 +22,13 @@ def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> A
     ----------
     state : PipelineState
     prefer_processed : bool
-        True (기본) — preprocessed_data_id 우선. False — 항상 원본 로드 (profiler/eda 단계용).
+        True (기본) — preprocessed_data_id 우선. False — 항상 원본 로드 (measure_data_signals/eda 단계용).
 
     Returns:
     -------
     pd.DataFrame
     """
-    from tools.file_store import get_store
+    from tools.file_store import get_store, load_raw_table
 
     client = get_store()
 
@@ -61,18 +60,6 @@ def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> A
     from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 
     return apply_plan(df, info, plan)
-
-
-def load_raw_table(state: Any, sheet: str | None = None) -> tuple[Any, dict[str, Any]]:
-    """사용자가 올린 원본 → (표, 읽은 내역)."""
-    from tools.file_store import get_store
-
-    client = get_store()
-    file_id = state.file_id
-    keys = client.list_objects(prefix=f"uploads/{file_id}/")
-    name = keys[0] if keys else file_id  # 레거시: file_id 자체가 경로인 경우
-    fmt = name.rsplit(".", 1)[-1].lower() if "." in name else "csv"
-    return client.load_table(name, fmt, sheet=sheet)
 
 
 def save_chart(fig: Any, *, kind: str, job_id: str) -> str:

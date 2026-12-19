@@ -1,7 +1,7 @@
 """agents.handlers._base — 핸들러 인터페이스 + 레지스트리.
 
 각 카테고리 핸들러는 다음 모듈을 갖는다 (모두 선택):
-    profiler.profile(df, state) -> dict        # 데이터 프로파일 보강
+    measure_data_signals.profile(df, state)    # 자료 신호 재기 (pipelines/tabular_ml/diagnosis)
     preprocessor.plan(state) -> list[dict]     # 전처리 계획 fallback
     preprocessor.apply(df, plan, state) -> df  # 카테고리별 step 적용
     eda.charts(df, state) -> list[str]         # 차트 저장소 키

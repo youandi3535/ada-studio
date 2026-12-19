@@ -1,4 +1,4 @@
-"""1단계를 실행기(_invoke / _resume)까지 묶어 돌린다 — DB·LLM 없이, Redis 는 메모리로 흉내."""
+"""1단계를 실행기(_invoke / _resume)까지 묶어 돌린다 — DB 없이, Redis 는 메모리로, 진단 AI 의 답은 가짜로."""
 
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ def redis(monkeypatch):
     import orchestrator.graph as graph
     import orchestrator.runner as runner
     from agents.base import BaseAgent
+    from agents.data_diagnosis_agent import DataDiagnosisAgent
 
     r = _MemoryRedis()
     monkeypatch.setattr(runner, "get_redis", lambda: r)
@@ -54,6 +55,12 @@ def redis(monkeypatch):
         raise RuntimeError("no llm")
 
     monkeypatch.setattr(BaseAgent, "_call_llm", no_llm)
+
+    async def looked(self, **kw):  # 1단계 에이전트만 연결돼 있다 — 조사를 한 차례에 끝낸다
+        finish = {"summary": "고객 기록", "target": None, "column_meanings": {}}
+        return json.dumps({"thought": "확인 끝", "finish": finish}, ensure_ascii=False)
+
+    monkeypatch.setattr(DataDiagnosisAgent, "_call_llm", looked)
 
     class _NoDB:
         async def __aenter__(self):
@@ -113,6 +120,28 @@ async def test_upload_stops_at_stage_one_then_answer_reaches_stage_two(redis):
     await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"answers": {"target": "fee"}}})
     full = json.loads(redis.get(f"ada:full_state:{JOB}"))
     assert full["category_extras"]["tabular"]["diagnosis"]["plan"]["target"] == "fee"
+
+
+async def test_stage_two_never_opens_without_the_agent(redis, monkeypatch):
+    """AI 연결이 안 되면 답을 다 해도 1단계에 머물고, 연결된 뒤 '다시 진단'을 누르면 이어진다."""
+    from agents.data_diagnosis_agent import DataDiagnosisAgent
+    from orchestrator.runner import _resume
+
+    async def no_llm(self, **kw):
+        raise RuntimeError("no llm")
+
+    async def press(answers):
+        await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"answers": answers}})
+        return json.loads(redis.get(f"ada:gate_data:{JOB}"))
+
+    with monkeypatch.context() as offline:
+        offline.setattr(DataDiagnosisAgent, "_call_llm", no_llm)
+        await _start(redis, _upload(_frame(), "e2e4"))
+        gate = await press({"leak:closed": "later"})
+        assert gate["gate"] == "G1" and gate["diagnosis"]["verdict"]["level"] == "hold"
+    gate = await press({})
+    assert gate["gate"] == "G1" and gate["diagnosis"]["agent"]["status"] == "done"
+    assert (await press({}))["gate"] == "G2"
 
 
 async def test_rejected_table_waits_at_stage_one(redis):

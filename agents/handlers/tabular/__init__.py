@@ -7,10 +7,10 @@ from agents.handlers.tabular import (
     insight,
     output_extras,
     preprocessor,
-    profiler,
     selector,
 )
+from pipelines.tabular_ml.diagnosis import measure_data_signals
 
 for _cat in ("tabular_ml",):
-    for _mod in (profiler, preprocessor, eda, selector, evaluator, insight, output_extras):
+    for _mod in (measure_data_signals, preprocessor, eda, selector, evaluator, insight, output_extras):
         register_module_capabilities(_cat, _mod)

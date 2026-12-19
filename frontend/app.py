@@ -1104,11 +1104,13 @@ function shownDiagnosis(){
   return waitingDiagnosis() || (_suppressG1Advance ? (gateData.diagnosis||(gateCache.G1||{}).diagnosis||null) : null);
 }
 function diagChanged(){ return Object.keys(diagAnswers).length>0; }
+function diagNoAi(d){ return /^(offline|failed)$/.test(((d||{}).agent||{}).status||''); }   // AI 진단을 마치지 못했다
 function diagUnanswered(d){
   return (d.questions||[]).filter(function(q){ return q.blocking && q.answer==null && diagAnswers[q.id]==null; });
 }
 function diagReady(d){
   const lv=(d.verdict||{}).level;
+  if(diagNoAi(d) && lv!=='reject' && !!waitingDiagnosis()) return true;   // 질문에 답하기 전에도 다시 진단할 수 있다
   if(diagUnanswered(d).length) return false;
   return diagChanged() || ((lv==='pass'||lv==='caution') && !!waitingDiagnosis());
 }
@@ -1156,15 +1158,16 @@ function diagQuestion(q, i, d){
 }
 const DIAG_LOOK={pass:['✅','#1f7a52','#eefbf4','분석할 수 있는 자료입니다.'],caution:['⚠️','#9a6200','#fff8e8','분석할 수 있지만 조심해서 읽어야 합니다.'],
   hold:['✋','#1f4e8c','#eef4fd','아래 질문에 답해 주시면 이어서 판정합니다.'],reject:['⛔','#b3261e','#fdf0ef','이 자료로는 분석할 수 없습니다.']};
-const DIAG_AI={offline:'AI 에게 연결하지 못해 계산으로만 진단했습니다. 열의 뜻은 직접 확인해 주세요.',
-  failed:'AI 조사가 중간에 끊겨 계산 결과와 그때까지 확인한 것만 보여 드립니다.',
+const DIAG_AI={offline:'AI 에게 연결하지 못했습니다. AI 연결을 확인한 뒤 아래 「다시 진단」을 눌러 주세요. 지금 보이는 것은 계산으로 확인한 결과입니다.',
+  failed:'AI 가 조사를 끝내지 못했습니다. 아래 「다시 진단」을 눌러 주세요. 지금 보이는 것은 계산 결과와 그때까지 확인한 것입니다.',
   out_of_steps:'AI 가 정해진 횟수 안에 조사를 끝내지 못했습니다. 확인한 것만 보여 드립니다.'};
 function diagnosisScreen(d){
   const v=d.verdict||{}, look=DIAG_LOOK[v.level]||DIAG_LOOK.hold, ag=d.agent||{}, rep=ag.report||{}, t=d.table||{}, tg=d.target||{};
   let h='<div class="ahdr"><h2>데이터 진단 결과</h2><div class="en">G1 — Data Diagnosis</div></div>';
-  h+='<div class="dgverdict" style="border-color:'+look[1]+';background:'+look[2]+'"><div class="dgvt" style="color:'+look[1]+'">'+look[0]+' '+esc(v.label||'')+' <span>'+look[3]+'</span></div>'
+  h+='<div class="dgverdict" style="border-color:'+look[1]+';background:'+look[2]+'"><div class="dgvt" style="color:'+look[1]+'">'+look[0]+' '+esc(v.label||'')+' <span>'+(v.level==='hold'&&diagNoAi(d)?'AI 진단을 마쳐야 다음 단계로 갈 수 있습니다.':look[3])+'</span></div>'
     +((v.reasons||[]).length?'<ul>'+v.reasons.map(function(r){return '<li>'+esc(r)+'</li>';}).join('')+'</ul>':'')+'</div>';
-  if(DIAG_AI[ag.status]) h+='<div class="dgnote">'+DIAG_AI[ag.status]+'</div>';
+  const aiNote=v.level==='reject'&&diagNoAi(d)?'AI 조사를 마치지 못해, 계산으로 확인한 결과만 보여 드립니다.':DIAG_AI[ag.status];
+  if(aiNote) h+='<div class="dgnote">'+aiNote+'</div>';
   const facts=[];
   if(rep.summary) facts.push(['무슨 자료', rep.summary]);
   if(rep.row_meaning) facts.push(['한 행의 뜻', rep.row_meaning]);
@@ -2874,6 +2877,7 @@ function primaryLabel(){
   if(cur===0 && jobId){
     const _dg=shownDiagnosis();
     if(!_dg) return '진단 중';
+    if(diagNoAi(_dg) && (_dg.verdict||{}).level!=='reject') return '다시 진단 ▸';
     return !diagChanged() && !!waitingDiagnosis() && /^(pass|caution)$/.test((_dg.verdict||{}).level) ? '진행 ▸' : '다시 판정 ▸';
   }
   if(cur===0) return '⬆ 업로드';

@@ -1,4 +1,4 @@
-"""agents.data_profile_and_card — 다음 단계가 쓸 자료 요약(data_profile)과 데이터 카드(data_card) 만들기.
+"""data_profile_and_card — 다음 단계가 쓸 자료 요약(data_profile)과 데이터 카드(data_card) 만들기.
 
 에이전트가 아니라 계산 함수 모음이다. 1단계 에이전트(``agents.data_diagnosis_agent``)가 진단을 통과시킬 때 부른다.
 """
@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from ada.core.logger import get_logger
-from agents.handlers import get_handler
+from pipelines.tabular_ml.diagnosis import measure_data_signals
 
 log = get_logger("data_profile_and_card")
 
@@ -85,14 +85,10 @@ def build_profile_and_card(df: Any, state: Any, domain: dict[str, Any]) -> tuple
     """정리된 표 → (data_profile, data_card)."""
     target = state.target_column
     profile = basic_dataframe_profile(df, target_column=target)
-    handler = get_handler(state.category, "profile")
-    if handler is not None:
-        try:
-            extra = handler(df, state)
-            if isinstance(extra, dict):
-                profile.update(extra)
-        except Exception as e:  # noqa: BLE001
-            log.warning("data_profile_handler_failed", category=state.category, error=str(e))
+    try:
+        profile.update(measure_data_signals.profile(df, state))
+    except Exception as e:  # noqa: BLE001
+        log.warning("data_signals_failed", category=state.category, error=str(e))
     if domain.get("column_meanings") or domain.get("domain") or domain.get("dataset_summary"):
         profile["domain_analysis"] = domain
     card: dict[str, Any] | None = None

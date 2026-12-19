@@ -225,3 +225,13 @@ def get_store() -> LocalFileStore:
             if _singleton is None:
                 _singleton = LocalFileStore()
     return _singleton
+
+
+def load_raw_table(state: Any, sheet: str | None = None) -> tuple[Any, dict[str, Any]]:
+    """사용자가 올린 원본 → (표, 읽은 내역)."""
+    client = get_store()
+    file_id = state.file_id
+    keys = client.list_objects(prefix=f"uploads/{file_id}/")
+    name = keys[0] if keys else file_id  # 레거시: file_id 자체가 경로인 경우
+    fmt = name.rsplit(".", 1)[-1].lower() if "." in name else "csv"
+    return client.load_table(name, fmt, sheet=sheet)

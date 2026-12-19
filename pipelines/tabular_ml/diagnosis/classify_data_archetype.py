@@ -1,8 +1,8 @@
-"""agents.handlers.tabular.archetype — 정형 데이터 archetype 분류 + 적합 결정 규칙.
+"""classify_data_archetype — 정형 데이터 archetype 분류 + 적합 결정 규칙.
 
 설계 의도
 =========
-지금까지 profiler 는 신호(imbalance / VIF / cardinality / leakage / id_like / p>>n)를
+지금까지 신호 재기(measure_data_signals)는 신호(imbalance / VIF / cardinality / leakage / id_like / p>>n)를
 개별 키로 추출만 했고, selector·insight·output_extras 는 신호별로 알아서 해석해야 했다.
 그러다 보니 다음이 깨졌다:
 
@@ -263,7 +263,7 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
     """data_profile + state 를 기반으로 archetype 1 개 이상 분류 → 우선순위 정렬 반환.
 
     Args:
-        profile : profiler.profile() 결과를 포함한 data_profile (rows / cols /
+        profile : measure_data_signals.profile() 결과를 포함한 data_profile (rows / cols /
                   class_imbalance_ratio / cardinality_levels / target_leakage_suspects /
                   id_like_columns / mutual_info_top / correlation_clusters / dtypes /
                   preprocessing_thresholds_suggested 등)

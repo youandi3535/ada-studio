@@ -11,7 +11,7 @@ import pandas as pd
 
 
 class TestEdaEnhancement:
-    """profiler 보강 3개 키 + eda 차트 4번째 검증."""
+    """measure_data_signals 보강 3개 키 + eda 차트 4번째 검증."""
 
     def _state(self, target="y"):
         from ada.core.state import PipelineState
@@ -26,7 +26,7 @@ class TestEdaEnhancement:
 
     def test_id_like_columns_detected(self):
         """unique_ratio ≥ 0.99 컬럼이 id_like_columns 에 잡힘."""
-        from agents.handlers.tabular.profiler import profile
+        from pipelines.tabular_ml.diagnosis.measure_data_signals import profile
 
         df = pd.DataFrame(
             {
@@ -43,7 +43,7 @@ class TestEdaEnhancement:
 
     def test_target_not_flagged_as_id_like(self):
         """target 컬럼은 unique 해도 id-like 분류 제외."""
-        from agents.handlers.tabular.profiler import profile
+        from pipelines.tabular_ml.diagnosis.measure_data_signals import profile
 
         df = pd.DataFrame(
             {
@@ -56,7 +56,7 @@ class TestEdaEnhancement:
 
     def test_target_leakage_detected_numeric_target(self):
         """target 과 |corr| ≥ 0.95 numeric 컬럼이 leakage 의심으로 잡힘."""
-        from agents.handlers.tabular.profiler import profile
+        from pipelines.tabular_ml.diagnosis.measure_data_signals import profile
 
         rng = np.random.RandomState(42)
         y_val = rng.normal(size=200)
@@ -77,7 +77,7 @@ class TestEdaEnhancement:
 
     def test_target_leakage_empty_when_no_strong_corr(self):
         """target 과 강한 상관 없으면 leakage 의심 빈 리스트."""
-        from agents.handlers.tabular.profiler import profile
+        from pipelines.tabular_ml.diagnosis.measure_data_signals import profile
 
         rng = np.random.RandomState(42)
         df = pd.DataFrame(
@@ -92,7 +92,7 @@ class TestEdaEnhancement:
 
     def test_mutual_info_top_returned_for_classification(self):
         """분류 시나리오에서 mutual_info_top 이 dict 로 반환."""
-        from agents.handlers.tabular.profiler import profile
+        from pipelines.tabular_ml.diagnosis.measure_data_signals import profile
 
         rng = np.random.RandomState(42)
         # 신호 컬럼 (x_signal) 과 노이즈 컬럼
@@ -116,7 +116,7 @@ class TestEdaEnhancement:
 
     def test_mutual_info_handles_categorical_features(self):
         """categorical 피처도 frequency encoding 으로 MI 계산 가능."""
-        from agents.handlers.tabular.profiler import profile
+        from pipelines.tabular_ml.diagnosis.measure_data_signals import profile
 
         rng = np.random.RandomState(42)
         n = 200

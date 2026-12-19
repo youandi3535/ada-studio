@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agents.base import BaseAgent
+from tools.tool_definition import Tool
 
 _MAX_RESULT_CHARS = 3500  # 도구 결과 하나를 LLM 에 돌려줄 때의 길이
 _MAX_OLD_RESULT_CHARS = 700  # 세 차례보다 오래된 결과는 앞부분만 남긴다
@@ -39,16 +40,6 @@ _RULES = """당신은 도구를 써서 스스로 조사하는 에이전트입니
 
 쓸 수 있는 도구
 {tools}"""
-
-
-@dataclass(frozen=True)
-class Tool:
-    """에이전트가 고를 수 있는 도구 하나. args = {이름: 설명}."""
-
-    name: str
-    description: str
-    run: Callable[..., Any]
-    args: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

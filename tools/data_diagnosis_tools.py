@@ -1,4 +1,4 @@
-"""agents.data_diagnosis_tools — 데이터 진단 에이전트가 쓰는 도구 모음 (계산만 하고 판단하지 않는다).
+"""tools.data_diagnosis_tools — 데이터 진단 에이전트가 쓰는 도구 모음 (계산만 하고 판단하지 않는다).
 
 도구가 돌려주는 값은 모두 가려진다: 개인정보 열은 ``<이름_3>`` 같은 가명으로, 긴 글은 앞부분만.
 """
@@ -13,10 +13,10 @@ import numpy as np
 import pandas as pd
 
 from ada.security.pii_masking import Masker
-from agents.tool_use_loop import Tool
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_rows, clean_values
 from pipelines.tabular_ml.diagnosis.column_checks import describe_columns, is_date, is_number
 from pipelines.tabular_ml.diagnosis.target_checks import check_target, column_score, encode, predict_score, target_type
+from tools.tool_definition import Tool
 
 MAX_QUESTIONS = 3
 MAX_NOTES = 5

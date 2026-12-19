@@ -13,7 +13,7 @@ ADA 의 tabular 핸들러는 다음 honest 분석 체인을 제공합니다:
 ```
 데이터 입력
     ↓
-[1] profiler        → 신호 6 종 (imbalance / VIF / cardinality / leakage / id_like / MI)
+[1] 1단계 진단      → 신호 6 종 (imbalance / VIF / cardinality / leakage / id_like / MI)
     ↓
 [2] archetype       → 데이터 종류 1 개 분류 + confidence
     ↓
@@ -45,7 +45,7 @@ ADA 의 tabular 핸들러는 다음 honest 분석 체인을 제공합니다:
 
 | 모듈 | capability | 진입 함수 | 역할 |
 |---|---|---|---|
-| `profiler.py` | `profile` | `profile(df, state)` | 신호 6 종 추출 + archetype 분류 호출 |
+| `pipelines/tabular_ml/diagnosis/measure_data_signals.py` | `profile` | `profile(df, state)` | 신호 6 종 추출 + archetype 분류 호출 |
 | `preprocessor.py` | `plan`, `apply`, `apply_split` | `plan(state)` / `apply(df, plan, state)` | 15 transforms registry + 누수 가드 split |
 | `eda.py` | `charts` | `charts(df, state)` | missing/hist/corr 3 차트 |
 | `selector.py` | `score` | `score(state, recipes)` | archetype 보정 점수 → top-3 + baselines |
@@ -57,7 +57,7 @@ ADA 의 tabular 핸들러는 다음 honest 분석 체인을 제공합니다:
 
 | 모듈 | 진입 함수 | 역할 |
 |---|---|---|
-| `archetype.py` | `classify_archetypes(profile, state)` | 10 종 archetype 분류 + EXPECTED_DECISIONS 룰 |
+| `pipelines/tabular_ml/diagnosis/classify_data_archetype.py` | `classify_archetypes(profile, state)` | 10 종 archetype 분류 + EXPECTED_DECISIONS 룰 |
 | `explainability.py` | `explain(state)` | TreeExplainer / LinearExplainer / KernelExplainer 자동 |
 | `calibration.py` | `calibrate(state)` | ECE + Platt/Isotonic K-fold CV honest 평가 |
 | `threshold_optimizer.py` | `optimize_thresholds(state)` | 4 전략 grid search + cost-sensitive |
@@ -113,7 +113,7 @@ _cache_in_state(state, "threshold_strategies",  ts_result)
 
 ## 데이터 archetype 카탈로그 (10 종)
 
-`archetype.py::EXPECTED_DECISIONS` 단일 권위.
+`classify_data_archetype.py::EXPECTED_DECISIONS` 단일 권위.
 
 | Priority | Archetype | 매칭 조건 | 핵심 결정 |
 |---|---|---|---|
@@ -183,7 +183,7 @@ insight 가 톤 조절 (`< 0.5` 인용 생략, `0.5~0.8` 추정 톤, `≥ 0.8` �
 
 | 결과 | 노출 위치 | 모듈 |
 |---|---|---|
-| archetype primary + confidence | insight 텍스트 첫 문장, 배포 체크리스트 표 | archetype.py |
+| archetype primary + confidence | insight 텍스트 첫 문장, 배포 체크리스트 표 | classify_data_archetype.py |
 | SHAP top-3 + summary chart | PPT 슬라이드 13/14 | explainability.py |
 | ECE before/after + reliability diagram | PPT 슬라이드 14·17, 배포 체크리스트, 모니터링 KPI 표 | calibration.py |
 | 4 임계치 전략 + expected_cost + PR curve | PPT 슬라이드 14, 임계치 전략 비교 표 | threshold_optimizer.py |
@@ -206,7 +206,7 @@ tests/handlers/tabular/
 ├── test_handler_registration.py               — 핸들러 등록
 ├── test_e2e.py                                — Titanic·Iris·Adult 전체 흐름
 ├── test_diagnosis.py                          — 1단계 데이터 진단
-├── test_profiler.py                           — 신호 6 종
+├── test_measure_data_signals.py               — 신호 6 종
 ├── test_eda.py                                — 식별자·누수 의심·타깃 관계
 ├── test_preprocessor.py                       — 변환 15 종
 ├── test_leakage_safe_preprocessing.py         — 학습 자료로만 맞추는 전처리
@@ -237,7 +237,7 @@ pytest tests/handlers/tabular/test_robustness.py -v         # 방어 테스트
 
 ### 새 archetype 추가
 
-1. `archetype.py::ARCHETYPE_PRIORITY` 에 이름 추가 (우선순위 결정)
+1. `classify_data_archetype.py::ARCHETYPE_PRIORITY` 에 이름 추가 (우선순위 결정)
 2. `EXPECTED_DECISIONS` 에 룰 추가 (selector_top1_in / preprocessing_must 등)
 3. `classify_archetypes()` 본체에 매칭 조건 추가
 4. `_compute_confidence()` 에 sigmoid 임계값·width 추가

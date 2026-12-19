@@ -1,4 +1,4 @@
-"""tabular profiler 단위 테스트."""
+"""measure_data_signals(자료 신호 재기) 단위 테스트."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from agents.handlers.tabular.profiler import profile
+from pipelines.tabular_ml.diagnosis.measure_data_signals import profile
 
 # ──────────────────────────────────────────────
 # class_imbalance_ratio

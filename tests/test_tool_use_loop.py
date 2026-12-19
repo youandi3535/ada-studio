@@ -6,7 +6,8 @@ import json
 
 import pytest
 
-from agents.tool_use_loop import Tool, ToolUsingAgent
+from agents.tool_use_loop import ToolUsingAgent
+from tools.tool_definition import Tool
 
 
 class _Agent(ToolUsingAgent):

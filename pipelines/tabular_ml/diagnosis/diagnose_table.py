@@ -3,7 +3,7 @@
 기준은 모두 이 파일과 ``target_checks.py`` 의 상수에 있다. 에이전트는 질문·주의를 더할 수는 있어도 기준을 낮출 수 없다.
 
 - 거절: 답을 바꿔도 분석할 수 없는 자료 (행 100 미만, 입력 열 0개, 쓸 수 있는 타깃 0개)
-- 보류: 답에 따라 결과가 뒤집히는 질문이 남아 있음
+- 보류: 답에 따라 결과가 뒤집히는 질문이 남아 있음, 또는 에이전트가 조사를 마치지 못함
 - 주의: 분석할 수 있지만 결과를 조심해서 읽어야 함
 """
 
@@ -94,6 +94,7 @@ def diagnose(
     pii: dict[str, str] | None = None,
     extra_questions: Iterable[dict[str, Any]] = (),
     extra_cautions: Iterable[dict[str, Any]] = (),
+    agent_done: bool = True,
     memo: dict[Any, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """표 하나를 8단계로 진단한다. 같은 입력이면 항상 같은 결과를 낸다(난수 고정)."""
@@ -217,6 +218,9 @@ def diagnose(
         _ask_context(r)
     for c in extra_cautions:
         r.find(int(c.get("step", 4)), "agent", "caution", str(c["text"]), str(c.get("fix", "")), c.get("columns") or ())
+
+    if not agent_done:
+        r.holds.append("AI 진단을 마치지 못했습니다. 1단계는 AI 진단을 꼭 거쳐야 합니다.")
 
     plan["target"] = chosen
     plan["exclude"] = sorted({*plan["exclude"], *(c for c in pii if c != chosen and c in by_name)})

@@ -28,9 +28,6 @@ class TestPreprocessedDataIdLoad:
 
     def test_processed_loaded_when_id_set(self, monkeypatch):
         """state.preprocessed_data_id 가 있으면 그것 로드."""
-        import sys
-        import types
-
         from agents.handlers import table_and_chart_io
 
         calls: list[tuple[str, str]] = []
@@ -47,9 +44,7 @@ class TestPreprocessedDataIdLoad:
             def list_objects(self, prefix):
                 return []
 
-        fake_mod = types.ModuleType("tools.file_store")
-        fake_mod.get_store = lambda: FakeClient()  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "tools.file_store", fake_mod)
+        monkeypatch.setattr("tools.file_store.get_store", FakeClient)
 
         class FakeState:
             file_id = "raw_id_xyz"
@@ -62,9 +57,6 @@ class TestPreprocessedDataIdLoad:
 
     def test_uploads_fallback_when_no_processed(self, monkeypatch):
         """preprocessed_data_id 미설정 → uploads/ 로드."""
-        import sys
-        import types
-
         from agents.handlers import table_and_chart_io
 
         calls: list[tuple[str, str]] = []
@@ -81,9 +73,7 @@ class TestPreprocessedDataIdLoad:
             def list_objects(self, prefix):
                 return [prefix + "data.csv"]
 
-        fake_mod = types.ModuleType("tools.file_store")
-        fake_mod.get_store = lambda: FakeClient()  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "tools.file_store", fake_mod)
+        monkeypatch.setattr("tools.file_store.get_store", FakeClient)
 
         class FakeState:
             file_id = "abc"
@@ -95,9 +85,6 @@ class TestPreprocessedDataIdLoad:
 
     def test_prefer_processed_false_forces_uploads(self, monkeypatch):
         """prefer_processed=False → preprocessed_data_id 있어도 uploads/ 로드."""
-        import sys
-        import types
-
         from agents.handlers import table_and_chart_io
 
         calls: list[tuple[str, str]] = []
@@ -114,9 +101,7 @@ class TestPreprocessedDataIdLoad:
             def list_objects(self, prefix):
                 return [prefix + "raw.csv"]
 
-        fake_mod = types.ModuleType("tools.file_store")
-        fake_mod.get_store = lambda: FakeClient()  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "tools.file_store", fake_mod)
+        monkeypatch.setattr("tools.file_store.get_store", FakeClient)
 
         class FakeState:
             file_id = "fid"

@@ -14,7 +14,7 @@ def test_handlers_registered_ml():
 
 
 def test_profiler_imbalance(tab_state, tab_df):
-    from agents.handlers.tabular.profiler import profile
+    from pipelines.tabular_ml.diagnosis.measure_data_signals import profile
 
     extra = profile(tab_df, tab_state)
     assert "class_imbalance_ratio" in extra

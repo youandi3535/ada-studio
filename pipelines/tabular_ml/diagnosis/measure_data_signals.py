@@ -1,4 +1,7 @@
-"""agents.handlers.tabular.profiler — 정형 데이터 추가 프로파일."""
+"""measure_data_signals — 자료의 신호 재기 (불균형·상관·범주 개수·식별자 의심·누수 의심·타깃 관련도).
+
+1단계에서만 부른다. 결과는 data_profile 에 담겨 모델 추천·전처리·해석 단계가 읽는다.
+"""
 
 from __future__ import annotations
 
@@ -183,7 +186,7 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
         except Exception:
             pass
 
-        from agents.handlers.tabular.archetype import classify_archetypes
+        from pipelines.tabular_ml.diagnosis.classify_data_archetype import classify_archetypes
 
         extra["archetype"] = classify_archetypes(merged_profile, state)
     except Exception as e:

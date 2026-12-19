@@ -65,7 +65,7 @@ def _extract_signals(state: Any) -> dict[str, Any]:
     else:
         numeric_ratio = 0.5  # 정보 없으면 중립
 
-    # high-cardinality 개수 — profiler 가 채운 cardinality_levels 활용
+    # high-cardinality 개수 — measure_data_signals 가 채운 cardinality_levels 활용
     card_levels = profile.get("cardinality_levels") or {}
     high_card_count = sum(1 for lvl in card_levels.values() if lvl == "high")
 
@@ -237,7 +237,7 @@ def score(state: Any, recipes: list[dict[str, Any]]) -> dict[str, Any]:
         예: p_gg_n → 정규화 선형(LR/Ridge/Lasso) 가산, 트리/DL 배제.
         archetype 매칭 안 되면 (clean_balanced) 기존 점수 그대로.
     """
-    # archetype 정보 (profiler 가 이미 채워둠)
+    # archetype 정보 (measure_data_signals 가 이미 채워둠)
     profile = getattr(state, "data_profile", None) or {}
     archetype_info = profile.get("archetype") or {"primary": None, "matched": [], "expected": {}}
 

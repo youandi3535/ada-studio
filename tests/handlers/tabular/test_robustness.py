@@ -31,11 +31,11 @@ import pandas as pd
 import pytest
 
 from agents.handlers.tabular import (
-    archetype as archetype_mod,
     calibration as cal_mod,
     explainability as shap_mod,
     threshold_optimizer as ts_mod,
 )
+from pipelines.tabular_ml.diagnosis import classify_data_archetype as archetype_mod
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Helpers

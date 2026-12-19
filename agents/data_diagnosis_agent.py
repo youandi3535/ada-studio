@@ -4,11 +4,11 @@
 
 1. 기본 검진(계산)으로 8단계를 빠짐없이 훑는다 — ``pipelines.tabular_ml.diagnosis``
 2. 그 결과를 읽고 **스스로 조사한다** — 어떤 자료인지, 무엇을 예측할지, 어느 열이 의심스러운지 가설을 세우고
-   도구(``agents.data_diagnosis_tools``)로 확인한다. 계산으로 알 수 없는 것은 사람에게 묻고, 비슷한 과거 사례도 찾는다.
+   도구(``tools.data_diagnosis_tools``)로 확인한다. 계산으로 알 수 없는 것은 사람에게 묻고, 비슷한 과거 사례도 찾는다.
 3. 사람의 답을 받아 다시 판정한다. 통과·주의면 다음 단계로, 보류·거절이면 이유와 고칠 방법을 보여 주고 멈춘다.
 
 판정 기준은 코드에 고정돼 있다. 에이전트는 위험을 더 찾아낼 수만 있고 기준을 낮출 수는 없다.
-LLM 이 연결돼 있지 않으면 2번 없이 계산만으로 진단하고, 그 사실을 화면에 밝힌다.
+2번을 마치지 못하면(LLM 연결 안 됨·중간에 끊김) 보류다. 계산 결과만으로는 다음 단계로 넘어가지 않는다.
 """
 
 from __future__ import annotations
@@ -18,19 +18,18 @@ import hashlib
 import json
 from typing import Any
 
-import agents.handlers.tabular  # noqa: F401 — 핸들러 등록
 from ada.core.state import CATEGORIES, PipelineState
 from ada.security.pii_masking import Masker, find_pii_columns, mask_text
-from agents.data_diagnosis_tools import DiagnosisTools
-from agents.data_profile_and_card import (
+from agents.tool_use_loop import Investigation, ToolUsingAgent
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
+from pipelines.tabular_ml.diagnosis.data_profile_and_card import (
     build_profile_and_card,
     contribute_dataset_and_domain,
     sanitize_for_serialization,
 )
-from agents.handlers.table_and_chart_io import load_raw_table
-from agents.tool_use_loop import Investigation, ToolUsingAgent
-from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from tools.data_diagnosis_tools import DiagnosisTools
+from tools.file_store import load_raw_table
 from tools.table_reader import TableReadError
 
 CATEGORY = "tabular_ml"
@@ -71,7 +70,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
             answers, target, target_changed = _merge_answers(state, previous)
             settled = (previous.get("plan") or {}).get("target")
             asked_for = _fingerprint(state.file_id, answers, target or settled)
-            if previous.get("passed") == asked_for and state.data_profile:
+            if previous.get("passed") == asked_for and state.data_profile and _looked_into(previous.get("agent")):
                 # 이미 통과한 진단 — 그대로 지나간다. 자료에 없는 열이 타깃으로 들어와 있으면 확정한 타깃으로 되돌린다
                 return state.with_update(target_column=settled, current_gate=None, re_loop_count=0)
 
@@ -92,19 +91,19 @@ class DataDiagnosisAgent(ToolUsingAgent):
             memo: dict[Any, dict[str, Any]] = {}  # 이번 실행 안에서 같은 점검을 두 번 계산하지 않는다
             report = await asyncio.to_thread(self._judge, df, info, answers, target, pii, agent_part, memo)
             masker = Masker(report["pii"])  # 사람이 '개인정보가 아니다'라고 답한 열은 빠져 있다
-            offline = (agent_part or {}).get("status") == "offline"
-            if agent_part is None or target_changed or offline:
-                earlier = agent_part if target_changed and not offline else None
-                looked = await self._investigate(state, df, info, report, masker, earlier, memo)
-                if looked["status"] != "offline" or agent_part is None:
-                    agent_part = _joined(earlier, looked)
+            unfinished = not _looked_into(agent_part)
+            if unfinished or target_changed:
+                earlier = agent_part if target_changed and not unfinished else None
+                chosen = None if moved else answers.get("target") or state.target_column  # 이름으로 짐작한 열은 뺀다
+                looked = await self._investigate(state, df, info, report, masker, chosen, earlier, memo)
+                agent_part = _joined(agent_part, looked)  # 이번에 못 마쳤으면 상태도 '못 마침'이 되어 보류된다
                 # 사람이 고른 타깃이 항상 먼저다. 에이전트의 제안은 아직 정해지지 않았을 때만 쓴다
                 target = target or agent_part["report"].get("target")
                 report = await asyncio.to_thread(self._judge, df, info, answers, target, pii, agent_part, memo)
 
             report.update(agent=agent_part, sheet=info.get("sheet"), gate=self.gate_code, round=_round(previous))
             # 처음이거나, 1단계에서 시트·예측할 열을 바꿔 새로 찾은 것이 있으면 사람에게 보여 준다
-            first_look = offline and agent_part["status"] != "offline"  # AI 가 이제야 조사했다 — 새 질문·주의가 있다
+            first_look = unfinished and _looked_into(agent_part)  # AI 가 이제야 조사를 마쳤다 — 새 질문·주의가 있다
             chosen_here = target_changed and state.target_column != target and report["verdict"]["level"] != "pass"
             if not previous or moved or first_look or chosen_here or report["verdict"]["level"] in ("hold", "reject"):
                 return self._stop(state, report)
@@ -120,13 +119,14 @@ class DataDiagnosisAgent(ToolUsingAgent):
         info: dict[str, Any],
         report: dict[str, Any],
         masker: Masker,
+        chosen: str | None,
         earlier: dict[str, Any] | None,
         memo: dict[Any, dict[str, Any]],
     ) -> dict[str, Any]:
         kit = await asyncio.to_thread(DiagnosisTools, df, info, report, masker, self._search_past_cases, memo)
         steps: list[dict[str, Any]] = []
         try:
-            return await self._look_around(state, report, masker, earlier, kit, steps)
+            return await self._look_around(state, report, masker, chosen, earlier, kit, steps)
         except Exception as e:  # noqa: BLE001 — 조사가 어떻게 끝나든 계산으로 한 진단은 남아야 한다
             self.logger.warning("diagnosis_investigation_failed", error=f"{type(e).__name__}: {e}"[:200])
             return _agent_part("failed", steps, {}, kit, report)
@@ -136,6 +136,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
         state: PipelineState,
         report: dict[str, Any],
         masker: Masker,
+        chosen: str | None,
         earlier: dict[str, Any] | None,
         kit: DiagnosisTools,
         steps: list[dict[str, Any]],
@@ -158,11 +159,10 @@ class DataDiagnosisAgent(ToolUsingAgent):
 
         asked = state.user_question or state.user_intent or ""
         goal = _GOAL
+        if chosen in report["target_options"]:
+            goal += f"\n예측할 열은 이미 '{chosen}' (으)로 정해졌습니다. target 에는 이 열을 적습니다."
         if earlier:
-            goal += (
-                f"\n이번에는 예측할 열이 '{(report['target'] or {}).get('name')}' (으)로 바뀌었습니다. "
-                "새 타깃에서 정답이 새는 열이 있는지 중심으로 봅니다."
-            )
+            goal += "\n예측할 열이 바뀌어 다시 하는 조사입니다. 새 타깃에서 정답이 새는 열이 있는지 중심으로 봅니다."
         found: Investigation = await self.investigate(
             goal=goal,
             briefing=_briefing(report, masker, asked, kit),
@@ -205,6 +205,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
             pii=pii,
             extra_questions=agent.get("questions") or (),
             extra_cautions=agent.get("cautions") or (),
+            agent_done=_looked_into(agent) if agent else True,  # 조사 전의 1차 판정에는 묻지 않는다
             memo=memo,
         )
 
@@ -252,7 +253,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
             "domain": agent_report.get("domain", ""),
             "dataset_summary": agent_report.get("summary", ""),
             "column_meanings": agent_report.get("column_meanings") or {},
-            "target_insight": agent_report.get("target_reason", ""),
+            # 에이전트가 다른 열을 권했다면 그 근거는 확정된 타깃의 설명이 아니다
+            "target_insight": agent_report.get("target_reason", "") if agent_report.get("target") == target else "",
         }
 
         def build() -> tuple[Any, dict[str, Any], dict[str, Any] | None]:
@@ -296,6 +298,11 @@ class DataDiagnosisAgent(ToolUsingAgent):
 def saved_diagnosis(state: Any) -> dict[str, Any]:
     tabular = (getattr(state, "category_extras", None) or {}).get("tabular") or {}
     return tabular.get("diagnosis") or {}
+
+
+def _looked_into(agent: dict[str, Any] | None) -> bool:
+    """에이전트가 조사를 했는지. 연결이 안 됐거나 답을 내지 못한 조사는 진단으로 치지 않는다."""
+    return (agent or {}).get("status") in ("done", "out_of_steps")
 
 
 def _round(previous: dict[str, Any]) -> int:
@@ -367,6 +374,8 @@ def _agent_part(
     meanings = answer.get("column_meanings")
     meanings = meanings if isinstance(meanings, dict) else {}
     target = answer.get("target")
+    if status == "out_of_steps" and not answer.get("summary"):
+        status = "failed"  # 차례를 다 쓰고도 무슨 자료인지 답하지 못했다 — 진단으로 치지 않는다
     return {
         "status": status,
         "steps": steps,

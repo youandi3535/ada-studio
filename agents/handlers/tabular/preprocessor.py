@@ -49,7 +49,7 @@ def resolve_threshold(
     profile: dict[str, Any],
     default: Any,
 ) -> tuple[Any, str]:
-    """임계값 결정 3단 우선순위: hint > adaptive(profiler 추천) > default."""
+    """임계값 결정 3단 우선순위: hint > adaptive(measure_data_signals 추천) > default."""
     if hints.get(key) is not None:
         return hints[key], "hint"
     adaptive = (profile or {}).get("preprocessing_thresholds_suggested", {}).get(key)
@@ -1460,7 +1460,7 @@ def _cd_trigger(profile, hints, category, task_type, target):
     numeric_count = profile.get("numeric_count", 0)
     if numeric_count < 4:
         return False
-    # Only trigger if profiler flagged high correlations
+    # Only trigger if measure_data_signals flagged high correlations
     corr_flag = profile.get("high_correlation_pairs")
     if corr_flag:
         return True
@@ -1879,7 +1879,7 @@ def _apply_scale_numeric(df, step, state):
 def _apply_id_like_drop(df, step, state):
     """식별자(id-like) 컬럼 제거 — PK·유사식별자가 학습 피처로 누수되는 것 차단.
 
-    profiler 는 id_like_columns(unique_ratio≥0.99)를 감지하고
+    measure_data_signals 는 id_like_columns(unique_ratio≥0.99)를 감지하고
     archetype 는 preprocessing_must=['id_like_drop'] 를 요구했으나, 실제 실행
     핸들러가 없어(_BASIC_DISPATCH 미등록) apply() 가 unknown_step 으로 스킵 →
     PassengerId 같은 PK 가 모델·SHAP(전역 중요도)에 그대로 남던 결함(S13 누수) 수정.
@@ -2006,13 +2006,13 @@ def plan(state: Any) -> list[dict[str, Any]]:
     steps.extend(catalog_steps)
 
     # ── archetype 룰 반영 ────────────────────
-    # archetype.EXPECTED_DECISIONS 의 preprocessing_must / preprocessing_should_not
+    # classify_data_archetype.EXPECTED_DECISIONS 의 preprocessing_must / preprocessing_should_not
     # 가 그동안 룰만 있고 실제 plan 에 영향 없었음. 여기서 후처리 적용:
     #   - preprocessing_should_not: plan 에서 해당 transform 제거
     #   - preprocessing_must: plan 에 없으면 추가 (catalog 미적용된 강제 룰)
     steps = _apply_archetype_rules_to_plan(steps, profile)
 
-    # id-like(PK) 컬럼 학습 누수 차단 (S13). profiler 가 감지한
+    # id-like(PK) 컬럼 학습 누수 차단 (S13). measure_data_signals 가 감지한
     # id_like_columns(unique_ratio≥0.99)를 항상 최우선 드롭한다. id_overload
     # archetype(컬럼의 30%↑)에만 의존하면 PassengerId 같은 단일 PK 가 누락돼
     # 모델·SHAP 까지 누수되므로, 감지되면 무조건 첫 스텝으로 끼운다.
@@ -2034,7 +2034,7 @@ def _apply_archetype_rules_to_plan(
     steps: list[dict[str, Any]],
     profile: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """archetype.EXPECTED_DECISIONS 룰을 plan 에 반영.
+    """classify_data_archetype.EXPECTED_DECISIONS 룰을 plan 에 반영.
 
     동작:
       1. profile["archetype"]["expected"] 의 preprocessing_should_not 목록에 있는
