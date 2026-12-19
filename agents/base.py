@@ -50,7 +50,8 @@ def _mark_analysis_active(ttl: int = 300) -> None:
     (G2 분석방향 endpoint·G3 prefetch 등)이 플래그를 못 켜 guardian 워커가 양보하지 않고 경합 → 모델 swap →
     타임아웃 나던 갭이 생긴다. 모든 Ollama 진입점(_call_llm_ollama*)에서 set 하므로 worker·api 어느
     컨테이너가 모델을 쓰든 일관 적용된다. ttl 은 호출 간격보다 길게 둬(연속 호출이 갱신) 분석 중 만료를
-    막고, 분석 종료 후엔 ttl 경과 시 자동 해제(guardian 주기 작업 재개). 실패는 무시(분석 영향 0)."""
+    막고, 분석 종료 후엔 ttl 경과 시 자동 해제(guardian 주기 작업 재개). 실패는 무시(분석 영향 0).
+    """
     try:
         from orchestrator.runner import _get_redis
 
@@ -370,7 +371,7 @@ class BaseAgent(abc.ABC):
         DB 미연결 환경(테스트·오프라인·일시 장애)에서 매 에이전트가 느린 연결을 반복하지 않도록
         1회 타임아웃 + 실패 시 쿨다운 회로차단기를 둔다(운영 워커는 항상 ms 내 성공 → 차단 안 됨).
         """
-        global _agent_run_audit_skip_until
+        global _agent_run_audit_skip_until  # noqa: PLW0603 — 프로세스 공용 쿨다운 시각
         if time.monotonic() < _agent_run_audit_skip_until:
             return  # 쿨다운 중 — 연결 불가 환경에서 반복 지연 방지
         try:
@@ -993,8 +994,10 @@ class BaseAgent(abc.ABC):
         return self._parse_first_balanced_object(text)
 
     def _parse_json_object(self, text: str) -> dict[str, Any] | None:
-        """객체({...}) 응답만 받는 호출용. _parse_json 이 객체가 아닌 값(예: 안쪽 배열)을 내면
-        괄호 짝이 맞는 첫 {...} 블록을 다시 찾는다."""
+        """객체({...}) 응답만 받는 호출용.
+
+        _parse_json 이 객체가 아닌 값(예: 안쪽 배열)을 내면 괄호 짝이 맞는 첫 {...} 블록을 다시 찾는다.
+        """
         parsed = self._parse_json(text)
         if isinstance(parsed, dict):
             return parsed

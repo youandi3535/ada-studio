@@ -3835,15 +3835,21 @@ def draw_insight_synthesis(
 
 
 def draw_exec_summary(slide, findings, boxes, primary, accent, ink, muted, light_bg):
-    """Executive Summary v32 — 목표치 덱 S3 실측 이식.
+    """Executive Summary — 목표치 덱 S3 실측 이식.
 
     상단: 3 FINDING 카드 (라벨 10B / 빅수치 46B / 이름 14B+밑줄 / 세부 10pt 3줄)
     하단: METHOD·PERFORMANCE·LIMITATION 3박스 (라벨 10B / 핵심값 18B / 세부 11pt 3줄)
     PERFORMANCE 박스만 primary 솔리드 강조.
 
     Args:
+        slide: 그릴 python-pptx 슬라이드.
         findings: [{label, big, feature(이름), sub(세부 줄들 str|list)}] ×3
         boxes: [(label, headline, [lines])] ×3 — index 1 이 강조 박스
+        primary: 주 색(hex).
+        accent: 강조 색(hex).
+        ink: 본문 글자 색(hex).
+        muted: 보조 글자 색(hex).
+        light_bg: 옅은 배경 색(hex).
     """
     margin_x = 1.5
     gap = 0.5
@@ -3967,9 +3973,15 @@ def draw_solution_overview(slide, caption, steps, specs, primary, accent, ink, m
     """견본 S8 — 좌: 파이프라인 3단계 카드 / 우: label-value 스펙 4쌍.
 
     Args:
+        slide: 그릴 python-pptx 슬라이드.
         caption: 좌측 패널 상단 캡션 (예: "Solution Pipeline — 입력 → 모델 → 출력")
         steps:   [{"label": "INPUT", "text": "..."}] 최대 3개
         specs:   [{"label": "모델", "text": "..."}] 최대 4개
+        primary: 주 색(hex).
+        accent: 강조 색(hex).
+        ink: 본문 글자 색(hex).
+        muted: 보조 글자 색(hex).
+        light_bg: 옅은 배경 색(hex).
     """
     # 좌측 패널 (실측: 1.0,4.5 / 14.5×12.6)
     add_rounded_rect(slide, 1.0, 4.5, 14.5, 12.6, light_bg, line_hex=primary)
@@ -4069,8 +4081,14 @@ def draw_lineage_2col(slide, bars, cards, primary, accent, ink, muted, light_bg)
     """견본 S9 — 좌: lineage 단계 바 4개 / 우: 보충 설명 카드 3개.
 
     Args:
+        slide: 그릴 python-pptx 슬라이드.
         bars:  [{"label": "원본 데이터", "text": "..."}] 최대 4개
         cards: [{"label": "...", "text": "..."}] 최대 3개
+        primary: 주 색(hex).
+        accent: 강조 색(hex).
+        ink: 본문 글자 색(hex).
+        muted: 보조 글자 색(hex).
+        light_bg: 옅은 배경 색(hex).
     """
     # 좌측 바 (실측: 1.5, 4.5 + i*3.16 / 19.1×2.6)
     for i, b in enumerate(bars[:4]):
@@ -4150,7 +4168,13 @@ def draw_icon_columns(slide, items, primary, accent, ink, muted, light_bg):
     """견본 S15 — N컬럼 (TAG + 라벨 + 글리프 + 본문), 2~4열 자동.
 
     Args:
+        slide: 그릴 python-pptx 슬라이드.
         items: [{"tag": "DATA", "label": "데이터", "glyph": "data", "text": "..."}]
+        primary: 주 색(hex).
+        accent: 강조 색(hex).
+        ink: 본문 글자 색(hex).
+        muted: 보조 글자 색(hex).
+        light_bg: 옅은 배경 색(hex).
     """
     n = max(2, min(len(items), 4))
     gap = 0.5

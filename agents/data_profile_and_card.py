@@ -169,6 +169,7 @@ def _safe_num(v: Any) -> Any:
 
 def sanitize_for_serialization(obj: Any) -> Any:
     """data_card 전체를 재귀 순회하며 numpy/pandas 타입을 Python 기본 타입으로 변환.
+
     msgpack 이 인식하지 못하는 numpy.int64/float64/bool_, numpy.ndarray, pandas.Timestamp 등을 정리.
     Celery 의 result_serializer='json' 환경에서도 안전.
     """

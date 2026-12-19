@@ -34,10 +34,15 @@ extend-exclude = [
 # 버그를 잡는 규칙만 골라 켠다 (Google 2.4 예외·2.12 가변 기본값 등):
 #   B006 가변 기본 인자 · B008 기본 인자에서 함수 호출 · B018 쓸모없는 식 · B023 반복 변수 늦은 묶임
 #   B904 except 안 raise 에 from 누락 · B905 zip 길이 불일치 무시 · SIM115 파일 닫기 누락 · E722 맨 except
-select = ["E", "F", "W", "I", "UP", "B006", "B008", "B018", "B023", "B904", "B905", "SIM115", "E722"]
+select = ["E", "F", "W", "I", "UP", "B006", "B008", "B018", "B023", "B904", "B905", "SIM115", "E722",
+    # Google 이름 규칙(3.16) · docstring 형식(3.8) · 전역 변수 변경(2.5) · 상대 import(2.2.4)
+    "N", "D", "PLW0603", "TID252"]
 ignore = [
     "E402",  # module-level-import-not-at-top — try/except 조건부 import 허용
     "E731",  # lambda 할당 허용 (테스트에서 자주 사용)
+    # docstring 은 "있으면 형식을 지킨다"까지만 검사한다. 없는 것을 억지로 채우지 않는다.
+    "D100", "D101", "D102", "D103", "D104", "D105", "D106", "D107",
+    "D403",  # 첫 낱말 대문자 — 한국어 설명이 코드 이름(structlog 등)으로 시작하면 이름이 바뀐다
 ]
 
 # 카테고리별 per-file-ignores
@@ -47,7 +52,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
 "agents/handlers/*/__init__.py" = ["F401"]
-"tests/*" = ["F401", "F841"]
+"tests/*" = ["F401", "F841", "D"]
 "scripts/*" = ["E402"]   # 스크립트는 sys.path 조작 후 import 허용
 # 줄 길이(E501, 120자): Google Python Style Guide 3.2(80자)에서 의도적으로 벗어난다 —
 #   한글은 한 글자가 두 칸이고, 80자로 맞추면 오류 지문(소스 줄 해시)이 대량으로 바뀐다.
@@ -56,13 +61,23 @@ ignore = [
 "agents/personas.py" = ["E501"]                    # 에이전트 페르소나 프롬프트 (R-007)
 "outputs/pptx_rendering/llm_designer.py" = ["E501"]      # 디자이너 프롬프트
 # NY 영역은 NY 와 합의한 뒤 같은 규칙을 적용한다 (작업 충돌 방지).
-"agents/handlers/tabular/*" = ["UP", "B905", "SIM115", "E501"]
-"pipelines/tabular_ml/*" = ["UP", "B905", "SIM115", "E501"]
-"tests/handlers/tabular/*" = ["UP", "B905", "SIM115", "E501"]
+"agents/handlers/tabular/*" = ["N", "D", "PLW0603", "TID252", "UP", "B905", "SIM115", "E501"]
+"pipelines/tabular_ml/*" = ["N", "D", "PLW0603", "TID252", "UP", "B905", "SIM115", "E501"]
+"tests/handlers/tabular/*" = ["N", "D", "PLW0603", "TID252", "UP", "B905", "SIM115", "E501"]
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI 의 의존성 주입(Depends·File 등)은 기본 인자 자리에서 호출하는 것이 정상 사용법이다.
 extend-immutable-calls = ["fastapi.Depends", "fastapi.File", "fastapi.Query", "fastapi.Form", "fastapi.Body", "fastapi.Header"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.pep8-naming]
+# 머신러닝 관례: 입력 행렬은 대문자 X (X_tr·X_val 등)
+extend-ignore-names = ["X", "X_*"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["ada", "agents", "api", "orchestrator", "outputs", "pipelines", "tests", "tools"]

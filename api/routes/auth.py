@@ -128,7 +128,6 @@ async def me(
     3) User 테이블 조회 → 비활성/삭제 사용자는 401
     4) 응답 직렬화 (password_hash 등 민감정보 제외)
     """
-
     token = _extract_bearer(authorization)
     try:
         payload = decode_token(token)

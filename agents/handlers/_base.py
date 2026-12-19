@@ -38,10 +38,9 @@ def get_handler(category: str, capability: str) -> Callable[..., Any] | None:
 
 
 def _auto_register_from_module(category: str, module: Any) -> None:
-    """모듈의 'profile/plan/apply/charts/score/evaluate/generate/assets/build/g1/g2'
-    함수를 자동으로 카테고리 핸들러에 등록.
+    """모듈에 있는 기능 함수(아래 capabilities 이름)를 카테고리 핸들러에 자동 등록.
 
-    'build' 추가 — outputs/base.py 의 _call_extras 가
+    'build' 가 필요한 이유 — outputs/base.py 의 _call_extras 가
     get_handler(.., 'build') 를 먼저 시도하므로, 카테고리 모듈이 build() 를
     노출하면 자동 등록되어야 함 (monkeypatch 외 운영 경로 보장).
     """

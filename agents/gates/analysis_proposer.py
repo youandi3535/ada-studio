@@ -532,8 +532,10 @@ class AnalysisProposerAgent(BaseGate):
     # _propose 와 prompt 동일 (SYSTEM_PROMPT). user_payload prefix 만 다름.
     # ------------------------------------------------------------------
     async def _persist_kb_citation_count(self, sess: Any, state: PipelineState, n: int) -> bool:
-        """엔드포인트(log_agent_run ContextVar 밖)에서 발생한 KB 인용도 집계되도록
-        이 job 의 최신 AnalysisProposerAgent agent_run.payload['kb_citations'] 에 n 적산."""
+        """엔드포인트(log_agent_run ContextVar 밖)에서 발생한 KB 인용도 집계되게 한다.
+
+        이 job 의 최신 AnalysisProposerAgent agent_run.payload['kb_citations'] 에 n 을 더한다.
+        """
         if n <= 0:
             return False
         job_id = getattr(state, "job_id", None)

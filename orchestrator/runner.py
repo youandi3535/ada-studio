@@ -146,6 +146,7 @@ GATE_WAIT_PROGRESS: dict[str, int] = {
 
 def agent_phase_progress(agent_key: str, phase: str) -> int:
     """phase 별 진행률 계산. phase ∈ {start, llm_start, llm_end, end}.
+
     LLM 호출이 없는 agent 도 start/end 만 publish 하면 자연스러운 두 시점 보고.
     """
     rng = AGENT_PHASE_MAP.get(agent_key)
@@ -1098,7 +1099,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
 
         # 재개 시 이전 실행의 stale progress·agent 를 덮어씀.
         # (예: G3 응답 후 재개 시 이전 97%·하이퍼파라미터 튜닝이 G4 로딩 화면에 잔존하는 버그 방지)
-        _NEXT_AGENT_AFTER_GATE: dict[str, str] = {
+        next_agent_after_gate: dict[str, str] = {
             "G1": "data_diagnosis",
             "G2": "eda_agent",
             "G3": "preprocessing_strategist",
@@ -1106,7 +1107,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             "G5": "eval_agent",
             "G6": "report_composer",
         }
-        _next_agent = _NEXT_AGENT_AFTER_GATE.get(gate_code, "data_diagnosis")
+        _next_agent = next_agent_after_gate.get(gate_code, "data_diagnosis")
         publish_progress(
             job_id,
             _next_agent,
@@ -1193,11 +1194,11 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         # _apply_choice 를 미리 적용 (fresh invocation 의 게이트 통과 시 중복 적용되지만 멱등)
         if _gate_cls:
             try:
-                from ada.core.state import PipelineState as _PS
+                from ada.core.state import PipelineState as _PipelineState
 
                 _base = {**full_state_dict, "gate_responses": new_responses}
-                _ps_fields = getattr(_PS, "model_fields", None) or _PS.__fields__
-                _temp = _PS(**{k: _base[k] for k in _ps_fields if k in _base})
+                _ps_fields = getattr(_PipelineState, "model_fields", None) or _PipelineState.__fields__
+                _temp = _PipelineState(**{k: _base[k] for k in _ps_fields if k in _base})
                 _applied = _gate_cls()._apply_choice(
                     _temp,
                     gate_response.get("choice", {}),

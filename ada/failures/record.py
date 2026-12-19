@@ -21,7 +21,7 @@ log = get_logger("failures")
 
 
 def fingerprint(error_message: str, stack: str = "") -> dict[str, str]:
-    """오류 시그니처 생성. 동일 패턴은 동일 hash.
+    r"""오류 시그니처 생성. 동일 패턴은 동일 hash.
 
     정규화 정밀화:
       - 메모리 주소 (0x...) → <ADDR>
@@ -29,7 +29,7 @@ def fingerprint(error_message: str, stack: str = "") -> dict[str, str]:
       - ISO 타임스탬프 → <TS>
       - traceback line 번호 ("line 42") → "line <N>"  (코드 위치만)
       - venv 경로 (site-packages) → <sp>
-      - ❌ 기존 `\\d+` 전체 치환 제거 — Python 3.10 vs 3.11, HTTP 200 vs 500
+      - ❌ 기존 `\d+` 전체 치환 제거 — Python 3.10 vs 3.11, HTTP 200 vs 500
         같이 의미 있는 숫자까지 동일화되던 버그.
 
     Stack 의 상위 6 줄 (= 3 traceback 프레임, 프레임당 2 줄) 만 hash 에 반영해

@@ -118,7 +118,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
     # 목표치 덱 스토리 아젠다: 슬라이드 id → 이야기 흐름 라벨.
     # (Action Title 그대로 나열하면 목차가 아니라 결론 모음이 됨 — 목차는 *질문/주제* 톤)
     # EDA 4장은 데이터 기반 제목(title_ko)이 더 구체적이라 맵에서 제외.
-    _AGENDA_STORY_LABELS = {
+    agenda_story_labels = {
         "hypothesis": "분석 가설 — 무엇을 물었나",
         "p1_market": "분석 배경 — 세 가지 질문",
         "p2_pain": "기술 스택",
@@ -146,7 +146,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
         for i, sl in enumerate(slides_flat):
             if sl is agenda_sl:
                 for j, body_sl in enumerate(slides_flat[i + 1 : -1], 1):
-                    title = (_AGENDA_STORY_LABELS.get(body_sl.id) or body_sl.title_ko or body_sl.id or f"슬라이드 {j}")[
+                    title = (agenda_story_labels.get(body_sl.id) or body_sl.title_ko or body_sl.id or f"슬라이드 {j}")[
                         :60
                     ]
                     body_titles.append(f"{j:02d}.  {title}")
@@ -1569,7 +1569,7 @@ def _prepick_designs(slides_flat: list, ctx) -> None:
     # id 기반 디자인 고정 (직렬화 무관, preferred_template 소실 대응).
     # 이 슬라이드들은 차트·전용 레이아웃이 *결정적*이라 LLM 변동성을 차단한다.
     # (EDA 의 'vs' 가 split_compare 를 부르고, CM 이 비차트로 새던 결함의 근본 차단)
-    _DESIGN_LOCKED = {
+    locked_designs = {
         "p1_market": "background_questions",  # S6 분석 배경
         "method_model": "chart_key_insights",  # S8 EDA
         "tech_architecture": "chart_key_insights",  # S9 EDA
@@ -1589,7 +1589,7 @@ def _prepick_designs(slides_flat: list, ctx) -> None:
         if getattr(sl, "layout", "") in ("cover", "agenda", "section_divider"):
             continue
         # id 고정 슬라이드 — LLM 스킵, 결정적 템플릿 강제
-        _locked = _DESIGN_LOCKED.get(getattr(sl, "id", ""))
+        _locked = locked_designs.get(getattr(sl, "id", ""))
         if _locked and REGISTRY.get(_locked):
             sl.preferred_template = _locked
             continue

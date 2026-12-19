@@ -101,10 +101,10 @@ def _ea_font(run, family: str) -> None:
         from lxml import etree
         from pptx.oxml.ns import qn
 
-        rPr = run._r.get_or_add_rPr()
-        for ea in rPr.findall(qn("a:ea")):
-            rPr.remove(ea)
-        ea = etree.SubElement(rPr, qn("a:ea"))
+        run_props = run._r.get_or_add_rPr()
+        for ea in run_props.findall(qn("a:ea")):
+            run_props.remove(ea)
+        ea = etree.SubElement(run_props, qn("a:ea"))
         ea.set("typeface", family)
     except Exception:
         pass
@@ -145,9 +145,9 @@ def add_gradient_rect(slide, x_cm, y_cm, w_cm, h_cm, hex_start, hex_end, *, angl
     grad = etree.SubElement(sp, qn("a:gradFill"))
     grad.set("flip", "none")
     grad.set("rotWithShape", "1")
-    gsLst = etree.SubElement(grad, qn("a:gsLst"))
+    gradient_stops = etree.SubElement(grad, qn("a:gsLst"))
     for pos, hx in ((0, hex_start), (100000, hex_end)):
-        gs = etree.SubElement(gsLst, qn("a:gs"))
+        gs = etree.SubElement(gradient_stops, qn("a:gs"))
         gs.set("pos", str(pos))
         clr = etree.SubElement(gs, qn("a:srgbClr"))
         clr.set("val", hx.lstrip("#"))

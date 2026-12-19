@@ -129,8 +129,8 @@ class ModelSelectionAgent(BaseAgent):
             #   후보·학습한다. 기존엔 큐레이터가 top3-of-4 로 1개를 누락해 "넣어둔 모델(예: XGBoost)이
             #   조용히 빠지는" 문제가 있었다. LLM 의 top3 는 '추천 순위'로 앞에 두고, 풀의 나머지를 뒤에
             #   합쳐 전 종을 추천순으로 정렬 → UI 표시·학습 모두 4종 보장.
-            _FULL_POOL = {"tabular_ml": ["RandomForest", "XGBoost", "LightGBM", "CatBoost"]}
-            _pool = _FULL_POOL.get(state.category)
+            full_pool = {"tabular_ml": ["RandomForest", "XGBoost", "LightGBM", "CatBoost"]}
+            _pool = full_pool.get(state.category)
             if _pool:
                 _pool_set = set(_pool)
                 _ranked = [m for m in top3 if m in _pool_set]

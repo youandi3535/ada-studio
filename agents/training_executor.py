@@ -48,7 +48,8 @@ def _leakage_split_bounds(state: Any) -> tuple[int, int] | None:
       - tabular(feature_engineer): train_row_count_for_reorder / val_row_count
       - 그 외(apply_split):        n_train / n_val
     두 키 네이밍을 모두 인정해 경계를 소비한다(tabular 키 1순위).
-    메타 불완전이면 None → caller 가 fail-closed 위치분할 폴백."""
+    메타 불완전이면 None → caller 가 fail-closed 위치분할 폴백.
+    """
     cat = getattr(state, "category", "") or ""
     cat_key = "tabular" if cat.startswith("tabular") else cat
     meta = ((getattr(state, "category_extras", None) or {}).get(cat_key, {}) or {}).get("leakage_safe_split") or {}
@@ -69,7 +70,8 @@ def _has_leakage_split_marker(state: Any) -> bool:
     fail-closed 판단용. 마커가 있으면 데이터는 이미
     [train|val(|test)] 순서로 train-fit 전처리된 것이라, 무작위 셔플 재분할은
     train 통계를 val 에 재유입(누수)시킨다 → 위치 기반 holdout 으로 안전 분할해야 한다.
-    마커가 없으면(split 기반 전처리가 아니었던 레거시 경로) 기존 무작위 분할 유지(무회귀)."""
+    마커가 없으면(split 기반 전처리가 아니었던 레거시 경로) 기존 무작위 분할 유지(무회귀).
+    """
     cat = getattr(state, "category", "") or ""
     cat_key = "tabular" if cat.startswith("tabular") else cat
     meta = ((getattr(state, "category_extras", None) or {}).get(cat_key, {}) or {}).get("leakage_safe_split")
@@ -152,7 +154,9 @@ class TrainingExecutorAgent(BaseAgent):
 
             def _emit_trained(info: dict[str, Any]) -> None:
                 """한 모델 학습이 끝나는 즉시 메트릭 인사이트 누적 publish.
-                사용자가 "모아서 한 번에"가 아니라 완료되는 순서대로 실시간 확인."""
+
+                사용자가 "모아서 한 번에"가 아니라 완료되는 순서대로 실시간 확인.
+                """
                 mn = info.get("model_name", "?")
                 metrics = info.get("metrics") or {}
                 if metrics:

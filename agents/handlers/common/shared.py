@@ -25,7 +25,7 @@ def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> A
     prefer_processed : bool
         True (기본) — preprocessed_data_id 우선. False — 항상 원본 로드 (profiler/eda 단계용).
 
-    Returns
+    Returns:
     -------
     pd.DataFrame
     """

@@ -3740,8 +3740,8 @@ if not st.session_state.get("studio_started"):
         )
     # ── '분석 시작하기' + '운영 콘솔' 을 같은 flex 행에 배치 → 두 버튼 세로 중앙을 일직선 정렬 (align-y) ──
     _logged_in = bool(st.session_state.get("auth_token"))
-    _bL, _bR = st.columns([1.05, 0.95], gap="large")
-    with _bL:
+    _start_col, _console_col = st.columns([1.05, 0.95], gap="large")
+    with _start_col:
         if st.button(
             "분석 시작하기" if _logged_in else "지금 시작하기 / 로그인", type="primary", use_container_width=True
         ):
@@ -3759,7 +3759,7 @@ if not st.session_state.get("studio_started"):
             f"<div style='text-align:center;color:#9aa6b5;font-size:.82rem;margin-top:-6px;'>({_hint})</div>",
             unsafe_allow_html=True,
         )
-    with _bR:
+    with _console_col:
         if st.session_state.get("auth_token") and st.session_state.get("auth_role") == "admin":
             # 운영 콘솔 버튼을 '분석 시작하기' 버튼과 같은 수평선에 정렬.
             #   stHorizontalBlock 의 align-items:center 는 두 컬럼의 '세로 중앙'을 맞춘다.

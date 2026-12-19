@@ -22,7 +22,7 @@ _MPL_READY = False
 
 def _ensure_matplotlib() -> Any | None:
     """matplotlib import + 한국어 폰트 폴백 설정. 실패 시 None."""
-    global _MPL_READY
+    global _MPL_READY  # noqa: PLW0603 — 프로세스에서 한 번만 준비
     try:
         import matplotlib
 
@@ -366,9 +366,9 @@ def _render_bar(vs: VisualSpec, ctx: ReportContext, primary: str, accent: str, p
     _max_idx = values.index(max(values)) if values else -1
     # 강조 막대색을 팔레트 primary 로 (하드코딩 #185FA5 가 색상
     # 교체에 안 따라가던 결함, 사용자 지적). 묻힘색은 중립 슬레이트 유지.
-    _ACCENT = "#3A6FE0"  # 브랜드 블루(Exec 강조색) 고정 — 차트 색감 통일
-    _MUTED = "#94A3B8"
-    colors_list = [_ACCENT if i == _max_idx else _MUTED for i in range(len(values))]
+    highlight_color = "#3A6FE0"  # 브랜드 블루(Exec 강조색) 고정 — 차트 색감 통일
+    faded_color = "#94A3B8"
+    colors_list = [highlight_color if i == _max_idx else faded_color for i in range(len(values))]
 
     fig, ax = plt.subplots(figsize=(9, 4.8), dpi=120)
     fig.patch.set_facecolor("white")
@@ -471,9 +471,9 @@ def _render_hbar(vs: VisualSpec, ctx: ReportContext, primary: str, accent: str, 
     y = list(range(len(values)))[::-1]
     # _render_bar 와 동일하게 팔레트 primary 강조 (하드코딩 제거)
     _max_idx = values.index(max(values)) if values else -1
-    _ACCENT = "#3A6FE0"  # 브랜드 블루(Exec 강조색) 고정 — 차트 색감 통일
-    _MUTED = "#94A3B8"  # 묻힘 색
-    colors_list = [_ACCENT if i == _max_idx else _MUTED for i in range(len(values))]
+    highlight_color = "#3A6FE0"  # 브랜드 블루(Exec 강조색) 고정 — 차트 색감 통일
+    faded_color = "#94A3B8"  # 묻힘 색
+    colors_list = [highlight_color if i == _max_idx else faded_color for i in range(len(values))]
     _unit = "%" if "%" in (vs.title or "") else ""  # 제목에 % 있으면 라벨에 % 부착
     _track = mx * 1.16
     fig, ax = plt.subplots(figsize=(9, max(3.0, len(values) * 0.82)), dpi=120)

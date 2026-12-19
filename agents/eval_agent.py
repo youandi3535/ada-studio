@@ -170,7 +170,7 @@ class EvalAgent(BaseAgent):
             # 3) 분기 — 계층적 3단계 무인 자동 재시도.
             #   1차 HP재튜닝 / 2차 피처재구성 / 3차 전처리재검토. 경로상 게이트는
             #   BaseGate 가 re_loop_count>0 동안 current_gate=None 으로 자동통과.
-            _RELOOP_ENTRY = {
+            reloop_entry_nodes = {
                 1: "hyperparameter_tuner",
                 2: "feature_engineer",
                 3: "preprocessing_strategist",
@@ -178,7 +178,7 @@ class EvalAgent(BaseAgent):
             # 기준선(Dummy) 판정은 metrics_aggregator 가 첫 통과에서만 한다(G5 팝업). 5단계는 임계점(passed)만 본다.
             # 롤백(무인 자동 재시도) 진행 상태를 모달에 발행. 사용자가 "왜 오래
             #   걸리는지" 인지하도록 1·2·3차 롤백 단계·사유를 알린다. 통과/종료 시 active=False.
-            _TIER_DESC = {
+            tier_descriptions = {
                 1: "1차 롤백 · 하이퍼파라미터 재튜닝",
                 2: "2차 롤백 · 피처 재구성",
                 3: "3차 롤백 · 전처리 재검토",
@@ -216,7 +216,7 @@ class EvalAgent(BaseAgent):
                 _publish_rollback(False)
             else:
                 new_re_loop = state.re_loop_count + 1
-                entry = _RELOOP_ENTRY.get(new_re_loop)
+                entry = reloop_entry_nodes.get(new_re_loop)
                 if new_re_loop <= state.max_re_loop and entry is not None:
                     # 재시도: passed 미달 → 1차 HP재튜닝 / 2차 피처재구성 / 3차 전처리재검토.
                     #   누수 안전: feature_engineer 재실행도 leakage_safe_split(train fit→val transform) 경로 유지.
@@ -228,7 +228,9 @@ class EvalAgent(BaseAgent):
                         re_loop_count=new_re_loop,
                         next_agent=entry,
                     )
-                    _publish_rollback(True, new_re_loop, _TIER_DESC.get(new_re_loop, f"{new_re_loop}차 롤백"), entry)
+                    _publish_rollback(
+                        True, new_re_loop, tier_descriptions.get(new_re_loop, f"{new_re_loop}차 롤백"), entry
+                    )
                 else:
                     # 한도 도달 — 마지막 best 로 진행 (re_loop_count 리셋 → G6 정상 인터럽트, 자동통과 방지).
                     # ③ explainability 진행 → 선계산 결과 재사용.

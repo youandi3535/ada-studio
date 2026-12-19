@@ -219,7 +219,7 @@ _singleton_lock = threading.Lock()
 
 
 def get_store() -> LocalFileStore:
-    global _singleton
+    global _singleton  # noqa: PLW0603 — 프로세스 공용 싱글턴(잠금으로 보호)
     if _singleton is None:
         with _singleton_lock:
             if _singleton is None:

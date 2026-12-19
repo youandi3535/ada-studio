@@ -42,7 +42,7 @@ def _load_shared_embedder() -> Any:
 
     로드 실패 시 ``_EMBEDDER_FAILED`` 로 표시해 재시도 폭주를 막고 호출측의 0 벡터 폴백을 유도한다.
     """
-    global _EMBEDDER_SINGLETON, _EMBEDDER_FAILED
+    global _EMBEDDER_SINGLETON, _EMBEDDER_FAILED  # noqa: PLW0603 — 프로세스 공용 싱글턴
     if _EMBEDDER_SINGLETON is not None:
         return _EMBEDDER_SINGLETON
     if _EMBEDDER_FAILED:

@@ -258,8 +258,8 @@ def route_after_eval(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
         return "END"
-    _RELOOP_TARGETS = {"hyperparameter_tuner", "feature_engineer", "preprocessing_strategist"}
-    if state.next_agent in _RELOOP_TARGETS:
+    reloop_targets = {"hyperparameter_tuner", "feature_engineer", "preprocessing_strategist"}
+    if state.next_agent in reloop_targets:
         return state.next_agent
     return "explainability"
 

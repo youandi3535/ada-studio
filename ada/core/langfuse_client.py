@@ -23,7 +23,7 @@ _client: Any | None = None
 
 def get_langfuse_client() -> Any | None:
     """싱글턴 Langfuse 클라이언트 — 키 없으면 None."""
-    global _client
+    global _client  # noqa: PLW0603 — 프로세스 공용 싱글턴
     if _client is not None:
         return _client
     if not (settings.langfuse_public_key and settings.langfuse_secret_key):

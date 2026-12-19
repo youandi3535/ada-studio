@@ -31,10 +31,10 @@ from sqlalchemy.orm import relationship
 try:  # pgvector — 시작 시점에 없을 수 있음
     from pgvector.sqlalchemy import Vector
 except Exception:  # pragma: no cover
-    from sqlalchemy import LargeBinary as _LB
+    from sqlalchemy import LargeBinary as _LargeBinary
 
-    def Vector(dim: int):  # type: ignore[override]
-        return _LB()
+    def Vector(dim: int):  # type: ignore[override]  # noqa: N802 — pgvector 클래스와 같은 이름
+        return _LargeBinary()
 
 
 from ada.db.session import Base
@@ -63,7 +63,7 @@ class User(Base):
 
 
 class OAuthAccount(Base):
-    """소셜 로그인 연동 (1 user : N provider). v1=google. (migration 0005)
+    """소셜 로그인 연동 (1 user : N provider). v1=google, migration 0005.
 
     인증은 구글에 위임하고 우리는 구글 sub(provider_account_id)만 보관한다.
     비밀번호는 저장하지 않는다 — 구글 전용 사용자는 users.password_hash 가 NULL.

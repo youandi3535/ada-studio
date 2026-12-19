@@ -6,7 +6,7 @@ Each entry: (name, draw_fn, fit_fn, tags).
 
 from __future__ import annotations
 
-from outputs.pptx_rendering import pptx_infographics as I
+from outputs.pptx_rendering import pptx_infographics as infographics
 from outputs.pptx_rendering.template_registry import (
     REGISTRY,
     combine,
@@ -57,7 +57,7 @@ def _metrics_pct(ctx, n=4):
 def t_kpi_pct_4(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _metrics_pct(ctx, 4)
     if items:
-        I.draw_percentage_grid_4(slide, items, primary, accent, ink, muted, light_bg)
+        infographics.draw_percentage_grid_4(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_big_stats(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -80,7 +80,7 @@ def t_big_stats(slide, sl, ctx, primary, accent, ink, muted, light_bg):
                 "caption": f"신뢰도 {kpi.confidence}",
             }
         )
-    I.draw_big_stats(slide, items[:3], primary, accent, ink, muted, light_bg)
+    infographics.draw_big_stats(slide, items[:3], primary, accent, ink, muted, light_bg)
 
 
 def t_donut(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -88,7 +88,7 @@ def t_donut(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     v = pm.get("value", 0.85)
     pct = float(v) * 100 if isinstance(v, float) and v < 1 else float(v)
     side = sl.body_outline[:5] or [f"{k}: {m.get('value')}" for k, m in list(ctx.evaluation.metrics.items())[:4]]
-    I.draw_donut_metric(
+    infographics.draw_donut_metric(
         slide, pct, pm.get("name", "PRIMARY"), "KEY INSIGHT", primary, accent, ink, muted, light_bg, side_items=side
     )
 
@@ -104,7 +104,7 @@ def t_cube_3d(slide, sl, ctx, primary, accent, ink, muted, light_bg):
             {"title": "MLflow", "caption": "실험 추적"},
         ],
     )
-    I.draw_cube_3d(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_cube_3d(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def _clip_sentence(s: str, limit: int = 80) -> str:
@@ -143,67 +143,67 @@ def t_chevron_5(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         ]
     if not items:
         items = _items_from_body(sl, 5)
-    I.draw_chevron_strategies(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_chevron_strategies(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_chevron_4(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 4)
-    I.draw_process_4_chevron(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_process_4_chevron(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_index_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 4)
-    I.draw_index_cards(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_index_cards(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_checklist(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 4)
-    I.draw_checklist_4(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_checklist_4(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_step_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 4)
-    I.draw_step_cards_vertical(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_step_cards_vertical(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_strategy_4(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 4)
-    I.draw_strategy_4_circular(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_strategy_4_circular(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_numbered_rows(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 5)
-    I.draw_numbered_rows(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_numbered_rows(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_linked_circles(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 4)
-    I.draw_linked_circles_4(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_linked_circles_4(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_vertical_arrow(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 5)
-    I.draw_vertical_arrow_steps(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_vertical_arrow_steps(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_clock(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 4)
-    I.draw_clock_diagram(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_clock_diagram(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_gear(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 6)
-    I.draw_gear_infographic(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_gear_infographic(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_hex_6(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 6)
-    I.draw_hex_grid_6(slide, items, primary, accent, ink, muted)
+    infographics.draw_hex_grid_6(slide, items, primary, accent, ink, muted)
 
 
 def t_radial(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = [{"label": x.get("title", "")} for x in _items_from_body(sl, 6)]
-    I.draw_radial_nodes(slide, sl.title_ko or "HUB", items, primary, accent, ink, muted, light_bg)
+    infographics.draw_radial_nodes(slide, sl.title_ko or "HUB", items, primary, accent, ink, muted, light_bg)
 
 
 def t_timeline(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -214,22 +214,22 @@ def t_timeline(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         if ":" in line:
             year, label = line.split(":", 1)
         items.append({"year": year.strip()[:18], "label": label.strip()[:80]})
-    I.draw_timeline_milestones(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_timeline_milestones(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_5step_alt(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _items_from_body(sl, 5)
-    I.draw_5step_alt_callouts(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_5step_alt_callouts(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_stats_grid(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _metrics_pct(ctx, 4) or _items_from_body(sl, 4)
-    I.draw_statistics_grid(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_statistics_grid(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_mini_stats(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = _metrics_pct(ctx, 4)
-    I.draw_mini_stats_row(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_mini_stats_row(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_swot(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -241,7 +241,7 @@ def t_swot(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         items.append({"points": [str(line).strip()[:130]]})
     while len(items) < 4:
         items.append({"points": ["분석 추가 필요"]})
-    I.draw_swot_matrix(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_swot_matrix(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_funnel(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -252,7 +252,7 @@ def t_funnel(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         {"value": f"{int(rows * 0.7):,}", "label": "학습용", "caption": "전처리 통과"},
         {"value": f"{int(rows * 0.2):,}", "label": "검증용", "caption": "Hold-out"},
     ]
-    I.draw_funnel_chart(slide, stages, primary, accent, ink, muted, light_bg)
+    infographics.draw_funnel_chart(slide, stages, primary, accent, ink, muted, light_bg)
 
 
 def t_2col_stats(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -267,7 +267,7 @@ def t_2col_stats(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         items.append(
             {"value": k.strip()[:8] or str(len(items) + 1), "label": v.strip()[:30], "caption": v.strip()[:160]}
         )
-    I.draw_two_col_stats(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_two_col_stats(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_price_3(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -276,7 +276,7 @@ def t_price_3(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         {"tier": "RECOMMENDED", "value": "단계 2", "lines": sl.body_outline[:3] or ["권장 도입"]},
         {"tier": "ENTERPRISE", "value": "단계 3", "lines": sl.body_outline[:2] or ["전사 확장"]},
     ]
-    I.draw_price_compare_3(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_price_compare_3(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_team_4(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -286,7 +286,7 @@ def t_team_4(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         {"name": "평가", "role": "EVALUATOR", "bio": "임계치 + 자가 검증"},
         {"name": "산출", "role": "COMPOSER", "bio": "5종 보고서 생성"},
     ]
-    I.draw_team_cards_4(slide, members, primary, accent, ink, muted, light_bg)
+    infographics.draw_team_cards_4(slide, members, primary, accent, ink, muted, light_bg)
 
 
 def t_split_compare(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -303,7 +303,7 @@ def t_split_compare(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         "headline": "개선 후",
         "points": sl.body_outline[half : half * 2] or ["비교 항목 미적립"],
     }
-    I.draw_split_compare(slide, left, right, primary, accent, ink, muted, light_bg)
+    infographics.draw_split_compare(slide, left, right, primary, accent, ink, muted, light_bg)
 
 
 def t_big_index_chart(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -312,7 +312,7 @@ def t_big_index_chart(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     for k, m in list(ctx.evaluation.metrics.items())[:5]:
         v = m.get("value", 0)
         items.append({"label": k, "pct": v * 100 if isinstance(v, float) and v < 1 else min(v, 100)})
-    I.draw_big_index_chart(slide, big, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_big_index_chart(slide, big, items, primary, accent, ink, muted, light_bg)
 
 
 def t_circular_progress(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -321,7 +321,7 @@ def t_circular_progress(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         v = m.get("value", 0)
         pct = f"{v * 100:.0f}%" if isinstance(v, float) and v < 1 else str(v)
         items.append({"value": pct, "title": k, "sub": "달성률"})
-    I.draw_circular_progress_4(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_circular_progress_4(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_as_is_to_be(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -338,7 +338,7 @@ def t_as_is_to_be(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         "통합 파이프라인",
         "MLflow 자동 추적",
     ]
-    I.draw_as_is_to_be(
+    infographics.draw_as_is_to_be(
         slide,
         {"label": "AS-IS", "points": as_is},
         {"label": "TO-BE", "points": to_be},
@@ -351,15 +351,15 @@ def t_as_is_to_be(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 
 
 def t_thank_you(slide, sl, ctx, primary, accent, ink, muted, light_bg):
-    I.draw_thank_you_closing(slide, ctx, primary, accent, ink, muted)
+    infographics.draw_thank_you_closing(slide, ctx, primary, accent, ink, muted)
 
 
 def t_qna(slide, sl, ctx, primary, accent, ink, muted, light_bg):
-    I.draw_qna_slide(slide, ctx, primary, accent, ink, muted, light_bg)
+    infographics.draw_qna_slide(slide, ctx, primary, accent, ink, muted, light_bg)
 
 
 def t_photo_opener(slide, sl, ctx, primary, accent, ink, muted, light_bg):
-    I.draw_photo_overlay_opener(
+    infographics.draw_photo_overlay_opener(
         slide, ctx, sl.title_ko or sl.id, sl.so_what or "", primary, accent, ink, muted, light_bg
     )
 
@@ -535,13 +535,14 @@ def t_five_why(slide, sl, ctx, primary, accent, ink, muted, light_bg):
             {"question": "왜 3?", "answer": "타깃 분포 안정적"},
             {"question": "근본", "answer": "데이터 품질 + 피처 선정 적정"},
         ]
-    I.draw_five_why(slide, chain, primary, accent, ink, muted, light_bg)
+    infographics.draw_five_why(slide, chain, primary, accent, ink, muted, light_bg)
 
 
 def t_hyp_evidence_insight(slide, sl, ctx, primary, accent, ink, muted, light_bg):
-    """하드코딩 보일러플레이트("Last 30-day 활동 변수" 등 데이터와
-    무관한 문구가 S4 에 그대로 출력) 제거. 카피라이터 재료(body_outline) 우선,
-    없으면 실데이터(SHAP·primary_metric) 기반 폴백."""
+    """가설·근거·인사이트 3칸. 문구는 데이터에서만 가져온다.
+
+    카피라이터 재료(body_outline) 우선, 없으면 실데이터(SHAP·primary_metric)로 만든다.
+    """
     import re
 
     items = []
@@ -592,7 +593,7 @@ def t_hyp_evidence_insight(slide, sl, ctx, primary, accent, ink, muted, light_bg
                     "insight": "운영 비용 대비 효율적 모델 선정",
                 },
             ]
-    I.draw_hypothesis_evidence_insight(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_hypothesis_evidence_insight(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_insight_funnel(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -602,7 +603,7 @@ def t_insight_funnel(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         {"text": "세그먼트별 차별화 전략 필요"},
         {"text": "분기 재학습 + 도메인 룰 결합 운영"},
     ]
-    I.draw_insight_funnel_4(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_insight_funnel_4(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_horizontal_progress(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -613,7 +614,7 @@ def t_horizontal_progress(slide, sl, ctx, primary, accent, ink, muted, light_bg)
         items.append({"label": k, "caption": f"{v}", "pct": pct})
     if not items:
         items = [{"label": f"Metric {i + 1}", "pct": 75 - i * 10} for i in range(4)]
-    I.draw_horizontal_progress(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_horizontal_progress(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_vertical_timeline(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -626,7 +627,7 @@ def t_vertical_timeline(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         else:
             k, v = line, ""
         milestones.append({"title": k.strip()[:30], "caption": v.strip()[:100]})
-    I.draw_vertical_timeline(slide, milestones, primary, accent, ink, muted, light_bg)
+    infographics.draw_vertical_timeline(slide, milestones, primary, accent, ink, muted, light_bg)
 
 
 def t_org_hierarchy(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -640,7 +641,7 @@ def t_org_hierarchy(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         else:
             k, v = line, ""
         children.append({"title": k.strip()[:30], "caption": v.strip()[:100]})
-    I.draw_org_hierarchy(slide, root, children, primary, accent, ink, muted, light_bg)
+    infographics.draw_org_hierarchy(slide, root, children, primary, accent, ink, muted, light_bg)
 
 
 def t_stats_with_delta(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -664,7 +665,7 @@ def t_stats_with_delta(slide, sl, ctx, primary, accent, ink, muted, light_bg):
             {"label": "Precision", "value": "0.81", "delta": 6.1, "caption": "Baseline 0.76"},
             {"label": "Recall", "value": "0.74", "delta": 4.3, "caption": "Baseline 0.71"},
         ]
-    I.draw_stats_with_delta(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_stats_with_delta(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def t_bento(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -672,13 +673,13 @@ def t_bento(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     items = [
         {
             "title": f"{pm.get('name', '지표')}  {pm.get('value', '-')}",
-            "icon": I.GLYPHS["target"],
+            "icon": infographics.GLYPHS["target"],
             "caption": sl.so_what or "분석 결과 종합",
         }
     ]
     for k, m in list(ctx.evaluation.metrics.items())[:4]:
         items.append({"title": k, "caption": f"{m.get('value')}"})
-    I.draw_bento_grid(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_bento_grid(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def register_phase10() -> None:
@@ -812,7 +813,7 @@ def t_solution_overview(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     # so_what 은 헤더 부제로 이미 출력됨. caption 재사용 시
     # 같은 문장이 두 번 찍히던 결함 (S6) → 견본의 고정 파이프라인 캡션 사용.
     caption = f"Solution Pipeline — 입력 → {chosen.get('name', '모델')} → 출력"
-    I.draw_solution_overview(slide, caption[:60], steps, specs, primary, accent, ink, muted, light_bg)
+    infographics.draw_solution_overview(slide, caption[:60], steps, specs, primary, accent, ink, muted, light_bg)
 
 
 def t_lineage_2col(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -832,7 +833,7 @@ def t_lineage_2col(slide, sl, ctx, primary, accent, ink, muted, light_bg):
             bars.append({"label": f"품질 · {k}", "text": str(v)})
         cards = [{"label": str(k), "text": str(v)} for k, v in list(spec.get("stack_items") or [])[:3]]
         if bars:
-            I.draw_lineage_2col(slide, bars[:4], cards, primary, accent, ink, muted, light_bg)
+            infographics.draw_lineage_2col(slide, bars[:4], cards, primary, accent, ink, muted, light_bg)
             return
     parsed = [
         dict(zip(("label", "text"), _split_label(line, fallback=f"단계 {i + 1}"), strict=False))
@@ -841,7 +842,7 @@ def t_lineage_2col(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     bars, cards = parsed[:4], parsed[4:7]
     if not cards and sl.so_what:
         cards = [{"label": "핵심", "text": sl.so_what}]
-    I.draw_lineage_2col(slide, bars, cards, primary, accent, ink, muted, light_bg)
+    infographics.draw_lineage_2col(slide, bars, cards, primary, accent, ink, muted, light_bg)
 
 
 def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -961,7 +962,7 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         ("PERFORMANCE", perf_head, _lines(perf_items)),
         ("LIMITATION", limit_head, _lines(limitation_items)),
     ]
-    I.draw_exec_summary(slide, findings, boxes, primary, accent, ink, muted, light_bg)
+    infographics.draw_exec_summary(slide, findings, boxes, primary, accent, ink, muted, light_bg)
 
 
 def t_method_5step(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -998,21 +999,21 @@ def t_method_5step(slide, sl, ctx, primary, accent, ink, muted, light_bg):
                     cap = cap[:idx].rstrip(".")
                     break
             else:
-                cap = I._ws_cut(cap, 70)
+                cap = infographics._ws_cut(cap, 70)
         # draw_5step_alt_callouts 는 "title" 키를 읽음 (label 로 넘기면 "STEP n" 폴백)
         items.append({"title": label[:20], "label": label[:20], "caption": cap})
     if not items:
         items = _items_from_body(sl, 5)
-    I.draw_5step_alt_callouts(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_5step_alt_callouts(slide, items, primary, accent, ink, muted, light_bg)
 
     # S6 에서 이관된 데이터·도구 한 줄 (헤더 부제 아래)
     _dt = str(spec.get("data_tools_line") or "")
     if _dt:
-        I.add_text_box(
+        infographics.add_text_box(
             slide,
             1.5,
             3.95,
-            I.SLIDE_W - 3.0,
+            infographics.SLIDE_W - 3.0,
             0.7,
             _dt,
             size_pt=12,
@@ -1032,14 +1033,16 @@ def t_method_5step(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         _why = _txt(w.get("why"))
         _res = _txt(w.get("result"))
         if _why or _res:
-            _cards.append((I._ws_cut(_h, 24), I._ws_cut(_why, 80), I._ws_cut(_res, 60)))
+            _cards.append(
+                (infographics._ws_cut(_h, 24), infographics._ws_cut(_why, 80), infographics._ws_cut(_res, 60))
+            )
     if _cards:
-        _cw = (I.SLIDE_W - 3.0 - (len(_cards) - 1) * 0.5) / len(_cards)
+        _cw = (infographics.SLIDE_W - 3.0 - (len(_cards) - 1) * 0.5) / len(_cards)
         _cy = 13.2
         for _i, (_h, _why, _res) in enumerate(_cards):
             _cx = 1.5 + _i * (_cw + 0.5)
-            I.add_rounded_rect(slide, _cx, _cy, _cw, 3.9, light_bg, line_hex=primary)
-            I.add_text_box(
+            infographics.add_rounded_rect(slide, _cx, _cy, _cw, 3.9, light_bg, line_hex=primary)
+            infographics.add_text_box(
                 slide,
                 _cx + 0.4,
                 _cy + 0.25,
@@ -1052,7 +1055,7 @@ def t_method_5step(slide, sl, ctx, primary, accent, ink, muted, light_bg):
                 align="left",
                 vcenter=True,
             )
-            I.add_text_box(
+            infographics.add_text_box(
                 slide,
                 _cx + 0.4,
                 _cy + 1.1,
@@ -1065,7 +1068,7 @@ def t_method_5step(slide, sl, ctx, primary, accent, ink, muted, light_bg):
                 vcenter=False,
             )
             if _res:
-                I.add_text_box(
+                infographics.add_text_box(
                     slide,
                     _cx + 0.4,
                     _cy + 2.95,
@@ -1096,7 +1099,7 @@ def t_background_questions(slide, sl, ctx, primary, accent, ink, muted, light_bg
         for b in (sl.body_outline or [])[1:4]:
             q, _, a = str(b).partition(" · ")
             questions.append((q, a))
-    I.draw_background_brief(slide, purpose, questions[:3], kpi_line, primary, accent, ink, muted, light_bg)
+    infographics.draw_background_brief(slide, purpose, questions[:3], kpi_line, primary, accent, ink, muted, light_bg)
 
 
 def t_insight_synthesis_panel(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -1126,7 +1129,7 @@ def t_insight_synthesis_panel(slide, sl, ctx, primary, accent, ink, muted, light
         ]
     except Exception:
         top_features = []
-    I.draw_insight_synthesis(
+    infographics.draw_insight_synthesis(
         slide, insights, applications, evidence, primary, accent, ink, muted, light_bg, top_features=top_features
     )
 
@@ -1184,18 +1187,18 @@ def t_case_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         # 재료 없으면 body 텍스트 폴백 (정직 표기 유지)
         for i, b in enumerate((sl.body_outline or [])[:3]):
             items.append({"tier": f"사례 {i + 1}", "value": f"#{i + 1}", "lines": [str(b)[:80]]})
-    I.draw_price_compare_3(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_price_compare_3(slide, items, primary, accent, ink, muted, light_bg)
     # 하단 공통 인사이트 스트립 — 카드 3개를 관통하는 한 줄
     _tail = next(
         (str(b) for b in reversed(sl.body_outline or []) if "사정거리" in str(b) or "공통" in str(b)),
         "",
     )
     if _tail:
-        I.add_text_box(
+        infographics.add_text_box(
             slide,
             1.5,
-            I.SLIDE_H - 1.9,
-            I.SLIDE_W - 3.0,
+            infographics.SLIDE_H - 1.9,
+            infographics.SLIDE_W - 3.0,
             1.2,
             _tail[:120],
             size_pt=12,
@@ -1318,7 +1321,7 @@ def t_policy_steps(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         mv = m.get("value") if isinstance(m, dict) else None
         if isinstance(mv, (int, float)):
             kpis.append((nm, f"{mv:.3f}"))
-    I.draw_policy_decision(slide, _badge, kpis, items[:3], primary, accent, ink, muted, light_bg)
+    infographics.draw_policy_decision(slide, _badge, kpis, items[:3], primary, accent, ink, muted, light_bg)
 
 
 def t_roadmap_upgrades(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -1363,7 +1366,7 @@ def t_roadmap_upgrades(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         for i, b in enumerate((sl.body_outline or [])[:3]):
             head, _, gate = str(b).partition(" → ")
             phases.append({"period": f"단계 {i + 1}", "title": head[:20], "action": head, "gate": gate, "output": ""})
-    I.draw_roadmap_timeline(slide, phases, primary, accent, ink, muted, light_bg)
+    infographics.draw_roadmap_timeline(slide, phases, primary, accent, ink, muted, light_bg)
 
 
 def t_icon_columns(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -1374,7 +1377,7 @@ def t_icon_columns(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     for i, line in enumerate(sl.body_outline[:4]):
         label, text = _split_label(line, fallback=tags[i].title())
         items.append({"tag": tags[i], "label": label, "glyph": glyphs[i], "text": text})
-    I.draw_icon_columns(slide, items, primary, accent, ink, muted, light_bg)
+    infographics.draw_icon_columns(slide, items, primary, accent, ink, muted, light_bg)
 
 
 def register_phase12() -> None:

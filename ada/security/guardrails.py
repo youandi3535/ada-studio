@@ -147,9 +147,14 @@ def insight_must_cite(
     """인사이트 검사 — (a) numeric, (b) top feature, (c) 3-5 sentences, (d) Korean.
 
     Contract: keyword-only default 인자만 추가 허용. 위치 인자 / 반환 키
-    변경 금지 (카테고리 핸들러 핸들러 호환성 보호).
+    변경 금지 (카테고리 핸들러 호환성 보호).
 
     Args:
+        text: 검사할 인사이트 문장.
+        metric_names: 문장에 나와야 하는 지표 이름 후보.
+        top_features: 문장에 하나는 나와야 하는 주요 피처 이름.
+        min_sentences: 최소 문장 수.
+        max_sentences: 최대 문장 수.
         require_metric_keyword: True 면 "수치는 있으나 metric_names 와 무관한 숫자"
             도 거부 (P1 보강 옵트인). 기본 False — 기존 호출자 호환.
     """

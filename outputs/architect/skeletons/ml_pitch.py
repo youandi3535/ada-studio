@@ -166,6 +166,7 @@ def build(
 
     사용자 디자인 20장을 *고정 구조* 로 생성. length_adjuster 가 후속
     호출되지만 ML 피치 deck 은 모든 슬라이드가 핵심 → 트리밍 비권장.
+
     Args:
         ctx: 정규화된 ReportContext.
         audience_profile: AudienceAdapter 결과.

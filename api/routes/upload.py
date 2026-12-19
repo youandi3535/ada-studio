@@ -181,7 +181,7 @@ async def prefetch_analyze(payload: dict) -> dict:
             import asyncio as _aio2
             import urllib.request as _ur
 
-            _CATEGORY_PROMPT = (
+            category_prompt = (
                 "정형 데이터(분류·회귀) 분석. category 는 항상 tabular_ml.\n"
                 "예측 타겟 컬럼을 식별 (없으면 null).\n"
                 "한자·중국어 금지. reason 한국어 1문장.\n"
@@ -200,7 +200,7 @@ async def prefetch_analyze(payload: dict) -> dict:
                     {
                         "model": model,
                         "messages": [
-                            {"role": "system", "content": _CATEGORY_PROMPT},
+                            {"role": "system", "content": category_prompt},
                             {"role": "user", "content": user_prompt},
                         ],
                         "stream": False,

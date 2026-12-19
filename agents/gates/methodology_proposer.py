@@ -346,7 +346,7 @@ class MethodologyProposerAgent(BaseGate):
 
         # 2) custom_intent — 사용자가 직접 입력
         custom = uc.get("custom_intent")
-        _DEFAULT_META = {"variate": None, "forecast_kind": None, "task_kind": None, "horizon_hint": None}
+        default_meta = {"variate": None, "forecast_kind": None, "task_kind": None, "horizon_hint": None}
         if isinstance(custom, str) and custom.strip():
             # 멱등 부착 (resume 누적 오염 수정)
             from ada.core.intent_tags import append_intent_tag
@@ -357,7 +357,7 @@ class MethodologyProposerAgent(BaseGate):
                 "title": custom.strip(),
                 "methodology": custom.strip(),
                 "is_custom": True,
-                "meta": dict(_DEFAULT_META),
+                "meta": dict(default_meta),
             }
             self.logger.info("g3_custom_intent_applied", intent=custom.strip()[:120])
         else:
@@ -384,7 +384,7 @@ class MethodologyProposerAgent(BaseGate):
                     "title": method,
                     "methodology": method,
                     "is_custom": False,
-                    "meta": dict(chosen_meta) if isinstance(chosen_meta, dict) else dict(_DEFAULT_META),
+                    "meta": dict(chosen_meta) if isinstance(chosen_meta, dict) else dict(default_meta),
                 }
                 self.logger.info(
                     "g3_proposal_adopted",

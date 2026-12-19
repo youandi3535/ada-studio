@@ -53,7 +53,9 @@ def build_plan(
         ctx: 정규화된 ReportContext (outputs.context.builder.build_report_context 통과본).
         output_form: 최종 출력 형식 — "pptx".
         skeleton_override: 사용자가 G7 에서 강제 선택한 Skeleton 이름.
-        kb_results/web_results/benchmarks: DomainEnricher 입력 — None 이면 스킵.
+        kb_results: KB 검색 결과(DomainEnricher 입력) — None 이면 건너뜀.
+        web_results: 웹 검색 결과(DomainEnricher 입력) — None 이면 건너뜀.
+        benchmarks: 비교 기준 값(DomainEnricher 입력) — None 이면 건너뜀.
         enforce_completeness: True 면 block 사유 발견 시 RuntimeError.
 
     Returns:
