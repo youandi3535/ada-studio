@@ -643,6 +643,27 @@ class TestIntegration:
         result = plan(tab_state)
         assert isinstance(result, list)
 
+    def test_plan_encodes_by_column_type(self, tab_state):
+        """숫자 열은 그대로 두고, 글자 열은 값 종류가 많으면 target encoding, 적으면 one-hot."""
+        from agents.handlers.tabular.preprocessor import apply, plan
+        from agents.handlers.tabular.profiler import profile
+
+        n = 120
+        df = pd.DataFrame(
+            {
+                "Fare": np.linspace(5, 80, n),
+                "Cabin": [f"C{i % 30}" for i in range(n)],
+                "Sex": ["male", "female"] * (n // 2),
+                "Survived": [0, 1, 1] * (n // 3),
+            }
+        )
+        dtypes = {c: str(t) for c, t in df.dtypes.items()}
+        state = tab_state.with_update(data_profile={**profile(df, tab_state), "dtypes": dtypes, "n_rows": n})
+        steps = {step["name"]: step for step in plan(state)}
+        assert steps["target_encoding"]["columns"] == ["Cabin"]
+        out, _ = apply(df, list(steps.values()), state)
+        assert {"Fare", "Cabin__te", "Sex_male"} <= set(out.columns)
+
 
 # ---------------------------------------------------------------------------
 # apply_split: leakage-safe entry tests

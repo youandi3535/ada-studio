@@ -7,6 +7,7 @@ apply() → (df, state) 튜플 반환 (contract).
 from __future__ import annotations
 
 import math
+import re
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -125,11 +126,18 @@ def _class_entropy_ratio(y: Any) -> float:
 # ---------------------------------------------------------------------------
 
 
+def _columns_to_target_encode(profile):
+    """값 종류가 많은 글자 열. 숫자·날짜 열은 값 자체가 정보라 정답 평균으로 바꾸지 않는다."""
+    dtypes = profile.get("dtypes") or {}
+    return [
+        c
+        for c, level in (profile.get("cardinality_levels") or {}).items()
+        if level in ("high", "medium") and not re.search("int|float|bool|date", str(dtypes.get(c, "object")).lower())
+    ]
+
+
 def _te_trigger(profile, hints, category, task_type, target):
-    if not target:
-        return False
-    card = profile.get("cardinality_levels", {})
-    return any(lvl in ("high", "medium") for lvl in card.values())
+    return bool(target) and bool(_columns_to_target_encode(profile))
 
 
 def _te_plan(state):
@@ -139,11 +147,9 @@ def _te_plan(state):
         "target_encoding_min_card", hints, profile, max(20, int(math.sqrt(max(profile.get("n_rows", 100), 1))))
     )
     smoothing = hints.get("target_encoding_smoothing", 10.0)
-    card = profile.get("cardinality_levels", {})
-    te_cols = [c for c, lvl in card.items() if lvl in ("high", "medium")]
     return {
         "name": "target_encoding",
-        "columns": te_cols,
+        "columns": _columns_to_target_encode(profile),
         "params": {"smoothing": smoothing, "n_splits": 5, "min_card": min_card},
         "inputs": [],
         "outputs": ["target_encoder"],
@@ -1976,15 +1982,15 @@ def plan(state: Any) -> list[dict[str, Any]]:
             }
         )
 
-    # Encoding (OHE for ML, label for DL)
-    if "target_encoding" not in selected_names:
-        steps.append(
-            {
-                "name": "encode_categorical",
-                "params": {"high_card_threshold": 50},
-                "needs_review": True,
-            }
-        )
+    # 값 종류가 적은 글자 열은 one-hot. target_encoding 이 맡은 열은 건너뛴다
+    te_cols = _columns_to_target_encode(profile) if "target_encoding" in selected_names else []
+    steps.append(
+        {
+            "name": "encode_categorical",
+            "params": {"high_card_threshold": 50, "te_cols": te_cols},
+            "needs_review": True,
+        }
+    )
 
     # Scale
     if "scale_robust" not in selected_names:
