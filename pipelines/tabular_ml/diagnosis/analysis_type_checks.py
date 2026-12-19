@@ -194,7 +194,7 @@ def ask_wide_series(
         if answer == "reshape":
             r.stop("시점 열을 행으로 바꿔(한 행에 한 시점) 다시 올려 주세요.")
         if late:
-            plan["exclude"] |= set(late)
+            plan["exclude"] = sorted({*plan["exclude"], *late})
             r.find(7, "later_series", "info", f"'{target}' 보다 뒤 시점이라 뺀 열: {names_of(late)}", columns=late)
 
 

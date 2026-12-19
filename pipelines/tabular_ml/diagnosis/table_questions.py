@@ -1,0 +1,169 @@
+"""표 전체에 대해 묻는 것 — 어느 표인지, 개인정보 열, 합계 행, 첫 줄에만 적힌 값, 모은 방식."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from ada.security.pii_masking import mask_text
+from pipelines.tabular_ml.diagnosis import row_checks
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_rows
+from pipelines.tabular_ml.diagnosis.copy_checks import find_copies
+from pipelines.tabular_ml.diagnosis.diagnosis_format import Plan
+from pipelines.tabular_ml.diagnosis.diagnosis_report import PURPOSE, TABLE, UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.target_checks import MIN_ROWS
+from pipelines.tabular_ml.diagnosis.working_table import WorkingTable
+
+MANY_COPIES = 0.05  # 복사된 행이 이보다 많으면 어떻게 할지 꼭 묻는다
+
+
+def ask_table(r: DiagnosisReport, info: dict[str, Any]) -> None:
+    """① 파일에 표가 여럿이거나 모양을 바꿔야 하면 어느 표를 분석할지 묻는다."""
+    tables, question = info.get("tables") or [], info.get("table_question") or {}
+    if len(tables) < 2:
+        return
+    options = [
+        (t["name"], f"{t['name']} ({t['rows']:,}행 x {t['cols']:,}열{', 숨긴 시트' if t.get('hidden') else ''})")
+        for t in tables
+    ]
+    r.ask("sheet", "어느 표를 분석할까요?", question.get("why", ""), options, blocking=bool(question.get("must")),
+          default=question.get("default"), phase=TABLE)  # fmt: skip
+
+
+def ask_names(r: DiagnosisReport, df: pd.DataFrame, pii: dict[str, str]) -> dict[str, str]:
+    """몇 가지 값만 반복되는 '이름·주소' 열은 분류 값일 수도 있다 — 기본은 가리고 빼되, 사람이 되돌릴 수 있게 한다."""
+    kept = {}
+    for name, kind in pii.items():
+        distinct = df[name].nunique() if kind in ("이름", "주소") and name in df.columns else 0
+        # 번호·이메일이 섞인 열은 되돌릴 수 없다
+        mixed = 0 < distinct <= 50 and any(mask_text(v) != v for v in map(str, df[name].dropna().unique()))
+        if 0 < distinct <= 50 and distinct * 3 <= len(df) and not mixed:
+            answer = r.ask(
+                f"pii:{name}", f"'{name}' 은(는) 개인의 {kind}인가요?",
+                f"값 {distinct}가지가 반복됩니다. {kind}처럼 보여 "
+                "가리고 분석에서 뺐습니다. 직급·지역 같은 분류 값이면 알려 주세요.",
+                [("personal", "네, 개인정보입니다(뺍니다)"), ("keep", "아니요, 분류 값입니다(분석에 씁니다)")],
+                blocking=False, default="personal",
+            )  # fmt: skip
+            if answer == "keep":
+                continue
+        kept[name] = kind
+    return kept
+
+
+def ask_totals(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> None:
+    options = [
+        ("drop", "합계 행입니다 — 빼고 분석합니다"),
+        ("keep", "실제 자료입니다 — 그대로 둡니다"),
+        (UNKNOWN, "모름"),
+    ]
+    total = info.get("total_rows") or []
+    if total:
+        answer = r.ask(
+            "total_rows", "합계로 보이는 행을 뺄까요?",
+            f"합계·소계·평균으로 보이는 행이 {len(total)}개 있습니다. 섞여 있으면 같은 값을 두 번 세게 됩니다.",
+            options, blocking=True, default="drop",
+        )  # fmt: skip
+        plan["drop_totals"] = answer != "keep"
+        r.find(
+            2, "total_rows", "info" if answer != UNKNOWN else "strong", f"합계로 보이는 행 {len(total)}개가 있습니다."
+        )
+    hidden = row_checks.find_unlabeled_totals(clean_rows(df, info, {**plan, "drop_hidden_totals": False}))
+    if hidden:
+        answer = r.ask(
+            "hidden_totals", "이름표 없는 합계 행이 맞나요?",
+            f"바로 앞 행들을 더한 값과 똑같은 행이 {len(hidden)}개 있습니다.",
+            options, blocking=True, default="drop",
+        )  # fmt: skip
+        plan["drop_hidden_totals"] = answer != "keep"
+        r.find(2, "hidden_totals", "info", f"앞 행들의 합과 같은 행이 {len(hidden)}개 있습니다.")
+
+
+def ask_fill_down(r: DiagnosisReport, table: pd.DataFrame, plan: Plan) -> None:
+    columns = row_checks.find_fill_down(table)
+    if not columns:
+        return
+    answer = r.ask(
+        f"fill:{columns[0]}", f"'{columns[0]}' 의 빈칸은 바로 위 칸과 같은 값인가요?",
+        f"{names_of(columns)} 이(가) 묶음의 첫 줄에만 적혀 있습니다. 합친 칸을 풀면 이렇게 됩니다.",
+        [("yes", "네, 위 칸과 같습니다 — 채워서 분석합니다"),
+         ("no", "아니요, 정말 빈 값입니다"),
+         (UNKNOWN, "모름")],
+        blocking=True, default="yes", phase=PURPOSE, unknown_ok="빈 값 그대로 두고 진행합니다.",
+    )  # fmt: skip
+    if answer == "yes":
+        plan["fill_down"] = columns
+
+
+def ask_copies(r: DiagnosisReport, t: WorkingTable) -> np.ndarray:
+    """복사된 행이 있는 표인지 묻는다. 대상의 반복을 볼 행(복사가 의심되면 하나씩만)을 돌려준다."""
+    everything = np.arange(len(t.table))
+    source = t.plan.get("source_column")
+    skip = [c["name"] for c in t.columns if c["role"] in ("id", "unusable") or c["name"] == source]
+    copies = find_copies(t.table, skip)
+    if copies and not len(copies["rows"]) and skip:  # 값 종류가 적은 표라도 번호까지 같으면 복사다
+        numbered = find_copies(t.table, [source] if source else [])
+        if numbered and len(numbered["rows"]):
+            copies, skip = numbered, [source] if source else []
+    if not copies:
+        return everything
+    n, extra = len(t.table), len(copies["rows"])
+    if not extra:
+        if copies["by_chance"] >= 0.01 * n:
+            r.find(
+                2, "same_by_chance", "info",
+                f"똑같은 행이 {copies['by_chance']:,}개 더 있지만({copies['by_chance'] / n:.1%}), 값 종류가 적어 "
+                "우연히 겹친 것으로 보고 그대로 둡니다.",
+            )  # fmt: skip
+        return everything
+    ids = [c for c in skip if t.by_name[c]["role"] == "id"]
+    if not copies["near"]:
+        what = f"{names_of(ids)} 만 다르고 나머지가 똑같은 행" if ids else "똑같은 행"
+    elif not copies["same"]:
+        what = "소수점 아래만 조금 다르고 나머지가 같은 행"
+    else:
+        what = "똑같거나 소수점 아래만 조금 다른 행"
+    r.find(
+        2, "copies", "strong" if extra >= MANY_COPIES * n else "caution",
+        f"{what}이 {extra:,}개 더 있습니다(전체 {n:,}행의 {extra / n:.1%}).",
+    )  # fmt: skip
+    choice = r.ask(
+        "copies", "같은 내용의 행이 또 있습니다. 실제로 따로 일어난 일인가요?",
+        f"{what}이 {extra:,}개 더 있어, 하나씩만 남기면 {n:,}행이 {n - extra:,}행이 됩니다. "
+        "복사된 행이면 이미 본 답을 다시 맞히게 되어 점수가 실제보다 높게 나옵니다.",
+        [("keep", "네, 모두 따로 일어난 일입니다"),
+         ("dedupe", "아니요, 하나만 남기고 분석합니다"),
+         (UNKNOWN, "모름")],
+        blocking=extra >= MANY_COPIES * n, default=None if extra >= MANY_COPIES * n else "keep",
+        assumed="같은 내용의 행은 따로 일어난 일로 보고 그대로 두었습니다.",
+    )  # fmt: skip
+    t.plan["dedupe"], t.plan["copy_ignore"] = choice == "dedupe", skip
+    if choice == "keep":
+        return everything
+    if choice != "dedupe" and n - extra < MIN_ROWS:
+        r.find(
+            2, "copies_small", "strong",
+            f"하나만 남기면 {n - extra}행이라 분석할 수 없습니다(최소 {MIN_ROWS}행).",
+        )  # fmt: skip
+    return np.delete(everything, copies["rows"])
+
+
+def ask_context(r: DiagnosisReport, understanding: str) -> None:
+    if understanding:
+        r.ask(
+            "understanding", "AI 가 이 자료를 바르게 이해했나요?", understanding,
+            [("right", "네, 맞습니다"), ("wrong", "아니요 — 이 설명은 뒤 단계에서 쓰지 않습니다")],
+            blocking=False, default="right", by_target=True,
+        )  # fmt: skip
+    answer = r.ask(
+        "collection", "이 자료는 어떻게 모았나요?",
+        "일부만 골라 모은 자료라면 결과를 전체에 그대로 쓸 수 없습니다.",
+        [("all", "전체이거나 무작위로 뽑았습니다"), ("part", "조건에 맞는 일부만 모았습니다"), (UNKNOWN, "모름")],
+        blocking=False, default=UNKNOWN,
+    )  # fmt: skip
+    if answer == "part":
+        r.find(6, "partial", "caution", "일부만 골라 모은 자료라, 결과는 같은 조건의 대상에만 쓸 수 있습니다.")
+    elif answer == UNKNOWN:
+        r.assumptions.append("자료를 모은 방식을 확인하지 못했습니다.")

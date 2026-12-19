@@ -94,13 +94,14 @@ def can_mean_absence(s: pd.Series) -> bool:
 class _Meaning:
     """예측할 열 하나의 뜻을 차례로 묻고 규칙을 채운다. 질문은 언제나 원래 값으로 만든다."""
 
-    def __init__(self, r: DiagnosisReport, y: pd.Series, name: str) -> None:
-        self.r, self.y, self.name = r, y, name
+    def __init__(self, r: DiagnosisReport, y: pd.Series, name: str, unknown: pd.Series | None = None) -> None:
+        self.r, self.y, self.name, self.unknown = r, y, name, unknown
         self.rule: dict[str, Any] = {"column": name}
         self.kind = "classification"
 
     def now(self) -> pd.Series:
-        return apply_target_rule(self.y, self.rule)
+        y = apply_target_rule(self.y, self.rule)
+        return y if self.unknown is None else y.mask(self.unknown)
 
     def ask(self, qid: str, title: str, why: str, options: list[tuple[str, str]], **kw: Any) -> Any:
         return self.r.ask(qid, title, why, options, by_target=True, phase=TARGET, **kw)
@@ -119,7 +120,7 @@ class _Meaning:
 
     # ------------------------------------------------------------------
     def blanks(self) -> None:
-        y, name = self.y, self.name
+        y, name = self.y if self.unknown is None else self.y[~self.unknown], self.name
         missing, filled = int(y.isna().sum()), y.dropna()
         if not missing:
             return
@@ -293,13 +294,19 @@ class _Meaning:
 
 
 def ask_target_meaning(
-    r: DiagnosisReport, y: pd.Series, name: str, guessed: str, known_blank: bool = False
+    r: DiagnosisReport,
+    y: pd.Series,
+    name: str,
+    guessed: str,
+    *,
+    unknown: pd.Series | None = None,
+    known_blank: bool = False,
 ) -> tuple[dict[str, Any] | None, str]:
     """(정답을 바꾸는 규칙 — 바꿀 것이 없으면 None, classification | regression).
 
-    known_blank: 빈칸이 모르는 값이라는 답을 이미 받았다.
+    unknown: 모르는 값이라고 이미 정해 비운 칸. known_blank: 빈칸이 모르는 값이라는 답을 이미 받았다.
     """
-    m = _Meaning(r, y, name)
+    m = _Meaning(r, y, name, unknown)
     if not known_blank:
         m.blanks()
     if is_number(y):
@@ -345,7 +352,8 @@ def notice_target(r: DiagnosisReport, y: pd.Series, name: str, kind: str) -> Non
     ):  # fmt: skip
         r.find(7, "count", "info", f"'{name}' 은(는) 하나씩 세는 횟수로 보입니다.", columns=[name])
     top = float((v == v.max()).mean())
-    if v.nunique() > MAX_KINDS and top >= 0.05 and top >= 5 * float((v == v[v < v.max()].max()).mean()):
+    told = any(f["code"] == "capped" and name in f["columns"] for f in r.findings)
+    if not told and v.nunique() > MAX_KINDS and top >= 0.05 and top >= 5 * float((v == v[v < v.max()].max()).mean()):
         r.find(
             7, "capped", "caution",
             f"'{name}' 의 {top:.0%}가 가장 큰 값 {v.max():g} 에 몰려 있습니다. 그보다 큰 값을 잘라 적었을 수 있습니다.",

@@ -267,7 +267,7 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
                   class_imbalance_ratio / cardinality_levels / target_leakage_suspects /
                   id_like_columns / mutual_info_top / correlation_clusters / dtypes /
                   preprocessing_thresholds_suggested 등)
-        state   : PipelineState — task 추정 + category 확인용
+        state   : PipelineState — 예측할 열과 분류/회귀
 
     Returns:
         {
@@ -304,17 +304,9 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
         1 for col, lvl in card_levels.items() if lvl == "high" and not _is_numeric_dtype(dtypes_map.get(col, ""))
     )
 
-    # task 추정 — selector 와 동일 룰
     task = getattr(state, "task", "auto")
-    if task == "auto":
-        cd = profile.get("class_distribution") or {}
-        if cd and len(cd) <= 50:
-            task = "classification"
-        elif profile.get("class_imbalance_ratio") is not None:
-            # imbalance_ratio 가 잡혔다는 건 target 이 이산형이라는 신호
-            task = "classification"
-        else:
-            task = "regression"
+    if task == "auto":  # 1단계를 거친 state 에는 항상 정해져 있다. 불균형 비율은 분류일 때만 잰다
+        task = "classification" if profile.get("class_imbalance_ratio") is not None else "regression"
 
     matched: list[str] = []
     signals: dict[str, Any] = {}

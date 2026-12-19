@@ -83,7 +83,16 @@ def giveaway(x: pd.Series, y: pd.Series) -> str | None:
             hit |= filled & (table[c] >= 30) & (pure >= 0.85) & (part >= 0.5) & (pure >= 1.5 * sizes[c] / len(y))
         if hit.any():
             return str(hit.idxmax())
+        # 값이 적혀 있기만 하면 언제나 같은 답 — 많은 쪽 종류라도 50행이 모두 그럴 수는 없다(시신 번호 → 사망)
+        written = y[x.notna()]
+        if 50 <= len(written) <= 0.95 * len(y) and sizes[c] <= 0.8 * len(y) and (written == c).mean() >= 0.995:
+            return "값 있음"
     return None
+
+
+def decides_by_kind(x: pd.Series) -> bool:
+    """몇 가지로 나눠 적은 열인지(색·모양). 결과가 나온 대상에게만 적는 금액·번호와 다르다."""
+    return not is_number(x) and not is_date(x) and x.isna().mean() < 0.05
 
 
 def sounds_late(name: str) -> bool:
@@ -133,6 +142,7 @@ def find_formula(d: pd.DataFrame, y: pd.Series, columns: list[str]) -> dict[str,
     truth = y.astype(float).replace([np.inf, -np.inf], np.nan)
     parts = {(c,): table[c] for c in numbers}
     found = [_parts_of(parts, truth, "sum")]
+    partly = _adds_up(table, truth, found[0])
     if len(numbers) <= _MAX_PAIRED:
         pairs = {(a, b): table[a] * table[b] for a, b in combinations(numbers, 2)}
         found.append(_parts_of({**parts, **pairs}, truth, "sum"))
@@ -140,7 +150,59 @@ def find_formula(d: pd.DataFrame, y: pd.Series, columns: list[str]) -> dict[str,
     logs = {(c,): np.log(table[c].where(table[c] > 0)) for c in numbers}
     found.append(_parts_of(logs, np.log(truth.where(truth > 0)), "product"))
     best = [f for f in found if f and f["fit"] >= FORMULA and len(f["columns"]) >= 2]
-    return max(best, key=lambda f: (round(f["fit"], 3), -len(f["columns"])), default=None)
+    return max(best, key=lambda f: (round(f["fit"], 3), -len(f["columns"])), default=partly)
+
+
+def _adds_up(table: pd.DataFrame, y: pd.Series, found: dict[str, Any] | None) -> dict[str, Any] | None:
+    """표에 없는 항목이 있어 딱 맞지는 않아도, 다른 열을 그대로 더하고 뺀 값인지(팁 = 총액 - 요금 - 수수료).
+
+    그대로 더하고 뺐을 때 남는 값이 몇 가지뿐이면, 우연이 아니라 셈으로 만든 값이다.
+    정답에서 가장 흔한 값(팁 0원)인 줄은 빼고 본다. 그 줄만으로는 셈인지 알 수 없다.
+    """
+    if not found or not 0.5 <= found["fit"] < FORMULA or len(found["columns"]) < 2:
+        return None
+    d = table[found["columns"]].assign(_y=y).dropna()
+    by = np.linalg.lstsq(np.c_[d[found["columns"]], np.ones(len(d))], d["_y"], rcond=None)[0][:-1]
+    d = d[d["_y"] != d["_y"].mode().iloc[0]]
+    if len(d) < 200:
+        return None
+    left = d["_y"] - sum(np.sign(b) * d[c] for c, b in zip(found["columns"], by, strict=True))
+
+    def few(v: pd.Series) -> float:
+        """가장 잦은 값 20가지가 차지하는 비율."""
+        return float(v.round(6).value_counts(normalize=True).head(20).sum())
+
+    return found if few(left) >= 0.9 and few(d["_y"]) <= 0.6 else None
+
+
+def find_pair(d: pd.DataFrame, y: pd.Series, columns: list[str]) -> list[str]:
+    """따로 보면 모르지만 둘을 함께 보면 답이 정해지는 두 열(두 사람의 선택 → 짝이 됨). 없으면 빈 목록."""
+    names = [c for c in columns if 2 <= d[c].nunique() <= 10]
+    codes = {c: pd.factorize(d[c])[0] + 1 for c in names}
+    kinds, n = pd.factorize(y)[0], len(y)
+    size = int(kinds.max()) + 1
+    if n < 200 or size < 2 or size > 20:
+        return []
+
+    def right(key: np.ndarray) -> float:
+        """이 값마다 가장 잦은 답을 고를 때 맞는 비율. 10행이 안 되는 칸은 틀린 것으로 본다."""
+        table = np.bincount(key * size + kinds, minlength=(int(key.max()) + 1) * size).reshape(-1, size)
+        return float(table.max(axis=1)[table.sum(axis=1) >= 10].sum()) / n
+
+    alone = {c: right(codes[c]) for c in names}
+    base = float(np.bincount(kinds).max()) / n
+
+    def purity(c: str) -> float:
+        """답이 한쪽으로 갈리는 정도 — 어느 값에서나 '아니오'가 더 많아도, 얼마나 많은지가 다르면 높다."""
+        table = np.bincount(codes[c] * size + kinds, minlength=12 * size).reshape(-1, size).astype(float)
+        return float(((table**2).sum(axis=1) / np.maximum(table.sum(axis=1), 1)).sum())
+
+    top = sorted(names, key=lambda c: -purity(c))[:15]
+    for a, b in combinations(top, 2):
+        both = right(codes[a] * 12 + codes[b])
+        if both >= FORMULA and 1 - both <= 0.1 * min(1 - base, 1 - alone[a], 1 - alone[b]):
+            return [a, b]
+    return []
 
 
 def _parts_of(parts: dict[tuple[str, ...], pd.Series], goal: pd.Series, how: str) -> dict[str, Any] | None:

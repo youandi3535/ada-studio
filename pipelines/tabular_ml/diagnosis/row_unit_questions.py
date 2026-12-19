@@ -1,0 +1,245 @@
+"""한 행이 무엇을 뜻하는지 묻는다 — 같은 대상의 반복, 시간 순서의 기록, 집계표."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import pandas as pd
+
+from pipelines.tabular_ml.diagnosis import hidden_entity_checks, row_checks, time_checks
+from pipelines.tabular_ml.diagnosis.column_checks import is_number
+from pipelines.tabular_ml.diagnosis.diagnosis_format import ColumnFact, Plan
+from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.drift_checks import find_drift
+from pipelines.tabular_ml.diagnosis.target_checks import MIN_PER_CLASS, MIN_ROWS, target_type
+
+
+def ask_row_unit(
+    r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None, plan: Plan
+) -> None:
+    """한 행의 뜻 — 대상 반복, 집계표, 시간 기록."""
+    entities = row_checks.find_entities(work, columns, target, (plan.get("fill_down") or [])[:1])
+    timed = _ask_time(r, work, columns, target, plan)
+    if timed is not None:  # 시간 기록의 대상은 이미 안다 — 정답이 대상마다 하나뿐일 때만 어떻게 쓰는지 더 묻는다
+        entities = [
+            e for e in entities
+            if e["column"] not in timed and not (timed and (work.groupby(timed)[e["column"]].nunique() <= 1).all())
+            or target and fixed_per(work, e["column"], target)
+        ]  # fmt: skip
+    if not entities and timed is None:
+        _ask_hidden_entity(r, work, columns, target)
+    for e in entities:
+        _ask_entity(r, work, columns, target, plan, e)
+    if timed is None:
+        again = time_checks.find_same_moment(work, columns, target, [e["column"] for e in entities])
+        if again:
+            _note_twice(r, again["columns"], again["twice"])
+        _ask_grid(r, work, columns, target, {e["column"] for e in entities})
+    _note_drift(r, work, columns, target, plan)
+
+
+_BIRTH = re.compile(r"(?i)생년|생일|출생|birth|dob")
+_SEASONS = 18 * 30  # 이보다 짧은 기간의 변화는 계절과 구별할 수 없다(일)
+
+
+def _note_drift(
+    r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None, plan: Plan
+) -> None:
+    """시간이 지나며 정답이나 값의 모양이 크게 달라졌는지."""
+    dates = [c["name"] for c in columns if c["role"] == "date" and c["name"] != target and not _BIRTH.search(c["name"])]
+    if plan.get("time_column") in dates:
+        dates = [plan["time_column"]]
+    skip = {*dates, *plan["exclude"], *(plan.get("id_columns") or [])}
+    looked = [c["name"] for c in columns if c["role"] == "input" and c["name"] not in skip and c["name"] != target]
+    for when in dates[:2]:
+        moved = [e for e in find_drift(work, work[when], looked, target) if not e["repeats"]]
+        if not moved:
+            continue
+        span = (work[when].max() - work[when].min()).days
+        names = [e["column"] for e in moved]
+        what = f"맞힐 값 '{target}' 의 모양이" if moved[0]["target"] else f"{names_of(names)} 의 모양이"
+        season = " 기간이 짧아 계절 탓일 수도 있습니다." if span < _SEASONS else ""
+        r.find(
+            6, "drift", "caution",
+            f"'{when}' 앞쪽과 뒤쪽에서 {what} 크게 다릅니다.{season} 예전에 배운 것이 지금과 맞지 않을 수 있습니다.",
+            "오래된 기간을 빼거나, 뒤쪽 기간으로 따로 평가해 보세요.", names,
+        )  # fmt: skip
+        return
+
+
+def _note_twice(r: DiagnosisReport, columns: list[str], twice: int) -> None:
+    r.find(
+        2, "time_twice", "caution",
+        f"{names_of(columns)} 이(가) 똑같은 행이 {twice:,}개 더 있습니다. 같은 때를 두 번 적었거나 서로 다른 값이 "
+        "섞였을 수 있습니다.", "어느 행이 맞는지 확인해 주세요.", columns,
+    )  # fmt: skip
+
+
+def _ask_hidden_entity(r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None) -> None:
+    """번호 열이 없는데 같은 대상이 되풀이되는지 — 몇 행씩 이어지면 꼭 묻고, 흩어져 있으면 기본값을 두고 묻는다."""
+    hidden = hidden_entity_checks.find_running_entity(work, columns, target)
+    turns = hidden_entity_checks.find_numbered_turns(work, columns)
+    if turns:
+        hidden = turns
+        text = f"{names_of(turns['columns'])} 의 끝 번호를 떼면 {turns['count']:,}가지로 묶입니다(예: S01_1, S01_2 …)."
+    elif hidden:
+        text = f"{names_of(hidden['columns'])} 값이 몇 행씩 함께 이어집니다({hidden['runs']:,}묶음)."
+    else:
+        usable = [c["name"] for c in columns if c["role"] in ("input", "date") and c["name"] != target]
+        hidden = hidden_entity_checks.find_scattered_entity(work, usable)
+        if not hidden or hidden["kind"] != "entity":
+            return
+        text = f"{names_of(hidden['columns'])} 이(가) 모두 같은 행이 여러 번 나옵니다(약 {hidden['count']:,}가지)."
+    running = bool(turns) or "runs" in hidden
+    r.find(
+        2, "hidden_entity", "strong" if running else "caution",
+        f"{text} 같은 대상을 여러 번 적은 기록일 수 있습니다.", columns=hidden["columns"],
+    )  # fmt: skip
+    answer = r.ask(
+        "hidden_entity", "같은 사람·설비·제품을 여러 번 적은 기록인가요?",
+        f"{text} 그런 기록이라면 대상을 구별하는 번호 열이 있어야 바르게 평가할 수 있습니다.",
+        [("separate", "아니요, 행마다 다른 대상입니다"),
+         ("repeated", "네, 같은 대상의 반복 기록입니다"),
+         (UNKNOWN, "모름")],
+        blocking=running, default=None if running else "separate",
+        assumed="번호 열이 없어 행마다 다른 대상으로 보았습니다.",
+    )  # fmt: skip
+    if answer == "repeated":
+        r.stop("대상을 구별하는 번호 열을 넣어 다시 올려 주세요.")
+
+
+def _ask_entity(
+    r: DiagnosisReport,
+    work: pd.DataFrame,
+    columns: list[ColumnFact],
+    target: str | None,
+    plan: Plan,
+    entity: dict[str, Any],
+) -> None:
+    """같은 값이 여러 행에 반복되는 열이 소속인지, 기록이 반복되는 대상인지."""
+    name, count, must = entity["column"], entity["count"], entity["must"]
+    fact = next(c for c in columns if c["name"] == name)
+    r.find(
+        2,
+        "entity",
+        "caution" if must else "info",
+        f"같은 '{name}' 값이 여러 행에 반복됩니다({count:,}가지, 전체 {len(work):,}행).",
+        columns=[name],
+    )
+    answer = r.ask(
+        f"entity:{name}",
+        f"'{name}' 은(는) 무엇인가요?" if entity["named"] or fact["kind"] != "number"
+        else f"'{name}' 값이 같은 행은 같은 대상의 기록인가요?",
+        "같은 사람·설비의 기록이 여러 행이면, 그 대상을 외워서 맞힌 점수가 실력처럼 보입니다.",
+        [
+            ("group", "소속이나 분류입니다 (지점·지역·제품군 등)"),
+            ("new", "기록이 반복되는 대상이고, 처음 보는 대상을 예측합니다"),
+            ("same", "기록이 반복되는 대상이고, 이미 아는 대상의 다른 기록을 예측합니다"),
+            (UNKNOWN, "모름"),
+        ],
+        blocking=must, default=None if must else "group",
+        assumed=f"'{name}' 은(는) 소속이나 분류로 보았습니다.",
+    )  # fmt: skip
+    if target and fixed_per(work, name, target):
+        r.find(
+            7, "target_per_entity", "strong",
+            f"'{target}' 값이 '{name}' 마다 하나로 "
+            "정해져 있습니다. 실제 사례 수는 행 수보다 적습니다.", columns=[name],
+        )  # fmt: skip
+    if answer in ("new", "same"):
+        plan["group_column"], plan["group_purpose"] = name, answer
+    elif answer == "group" and plan.get("group_column") == name:  # 시간 기록의 대상으로 보았지만 소속이라고 답했다
+        plan["group_column"] = plan["group_purpose"] = None
+    if answer == "new" and _too_few_entities(work, columns, target, name, count):
+        text = f"서로 다른 '{name}' 이(가) {count:,}개라, 처음 보는 대상을 예측하기에 부족합니다."
+        r.stop(text)
+        r.find(
+            2,
+            "entity_few",
+            "hold",
+            text,
+            f"대상을 {MIN_ROWS}개 이상, 종류마다 {MIN_PER_CLASS}개 이상 모아 주세요.",
+            [name],
+        )
+
+
+def _too_few_entities(work: pd.DataFrame, columns: list[ColumnFact], target: str | None, name: str, count: int) -> bool:
+    """처음 보는 대상을 예측하려면 대상 수가 행 수의 노릇을 한다."""
+    if count < MIN_ROWS:
+        return True
+    role = next((c["role"] for c in columns if c["name"] == target), None)
+    if role != "input" or target_type(work[target]) != "classification":
+        return False
+    per_class = work.groupby(target)[name].nunique()
+    return int((per_class >= MIN_PER_CLASS).sum()) < 2
+
+
+def _ask_grid(
+    r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None, entities: set[str]
+) -> None:
+    grid = row_checks.find_grid(work, columns, target)
+    if not grid or entities & set(grid):
+        return
+    places = all(is_number(work[c]) for c in grid)  # 가로 x 세로 좌표는 모은 값이 아니라 자리마다 잰 값일 때가 많다
+    answer = r.ask(
+        "grid", f"{' x '.join(grid)} 로 정리한 집계표인가요?",
+        "항목들의 조합이 한 번씩만 나옵니다. 합계·평균을 모은 표라면 개별 건의 예측에는 쓸 수 없습니다.",
+        [
+            ("unit", "집계 단위 그대로 예측합니다 (예: 지역·제품마다의 매출)"),
+            ("records", "집계표가 아니라 실제 기록입니다"),
+            (UNKNOWN, "모름"),
+        ],
+        blocking=not places, default="records" if places else None,
+    )  # fmt: skip
+    r.find(
+        2,
+        "grid",
+        "caution" if answer != "records" else "info",
+        f"{names_of(grid)} 의 조합이 한 번씩만 나옵니다.",
+        columns=grid,
+    )
+
+
+def fixed_per(work: pd.DataFrame, name: str, target: str) -> bool:
+    """정답이 대상마다 하나로 정해져 있는지."""
+    return bool((work.groupby(name)[target].nunique() <= 1).mean() >= 0.99)
+
+
+def _ask_time(
+    r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None, plan: Plan
+) -> list[str] | None:
+    """시간 순서로 이어진 기록인지 묻는다. 기록이면 대상 열들(하나뿐인 흐름이면 빈 목록), 아니면 None."""
+    found = time_checks.find_time_rows(work, columns, target)
+    if not found:
+        return None
+    times, owner = found["time"], found["owner"]
+    what = f"{names_of(owner)} 마다 {names_of(times)} 순서로" if owner else f"{names_of(times)} 순서로"
+    r.find(
+        2, "time_order", "caution",
+        f"{what} 이어진 기록입니다. 무작위로 나눠 평가하면 앞뒤 시점을 보고 맞혀 점수가 부풀 수 있습니다.",
+        columns=[*owner, *times],
+    )  # fmt: skip
+    if found["twice"]:
+        _note_twice(r, [*owner, *times], found["twice"])
+    if found["gaps"]:
+        r.find(2, "time_gaps", "info", f"{names_of(times)} 에 빠진 시점이 있습니다.", columns=times)
+    plan["time_column"] = times[0]
+    if owner:
+        plan["group_column"], plan["group_purpose"] = owner[0], "same"
+        if target and fixed_per(work, owner[0], target):
+            return owner  # 정답이 대상마다 하나라 앞날을 묻는 문제가 아니다 — 대상을 어떻게 쓰는지만 묻는다
+    answer = r.ask(
+        "row_time", "시간 순서로 이어진 기록입니다. 무엇을 맞히려고 하나요?",
+        f"한 행이 {what} 적은 한 시점입니다.",
+        [("same_time", "정답이 각 행에 적혀 있습니다 — 그 행의 다른 값으로 맞힙니다"),
+         ("future", "아직 적히지 않은 다음 시점의 값을 만들어야 합니다 (다음 달 매출 등)"),
+         (UNKNOWN, "모름")],
+        blocking=True, unknown_ok="각 행에 적힌 정답을 그 행의 다른 값으로 맞히는 것으로 보고 진행합니다.",
+    )  # fmt: skip
+    if answer == "future":
+        r.stop(
+            "앞날의 값을 이어서 만드는 시계열 예측은 아직 할 수 없습니다. '다음 달 값'처럼 맞힐 값을 각 행에 "
+            "열로 적어 다시 올리면 분석할 수 있습니다."
+        )
+    return owner

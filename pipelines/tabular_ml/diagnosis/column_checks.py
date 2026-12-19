@@ -20,9 +20,10 @@ ENTITY_NAME = re.compile(
 _YMD = re.compile(r"\d{4}\s?[-/.년]\s?\d{1,2}\s?[-/.월]\s?\d{1,2}일?(?:[ T].*)?\Z")
 _YM = re.compile(r"\d{4}\s?[-/.]\s?\d{1,2}\Z|\d{4}년\s?\d{1,2}월\Z")
 _DMY = re.compile(r"(\d{1,2})[-/.](\d{1,2})[-/.]\d{4}(?:\s.*)?\Z")
+_NO_DAY = re.compile(r"(?:9999|0000|0001)\D")  # 9999-12-31·0000-00-00 — '없음'을 뜻하는 날짜라 빈 값으로 읽는다
 _SHORT_YMD = re.compile(r"'?\d{2}\.\s?(?:0?[1-9]|1[0-2])\.\s?(?:0?[1-9]|[12]\d|3[01])\.?\Z")  # 24.01.15
-_SENTINELS = (9, 99, 999, 9999, 99999)
-_AGE = re.compile(r"(?:^|_)age$|^나이$|연령$", re.I)
+# 숫자로 적은 날짜 — parse_dates 의 order 에 넣으면 그대로 날짜로 읽는다
+NUMBER_DATES = {"unix_s": ("s", "1970-01-01"), "unix_ms": ("ms", "1970-01-01"), "excel": ("D", "1899-12-30")}
 
 
 def is_number(s: pd.Series) -> bool:
@@ -34,8 +35,10 @@ def is_date(s: pd.Series) -> bool:
 
 
 def has_decimals(s: pd.Series) -> bool:
+    if not is_number(s) or pd.api.types.is_integer_dtype(s.dtype):
+        return False
     v = s.dropna()
-    return is_number(s) and len(v) > 0 and bool((v % 1 != 0).any())
+    return bool((v.iloc[:1000] % 1 != 0).any()) or bool((v.iloc[1000:] % 1 != 0).any())  # 대개 앞부분에서 안다
 
 
 def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | None, str | None]:
@@ -44,6 +47,10 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
     if values.empty or is_date(s):
         return None, None
     if is_number(s):
+        if order in NUMBER_DATES:
+            unit, start = NUMBER_DATES[order]
+            # 엑셀의 시·분은 소수라 초 아래가 조금 어긋난다
+            return pd.to_datetime(s.astype(float), unit=unit, origin=start, errors="coerce").dt.round("s"), None
         if has_decimals(s):
             return None, None
         low, high = values.min(), values.max()
@@ -54,7 +61,12 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
         whole = uniq.astype("int64").astype(str) + ("01" if months else "")
         parsed = pd.to_datetime(whole, format="%Y%m%d", errors="coerce")
         return (s.map(dict(zip(uniq, parsed, strict=False))), None) if parsed.notna().mean() >= 0.99 else (None, None)
-    uniq = pd.Series(values.unique(), dtype=object).astype(str).str.strip()
+    lookup_from = values.unique()
+    uniq = pd.Series(lookup_from, dtype=object).astype(str).str.strip()
+    real = ~uniq.str.match(_NO_DAY)
+    if not real.any():
+        return None, None
+    lookup_from, uniq = lookup_from[real.to_numpy()], uniq[real].reset_index(drop=True)
     head = uniq.head(2000)
     issue, day_first = None, False
     if head.str.match(_YMD).mean() >= 0.95:
@@ -80,7 +92,7 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
         parsed = parsed.dt.tz_localize(None)
     if parsed.notna().mean() < 0.95:
         return None, None
-    lookup = dict(zip(values.unique(), parsed, strict=False))
+    lookup = dict(zip(lookup_from, parsed, strict=False))
     return pd.to_datetime(s.map(lookup), errors="coerce"), issue
 
 
@@ -141,9 +153,13 @@ def describe_columns(
     return pd.DataFrame(work, index=df.index), facts
 
 
+_CLOCK = re.compile(r"\b\d{1,2}:\d{2}")
+_ONLY_CLOCK = re.compile(r"\s*\d{1,2}:\d{2}(?::\d{2})?\s*\Z")
+
+
 def _quality(col: dict[str, Any], s: pd.Series, values: pd.Series, n: int) -> None:
     """열 하나의 품질 문제를 col['issues'] 에 적는다 — (코드, 설명)."""
-    issues, name = col["issues"], col["name"]
+    issues = col["issues"]
 
     def add(code: str, text: str) -> None:
         issues.append({"code": code, "text": text})
@@ -161,11 +177,17 @@ def _quality(col: dict[str, Any], s: pd.Series, values: pd.Series, n: int) -> No
     if read.get("bad_numbers"):
         bad = read["bad_numbers"]
         add("mixed_values", f"숫자 열에 글자가 {bad['count']}건 섞여 빈 값으로 읽었습니다.")
-    if read.get("mixed_types"):
+    if read.get("mixed_types") and col["kind"] == "number":  # 사람이 숫자 열이라고 했다
+        add("mixed_values", f"숫자 열에 글자가 {read['mixed_types']['text']}건 섞여 빈 값으로 읽었습니다.")
+    elif read.get("mixed_types"):
         add(
             "mixed_types",
             f"숫자 {read['mixed_types']['number']}건과 글자 {read['mixed_types']['text']}건이 섞여 있습니다.",
         )
+    if col["kind"] in ("category", "text"):
+        shown = values.astype(str).iloc[:: max(1, len(values) // 2000)]
+        if shown.str.contains(_CLOCK).mean() >= 0.5 and not shown.str.match(_ONLY_CLOCK).all():
+            add("mixed_times", "시각을 적은 모양이 여러 가지라 시각으로 읽지 못했습니다.")
     if col["kind"] == "number":
         num = values.astype(float)
         finite = num[np.isfinite(num)]
@@ -181,10 +203,6 @@ def _quality(col: dict[str, Any], s: pd.Series, values: pd.Series, n: int) -> No
                 far = int(((finite < q1 - 3 * (q3 - q1)) | (finite > q3 + 3 * (q3 - q1))).sum())
                 if far and far <= 0.05 * len(finite):
                     add("outliers", f"다른 값과 크게 떨어진 값이 {far}건 있습니다.")
-            if _AGE.search(name) and (finite.min() < 0 or finite.max() > 120):
-                add("impossible", "나이로 볼 수 없는 값이 있습니다.")
-        if not has_decimals(s):
-            col["sentinels"] = _sentinels(values)
     elif col["kind"] in ("category", "text"):
         counts = values.astype(str).value_counts()
         col["top"] = [[str(k)[:60], int(v)] for k, v in counts.head(10).items()]
@@ -202,20 +220,3 @@ def _quality(col: dict[str, Any], s: pd.Series, values: pd.Series, n: int) -> No
         top = float(values.value_counts(normalize=True).iloc[0])
         if top >= 0.95:
             add("near_constant", f"한 값이 {top:.0%}를 차지합니다.")
-
-
-def _sentinels(values: pd.Series) -> list[float]:
-    """무응답 코드로 보이는 값 — 9·99·999 처럼 끝에 홀로 떨어져 있고 1% 이상 나오는 정수."""
-    uniq = np.sort(values.unique().astype(float))
-    if len(uniq) < 3:
-        return []
-    if len(uniq) == 3:  # 0·1·9, 1·2·9 처럼 예/아니오 옆의 9 만 무응답으로 의심한다
-        two = [v for v in uniq if abs(v) not in _SENTINELS]
-        if two not in ([0, 1], [1, 2]):
-            return []
-    out = []
-    if uniq[-1] in _SENTINELS and uniq[-1] - uniq[-2] >= 2 and (values == uniq[-1]).mean() >= 0.01:
-        out.append(float(uniq[-1]))
-    if -uniq[0] in _SENTINELS and uniq[1] >= -1 and (values == uniq[0]).mean() >= 0.01:
-        out.append(float(uniq[0]))
-    return out

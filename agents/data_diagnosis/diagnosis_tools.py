@@ -15,10 +15,11 @@ import pandas as pd
 from ada.security.pii_masking import Masker
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import rows_for_diagnosis
 from pipelines.tabular_ml.diagnosis.column_checks import describe_columns, is_date, is_number
-from pipelines.tabular_ml.diagnosis.diagnose_table import DOUBTS
+from pipelines.tabular_ml.diagnosis.column_questions import DOUBTS
 from pipelines.tabular_ml.diagnosis.leak_checks import find_formula, value_groups
 from pipelines.tabular_ml.diagnosis.target_checks import check_target, column_score, target_type
 from pipelines.tabular_ml.diagnosis.target_meaning import apply_target_rule
+from pipelines.tabular_ml.diagnosis.value_questions import values_in
 from tools.tool_definition import Tool
 
 MAX_QUESTIONS = 3  # '나중에 적는 값' 은 놓치면 안 되므로 세지 않는다
@@ -111,7 +112,7 @@ class DiagnosisTools:
                     }
                 )  # fmt: skip
                 continue
-            item = {k: c[k] for k in ("name", "kind", "role", "missing", "n_unique", "stats", "sentinels") if c.get(k)}
+            item = {k: c[k] for k in ("name", "kind", "role", "missing", "n_unique", "stats") if c.get(k)}
             item["missing"] = c["missing"]
             item["issues"] = [i["text"] for i in c["issues"]]
             top = s.dropna().value_counts().head(8)
@@ -270,17 +271,25 @@ class DiagnosisTools:
         return rows or "비슷한 과거 사례가 없습니다."
 
     # ------------------------------------------------------------------
-    def ask_person(self, column: str, doubt: str, why: str) -> str:
+    def ask_person(self, column: str, doubt: str, why: str, values: list[Any] | None = None) -> str:
         column = self._col(column)
         if doubt not in DOUBTS:
             raise ValueError(f"doubt 는 다음 중 하나입니다: {DOUBTS}")
-        if column == self._target():
+        values = values if isinstance(values, list) else [values] if values is not None else []
+        if values and (doubt != "wrong" or self.masker.hides(column)):
+            values = []  # 값을 짚는 것은 '이상한 값'일 때만 뜻이 있다
+        there = values_in(self.work[column], values)
+        if values and not there:
+            raise ValueError(
+                f"'{column}' 에 그런 값이 없습니다: {values[:5]}. look_at_columns 로 실제 값을 확인하세요."
+            )
+        if column == self._target() and not there:
             return "예측할 열은 묻지 않아도 됩니다. 무엇을 예측할지는 화면에서 사람이 따로 확인합니다."
         if any(q["column"] == column for q in self.questions):
             return "이 열은 이미 물었습니다. 답은 조사가 끝난 뒤에 받으니, 기다리지 말고 다른 것을 확인하세요."
         if doubt != "late" and sum(q["doubt"] != "late" for q in self.questions) >= MAX_QUESTIONS:
             return f"late 가 아닌 질문은 모두 합쳐 {MAX_QUESTIONS}개까지입니다. 이 질문은 올리지 않았습니다."
-        self.questions.append({"column": column, "doubt": doubt, "why": str(why)[:240]})
+        self.questions.append({"column": column, "doubt": doubt, "why": str(why)[:240], "values": there})
         if self.on_question:
             self.on_question()
         return "질문을 올렸습니다. 답은 조사가 끝난 뒤에 받습니다. 기다리지 말고 다른 것을 확인하거나 마치세요."
@@ -326,11 +335,13 @@ class DiagnosisTools:
             Tool("search_past_cases", "예전에 진단한 비슷한 자료에서 사람이 어떻게 정했는지 찾습니다.",
                  self.search_past_cases,
                  {"query": "찾을 내용(분야·열 구성·고민)"}),
-            Tool("ask_person", "계산으로 알 수 없는 것을 사람에게 묻습니다. 사람은 그 열을 쓸지 뺄지 고릅니다.",
+            Tool("ask_person",
+                 "계산으로 알 수 없는 것을 사람에게 묻습니다. 사람은 그 열을 쓸지 뺄지, 이상한 값만 비울지 고릅니다.",
                  ask_person,
-                 {"column": "관련된 열(예측할 열은 안 됩니다)",
+                 {"column": "관련된 열(예측할 열은 values 를 적을 때만)",
                   "doubt": " | ".join(f"{k}: {v}" for k, v in DOUBTS.items()),
-                  "why": "그렇게 본 이유 한 문장"}),
+                  "why": "그렇게 본 이유 한 문장",
+                  "values": "wrong 일 때 이상한 값 목록(선택). 적으면 열은 두고 그 값만 빈 값으로 둘 수 있습니다"}),
             Tool("add_caution", "분석할 때 조심할 점을 기록합니다.", self.add_caution,
                  {"text": "조심할 점 한 문장(근거 숫자 포함)", "columns": "관련된 열 목록"}),
         ]  # fmt: skip

@@ -5,17 +5,22 @@ from __future__ import annotations
 from typing import Any
 
 from ada.security.pii_masking import Masker
+from pipelines.tabular_ml.diagnosis.target_checks import NOTABLE
 
 GOAL = """처음 보는 표를 진단해, 머신러닝으로 분석해도 되는 자료인지 판단할 근거를 모읍니다.
 1) 무슨 자료이고 한 행이 무엇을 뜻하는지 알아냅니다.
 2) 무엇을 예측하는 것이 자연스러운지 정하고 check_target 으로 확인합니다.
 3) 예측하는 시점에는 알 수 없는 열(결과가 나온 뒤에 적히는 값)을 빠짐없이 찾습니다. 점수가 낮아도 열의 뜻을 보고
-   의심하고, 찾으면 바로 ask_person(doubt="late") 로 묻고 마지막 답의 late_columns 에도 적습니다.
+   의심합니다. 일이 끝나야 알 수 있는 걸린 시간·처리 건수·정산 금액도 여기에 듭니다.
+   찾으면 바로 ask_person(doubt="late") 로 묻고 마지막 답의 late_columns 에도 적습니다.
 4) 열 하나를 맞히는 분석으로 풀 수 있는지 봅니다. 맞힐 값이 없거나 추천·생존·글 분석이 맞는 자료면
    analysis 에 적고 target 은 null 로 둡니다.
 5) 자동 검진이 놓친 문제(뜻이 이상한 값, 섞인 단위, 이름과 내용이 다른 열, 숨은 반복)를 찾습니다.
+   몇몇 값만 이상하면 ask_person(doubt="wrong", values=[그 값]) 로 물어 열을 살립니다.
 계산으로 알 수 없고 결과를 바꾸는 것만 ask_person 으로 묻습니다. 답은 조사가 끝난 뒤에 받습니다.
 조심할 점은 add_caution 으로 남깁니다."""
+
+STRONGEST = 6  # 언제 적히는 값인지 꼭 답하게 할 열의 수
 
 FINISH = {
     "domain": "자료의 분야(짧게)",
@@ -32,6 +37,16 @@ FINISH = {
     "unsure_columns": ["뜻을 확신할 수 없는 열 이름"],
     "past_cases": ["참고한 과거 사례 번호"],
 }
+
+
+def finish_for(report: dict[str, Any]) -> dict[str, Any]:
+    """마지막에 낼 답의 모양. 답을 잘 맞히는 열은 언제 적히는 값인지 하나씩 쓰게 한다 — 묻지 않으면 지나친다."""
+    scores = (report["target"] or {}).get("scores") or {}
+    strong = [c for c in sorted(scores, key=lambda c: -scores[c]) if scores[c] >= NOTABLE][:STRONGEST]
+    if not strong:
+        return FINISH
+    how = "이 값은 언제 적히는지 한 구절 → before(예측하는 순간에 이미 적혀 있음) 또는 after(일이 끝나야 적힘)"
+    return {"when_known": dict.fromkeys(strong, how), **FINISH}
 
 
 def write_briefing(report: dict[str, Any], masker: Masker, asked: str) -> str:

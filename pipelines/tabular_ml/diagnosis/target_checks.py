@@ -11,11 +11,21 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import has_decimals, is_date, is_number
-from pipelines.tabular_ml.diagnosis.leak_checks import find_formula, giveaway, same_order, suspect
-from pipelines.tabular_ml.diagnosis.row_checks import find_time_order, row_hash
+from pipelines.tabular_ml.diagnosis.copy_checks import column_codes, row_codes
+from pipelines.tabular_ml.diagnosis.leak_checks import (
+    FORMULA,
+    decides_by_kind,
+    find_formula,
+    find_pair,
+    giveaway,
+    same_order,
+    suspect,
+)
+from pipelines.tabular_ml.diagnosis.target_meaning import MIN_PER_CLASS
+from pipelines.tabular_ml.diagnosis.time_checks import find_time_order
 
 MIN_ROWS = 100
-MIN_PER_CLASS = 20
+NOTABLE = 0.1  # 열 하나로 이만큼 맞히면 사람과 AI 에게 따로 보여 준다(0=찍기, 1=완벽)
 TOO_GOOD = 0.99  # 열을 모두 합쳐 이만큼 맞히면(1=완벽) 정답이 섞여 들었는지 의심한다
 _SAMPLE = 4000
 
@@ -223,7 +233,7 @@ def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[st
     out["order"] = find_time_order(d, y, kind)
     # 같은 입력인데 정답이 다른 행 — 값 조합이 다양할 때만 뜻이 있다
     if inputs:
-        h = pd.Series(row_hash(d, inputs), index=d.index)
+        h = pd.Series(row_codes(column_codes(d, inputs)), index=d.index)
         if h.nunique() >= 0.5 * len(d):
             out["contradictions"] = round(float((y.groupby(h).transform("nunique") > 1).mean()), 4)
 
@@ -235,14 +245,22 @@ def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[st
     for c in inputs:
         value = giveaway(*_even_rows(d[c], y)) if kind == "classification" else None
         suspects.append(suspect(c, target, scores[c], value))
+    # 색·모양처럼 나눠 적은 열 여럿이 저마다 답을 가르면, 새는 열이 아니라 원래 잘 갈리는 자료다(독버섯).
+    # 다만 하나로 완전히 맞히는 열은 정답을 옮겨 적은 것이라 그대로 묻는다
+    kinds = [s for s in suspects if s and s["code"] in ("value", "copy") and decides_by_kind(d[s["column"]])]
+    if sum(s["code"] == "value" for s in kinds) >= 2:
+        for s in kinds:
+            s["sure"] = s["score"] >= FORMULA
     out["leaks"] = sorted((s for s in suspects if s), key=lambda s: (not s["sure"], -s["score"]))
     sure = {s["column"] for s in out["leaks"] if s["sure"]}
     if inputs:
-        out["formula"] = find_formula(ds, ys, [c for c in inputs if c not in sure]) if kind == "regression" else None
+        rest = [c for c in inputs if c not in sure]
+        out["formula"] = find_formula(ds, ys, rest) if kind == "regression" else None
+        out["pair"] = find_pair(d, y, rest) if kind == "classification" else []
         X = np.hstack([encoded[c][:, :11] if encoded[c].shape[1] > 12 else encoded[c] for c in inputs])
         p, together = signal_strength(X, ys, kind)
         out["signal_p"], out["together"] = round(p, 4), round(together, 3)
-        out["too_good"] = together >= TOO_GOOD and not sure and not out["formula"]
+        out["too_good"] = together >= TOO_GOOD and not sure and not out["formula"] and not out["pair"]
     linked = []
     for c in ids:
         z = pd.to_numeric(ds[c].astype(str).str.replace(r"\D", "", regex=True).str[-12:], errors="coerce")

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ada.core.state import PipelineState
-from pipelines.tabular_ml.diagnosis.diagnose_table import UNKNOWN
+from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN
 
 
 def merge_answers(state: PipelineState, previous: dict[str, Any]) -> tuple[dict[str, Any], str | None, bool]:

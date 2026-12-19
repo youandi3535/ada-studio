@@ -230,3 +230,34 @@ def test_ordinary_first_data_row_is_not_flagged_as_titles():
     df, info = read_table(_csv(lines), "csv")
     assert info["header_row"] is None and len(df) == 201
     assert "header_maybe" not in info
+
+
+def test_columns_split_by_spaces_are_read():
+    rows = [
+        "15.26  14.84 0.871   Kama",
+        "14.88 14.57   0.8811 Rosa",
+        "14.29\t14.09 0.905 Kama",
+        "13.84 13.94 0.8955 Rosa",
+    ]
+    df, _ = read_table(_csv(["area  perimeter compact kind", *(r.replace("\t", " ") for r in rows)]), "csv")
+    assert list(df.columns) == ["area", "perimeter", "compact", "kind"]
+    assert df["area"].tolist() == [15.26, 14.88, 14.29, 13.84]
+
+
+def test_plain_sentences_are_still_not_a_table():
+    words = [
+        "오늘은 날씨가 맑았습니다",
+        "내일은 비가 많이 온다고 합니다",
+        "우산을 챙기세요",
+        "모레는 다시 맑겠습니다 아마도",
+    ]
+    with pytest.raises(TableReadError):
+        read_table(_csv(words), "csv")
+
+
+def test_cells_with_only_spaces_are_reported_as_hidden_blanks():
+    rows = ["고객,요금,월"] + [f"A{i},{i * 3.5},{i}" for i in range(40)] + ["B1, ,3", "B2,  ,4"]
+    df, info = read_table(_csv(rows), "csv")
+    assert df["요금"].isna().sum() == 2
+    assert df["요금"].dtype.kind == "f"
+    assert any("(빈칸 글자)" in str(v) for v in info.values())
