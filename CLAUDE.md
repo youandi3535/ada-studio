@@ -20,7 +20,7 @@
 - 분석: 정형 머신러닝(`tabular_ml`) 하나.
 - 산출물: PPT(`OUT-01`) 하나.
 - 뼈대: LangGraph 파이프라인(`orchestrator/`) + 이를 감싸는 하네스(자기학습 기억 `ada/memory/`, 실패 기록 `ada/failures/`, 주기 관리 `worker-guardian`).
-- 실행: 두 사람 모두 localhost 에서 Docker 로 실행 (README '로컬 실행').
+- 실행은 HJ 컴퓨터에서 도커로, NY는 도커 없이 코드 수정과 시험만 (README '로컬 실행').
 
 ## 2. 역할별 수정 허용 영역
 
