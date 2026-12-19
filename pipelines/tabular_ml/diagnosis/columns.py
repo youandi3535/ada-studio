@@ -1,0 +1,200 @@
+"""열 이해와 품질 검사 — 실제 자료형, 역할, 숨은 문제."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+ID_NAME = re.compile(
+    r"(?i:(?:^|[_\s-])(?:id|no|key|uuid|code|idx|index)$|번호$|아이디$|순번$|코드$)|[a-z](?:Id|ID|No|Key|Code)$"
+)
+ENTITY_NAME = re.compile(
+    r"(?i:(?:^|[_\s-])(?:id|no|nbr|uuid)$|번호$|아이디$"
+    r"|(?:patient|customer|client|member|user|subject|student|employee|machine|device)[_\s-]?(?:num|number|code|key)$"
+    r"|^(?:환자|고객|회원|사용자|학생|직원|작업자|설비|장비|기계|차량|patient|customer|user|subject|machine|device|vehicle)$)"
+    r"|[a-z](?:Id|ID|No)$"
+)
+_YMD = re.compile(r"\d{4}\s?[-/.년]\s?\d{1,2}\s?[-/.월]\s?\d{1,2}일?(?:[ T].*)?\Z")
+_YM = re.compile(r"\d{4}\s?[-/.]\s?\d{1,2}\Z|\d{4}년\s?\d{1,2}월\Z")
+_DMY = re.compile(r"(\d{1,2})[-/.](\d{1,2})[-/.]\d{4}(?:\s.*)?\Z")
+_SENTINELS = (9, 99, 999, 9999, 99999)
+_AGE = re.compile(r"(?:^|_)age$|^나이$|연령$", re.I)
+
+
+def is_number(s: pd.Series) -> bool:
+    return pd.api.types.is_numeric_dtype(s.dtype) and not pd.api.types.is_bool_dtype(s.dtype)
+
+
+def is_date(s: pd.Series) -> bool:
+    return pd.api.types.is_datetime64_any_dtype(s.dtype)
+
+
+def has_decimals(s: pd.Series) -> bool:
+    v = s.dropna()
+    return is_number(s) and len(v) > 0 and bool((v % 1 != 0).any())
+
+
+def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | None, str | None]:
+    """글자·정수 열을 날짜로 해석한다. (날짜 열 | None, 문제 | None) — 문제 = 'ambiguous' | 'mixed'."""
+    values = s.dropna()
+    if values.empty or is_date(s):
+        return None, None
+    if is_number(s):
+        if has_decimals(s) or values.min() < 19000101 or values.max() > 21001231:
+            return None, None
+        uniq = pd.Series(values.unique())
+        parsed = pd.to_datetime(uniq.astype("int64").astype(str), format="%Y%m%d", errors="coerce")
+        return (s.map(dict(zip(uniq, parsed))), None) if parsed.notna().mean() >= 0.99 else (None, None)
+    uniq = pd.Series(values.unique(), dtype=object).astype(str).str.strip()
+    head = uniq.head(2000)
+    issue, day_first = None, False
+    if head.str.match(_YMD).mean() >= 0.95:
+        text = uniq.str.replace(r"\s?[년월]\s?", "-", regex=True).str.replace("일", "", regex=False)
+    elif head.str.match(_YM).mean() >= 0.95:
+        text = uniq.str.replace(r"\s?[년/.]\s?", "-", regex=True).str.replace("월", "", regex=False) + "-01"
+    elif head.str.match(_DMY).mean() >= 0.95:
+        text = uniq
+        parts = uniq.str.extract(_DMY).dropna().astype(int)
+        first, second = bool((parts[0] > 12).any()), bool((parts[1] > 12).any())
+        if first and second:
+            issue = "mixed"
+        elif not first and not second and not order:
+            issue = "ambiguous"
+        day_first = order == "dmy" or first
+    else:
+        looks = head.str.match(_YMD) | head.str.match(_DMY)
+        return None, "mixed" if looks.mean() >= 0.95 else None
+    parsed = pd.to_datetime(text, format="mixed", dayfirst=day_first, errors="coerce")
+    if getattr(parsed.dtype, "tz", None) is not None:
+        parsed = parsed.dt.tz_localize(None)
+    if parsed.notna().mean() < 0.95:
+        return None, None
+    lookup = dict(zip(values.unique(), parsed))
+    return pd.to_datetime(s.map(lookup), errors="coerce"), issue
+
+
+def _is_identifier(s: pd.Series, name: str) -> bool:
+    values = s.dropna()
+    if values.empty or is_date(s) or values.nunique() / len(values) < 0.99:
+        return False
+    if is_number(s):
+        if has_decimals(s):
+            return False  # 소수가 있으면 측정값이다
+        if ID_NAME.search(name):
+            return True
+        return bool(values.max() - values.min() + 1 <= 1.2 * len(values))  # 연번(빠진 번호 약 17%까지)
+    if ID_NAME.search(name):
+        return True
+    text = values.astype(str)
+    return bool(text.str.len().std() < 3 and text.str.contains(" ").mean() <= 0.3)
+
+
+def describe_columns(df: pd.DataFrame, info: dict[str, Any], date_order: dict[str, str]) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+    """(날짜를 해석한 작업용 표, 열별 사실)."""
+    n = max(len(df), 1)
+    notes = info.get("columns") or {}
+    work: dict[str, pd.Series] = {}
+    facts: list[dict[str, Any]] = []
+    for name in df.columns:
+        s = df[name]
+        col: dict[str, Any] = {"name": str(name), "issues": [], "read": notes.get(str(name)) or {}}
+        dates, problem = parse_dates(s, date_order.get(str(name)))
+        if dates is not None:
+            s = dates
+        elif pd.api.types.is_bool_dtype(s.dtype):
+            s = s.map({True: "True", False: "False"})
+        if problem:
+            col["date_problem"] = problem
+        work[name] = s
+        values = s.dropna()
+        uniq = int(values.nunique())
+        col.update(n_unique=uniq, missing=round(float(s.isna().mean()), 4))
+        if uniq == 0:
+            col.update(kind="empty", role="unusable")
+        elif is_date(s):
+            col.update(kind="date", role="constant" if uniq == 1 else "date")
+        else:
+            if is_number(s):
+                col["kind"] = "number"
+            else:
+                text = values.astype(str)
+                long_text = uniq > 0.5 * len(values) and text.str.len().mean() > 20 and text.str.contains(" ").mean() > 0.3
+                col["kind"] = "text" if long_text else "category"
+            col["role"] = "constant" if uniq == 1 else "id" if _is_identifier(s, str(name)) else "input"
+        _quality(col, s, values, n)
+        facts.append(col)
+    return pd.DataFrame(work, index=df.index), facts
+
+
+def _quality(col: dict[str, Any], s: pd.Series, values: pd.Series, n: int) -> None:
+    """열 하나의 품질 문제를 col['issues'] 에 적는다 — (코드, 설명)."""
+    issues, name = col["issues"], col["name"]
+
+    def add(code: str, text: str) -> None:
+        issues.append({"code": code, "text": text})
+
+    if col["kind"] == "empty":
+        add("empty", "값이 하나도 없습니다.")
+        return
+    if col["role"] == "constant":
+        add("constant", "모든 값이 같아 예측에 쓸 수 없습니다.")
+    if col["missing"] >= 0.5:
+        add("missing_high", f"빈 값이 {col['missing']:.0%}입니다.")
+    elif col["missing"] >= 0.05:
+        add("missing", f"빈 값이 {col['missing']:.0%}입니다.")
+    read = col["read"]
+    if read.get("bad_numbers"):
+        bad = read["bad_numbers"]
+        add("mixed_values", f"숫자 열에 글자가 {bad['count']}건 섞여 빈 값으로 읽었습니다.")
+    if read.get("mixed_types"):
+        add("mixed_types", f"숫자 {read['mixed_types']['number']}건과 글자 {read['mixed_types']['text']}건이 섞여 있습니다.")
+    if col["kind"] == "number":
+        num = values.astype(float)
+        finite = num[np.isfinite(num)]
+        if len(finite) < len(num):
+            add("infinite", f"무한대 값이 {len(num) - len(finite)}건 있습니다.")
+        if len(finite):
+            q1, med, q3 = (float(q) for q in finite.quantile([0.25, 0.5, 0.75]))
+            col["stats"] = {
+                "min": float(finite.min()), "q1": q1, "median": med, "mean": float(finite.mean()),
+                "q3": q3, "max": float(finite.max()), "zeros": round(float((finite == 0).mean()), 4),
+            }  # fmt: skip
+            if q3 > q1:
+                far = int(((finite < q1 - 3 * (q3 - q1)) | (finite > q3 + 3 * (q3 - q1))).sum())
+                if far and far <= 0.05 * len(finite):
+                    add("outliers", f"다른 값과 크게 떨어진 값이 {far}건 있습니다.")
+            if _AGE.search(name) and (finite.min() < 0 or finite.max() > 120):
+                add("impossible", "나이로 볼 수 없는 값이 있습니다.")
+        if not has_decimals(s):
+            col["sentinels"] = _sentinels(values)
+    elif col["kind"] in ("category", "text"):
+        counts = values.astype(str).value_counts()
+        col["top"] = [[str(k)[:60], int(v)] for k, v in counts.head(10).items()]
+        if col["role"] == "input" and col["kind"] == "category" and col["n_unique"] <= 5000:
+            squashed = pd.Series(counts.index).str.lower().str.replace(r"[\s_\-.]", "", regex=True)
+            dup = squashed[squashed.duplicated(keep=False)]
+            if len(dup):
+                sample = [str(v) for v in counts.index[(squashed == dup.iloc[0]).to_numpy()]][:3]
+                add("label_variants", f"같은 뜻으로 보이는 표기가 나뉘어 있습니다: {', '.join(repr(v) for v in sample)}")
+            if col["n_unique"] > 50:
+                add("high_cardinality", f"값 종류가 {col['n_unique']:,}가지로 많습니다.")
+    if col["role"] == "input" and len(values):
+        top = float(values.value_counts(normalize=True).iloc[0])
+        if top >= 0.95:
+            add("near_constant", f"한 값이 {top:.0%}를 차지합니다.")
+
+
+def _sentinels(values: pd.Series) -> list[float]:
+    """무응답 코드로 보이는 값 — 9·99·999 처럼 끝에 홀로 떨어져 있고 1% 이상 나오는 정수."""
+    uniq = np.sort(values.unique().astype(float))
+    if len(uniq) <= 3:
+        return []
+    out = []
+    if uniq[-1] in _SENTINELS and uniq[-1] - uniq[-2] >= 2 and (values == uniq[-1]).mean() >= 0.01:
+        out.append(float(uniq[-1]))
+    if -uniq[0] in _SENTINELS and uniq[1] >= -1 and (values == uniq[0]).mean() >= 0.01:
+        out.append(float(uniq[0]))
+    return out

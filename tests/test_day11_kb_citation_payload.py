@@ -8,7 +8,7 @@
     1. ContextVar — record_kb_citation 후 get_kb_citation_count 증가
     2. reset_kb_citation_counter — 0 으로 초기화
     3. agent 종료 시 payload['kb_citations'] 기록 (session 있는 케이스)
-    4. session 없으면 회귀 없음 (기존 supervisor 테스트 호환)
+    4. session 없으면 회귀 없음
     5. 0 citation 시 payload 미기록 (None 유지)
 """
 
@@ -61,7 +61,7 @@ def test_reset_kb_citation_counter():
 
 
 def test_log_agent_run_without_session_does_not_crash():
-    """기존 supervisor 테스트와 동일 — session 없으면 payload 기록 단계 스킵."""
+    """session 없으면 payload 기록 단계 스킵."""
     from agents.base import BaseAgent
 
     class _DummyAgent(BaseAgent):

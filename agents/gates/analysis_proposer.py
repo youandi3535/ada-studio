@@ -479,7 +479,6 @@ class AnalysisProposerAgent(BaseGate):
 
     # ------------------------------------------------------------------
     # G2 Sub-1 (주제 선정) LLM 호출.
-    # schema_validator 백그라운드 task 에서 호출됨.
     # 도메인 지식만 입력 → PPT 표지용 발표 제목 5개 생성.
     # ------------------------------------------------------------------
     async def propose_topics(self, state: PipelineState) -> list[dict[str, Any]]:
@@ -681,8 +680,12 @@ class AnalysisProposerAgent(BaseGate):
         if isinstance(cat, str) and cat in CATEGORIES and cat != state.category:
             updates["category"] = cat
 
+        # 1단계 진단이 예측할 수 있다고 확인한 열만 타깃으로 받는다(LLM 이 없는 열을 지어낼 수 있다)
+        diagnosis = ((state.category_extras or {}).get("tabular") or {}).get("diagnosis") or {}
+        allowed = set(diagnosis.get("target_options") or (state.data_profile or {}).get("columns") or [])
+
         tgt = uc.get("target_column") or uc.get("target")
-        if isinstance(tgt, str) and tgt:
+        if isinstance(tgt, str) and tgt in allowed:
             updates["target_column"] = tgt
 
         # custom_intent 우선 확인 (adopted_rank=0 + custom_intent 조합)
@@ -709,7 +712,7 @@ class AnalysisProposerAgent(BaseGate):
                 # LLM 제안 target 반영
                 if "target_column" not in updates:
                     new_tgt = chosen.get("target_column")
-                    if isinstance(new_tgt, str) and new_tgt.strip():
+                    if isinstance(new_tgt, str) and new_tgt.strip() in allowed:
                         updates["target_column"] = new_tgt.strip()
 
                 self.logger.info(

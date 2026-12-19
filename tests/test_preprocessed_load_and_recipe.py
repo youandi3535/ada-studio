@@ -72,11 +72,11 @@ class TestPreprocessedDataIdLoad:
         class FakeClient:
             bucket = "test"
 
-            def load_dataframe(self, key, fmt):
+            def load_table(self, key, fmt, *, sheet=None):
                 calls.append((key, fmt))
                 import pandas as pd
 
-                return pd.DataFrame({"y": [10, 20]})
+                return pd.DataFrame({"y": [10, 20]}), {}
 
             def list_objects(self, prefix):
                 return [prefix + "data.csv"]
@@ -105,11 +105,11 @@ class TestPreprocessedDataIdLoad:
         class FakeClient:
             bucket = "test"
 
-            def load_dataframe(self, key, fmt):
+            def load_table(self, key, fmt, *, sheet=None):
                 calls.append((key, fmt))
                 import pandas as pd
 
-                return pd.DataFrame({"y": [99]})
+                return pd.DataFrame({"y": [99]}), {}
 
             def list_objects(self, prefix):
                 return [prefix + "raw.csv"]

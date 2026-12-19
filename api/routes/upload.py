@@ -26,6 +26,7 @@ MAGIC_BYTES = {
     b"\x50\x4b\x03\x04": [".zip", ".xlsx"],  # ZIP (xlsx 포함)
     b"PAR1": [".parquet"],
     b"%PDF": [".pdf"],
+    b"\xd0\xcf\x11\xe0": [".xls"],  # 옛 엑셀
 }
 
 
@@ -35,7 +36,7 @@ def _check_magic(content: bytes, ext: str) -> bool:
         if head.startswith(magic):
             return ext in exts
     # 그 외 텍스트류는 자유
-    return ext in (".csv", ".tsv", ".txt", ".json", ".html")
+    return ext in (".csv", ".tsv", ".txt", ".json", ".html", ".xls")  # .xls — 표를 담은 글자 파일인 경우가 있다
 
 
 @router.post("", response_model=UploadResponse)
@@ -122,16 +123,14 @@ async def get_profile(file_id: str, db: AsyncSession = Depends(get_db)) -> Profi
 # ────────────────────────────────────────────────────────────
 # 파일 선택 시점 (정식 업로드 전) 에 frontend 가 헤더+sample 만 보냄.
 # 백엔드는 카테고리·자동 의도 LLM 미리 시작 → Redis 캐시.
-# 정식 업로드 후 data_profiler 가 동일 columns_signature 매칭 시 결과 회수.
 # 효과: 사용자가 파일 선택 후 의도 입력하는 시간 ~10s 동안 카테고리 LLM (~15s) 흡수.
 @router.post("/prefetch")
 async def prefetch_analyze(payload: dict) -> dict:
-    """파일 선택 시점 사전 분석.
+    """파일 선택 시점 사전 분석. 열 이름과 자료형만 쓴다 — 실제 값은 개인정보를 가리기 전이라 AI 에 보내지 않는다.
 
     Body:
         columns: list[str]  — 파일의 컬럼명 (frontend 파싱)
         dtypes: dict[str, str] — 컬럼별 추정 dtype (선택)
-        sample: list[dict]  — 첫 1~3행 sample (PII 위험 시 [])
         signature: str  — sha256(sorted_columns) frontend 가 미리 계산
         user_intent: str | None — 사용자 의도 텍스트 (선택, 의도 입력 중일 수 있음)
 
@@ -147,7 +146,6 @@ async def prefetch_analyze(payload: dict) -> dict:
 
     columns = payload.get("columns") or []
     dtypes = payload.get("dtypes") or {}
-    sample = payload.get("sample") or []
     user_intent = (payload.get("user_intent") or "").strip()[:300]
 
     if not columns or not isinstance(columns, list):
@@ -176,7 +174,7 @@ async def prefetch_analyze(payload: dict) -> dict:
         pass
 
     # 캐시 미스 → 카테고리 LLM 호출 (fire-and-forget 으로 캐시 채움, 응답은 즉시 잠정)
-    # NOTE: BaseAgent / DataProfilerAgent import 체인이 matplotlib 등 worker-only 패키지를
+    # NOTE: BaseAgent import 체인이 matplotlib 등 worker-only 패키지를
     #       끌어당겨 API 컨테이너에서 ImportError 발생. Ollama HTTP 직접 호출로 우회.
     async def _do_prefetch_llm() -> None:
         try:
@@ -192,7 +190,6 @@ async def prefetch_analyze(payload: dict) -> dict:
             user_prompt = (
                 f"columns: {columns}\n"
                 f"dtypes: {_json.dumps(dtypes, ensure_ascii=False)}\n"
-                f"sample_rows: {_json.dumps(sample[:3], ensure_ascii=False)[:2000]}\n"
                 f"user_intent: {user_intent or 'none'}"
             )
             base_url = settings.ollama_base_url.rstrip("/")

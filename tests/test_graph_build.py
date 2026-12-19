@@ -1,4 +1,4 @@
-"""LangGraph 25 노드 그래프 build 검증."""
+"""LangGraph 22 노드 그래프 build 검증."""
 from __future__ import annotations
 
 import pytest
@@ -14,4 +14,4 @@ def test_graph_builds():
         nodes = list(g.get_graph().nodes)
     except Exception:
         nodes = list(g.nodes) if hasattr(g, "nodes") else []
-    assert len(nodes) >= 25
+    assert len(nodes) >= 22

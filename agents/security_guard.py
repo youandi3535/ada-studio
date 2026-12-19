@@ -107,7 +107,7 @@ class SecurityGuardAgent(BaseAgent):
     # ------------------------------------------------------------------
     @staticmethod
     def scan_text(text: str) -> dict[str, Any]:
-        """공개 API — FastAPI 미들웨어/Supervisor 에서 직접 호출."""
+        """공개 API — FastAPI 미들웨어에서 직접 호출."""
         if not text:
             return {"safe": True, "reason": "empty"}
 

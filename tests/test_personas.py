@@ -1,11 +1,11 @@
-"""페르소나 26종 자가 검증."""
+"""페르소나 23종 자가 검증."""
 from __future__ import annotations
 
 
 def test_personas_count():
     from agents.personas import PERSONAS
 
-    assert len(PERSONAS) == 26
+    assert len(PERSONAS) == 23
 
 
 def test_personas_prefix():

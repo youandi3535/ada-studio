@@ -1,4 +1,4 @@
-"""orchestrator.graph — LangGraph v2 (25 노드). 노드 오류는 END 로 가고 runner 가 failed 로 끝낸다.
+"""orchestrator.graph — LangGraph v2 (22 노드). 노드 오류는 END 로 가고 runner 가 failed 로 끝낸다.
 
 Day04 v2 §1~§4 + ADR-006 Phase 1.
 PostgresSaver checkpointer 로 영속화.
@@ -16,7 +16,7 @@ from typing import Any
 from ada.core.state import PipelineState
 from agents.stubs import (
     AnalysisProposerAgent,
-    DataProfilerAgent,
+    DataDiagnosisAgent,
     EDAAgent,
     EvalAgent,
     ExplainabilityAgent,
@@ -24,7 +24,6 @@ from agents.stubs import (
     FineTuneExecutorAgent,
     HyperparameterTunerAgent,
     InsightAgent,
-    IntentElicitorAgent,
     MethodologyProposerAgent,
     MetricsAggregatorAgent,
     ModelComparisonReporterAgent,
@@ -35,9 +34,7 @@ from agents.stubs import (
     PreprocessingStrategistAgent,
     ReportArchitectAgent,
     ReportComposerAgent,
-    SchemaValidatorAgent,
     SelfLearningAgent,
-    SupervisorAgent,
     TrainingExecutorAgent,
     TrainingMonitorAgent,
 )
@@ -58,7 +55,8 @@ GATE_NODES = {
     "gate_outputs": OutputTypeSelectorAgent,
 }
 
-INTERRUPT_AFTER = list(GATE_NODES.keys())
+# 1단계 에이전트는 노드 하나 안에서 조사·질문·재판정을 모두 한다 — 사람의 답을 기다릴 때 여기서 멈춘다.
+INTERRUPT_AFTER = ["data_diagnosis", *GATE_NODES]
 
 
 # ---------------------------------------------------------------------------
@@ -84,7 +82,7 @@ def _agent_session_cm(agent: Any):
 
     제어 스위치(2단):
       - 마스터 킬스위치 env ``ADA_AGENT_DB_SESSION=off`` → 전면 비활성(즉시 복귀, 워커 재시작).
-      - ``agent.uses_db_session=True`` 노드만 세션을 받는다(data_profiler·self_learning 등 — additive).
+      - ``agent.uses_db_session=True`` 노드만 세션을 받는다(data_diagnosis·self_learning 등 — additive).
       - ``agent.rag_reader=True``(KB 를 읽어 분석 결과를 바꾸는 노드)는 추가로 env ``ADA_RAG_ENRICH=on``
         일 때만 세션을 받는다(기본 off → 분석 동작 무변경, 사용자 A/B 검증 후 활성).
     """
@@ -233,21 +231,7 @@ def _route_unless_error(next_node: str, name: str) -> Callable[[PipelineState], 
     return route
 
 
-def route_after_supervisor(state: PipelineState) -> str:
-    state = _coerce_to_pipeline_state(state)
-    if state.error:
-        return "END"
-    return state.next_agent or "intent_elicitor"
-
-
-def route_after_validation(state: PipelineState) -> str:
-    state = _coerce_to_pipeline_state(state)
-    if state.error:
-        return "END"
-    # schema_validator 는 검증 실패 시에도 category 를 강제 변경하지 않고 warning 만 추가한 뒤
-    # error=None + next_agent="gate_direction" 으로 진행시킨다(soft-fail). error 없이 END 로 가면
-    # runner 가 잡을 completed 로 잘못 표시하므로, 오류가 없을 때의 기본값은 gate_direction 이다.
-    return state.next_agent if state.next_agent == "gate_direction" else "gate_direction"
+route_after_data_diagnosis = _route_unless_error("gate_direction", "route_after_data_diagnosis")
 
 
 def route_after_feature_engineer(state: PipelineState) -> str:
@@ -303,10 +287,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
 
     g = StateGraph(PipelineState)
 
-    _add_agent_node(g, "supervisor", SupervisorAgent())
-    _add_agent_node(g, "intent_elicitor", IntentElicitorAgent())
-    _add_agent_node(g, "data_profiler", DataProfilerAgent())
-    _add_agent_node(g, "schema_validator", SchemaValidatorAgent())
+    _add_agent_node(g, "data_diagnosis", DataDiagnosisAgent())
     _add_agent_node(g, "gate_direction", GATE_NODES["gate_direction"]())
     _add_agent_node(g, "eda_agent", EDAAgent())
     _add_agent_node(g, "gate_methodology", GATE_NODES["gate_methodology"]())
@@ -331,11 +312,9 @@ def build_graph(checkpointer: Any | None = None) -> Any:
     _add_agent_node(g, "report_composer", ReportComposerAgent())
     _add_agent_node(g, "self_learning_dispatch", SelfLearningAgent())
 
-    g.set_entry_point("supervisor")
+    g.set_entry_point("data_diagnosis")
 
     # ---- 고정 엣지 -----------------------------------------------------
-    g.add_edge("intent_elicitor", "data_profiler")
-    g.add_edge("data_profiler", "schema_validator")
     g.add_edge("preprocessing_strategist", "feature_engineer")
     g.add_edge("preprocessing_choice", "gate_model_strategy")
     g.add_edge("gate_direction", "eda_agent")
@@ -355,17 +334,8 @@ def build_graph(checkpointer: Any | None = None) -> Any:
 
     # ---- 조건부 엣지 ---------------------------------------------------
     g.add_conditional_edges(
-        "supervisor",
-        route_after_supervisor,
-        {
-            "intent_elicitor": "intent_elicitor",
-            "data_profiler": "data_profiler",
-            "END": END,
-        },
-    )
-    g.add_conditional_edges(
-        "schema_validator",
-        route_after_validation,
+        "data_diagnosis",
+        route_after_data_diagnosis,
         {
             "gate_direction": "gate_direction",
             "END": END,

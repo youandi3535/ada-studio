@@ -49,7 +49,7 @@
   - ❌ `ruff check . --fix` (전체)
   - ✅ `ruff check agents/handlers/tabular/` (영역 한정)
 - **공유 의존성 파일 수정** — `requirements/*.txt`, `pyproject.toml`
-- **공유 dispatcher 분기 추가** — `agents/data_profiler.py` 등 8종
+- **공유 dispatcher 분기 추가** — `agents/feature_engineer.py` 등
 - **`ada/core/state.py` 의 `PipelineState` 필드 추가·이름 변경**
 - **새 alembic 마이그레이션 추가** — `migrations/versions/*`
 - **`__init__.py` 재노출 import 추가**

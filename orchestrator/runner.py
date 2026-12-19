@@ -98,11 +98,8 @@ celery_app.conf.update(
 # (start, end) 폭은 그 agent 의 평균 작업 비중에 비례. 데이터 크기/방법에 따라 LLM 호출 시간이
 # 달라져도 phase 단위 4회 보고로 클라이언트가 시간 비례 화면을 그릴 수 있다.
 AGENT_PHASE_MAP: dict[str, tuple[int, int]] = {
-    # G1 (0~18, 폭 18) — gate_direction(AnalysisProposerAgent) 이 LLM 호출 무거워 압도적
-    "supervisor": (0, 1),  # ~1초
-    "intent_elicitor": (1, 2),  # ~5초
-    "data_profiler": (2, 6),  # ~30초
-    "schema_validator": (6, 7),  # ~5초
+    # 1단계 데이터 진단 (0~7) → 사람 확인(G1) → 2단계 후보 만들기 (7~18)
+    "data_diagnosis": (0, 7),  # 10초(계산만) ~ 2분(에이전트 조사)
     "gate_direction": (7, 18),  # ~90초 ← G1 시간의 절반 이상
     # G2 (18~33, 폭 15)
     "eda_agent": (18, 30),  # ~60초
@@ -138,6 +135,7 @@ AGENT_PROGRESS_MAP["END"] = 100
 # 게이트 인터럽트(사용자 입력 대기) 시 표시할 진행률.
 # proposals 로드 완료 신호 → 프론트는 100% 로 올리므로 이 값은 "로딩 완료 직전" 수준.
 GATE_WAIT_PROGRESS: dict[str, int] = {
+    "G1": 7,
     "G2": 18,
     "G3": 33,
     "G4": 50,
@@ -177,13 +175,8 @@ def _get_redis() -> Any:
 # 이 실측값은 LLM·CPU·네트워크 같은 환경별 차이를 이미 반영한 진짜 ETA 소스 —
 # 별도의 EWMA bucket 학습이나 LLM ping 보정 계층 없이 이것만으로 충분하다.
 STAGE_AGENTS: dict[str, list[str]] = {
-    "G1": [
-        "SupervisorAgent",
-        "IntentElicitorAgent",
-        "DataProfilerAgent",
-        "SchemaValidatorAgent",
-        "AnalysisProposerAgent",
-    ],
+    "G0": ["DataDiagnosisAgent"],  # 시작 ~ G1(진단 확인)
+    "G1": ["AnalysisProposerAgent"],  # G1 답 ~ G2
     "G2": ["EDAAgent", "MethodologyProposerAgent"],
     "G3": [
         "PreprocessingStrategistAgent",
@@ -292,8 +285,8 @@ def estimate_stage_eta(
     cols = n_cols or 0
     txt = max(0.0, min(1.0, float(text_col_ratio or 0.0)))
     miss = max(0.0, min(1.0, float(missing_ratio or 0.0)))
-    if stage == "G1":  # supervisor + intent + profile + schema + gate_direction
-        base = 30
+    if stage in ("G0", "G1"):  # 데이터 진단 / 분석 목표 후보 만들기
+        base = 60 if stage == "G0" else 30
         if mb > 5:
             base += 15
         if mb > 50:
@@ -653,6 +646,12 @@ async def _distill_after_terminal(job_id: str) -> None:
 
         async with AsyncSessionLocal() as session:
             await distill_job_to_memory(session, job_id)
+        # 1단계 진단 사례를 다음 작업이 찾을 수 있게 색인한다
+        from ada.memory.rag import KBRAG
+
+        async with AsyncSessionLocal() as session:
+            await KBRAG(session).embed_pending_datasets()
+            await session.commit()
     except Exception as e:  # noqa: BLE001 — 기억 쌓기 실패가 완료 처리를 되돌리면 안 된다
         log.warning("distill_after_terminal_failed", job_id=job_id, error=str(e))
 
@@ -681,7 +680,7 @@ async def _stage_eta_now(
 
 @celery_app.task(bind=True, name="ada.pipeline.run", max_retries=3)
 def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
-    """파이프라인 시작 — 첫 인터럽트(G2)까지 진행 후 대기 상태로 반환.
+    """파이프라인 시작 — 첫 인터럽트(G1, 데이터 진단 확인)까지 진행 후 대기 상태로 반환.
 
     ETA: agent_runs 실측 평균(``_stage_eta_now``) 우선, 학습 데이터 부족 시
     file_size + 확장자 기반 baseline 으로 폴백 — 첫 publish 에 사용.
@@ -711,10 +710,10 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
         # _invoke 와 동일 이벤트 루프에서 계산해야 DB 커넥션 풀이 루프 간에 어긋나지 않는다.
         g1_eta = None
         try:
-            g1_eta = await _stage_eta_now("G1", file_size_bytes=file_size)
+            g1_eta = await _stage_eta_now("G0", file_size_bytes=file_size)
         except Exception as e:  # noqa: BLE001
             log.warning("g1_baseline_failed", error=str(e))
-        publish_progress(job_id, "supervisor", "파이프라인 시작", eta_sec=g1_eta)
+        publish_progress(job_id, "data_diagnosis", "파이프라인 시작", progress=0, eta_sec=g1_eta)
         return await _invoke(job_id=job_id, state=state, resume=False)
 
     # 멈춤(hang) 안전망: soft time limit 초과 시 파이썬 예외(SoftTimeLimitExceeded)가
@@ -882,7 +881,7 @@ def _save_gate_data(job_id: str, final_dict: dict) -> None:
     gate_entry = gr.get(gate) or {}
     try:
         r = _get_redis()
-        # schema_validator 가 미리 저장한 topic_proposals / g2_pending 보존.
+        # 1단계가 통과할 때 미리 저장한 g2_pending 보존.
         # 백그라운드 prefetch task 가 patch 한 값을 _save_gate_data 가 덮어쓰지 않도록 기존 값 읽음.
         _prev: dict = {}
         try:
@@ -894,7 +893,6 @@ def _save_gate_data(job_id: str, final_dict: dict) -> None:
         payload = {
             "gate": gate,
             "proposals": gate_entry.get("proposals") or [],
-            # 보존 필드 — schema_validator 백그라운드 task 가 patch 한 값 보존
             # G2 흐름 재설계: AnalysisProposerAgent.__call__ 이
             # state.gate_responses[G2].topic_proposals 에 저장 → 여기서 forward.
             # _prev (Redis) 는 백그라운드 prefetch 시절 fallback (제거됨).
@@ -904,6 +902,8 @@ def _save_gate_data(job_id: str, final_dict: dict) -> None:
             "target_column": final_dict.get("target_column"),
             "insights": final_dict.get("insights"),
             "data_profile": final_dict.get("data_profile"),
+            # 1단계 화면(진단 결과·질문)과 이후 단계의 '확인 못 한 가정' 표시
+            "diagnosis": ((final_dict.get("category_extras") or {}).get("tabular") or {}).get("diagnosis"),
             # G3 이후 화면이 EDA 결과를 보여주기 위함
             "eda_summary": final_dict.get("eda_summary"),
             # G5 이후 화면이 학습 결과(최적 모델)를 표시하기 위함
@@ -1057,7 +1057,9 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         # 다음 단계 baseline ETA — 사용자가 G{n} 응답하면 G{n+1} 단계로 진입.
         # DB 실측 평균(_stage_eta_now) 우선, 부족하면 full_state 의 rows/cols + dtype 기반 baseline.
         next_stage = None
-        if gate_code in ("G2", "G3", "G4", "G5"):
+        if gate_code == "G1":
+            next_stage = "G1"
+        elif gate_code in ("G2", "G3", "G4", "G5"):
             next_stage = f"G{int(gate_code[1]) + 1}"
         elif gate_code == "G6":
             next_stage = "G6"
@@ -1097,17 +1099,17 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         # 재개 시 이전 실행의 stale progress·agent 를 덮어씀.
         # (예: G3 응답 후 재개 시 이전 97%·하이퍼파라미터 튜닝이 G4 로딩 화면에 잔존하는 버그 방지)
         _NEXT_AGENT_AFTER_GATE: dict[str, str] = {
+            "G1": "data_diagnosis",
             "G2": "eda_agent",
             "G3": "preprocessing_strategist",
             "G4": "model_selection",
             "G5": "eval_agent",
             "G6": "report_composer",
         }
-        _next_agent = _NEXT_AGENT_AFTER_GATE.get(gate_code, "supervisor")
-        publish_progress(job_id, _next_agent, "파이프라인 재개", progress=GATE_WAIT_PROGRESS.get(gate_code, 0))
+        _next_agent = _NEXT_AGENT_AFTER_GATE.get(gate_code, "data_diagnosis")
         publish_progress(
             job_id,
-            "supervisor",
+            _next_agent,
             "파이프라인 재개",
             progress=GATE_WAIT_PROGRESS.get(gate_code, 0),
             eta_sec=next_eta,
@@ -1179,6 +1181,8 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
                 #   _generate_plan 등 실제 재분석을 스킵 → "다른 옵션을 골라 재진행했는데 재분석 없이
                 #   10초 내 다음 단계로 점프"하던 버그. 다운스트림 상태(preprocessing_plan=None 등)는 위에서
                 #   비웠지만 Redis 캐시는 별도라 여기서 함께 지운다. (_gnum = 제출 게이트 번호)
+                if _gnum <= 1:  # 자료 해석이 바뀌면 분석 방향 후보도 다시 만든다
+                    _rc.delete(f"ada:g2_dircache:{job_id}")
                 if _gnum <= 2:  # G1/G2 재진행 → EDA(eda_agent) 재실행 대상
                     _rc.delete(f"ada:g2_eda_ins:{job_id}")
                 if _gnum <= 3:  # G1/G2/G3 재진행 → 전처리(preprocessing_strategist) 재실행 대상
@@ -1247,7 +1251,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         #   (리루프 1회당 G4·G5 최대 2 게이트 재방문 + 여유 4). 그래프 자체 카운터가 재시도
         #   종료를 보장하므로 이 예산은 안전한 상한이다.
         _max_rl = int(getattr(_fresh, "max_re_loop", 3) or 3)
-        _passes = len(_GN) + 2 * _max_rl + 4
+        _passes = len(_GN) + 1 + 2 * _max_rl + 4  # +1 = 1단계(데이터 진단)
         _budget_exhausted = False
         while (
             final_dict is not None

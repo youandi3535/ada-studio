@@ -1,6 +1,6 @@
-"""ada.db.seeds — agent_registry 26행 시드.
+"""ada.db.seeds — agent_registry 23행 시드.
 
-Day02 §5 (v2 §5.5) — 26 에이전트 메타데이터 + persona 일괄 INSERT.
+Day02 §5 (v2 §5.5) — 23 에이전트 메타데이터 + persona 일괄 INSERT.
 ReportArchitectAgent 추가 (Phase 2 통합).
 """
 
@@ -16,12 +16,8 @@ from agents.personas import PERSONAS
 
 # (agent_name, role, description, llm_model)
 AGENT_META: list[tuple[str, str, str, str]] = [
-    # I 슈퍼바이저 (1)
-    ("SupervisorAgent", "supervisor", "입력 검증 및 task 분류", "claude-sonnet-4-6"),
-    # A 입력·검증 (3)
-    ("IntentElicitorAgent", "gate", "G1 — 자유 의도 텍스트를 구조화", "claude-sonnet-4-6"),
-    ("DataProfilerAgent", "data", "데이터 프로파일링 (이미지/오디오 제거 v2)", "none"),
-    ("SchemaValidatorAgent", "data", "스키마/카테고리 적합성 검증", "none"),
+    # A 데이터 진단 (1)
+    ("DataDiagnosisAgent", "data", "G1 — 자료를 스스로 조사하고 분석할 수 있는지 판정", "claude-sonnet-4-6"),
     # B 의사결정 5게이트
     ("AnalysisProposerAgent", "gate", "G2 — 분석 방향 3안 제시", "claude-opus-4-7"),
     ("MethodologyProposerAgent", "gate", "G3 — 정형 머신러닝 방법론 제안", "claude-sonnet-4-6"),
@@ -57,14 +53,11 @@ AGENT_META: list[tuple[str, str, str, str]] = [
     ("SecurityGuardAgent", "meta", "LLM Guard PII / indirect injection 가드", "none"),
 ]
 
-assert len(AGENT_META) == 26, f"expected 26 agents, got {len(AGENT_META)}"
+assert len(AGENT_META) == 23, f"expected 23 agents, got {len(AGENT_META)}"
 
 # I/O 시그니처 — Day05~13 본문에서 본 형식대로 일관 유지
 AGENT_IO: dict[str, dict[str, list[str]]] = {
-    "SupervisorAgent": {"inputs": ["file_id", "category", "user_intent"], "outputs": ["task", "next_agent"]},
-    "IntentElicitorAgent": {"inputs": ["user_intent"], "outputs": ["intent_spec"]},
-    "DataProfilerAgent": {"inputs": ["file_id"], "outputs": ["profile"]},
-    "SchemaValidatorAgent": {"inputs": ["profile", "category"], "outputs": ["validation"]},
+    "DataDiagnosisAgent": {"inputs": ["file_id", "user_intent"], "outputs": ["diagnosis", "target_column", "task"]},
     "AnalysisProposerAgent": {"inputs": ["intent_spec", "profile"], "outputs": ["proposals_3"]},
     "MethodologyProposerAgent": {"inputs": ["proposals_3"], "outputs": ["methodology"]},
     "ModelStrategyProposerAgent": {"inputs": ["methodology"], "outputs": ["strategy"]},
@@ -90,10 +83,7 @@ AGENT_IO: dict[str, dict[str, list[str]]] = {
 }
 
 CAPABILITY_MAP: dict[str, list[str]] = {
-    "SupervisorAgent": ["intent_classification", "routing"],
-    "IntentElicitorAgent": ["nlu", "spec_synthesis"],
-    "DataProfilerAgent": ["profiling"],
-    "SchemaValidatorAgent": ["schema_check"],
+    "DataDiagnosisAgent": ["tool_use", "data_diagnosis", "human_in_the_loop"],
     "AnalysisProposerAgent": ["proposal_3way"],
     "MethodologyProposerAgent": ["methodology"],
     "ModelStrategyProposerAgent": ["model_strategy"],
@@ -148,6 +138,7 @@ RULE_SEED: list[dict[str, Any]] = [
 
 # R-007: SYSTEM_PROMPT 변경 시 이 dict 에 버전을 bump. seeds 재실행 시 DB 에 반영됨.
 _PERSONA_VERSION_BUMPS: dict[str, str] = {
+    "DataDiagnosisAgent": "v3.0",  # 1단계 재설계 — 도구를 쓰는 진단 에이전트
     "AnalysisProposerAgent": "v2.1",  # G2: proposal 에 category/approach/target_column 필드 추가
     "MethodologyProposerAgent": "v2.1",  # 정형 머신러닝 전용으로 축소
     "ExplainabilityAgent": "v2.1",  # SHAP 전용으로 축소
@@ -155,7 +146,7 @@ _PERSONA_VERSION_BUMPS: dict[str, str] = {
 
 
 async def seed_agent_registry(session: AsyncSession) -> int:
-    """agent_registry 26 행 upsert. 이미 있으면 persona 업데이트만."""
+    """agent_registry 23 행 upsert. 이미 있으면 persona 업데이트만."""
     inserted = 0
     for name, role, desc, llm in AGENT_META:
         existing = await session.scalar(select(AgentRegistry).where(AgentRegistry.agent_name == name))

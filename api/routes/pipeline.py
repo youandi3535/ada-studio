@@ -116,7 +116,8 @@ async def status(job_id: str, db: AsyncSession = Depends(get_db)) -> PipelineSta
             if _raw:
                 _gd = _json.loads(_raw)
                 _active_gate = _gd.get("gate")
-                if _active_gate and _gd.get("proposals"):
+                # G1(데이터 진단)은 고를 후보 대신 진단 결과와 질문을 보여 준다
+                if _active_gate and (_gd.get("proposals") or (_active_gate == "G1" and _gd.get("diagnosis"))):
                     effective_current_gate = _active_gate
                     if effective_status in ("completed", "pending"):
                         effective_status = "running"
@@ -247,6 +248,7 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
                 "target_column",
                 "insights",
                 "data_profile",
+                "diagnosis",  # 1단계 진단 결과·질문·판정
                 "requested_outputs",
                 "best_model",
                 "pipeline_status",
@@ -284,7 +286,7 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
     except Exception:  # noqa: BLE001
         pass
 
-    # data_profiler 가 카테고리 확정 즉시(G1 초반) 기록한 1회성 고정 키.
+    # data_diagnosis 가 통과할 때 기록한 고정 키.
     # ada:gate_data 의 category 가 아직 없거나(0~수초) "pending" 이어도, 이 키는 detection
     # 시점에 한 번만 쓰여 이후 절대 덮어쓰이지 않으므로 휴리스틱보다 먼저, 최우선으로 신뢰한다.
     if not data.get("category") or data.get("category") == "pending":
@@ -340,14 +342,6 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
                 data["pipeline_status"] = pr.get("status")
             if pr.get("error"):
                 data["pipeline_error"] = pr.get("error")
-        # G1 단축 γ — partial domain 정보 (G1 진행 화면 점진 표시).
-        # data_profiler 의 도메인 streaming 콜백이 ada:domain_partial:{job_id} 에 저장.
-        try:
-            raw_partial = rc.get(f"ada:domain_partial:{job_id}")
-            if raw_partial:
-                data["domain_partial"] = _json.loads(raw_partial)
-        except Exception:  # noqa: BLE001
-            pass
         # stage 2~6 의 long-phase agent 가 publish 한 인크리멘털 상태.
         # eda_agent / methodology_proposer / ... 의 _emit 가 ada:stage_partial:{job_id} 에 누적.
         try:
@@ -481,20 +475,27 @@ def _g2_dircache_key(job_id: str) -> str:
     return f"ada:g2_dircache:{job_id}"
 
 
-def _g2_dircache_get(r, job_id: str, topic: str) -> dict | None:
-    """캐시에서 해당 주제 엔트리(dict) 조회. 없거나 오류면 None."""
+def _diagnosis_mark(state) -> str | None:
+    """이 후보가 어느 진단 결과를 보고 만들어졌는지. 진단이 바뀌면 값이 달라진다."""
+    tabular = (state.category_extras or {}).get("tabular") or {}
+    return (tabular.get("diagnosis") or {}).get("passed")
+
+
+def _g2_dircache_get(r, job_id: str, topic: str, mark: str | None) -> dict | None:
+    """캐시에서 해당 주제 엔트리(dict) 조회. 없거나, 바뀌기 전 진단으로 만든 것이거나, 오류면 None."""
     import json as _json
 
     try:
         raw = r.hget(_g2_dircache_key(job_id), topic.strip())
         if not raw:
             return None
-        return _json.loads(raw)
+        entry = _json.loads(raw)
+        return entry if entry.get("mark") == mark else None
     except Exception:  # noqa: BLE001
         return None
 
 
-async def _g2_dircache_wait(r, job_id: str, topic: str, timeout_s: float = 175.0):
+async def _g2_dircache_wait(r, job_id: str, topic: str, mark: str | None, timeout_s: float = 175.0):
     """prefetch 가 생성 중(pending)이면 done 될 때까지 폴링 — 중복 LLM 호출 방지.
 
     완료되면 proposals(list) 반환, error 또는 timeout 이면 None(→ 호출측이 동기 생성 폴백).
@@ -506,7 +507,7 @@ async def _g2_dircache_wait(r, job_id: str, topic: str, timeout_s: float = 175.0
     while waited < timeout_s:
         await _asyncio.sleep(step)
         waited += step
-        entry = _g2_dircache_get(r, job_id, topic)
+        entry = _g2_dircache_get(r, job_id, topic, mark)
         if not entry:
             continue
         st = entry.get("status")
@@ -557,12 +558,13 @@ async def propose_directions_for_topic(job_id: str, req: dict) -> dict:
     #   pending(생성 중)이면 완료까지 대기해 중복 LLM 호출을 피한다.
     #   캐시 미스(직접 입력 등)면 기존대로 그 자리에서 동기 생성.
     new_proposals = None
-    _cached = _g2_dircache_get(r, job_id, topic)
+    mark = _diagnosis_mark(state)
+    _cached = _g2_dircache_get(r, job_id, topic, mark)
     if _cached and _cached.get("status") == "done" and _cached.get("proposals"):
         new_proposals = _cached["proposals"]
         log.info("g2_directions_cache_hit", topic=topic[:60])
     elif _cached and _cached.get("status") == "pending":
-        new_proposals = await _g2_dircache_wait(r, job_id, topic)
+        new_proposals = await _g2_dircache_wait(r, job_id, topic, mark)
         if new_proposals is not None:
             log.info("g2_directions_cache_wait_hit", topic=topic[:60])
     if new_proposals is None:
@@ -704,7 +706,7 @@ async def prefetch_directions_for_topics(job_id: str, req: dict) -> dict:
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, f"state reconstruction failed: {e}") from e
 
-    ck = _g2_dircache_key(job_id)
+    ck, mark = _g2_dircache_key(job_id), _diagnosis_mark(state)
     lock_key = f"{ck}:lock"
     # job 당 1회만 prefetch 기동 (중복 task 방지). 10분 후 자동 해제.
     if not r.set(lock_key, "1", nx=True, ex=600):
@@ -716,20 +718,16 @@ async def prefetch_directions_for_topics(job_id: str, req: dict) -> dict:
         try:
             for idx, topic in enumerate(topics):  # topics[0] = 추천 → 제일 먼저
                 try:
-                    cur = rr.hget(ck, topic)
-                    if cur:
-                        try:
-                            if _json.loads(cur).get("status") == "done":
-                                continue  # 이미 생성됨 — skip
-                        except Exception:  # noqa: BLE001
-                            pass
-                    rr.hset(ck, topic, _json.dumps({"status": "pending", "topic": topic}, ensure_ascii=False))
+                    if (_g2_dircache_get(rr, job_id, topic, mark) or {}).get("status") == "done":
+                        continue  # 이미 생성됨 — skip
+                    pending = {"status": "pending", "topic": topic, "mark": mark}
+                    rr.hset(ck, topic, _json.dumps(pending, ensure_ascii=False))
                     proposals = await agent.propose_directions_with_topic(state, topic)
                     rr.hset(
                         ck,
                         topic,
                         _json.dumps(
-                            {"status": "done", "topic": topic, "proposals": proposals},
+                            {"status": "done", "topic": topic, "proposals": proposals, "mark": mark},
                             ensure_ascii=False,
                             default=str,
                         ),
@@ -738,7 +736,8 @@ async def prefetch_directions_for_topics(job_id: str, req: dict) -> dict:
                 except Exception as e:  # noqa: BLE001
                     log.warning("g2_prefetch_topic_failed", topic=topic[:60], error=str(e))
                     try:
-                        rr.hset(ck, topic, _json.dumps({"status": "error", "topic": topic}, ensure_ascii=False))
+                        failed = {"status": "error", "topic": topic, "mark": mark}
+                        rr.hset(ck, topic, _json.dumps(failed, ensure_ascii=False))
                     except Exception:  # noqa: BLE001
                         pass
                 # C′-1·C′-2: 추천 주제 directions 직후 EDA·방법론 선계산(resume-임계 최우선).

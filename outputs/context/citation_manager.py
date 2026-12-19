@@ -95,7 +95,7 @@ def build_citation_index(ctx: ReportContext) -> CitationIndex:
             slug=_slug(ctx.dataset.dataset_name or "dataset"),
             source_path="dataset",
             value=ctx.dataset.shape,
-            agent="DataProfiler",
+            agent="DataDiagnosis",
         )
 
     # ② Domain — 인용 (KB / Web 분리 — apply_ref_ids 역추적 일치)
