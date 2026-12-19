@@ -82,6 +82,21 @@ def _reply(state, answers):
     return state.with_update(gate_responses={**state.gate_responses, "G1": response}, current_gate=None)
 
 
+async def _start(agent, state, target="unknown"):
+    """처음 실행. 예측할 열을 조사 전에 물으면 '모르겠습니다'(AI 가 권한다)로 답하고 조사까지 간다."""
+    out = await agent(state)
+    if saved_diagnosis(out).get("before_ai"):
+        out = await agent(_reply(out, {**_answer_all(out), "target": target}))
+    return out
+
+
+LOOK = {"thought": "열부터 본다", "actions": [{"tool": "look_at_columns", "args": {"names": ["tenure", "churn"]}}]}
+
+
+def _look(*names):
+    return {"thought": "열부터 본다", "actions": [{"tool": "look_at_columns", "args": {"names": list(names)}}]}
+
+
 FINISH = {
     "thought": "확인 끝",
     "finish": {
@@ -90,6 +105,7 @@ FINISH = {
         "row_meaning": "고객 한 명",
         "target": "churn",
         "target_reason": "해지 여부",
+        "late_columns": [],
         "column_meanings": {"tenure": "가입 기간", "fee": "요금"},
         "unsure_columns": [],
         "past_cases": ["없는 번호"],
@@ -110,7 +126,7 @@ async def test_first_run_always_stops_for_the_person(monkeypatch, put):
         ],
     )  # fmt: skip
     df = _frame()
-    out = await agent(_state(put(df.to_csv(index=False).encode())))
+    out = await _start(agent, _state(put(df.to_csv(index=False).encode())))
     d = saved_diagnosis(out)
     assert out.error is None and out.current_gate == "G1"
     assert d["verdict"]["level"] == "hold" and any(q["id"] == "leak:close_code" for q in d["questions"])
@@ -127,7 +143,7 @@ async def test_first_run_always_stops_for_the_person(monkeypatch, put):
 
 async def test_without_llm_it_still_judges_and_says_so(monkeypatch, put):
     agent, _ = _agent(monkeypatch)
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())), target="churn")
     d = saved_diagnosis(out)
     assert d["agent"]["status"] == "offline" and out.current_gate == "G1"
     assert d["target"]["name"] == "churn"
@@ -145,25 +161,25 @@ def _answer_all(out):
 async def test_stage_two_is_closed_until_the_agent_has_looked(monkeypatch, put):
     """AI 연결이 안 되면 사람이 다 답해도 넘어가지 않고, 연결되면 조사부터 한 뒤 사람에게 보여 준다."""
     agent, _ = _agent(monkeypatch)
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())), target="churn")
     for _ in range(2):
         out = await agent(_reply(out, _answer_all(out)))
         d = saved_diagnosis(out)
         assert out.current_gate == "G1" and out.data_profile is None
         assert d["verdict"]["level"] == "hold" and any("AI 진단" in r for r in d["verdict"]["reasons"])
-    agent, prompts = _agent(monkeypatch, [FINISH])
+    agent, prompts = _agent(monkeypatch, [LOOK, FINISH])
     out = await agent(_reply(out, {}))
-    assert len(prompts) == 1 and out.current_gate == "G1"  # 처음 조사한 결과는 사람이 본다
+    assert len(prompts) == 2 and out.current_gate == "G1"  # 처음 조사한 결과는 사람이 본다
     assert saved_diagnosis(out)["verdict"]["level"] != "hold"
     out = await agent(_reply(out, {}))
-    assert out.current_gate is None and out.next_agent == "gate_direction" and len(prompts) == 1
+    assert out.current_gate is None and out.next_agent == "gate_direction" and len(prompts) == 2
 
 
 async def test_a_broken_investigation_does_not_count_as_a_diagnosis(monkeypatch, put):
     """조사가 중간에 끊기면 진단으로 치지 않는다."""
     look = {"thought": "타깃부터", "actions": [{"tool": "check_target", "args": {"name": "churn"}}]}
     agent, _ = _agent(monkeypatch, [look])  # 두 번째 차례부터 답이 없다
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
     assert saved_diagnosis(out)["agent"]["status"] == "failed"
     out = await agent(_reply(out, _answer_all(out)))
     assert out.current_gate == "G1" and saved_diagnosis(out)["verdict"]["level"] == "hold"
@@ -183,7 +199,7 @@ async def test_using_every_turn_without_an_answer_does_not_count(monkeypatch, pu
     """차례를 다 썼어도 무슨 자료인지 답하지 못했으면 진단으로 치지 않는다."""
     lost = {"thought": "?", "actions": [{"tool": "없는 도구", "args": {}}]}
     agent, _ = _agent(monkeypatch, [lost] * 20)
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
     out = await agent(_reply(out, _answer_all(out)))
     d = saved_diagnosis(out)
     assert d["agent"]["status"] == "failed" and d["verdict"]["level"] == "hold" and out.current_gate == "G1"
@@ -196,9 +212,9 @@ async def test_a_pass_from_before_this_rule_is_investigated_first(monkeypatch, p
     tabular = out.category_extras["tabular"]
     d = tabular["diagnosis"]
     d = {**d, "agent": {**d["agent"], "status": old} if old else None}
-    agent, prompts = _agent(monkeypatch, [FINISH])
+    agent, prompts = _agent(monkeypatch, [LOOK, FINISH])
     out = await agent(out.with_update(category_extras={"tabular": {**tabular, "diagnosis": d}}))
-    assert len(prompts) == 1 and out.current_gate == "G1"
+    assert len(prompts) == 2 and out.current_gate == "G1"
     assert (await agent(_reply(out, {}))).next_agent == "gate_direction"
 
 
@@ -208,7 +224,7 @@ async def test_reason_for_another_target_is_not_passed_on(monkeypatch, put):
     assert "해지 여부" in json.dumps(out.data_card, ensure_ascii=False, default=str)
     offline, _ = _agent(monkeypatch)
     out = await offline(out.with_update(target_column="spend"))
-    agent, prompts = _agent(monkeypatch, [FINISH])  # spend 로 정했는데도 churn 을 권한다
+    agent, prompts = _agent(monkeypatch, [LOOK, FINISH])  # spend 로 정했는데도 churn 을 권한다
     out = await agent(_reply(out, _answer_all(out)))
     assert "이미 'spend'" in prompts[0]
     out = await agent(_reply(out, _answer_all(out)))
@@ -217,8 +233,8 @@ async def test_reason_for_another_target_is_not_passed_on(monkeypatch, put):
 
 
 async def _passed(monkeypatch, put):
-    agent, prompts = _agent(monkeypatch, [FINISH])
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    agent, prompts = _agent(monkeypatch, [LOOK, FINISH])
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
     d = saved_diagnosis(out)
     answers = {"leak:close_code": "later"}
     answers |= {
@@ -234,7 +250,7 @@ async def test_answers_lead_to_pass_and_every_stage_reads_the_same_table(monkeyp
     _, prompts, out = await _passed(monkeypatch, put)
     assert out.error is None and out.current_gate is None, saved_diagnosis(out)["verdict"]
     assert out.category == "tabular_ml" and out.target_column == "churn" and out.task == "classification"
-    assert len(prompts) == 1  # 답만 바뀌었으면 다시 조사하지 않고 다시 판정만 한다
+    assert len(prompts) == 2  # 답만 바뀌었으면 다시 조사하지 않고 다시 판정만 한다
     table = load_dataframe_from_state(out)
     assert not {"customer_name", "close_code"} & set(table.columns)
     assert set(out.data_profile["columns"]) == set(table.columns)
@@ -247,16 +263,16 @@ async def test_passed_diagnosis_is_not_repeated(monkeypatch, put):
     monkeypatch.setattr("agents.data_diagnosis_agent.load_raw_table", lambda *a, **k: pytest.fail("다시 읽음"))
     again = PipelineState(**json.loads(json.dumps(out.model_dump(), default=str)))  # full_state 왕복
     again = await agent(again)
-    assert again.error is None and again.current_gate is None and len(prompts) == 1
+    assert again.error is None and again.current_gate is None and len(prompts) == 2
 
 
 async def test_changing_target_in_stage_two_is_diagnosed_again(monkeypatch, put):
     agent, prompts, out = await _passed(monkeypatch, put)
     moved = {**FINISH, "finish": {**FINISH["finish"], "target": "spend"}}
-    agent2, prompts2 = _agent(monkeypatch, [moved])
+    agent2, prompts2 = _agent(monkeypatch, [LOOK, moved])
     out2 = await agent2(out.with_update(target_column="spend"))
     d = saved_diagnosis(out2)
-    assert len(prompts2) == 1 and "spend" in prompts2[0]
+    assert len(prompts2) == 2 and "spend" in prompts2[0]
     assert d["plan"]["target"] == "spend" and d["target"]["type"] == "regression"
     if out2.current_gate is None:
         assert out2.task == "regression" and out2.target_column == "spend"
@@ -264,15 +280,15 @@ async def test_changing_target_in_stage_two_is_diagnosed_again(monkeypatch, put)
 
 async def test_unreadable_file_is_a_refusal_not_an_error(monkeypatch, put):
     agent, _ = _agent(monkeypatch)
-    out = await agent(_state(put(b"\x00\x01\x02" * 200)))
+    out = await _start(agent, _state(put(b"\x00\x01\x02" * 200)))
     d = saved_diagnosis(out)
     assert out.error is None and out.current_gate == "G1" and d["verdict"]["level"] == "reject"
     assert d["findings"][0]["fix"]
 
 
 async def test_person_choice_beats_agent_choice(monkeypatch, put):
-    agent, _ = _agent(monkeypatch, [FINISH])
-    out = await agent(_state(put(_frame().to_csv(index=False).encode()), target_column="spend"))
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH])
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode()), target_column="spend"))
     assert saved_diagnosis(out)["target"]["name"] == "spend"
 
 
@@ -295,8 +311,8 @@ async def test_oddly_shaped_final_answer_does_not_fail_the_job(monkeypatch, put)
             "past_cases": {"a": 1},
         },
     }
-    agent, _ = _agent(monkeypatch, [odd] * 10)
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    agent, _ = _agent(monkeypatch, [LOOK, *[odd] * 10])
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
     d = saved_diagnosis(out)
     assert out.error is None and out.current_gate == "G1"
     assert d["agent"]["report"]["summary"] == "고객 기록" and d["agent"]["report"]["unsure_columns"] == []
@@ -316,7 +332,7 @@ async def test_numeric_personal_numbers_never_reach_the_llm(monkeypatch, put):
         {"tool": "show_rows", "args": {"start": 0}},
     ]
     agent, prompts = _agent(monkeypatch, [{"thought": "본다", "actions": look}, FINISH])
-    out = await agent(_state(put(df.to_csv(index=False).encode())))
+    out = await _start(agent, _state(put(df.to_csv(index=False).encode())))
     d = saved_diagnosis(out)
     assert set(d["pii"]) == {"휴대폰", "비고"} and len(prompts) == 2
     everything = " ".join(prompts) + json.dumps(d, ensure_ascii=False, default=str)
@@ -327,12 +343,12 @@ async def test_numeric_personal_numbers_never_reach_the_llm(monkeypatch, put):
 async def test_column_the_person_removed_stays_removed_after_changing_target(monkeypatch, put):
     ask = {
         "tool": "ask_person",
-        "args": {"column": "fee", "question": "요금이 맞나요?", "why": "0원", "must_answer": True},
+        "args": {"column": "fee", "doubt": "wrong", "why": "0원"},
     }
     agent, _ = _agent(monkeypatch, [{"thought": "묻는다", "actions": [ask]}, FINISH])
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
     moved = {**FINISH, "finish": {**FINISH["finish"], "target": "spend"}}
-    agent, _ = _agent(monkeypatch, [moved])
+    agent, _ = _agent(monkeypatch, [LOOK, moved])
     out = await agent(_reply(out, {"agent:fee": "exclude", "leak:close_code": "later", "target": "spend"}))
     d = saved_diagnosis(out)
     assert d["plan"]["target"] == "spend"
@@ -343,11 +359,11 @@ async def test_answer_about_the_old_target_is_asked_again(monkeypatch, put):
     df = _frame()
     df["twin"] = np.where(df["churn"] == 1, "a", "b")
     df["kind"] = df["churn"].map({0: "정상", 1: "해지"})
-    agent, _ = _agent(monkeypatch, [FINISH])
-    out = await agent(_state(put(df.to_csv(index=False).encode())))
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH])
+    out = await _start(agent, _state(put(df.to_csv(index=False).encode())))
     known = {q["id"]: "known" for q in saved_diagnosis(out)["questions"] if q["id"].startswith("leak:")}
     assert "leak:twin" in known
-    agent, _ = _agent(monkeypatch, [FINISH])
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH])
     out = await agent(_reply(out, {**known, "target": "kind"}))
     d = saved_diagnosis(out)
     twin = next(q for q in d["questions"] if q["id"] == "leak:twin")
@@ -357,13 +373,13 @@ async def test_answer_about_the_old_target_is_asked_again(monkeypatch, put):
 async def test_made_up_target_is_put_back(monkeypatch, put):
     agent, prompts, out = await _passed(monkeypatch, put)
     again = await agent(out.with_update(target_column="price"))
-    assert again.target_column == "churn" and again.current_gate is None and len(prompts) == 1
+    assert again.target_column == "churn" and again.current_gate is None and len(prompts) == 2
 
 
 async def test_stage_one_answer_does_not_undo_a_later_target(monkeypatch, put):
     """1단계에서 고른 타깃이 남아 있다가, 2단계에서 바꾼 타깃을 되돌리지 않는다."""
-    agent, _ = _agent(monkeypatch, [FINISH] * 6)
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH] * 6)
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
     out = await agent(_reply(out, {"target": "churn", "leak:close_code": "later", "collection": "all"}))
     assert out.current_gate is None, saved_diagnosis(out)["verdict"]
     out = await agent(out.with_update(target_column="spend"))
@@ -404,7 +420,7 @@ async def test_phone_inside_free_text_never_reaches_the_llm(monkeypatch, put):
         {"tool": "check_leak", "args": {"column": "메모", "target": "churn"}},
     ]
     agent, prompts = _agent(monkeypatch, [{"thought": "본다", "actions": look}, FINISH])
-    await agent(_state(put(df.to_csv(index=False).encode())))
+    await _start(agent, _state(put(df.to_csv(index=False).encode())))
     assert len(prompts) == 2
     for i in range(0, 1200, 100):
         assert f"{1000 + i}-{2000 + i}" not in " ".join(prompts)
@@ -412,34 +428,33 @@ async def test_phone_inside_free_text_never_reaches_the_llm(monkeypatch, put):
 
 async def test_answers_of_the_wrong_shape_are_ignored(monkeypatch, put):
     agent, _ = _agent(monkeypatch)
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())), target="churn")
     out = await agent(_reply(out, {"target": ["fee"], "leak:close_code": {"a": 1}, "future_cols": [1]}))
     assert out.error is None and saved_diagnosis(out)["target"]["name"] == "churn"
 
 
 async def test_late_llm_does_not_change_the_target_the_person_saw(monkeypatch, put):
-    """첫 조사 때 AI 연결이 안 됐다가 답을 낸 뒤 연결돼도, 화면에서 보고 넘긴 타깃은 그대로다."""
+    """첫 조사 때 AI 연결이 안 됐다가 답을 낸 뒤 연결돼도, 사람이 고른 타깃은 그대로다."""
     agent, _ = _agent(monkeypatch)
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())), target="churn")
     assert saved_diagnosis(out)["target"]["name"] == "churn"
     other = {**FINISH, "finish": {**FINISH["finish"], "target": "spend"}}
-    agent, prompts = _agent(monkeypatch, [other])
+    agent, prompts = _agent(monkeypatch, [LOOK, other])
     out = await agent(_reply(out, {"leak:close_code": "later"}))
     d = saved_diagnosis(out)
-    assert len(prompts) == 1 and d["agent"]["status"] == "done"
-    assert "정해졌습니다" not in prompts[0]  # 이름으로 짐작했을 뿐, 사람이 고른 것은 아니다
+    assert len(prompts) == 2 and d["agent"]["status"] == "done"
+    assert "이미 'churn' (으)로 정해졌습니다" in prompts[0]
     assert d["plan"]["target"] == "churn"
     assert out.current_gate == "G1"  # 이제야 조사한 내용을 한 번 보여 준다
     out = await agent(_reply(out, {}))
-    assert out.current_gate is None and out.target_column == "churn" and len(prompts) == 1
+    assert out.current_gate is None and out.target_column == "churn" and len(prompts) == 2
 
 
 async def test_keep_answer_to_agent_question_is_asked_again_for_a_new_target(monkeypatch, put):
     from agents.data_diagnosis_agent import _for_new_target
 
-    kept = _for_new_target(
-        {"agent:fee": "keep", "agent:tenure": "exclude", "leak:a": "later", "leak:b": "known", "sheet": "S"}, "churn"
-    )
+    given = {"agent:fee": "keep", "agent:tenure": "exclude", "leak:a": "later", "leak:b": "known", "sheet": "S"}
+    kept = _for_new_target(given, "churn", [{"id": k, "by_target": k.startswith("leak:")} for k in given])
     assert kept == {"agent:tenure": "exclude", "sheet": "S", "future_cols": ["a"]}
 
 
@@ -453,3 +468,127 @@ def test_direction_cards_made_for_an_older_diagnosis_are_not_reused():
 
     assert _direction_cache_get(_Hash(), JOB, "주제", "old")["proposals"] == [1]
     assert _direction_cache_get(_Hash(), JOB, "주제", "new") is None
+
+
+# ---------------------------------------------------------------------------
+# AI 가 알아낸 것이 진단서까지 남는지
+# ---------------------------------------------------------------------------
+async def test_late_column_the_agent_found_reaches_the_person(monkeypatch, put):
+    """AI 가 '결과가 나온 뒤의 값' 이라고 본 열은 점수가 낮아도 질문이 되고, 빼면 학습 자료에서 사라진다."""
+    late = {**FINISH, "finish": {**FINISH["finish"], "late_columns": [{"column": "fee", "why": "해지 뒤 정산한 요금"}]}}
+    agent, _ = _agent(monkeypatch, [LOOK, late])
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
+    q = next(q for q in saved_diagnosis(out)["questions"] if q["id"] == "leak:fee")
+    assert q["blocking"] and "해지 뒤 정산한 요금" in q["why"]
+    out = await agent(_reply(out, {"leak:fee": "later", "leak:close_code": "later"}))
+    assert out.current_gate is None and "fee" not in load_dataframe_from_state(out).columns
+
+
+async def test_agent_cannot_finish_without_looking(monkeypatch, put):
+    agent, prompts = _agent(monkeypatch, [FINISH, LOOK, FINISH])
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
+    assert "도구로 확인한 것이 없습니다" in prompts[1] and saved_diagnosis(out)["agent"]["status"] == "done"
+    agent, _ = _agent(monkeypatch, [FINISH] * 20)  # 끝까지 보지 않고 답만 되풀이한다
+    out = await _start(agent, _state(put(_frame(901).to_csv(index=False).encode())))
+    assert saved_diagnosis(out)["agent"]["status"] == "failed"
+
+
+@pytest.mark.parametrize("late", [None, [{"name": "fee", "why": "해지 뒤 정산"}], [1], ["없는 열"]])
+async def test_agent_must_say_whether_there_are_late_columns(monkeypatch, put, late):
+    silent = {**FINISH, "finish": {**FINISH["finish"], "late_columns": late}}
+    agent, prompts = _agent(monkeypatch, [LOOK, silent, FINISH])
+    await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
+    assert len(prompts) == 3 and "late_columns" in prompts[2].split("마지막 답을 고쳐야")[1]
+
+
+async def test_description_the_person_rejects_is_not_passed_on(monkeypatch, put):
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH])
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
+    assert any(q["id"] == "understanding" and "고객별 해지" in q["why"] for q in saved_diagnosis(out)["questions"])
+    out = await agent(_reply(out, {"understanding": "wrong", "leak:close_code": "later"}))
+    assert out.current_gate is None
+    assert "고객별 해지" not in json.dumps([out.data_card, out.data_profile], ensure_ascii=False, default=str)
+
+
+async def test_questions_known_by_calculation_are_asked_before_the_agent_starts(monkeypatch, put):
+    """예측할 열과 날짜 순서는 계산만으로 아는 질문이다. 몇 분 걸리는 조사 전에 묻고, 다시 묻지 않는다."""
+    df = _frame()
+    df["visit"] = [f"{i % 12 + 1:02d}/{i % 11 + 1:02d}/2025" for i in range(len(df))]
+    agent, prompts = _agent(monkeypatch, [LOOK, FINISH])
+    out = await agent(_state(put(df.to_csv(index=False).encode())))
+    d = saved_diagnosis(out)
+    assert out.current_gate == "G1" and not prompts and d["before_ai"]
+    assert [q["id"] for q in d["questions"]] == ["target", "dateorder:visit"]
+    assert d["questions"][0]["default"] == "churn" and d["questions"][0]["options"][-1]["value"] == "unknown"
+    out = await agent(_reply(out, {"target": "churn", "dateorder:visit": d["questions"][1]["options"][0]["value"]}))
+    d = saved_diagnosis(out)
+    assert len(prompts) == 2 and "이미 'churn' (으)로 정해졌습니다" in prompts[0] and not d.get("before_ai")
+    assert {q["id"] for q in d["questions"] if q["blocking"] and q["answer"] is None} == {"leak:close_code"}
+
+
+async def test_target_chosen_at_upload_is_not_asked_again(monkeypatch, put):
+    agent, prompts = _agent(monkeypatch, [LOOK, FINISH])
+    out = await agent(_state(put(_frame().to_csv(index=False).encode()), target_column="churn"))
+    assert len(prompts) == 2 and saved_diagnosis(out)["agent"]["status"] == "done"
+
+
+async def test_question_found_during_the_investigation_is_shown_at_once(monkeypatch, put):
+    import orchestrator.runner as runner
+
+    shown: list[dict] = []
+    monkeypatch.setattr(runner, "publish_stage_partial", lambda job, part: shown.append(part))
+    ask = {"tool": "ask_person", "args": {"column": "fee", "doubt": "late", "why": "해지 뒤 정산"}}
+    agent, _ = _agent(monkeypatch, [{"thought": "묻는다", "actions": [ask]}, LOOK, FINISH])
+    out = await agent(_state(put(_frame().to_csv(index=False).encode()), target_column="churn"))
+    live = [p["diagnosis_questions"] for p in shown if "diagnosis_questions" in p]
+    assert [{q["id"] for q in x["items"]} for x in live] == [{"leak:close_code"}, {"leak:close_code", "leak:fee"}]
+    assert {x["round"] for x in live} == {saved_diagnosis(out)["round"]}
+
+
+async def test_the_agent_starts_when_the_person_does_not_know_the_target(monkeypatch, put):
+    """이름으로 짐작할 수 없는 자료에서 '모르겠습니다'를 고르면, 다시 묻지 않고 조사를 시작한다."""
+    import orchestrator.runner as runner
+
+    shown: list[dict] = []
+    monkeypatch.setattr(runner, "publish_stage_partial", lambda job, part: shown.append(part))
+    df = _frame().rename(columns={"churn": "c9", "close_code": "c7"})
+    ask = {"tool": "ask_person", "args": {"column": "fee", "doubt": "wrong", "why": "0원이 많다"}}
+    late = {"tool": "ask_person", "args": {"column": "c7", "doubt": "late", "why": "나중에 적는 코드"}}
+    done = {**FINISH, "finish": {**FINISH["finish"], "target": "c9"}}
+    agent, prompts = _agent(monkeypatch, [{"thought": "묻는다", "actions": [ask, late]}, _look("c9"), done])
+    out = await agent(_state(put(df.to_csv(index=False).encode())))
+    first = saved_diagnosis(out)["questions"][0]
+    assert first["id"] == "target" and first["default"] is None and not prompts
+    out = await agent(_reply(out, {"target": "unknown"}))
+    d = saved_diagnosis(out)
+    assert len(prompts) == 3 and d["agent"]["status"] == "done" and d["target"]["name"] == "c9"
+    # 예측할 열이 정해지기 전에는 그 열에 달리지 않은 질문만 먼저 띄운다
+    live = [[q["id"] for q in p["diagnosis_questions"]["items"]] for p in shown if "diagnosis_questions" in p]
+    assert live and all(ids == ["agent:fee"] for ids in live)
+
+
+async def test_columns_removed_for_the_old_target_are_shown_again(monkeypatch, put):
+    """앞 타깃에서 뺀 열은 조용히 따라오지 않는다. 골라 둔 채로 한 번 보여 준다."""
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH] * 3)
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
+    out = await agent(_reply(out, {"leak:close_code": "later"}))
+    assert out.current_gate is None
+    out = await agent(out.with_update(target_column="spend"))
+    q = next(q for q in saved_diagnosis(out)["questions"] if q["id"] == "future_cols")
+    assert out.current_gate == "G1" and q["confirm"] and q["answer"] == ["close_code"]
+    out = await agent(_reply(out, {"future_cols": []}))
+    assert "close_code" not in saved_diagnosis(out)["plan"]["exclude"]
+
+
+async def test_target_left_to_the_agent_is_not_fixed_by_a_lost_connection(monkeypatch, put):
+    """'모르겠습니다' 뒤 AI 연결이 끊겨도, 다시 연결되면 이름으로 짐작한 열이 아니라 AI 가 권한 열을 쓴다."""
+    agent, _ = _agent(monkeypatch)
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
+    out = await agent(_reply(out, {}))
+    d = saved_diagnosis(out)
+    assert d["agent"]["status"] == "offline" and d["target"] is None
+    assert not any(q["by_target"] for q in d["questions"])  # 짐작한 열에 단 답이 다른 열에 쓰이지 않게 묻지 않는다
+    assert len(d["verdict"]["reasons"]) == 1 and "AI 진단" in d["verdict"]["reasons"][0]
+    agent, prompts = _agent(monkeypatch, [LOOK, {**FINISH, "finish": {**FINISH["finish"], "target": "spend"}}])
+    out = await agent(_reply(out, {}))
+    assert saved_diagnosis(out)["target"]["name"] == "spend" and len(prompts) == 2

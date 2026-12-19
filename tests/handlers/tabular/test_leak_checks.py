@@ -1,0 +1,222 @@
+"""pipelines.tabular_ml.diagnosis.leak_checks — 정답이 새는 열 찾기와 사람에게 묻기."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.leak_checks import find_formula, giveaway, same_order, sibling_result, sounds_late
+
+
+def _customers(n: int = 2000, seed: int = 0) -> pd.DataFrame:
+    g = np.random.default_rng(seed)
+    a, b = g.normal(size=n), g.normal(size=n)
+    d = pd.DataFrame({"tenure": (40 + 10 * a).round(1), "spend": (60 + 9 * b).round(2)})
+    d["churn"] = (a + 0.8 * b + g.normal(0, 1.2, n) > 0.5).astype(int)
+    return d
+
+
+def _question(r, start):
+    return next((q for q in r["questions"] if q["id"].startswith(start)), None)
+
+
+def _level(r):
+    return r["verdict"]["level"]
+
+
+# ---------------------------------------------------------------------------
+# 값 하나가 답을 드러내는 열
+# ---------------------------------------------------------------------------
+def test_value_written_only_after_the_result_is_asked():
+    """해지한 사람에게만 위약금이 적힌다 — 0 이 대부분이라 점수는 낮다."""
+    d, g = _customers(), np.random.default_rng(1)
+    d["fee"] = np.where((d["churn"] == 1) & (g.random(len(d)) < 0.6), g.gamma(3, 10, len(d)).round(1), 0)
+    r = diagnose(d, {}, target="churn")
+    assert _level(r) == "hold" and _question(r, "leak:fee")["blocking"]
+
+
+def test_the_same_shape_written_as_blanks_is_asked():
+    d, g = _customers(), np.random.default_rng(1)
+    d["fee"] = np.where((d["churn"] == 1) & (g.random(len(d)) < 0.6), g.gamma(3, 10, len(d)).round(1), np.nan)
+    assert _question(diagnose(d, {}, target="churn"), "leak:fee")["blocking"]
+
+
+def test_mostly_zero_column_unrelated_to_the_answer_is_not_asked():
+    d, g = _customers(), np.random.default_rng(1)
+    d["gift"] = np.where(g.random(len(d)) < 0.2, g.gamma(3, 10, len(d)).round(1), 0)
+    r = diagnose(d, {}, target="churn")
+    assert _question(r, "leak:") is None and _level(r) == "pass"
+
+
+def test_giveaway_needs_enough_rows():
+    y = pd.Series([1] * 20 + [0] * 980)
+    assert giveaway(pd.Series([5.0] * 20 + [0.0] * 980), y) is None
+
+
+# ---------------------------------------------------------------------------
+# 숫자 정답
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("copy", [lambda y: (y / 10).round() * 10, np.log, lambda y: -3 * y + 7])
+def test_reshaped_copy_of_a_number_must_be_answered(copy):
+    d = _customers()
+    d["price"] = (d["tenure"] * 3 + np.random.default_rng(2).normal(200, 40, len(d))).round(2)
+    d["copied"] = copy(d["price"])
+    r = diagnose(d.drop(columns="churn"), {}, target="price")
+    assert _level(r) == "hold" and _question(r, "leak:copied")["blocking"]
+
+
+def _invoice(n: int = 1500):
+    g = np.random.default_rng(3)
+    d = pd.DataFrame({"unit": g.gamma(3, 30, n).round(2), "qty": g.integers(1, 12, n), "age": g.integers(20, 70, n)})
+    d["fee"] = g.gamma(3, 30, n).round(2)
+    return d
+
+
+@pytest.mark.parametrize(
+    "make,parts",
+    [
+        (lambda d: d.unit * d.qty, {"unit", "qty"}),
+        (lambda d: d.unit / d.qty, {"unit", "qty"}),
+        (lambda d: d.unit + d.fee, {"unit", "fee"}),
+        (lambda d: d.unit - d.fee, {"unit", "fee"}),
+    ],
+)
+def test_answer_made_from_other_columns_names_exactly_those_columns(make, parts):
+    d = _invoice()
+    d["amount"] = make(d)
+    r = diagnose(d, {}, target="amount")
+    ids = {f"leak:{c}" for c in parts}
+    assert _level(r) == "hold" and {q["id"] for q in r["questions"] if q["group"] == "leak"} == ids
+    gone = diagnose(d, {}, target="amount", answers=dict.fromkeys(ids, "later"))
+    assert parts <= set(gone["plan"]["exclude"]) and "age" in gone["inputs"]
+    assert not parts & set(apply_plan(d, {}, gone["plan"]).columns)
+    kept = diagnose(d, {}, target="amount", answers=dict.fromkeys(ids, "known"))
+    assert parts <= set(kept["inputs"]) and _level(kept) == "caution"
+
+
+def test_each_part_of_a_formula_keeps_its_own_answer():
+    """단가는 미리 알고 수량은 나중에 안다 — 하나를 어떤 질문으로 빼든 나머지 답이 사라지지 않는다."""
+    d = _customers()
+    d["rent"], d["food"], d["etc"] = d.tenure * 10, d.spend * 5, np.random.default_rng(6).normal(90, 20, len(d))
+    d["total"] = d.rent + d.food + d.etc
+    d = d[["rent", "food", "etc", "churn", "total"]]
+    answers = {"leak:rent": "later", "leak:etc": "known", "future_cols": ["food"]}
+    r = diagnose(d, {}, target="total", answers=answers)
+    assert {"rent", "food"} <= set(r["plan"]["exclude"]) and "etc" in r["inputs"]
+    part = diagnose(d, {}, target="total", answers={"future_cols": ["food"], "leak:rent": "unknown"})
+    assert {"rent", "food"} <= set(part["plan"]["exclude"])
+
+
+def test_ordinary_good_prediction_is_not_called_a_formula():
+    g, d = np.random.default_rng(4), _invoice()
+    y = d.unit * 2 + d.fee * 1.5 + g.normal(0, 40, len(d))  # 설명되는 정도 약 0.9
+    assert find_formula(d, y, list(d.columns)) is None and same_order(d.unit, y) < 0.9
+
+
+# ---------------------------------------------------------------------------
+# 이름
+# ---------------------------------------------------------------------------
+def test_names_that_sound_like_results():
+    assert all(map(sounds_late, ["recovered_amount", "위약금", "해지 사유", "closed_at", "refund_yn"]))
+    assert not any(
+        map(sounds_late, ["previous_cancellations", "이전 해지 횟수", "방문_사유", "poutcome", "credit_score"])
+    )
+    assert sibling_result("불량B_여부", "불량A_여부") and sibling_result("defect_b", "defect_a")
+    assert not sibling_result("결혼_여부", "재구매_여부") and not sibling_result("q2", "q1")
+
+
+def test_suspicious_name_without_any_relation_is_not_asked():
+    d = _customers()
+    d["close_reason"] = np.random.default_rng(5).choice(["a", "b", "c"], len(d))
+    assert _question(diagnose(d, {}, target="churn"), "leak:") is None
+
+
+# ---------------------------------------------------------------------------
+# 에이전트가 뜻을 보고 의심한 열
+# ---------------------------------------------------------------------------
+def _late(column):
+    return [{"column": column, "doubt": "late", "why": "결과가 나온 뒤의 값"}]
+
+
+def test_column_the_agent_doubts_by_meaning_is_held_until_answered():
+    d = _customers()
+    r = diagnose(d, {}, target="churn", extra_questions=_late("spend"))
+    q = _question(r, "leak:spend")
+    assert _level(r) == "hold" and q["blocking"] and "결과가 나온 뒤의 값" in q["why"]
+    later = diagnose(d, {}, target="churn", extra_questions=_late("spend"), answers={"leak:spend": "later"})
+    assert _level(later) != "hold" and "spend" in later["plan"]["exclude"]
+    known = diagnose(d, {}, target="churn", extra_questions=_late("spend"), answers={"leak:spend": "known"})
+    assert "spend" in known["inputs"]
+
+
+@pytest.mark.parametrize("doubt", ["late", "wrong", "meaning"])
+def test_the_answer_column_itself_is_never_taken_away(doubt):
+    """예측할 열에 '뺄까요?' 를 물으면, '모름' 한 번에 예측할 열이 사라진다."""
+    d = _customers()
+    q = [{"column": "churn", "doubt": doubt, "why": "뜻을 모르겠다"}]
+    r = diagnose(d, {}, target="churn", extra_questions=q, answers={"agent:churn": "unknown", "leak:churn": "unknown"})
+    assert r["target"]["name"] == "churn" and _level(r) == "caution"
+    assert not any(x["id"] in ("agent:churn", "leak:churn") for x in r["questions"])
+
+
+def test_not_picking_more_late_columns_is_written_down():
+    d = _customers()
+    assert any("예측하는 시점에" in a for a in diagnose(d, {}, target="churn")["assumptions"])
+    assert not any(
+        "예측하는 시점에" in a for a in diagnose(d, {}, target="churn", answers={"future_cols": []})["assumptions"]
+    )
+
+
+# ---------------------------------------------------------------------------
+# 검토에서 나온 놓침과 헛경보
+# ---------------------------------------------------------------------------
+def _amount(d, g, shape):
+    if shape == "단가x수량+배송비":
+        return d.unit * d.qty + d.fee, {"unit", "qty", "fee"}
+    if shape == "수량 0 이 많은 곱":
+        d["qty"] = np.where(g.random(len(d)) < 0.15, 0, d.qty)
+        return d.unit * d.qty, {"unit", "qty"}
+    total = d.unit + 10 * d.fee + d.qty * 5
+    if shape == "재료에 빈 값":
+        d["unit"] = d.unit.where(g.random(len(d)) > 0.12)
+    else:
+        total.iloc[[3, 70, 900]] = 1e7
+    return total, {"unit", "qty", "fee"}
+
+
+@pytest.mark.parametrize("shape", ["단가x수량+배송비", "수량 0 이 많은 곱", "재료에 빈 값", "정답에 극단값"])
+def test_formula_is_found_in_messy_tables(shape):
+    g = np.random.default_rng(7)
+    n = 1500
+    d = pd.DataFrame({"unit": g.gamma(4, 20, n).round(2), "qty": g.integers(1, 20, n), "fee": g.normal(40, 9, n)})
+    d["age"] = g.integers(20, 70, n)
+    d["amount"], parts = _amount(d, g, shape)
+    found = {q["column"] for q in diagnose(d, {}, target="amount")["questions"] if q["group"] == "leak"}
+    assert found and found <= parts and len(found) >= 2
+
+
+def test_everyday_column_names_never_block():
+    """이름은 흔한 말이라 근거가 약하다. 관계가 있어도 가볍게만 묻는다."""
+    g, n = np.random.default_rng(8), 2000
+    a, b = g.normal(size=n), g.normal(size=n)
+    near = {"EnclosedPorch": a, "REASON": a, "계약종료일수": b, "cancellation_policy": b, "closing_price": a}
+    d = pd.DataFrame({k: (v + g.normal(0, 0.8, n)).round(3) for k, v in near.items()})
+    d["churn"] = (a - b + g.normal(0, 1, n) > 1).astype(int)
+    r = diagnose(d, {}, target="churn")
+    assert _level(r) != "hold" and not any(q["blocking"] for q in r["questions"])
+
+
+def test_column_already_removed_is_not_asked_again():
+    d = _customers()
+    r = diagnose(d, {}, target="churn", answers={"future_cols": ["spend"]},
+                 extra_questions=[{"column": "spend", "doubt": "late", "why": "해지 뒤 정산"}])  # fmt: skip
+    assert _question(r, "leak:") is None and "spend" in r["plan"]["exclude"]
+
+
+def test_a_late_sounding_name_with_a_strong_score_blocks():
+    d = _customers()
+    d["처리결과"] = np.where(np.random.default_rng(9).random(len(d)) < 0.12, 1 - d.churn, d.churn)
+    assert _question(diagnose(d, {}, target="churn"), "leak:처리결과")["blocking"]

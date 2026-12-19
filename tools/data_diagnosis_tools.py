@@ -15,10 +15,12 @@ import pandas as pd
 from ada.security.pii_masking import Masker
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_rows, clean_values
 from pipelines.tabular_ml.diagnosis.column_checks import describe_columns, is_date, is_number
-from pipelines.tabular_ml.diagnosis.target_checks import check_target, column_score, encode, predict_score, target_type
+from pipelines.tabular_ml.diagnosis.diagnose_table import DOUBTS
+from pipelines.tabular_ml.diagnosis.leak_checks import find_formula, value_groups
+from pipelines.tabular_ml.diagnosis.target_checks import check_target, column_score, target_type
 from tools.tool_definition import Tool
 
-MAX_QUESTIONS = 3
+MAX_QUESTIONS = 3  # '나중에 적는 값' 은 놓치면 안 되므로 세지 않는다
 MAX_NOTES = 5
 
 
@@ -45,6 +47,8 @@ class DiagnosisTools:
         self.questions: list[dict[str, Any]] = []
         self.notes: list[dict[str, Any]] = []
         self.cited: list[str] = []
+        self.on_question: Callable[[], None] | None = None  # 질문을 올릴 때마다 부른다(화면에 바로 띄우기)
+        self.looked: set[str] = set()  # 자료를 실제로 들여다본 도구 이름
 
     # ------------------------------------------------------------------
     def _col(self, name: Any) -> str:
@@ -129,7 +133,7 @@ class DiagnosisTools:
         ids = [c["name"] for c in self.columns if c["role"] == "id" and c["name"] != name]
         out = check_target(self.work, name, self._inputs(name), ids, memo=self.memo)
         out.pop("rare_all", None)
-        for key in ("classes", "leak_checks"):
+        for key in ("classes", "leaks"):
             out[key] = (out.get(key) or [])[:12]
         out["scores"] = dict(list((out.get("scores") or {}).items())[:12])
         return out
@@ -147,7 +151,10 @@ class DiagnosisTools:
         }
         groups = d[column]
         if is_number(groups) and groups.nunique() > 12:
-            groups = pd.qcut(groups, 6, duplicates="drop").astype(str)
+            marked, common = value_groups(groups)  # 0 이 대부분인 열은 0 을 따로 떼어야 나머지가 보인다
+            rest = groups.notna() if common is None else marked.str.endswith("이외")
+            parts = pd.qcut(groups[rest], 6, duplicates="drop").astype(str)
+            groups = parts.reindex(groups.index).fillna(marked)
         elif is_date(groups):
             groups = groups.dt.to_period("Q").astype(str)
         out["값별 정답"] = self._by_group(groups, d[target], kind, column)
@@ -183,14 +190,34 @@ class DiagnosisTools:
             "예": self._records(rows),
         }  # fmt: skip
 
-    def show_rows(self, start: int = 0, column: str | None = None, value: Any = None) -> list[dict[str, Any]]:
-        d = self.work
+    def show_rows(self, start: int = 0, column: str | None = None, value: Any = None) -> dict[str, Any]:
+        d, note = self.work, ""
         if column:
             column = self._col(column)
             if self.masker.hides(column):
                 raise ValueError("개인정보 열로는 행을 고를 수 없습니다.")
-            d = d[d[column].isna()] if value is None else d[d[column].astype(str) == str(value)]
-        return self._records(d.iloc[max(0, int(start)) :].head(5))
+            if value is None:
+                note = "value 를 적지 않아 값으로 고르지 않고 보여 줍니다. 빈 값인 행은 value 에 '빈 값' 을 적으세요."
+            else:
+                d = d[self._equals(column, value)]
+                note = f"'{column}' 이(가) {value} 인 행은 모두 {len(d):,}개입니다."
+                if not len(d):
+                    seen = [self._show(column, v) for v in self.work[column].dropna().drop_duplicates().head(5)]
+                    return {"rows": [], "note": f"{note} 이 열에 실제로 있는 값의 예: {seen}"}
+        rows = self._records(d.iloc[max(0, int(start)) :].head(5))
+        return {"rows": rows, "note": note or f"전체 {len(d):,}행 가운데 {start}번째부터입니다."}
+
+    def _equals(self, column: str, value: Any) -> pd.Series:
+        """값이 같은 행. 40 과 40.0, 2024-01-01 과 날짜 값은 같은 것으로 본다."""
+        s, text = self.work[column], str(value).strip()
+        if text == "빈 값":
+            return s.isna()
+        if is_number(s):
+            number = pd.to_numeric(text.replace(",", ""), errors="coerce")
+            return pd.Series(np.isclose(s.astype(float), number), index=s.index)
+        if is_date(s):
+            return s.dt.strftime("%Y-%m-%d") == text[:10]
+        return s.astype(str).str.strip() == text
 
     def _records(self, rows: pd.DataFrame) -> list[dict[str, Any]]:
         cols = list(rows.columns)[:25]
@@ -198,27 +225,18 @@ class DiagnosisTools:
 
     def test_formula(self, target: str, columns: list[str]) -> dict[str, Any]:
         """타깃이 몇 개 열의 더하기·빼기·곱하기·나누기로 그대로 나오는지."""
-        from sklearn.linear_model import LinearRegression
-
         target = self._open_col(target)
-        columns = [self._open_col(c) for c in columns][:6]
-        d = self.work[[target, *columns]].dropna().head(5000)
-        if not all(is_number(d[c]) for c in d) or len(d) < 20:
-            raise ValueError("숫자 열로만 확인할 수 있습니다(함께 값이 있는 행 20개 이상).")
-        y = d[target].astype(float)
-        out: dict[str, Any] = {
-            "더하기·빼기로 설명되는 정도": round(
-                predict_score(np.hstack([encode(d[c])[:, :1] for c in columns]), y, "regression", LinearRegression()), 4
-            )
-        }
-        if len(columns) == 2:
-            a, b = d[columns[0]].astype(float), d[columns[1]].astype(float)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                out["곱과 같은 행"] = round(float(np.isclose(a * b, y, rtol=1e-3).mean()), 3)
-                out["나눈 값과 같은 행"] = round(
-                    float(max(np.isclose(a / b, y, rtol=1e-3).mean(), np.isclose(b / a, y, rtol=1e-3).mean())), 3
-                )
-        return out
+        columns = [self._open_col(c) for c in (columns if isinstance(columns, list) else [columns])]
+        d = self.work[[target, *columns]].dropna(subset=[target]).head(5000)
+        if not all(is_number(d[c]) for c in d):
+            raise ValueError("숫자 열로만 확인할 수 있습니다.")
+        if len(columns) < 2 or len(d) < 100:
+            raise ValueError("열 2개 이상, 값이 있는 행 100개 이상이어야 확인할 수 있습니다.")
+        found = find_formula(d, d[target], columns)
+        if not found:
+            return {"계산식": "이 열들을 더하거나 곱한 값으로는 설명되지 않습니다."}
+        how = {"sum": "더하기·빼기", "product": "곱하기·나누기", "mixed": "곱하기와 더하기"}[found["how"]]
+        return {"계산식": f"{how} 로 설명됩니다", "쓰인 열": found["columns"], "설명되는 정도": found["fit"]}
 
     async def search_past_cases(self, query: str) -> list[dict[str, Any]] | str:
         if self.search is None:
@@ -228,18 +246,20 @@ class DiagnosisTools:
         return rows or "비슷한 과거 사례가 없습니다."
 
     # ------------------------------------------------------------------
-    def ask_person(self, column: str, question: str, why: str, must_answer: bool = False) -> str:
+    def ask_person(self, column: str, doubt: str, why: str) -> str:
         column = self._col(column)
-        if len(self.questions) >= MAX_QUESTIONS:
-            return f"질문은 {MAX_QUESTIONS}개까지입니다. 가장 중요한 것만 남겼습니다."
-        if any(q["id"].split(":", 1)[-1].split("=")[0] == column for q in self.report["questions"] if ":" in q["id"]):
-            return "이 열에 대한 질문이 이미 화면에 있습니다."
+        if doubt not in DOUBTS:
+            raise ValueError(f"doubt 는 다음 중 하나입니다: {DOUBTS}")
+        if column == (self.report["target"] or {}).get("name"):
+            return "예측할 열은 묻지 않아도 됩니다. 무엇을 예측할지는 화면에서 사람이 따로 확인합니다."
         if any(q["column"] == column for q in self.questions):
-            return "이 열은 이미 물었습니다."
-        self.questions.append(
-            {"column": column, "title": str(question)[:120], "why": str(why)[:240], "blocking": must_answer is True}
-        )
-        return "질문을 화면에 올렸습니다. 사람이 답하면 그 열을 그대로 쓰거나 뺍니다."
+            return "이 열은 이미 물었습니다. 답은 조사가 끝난 뒤에 받으니, 기다리지 말고 다른 것을 확인하세요."
+        if doubt != "late" and sum(q["doubt"] != "late" for q in self.questions) >= MAX_QUESTIONS:
+            return f"late 가 아닌 질문은 모두 합쳐 {MAX_QUESTIONS}개까지입니다. 이 질문은 올리지 않았습니다."
+        self.questions.append({"column": column, "doubt": doubt, "why": str(why)[:240]})
+        if self.on_question:
+            self.on_question()
+        return "질문을 올렸습니다. 답은 조사가 끝난 뒤에 받습니다. 기다리지 말고 다른 것을 확인하거나 마치세요."
 
     def add_caution(self, text: str, columns: list[str] | None = None) -> str:
         if len(self.notes) >= MAX_NOTES:
@@ -252,16 +272,21 @@ class DiagnosisTools:
     def tools(self) -> list[Tool]:
         def threaded(fn: Callable[..., Any]) -> Callable[..., Awaitable[Any]]:
             async def run(**kwargs: Any) -> Any:
-                return await asyncio.to_thread(fn, **kwargs)
+                result = await asyncio.to_thread(fn, **kwargs)
+                self.looked.add(fn.__name__)
+                return result
 
             return run
+
+        async def ask_person(**kwargs: Any) -> str:  # 질문을 화면에 띄우며 다시 판정하므로 따로 돌린다
+            return await asyncio.to_thread(self.ask_person, **kwargs)
 
         return [
             Tool("look_at_columns", "열의 값 분포·빈 값·품질 문제를 자세히 봅니다.", threaded(self.look_at_columns),
                  {"names": "열 이름 목록(최대 8개)"}),
             Tool("show_rows", "실제 행을 5개 봅니다(개인정보는 가명).", threaded(self.show_rows),
                  {"start": "몇 번째 행부터", "column": "이 열이(선택)",
-                  "value": "이 값인 행만(선택, 비우면 빈 값인 행)"}),
+                  "value": "이 값인 행만(선택). 빈 값인 행은 '빈 값'"}),
             Tool("compare", "두 열의 관계(상관·함께 정해지는 정도·잦은 조합)를 봅니다.", threaded(self.compare),
                  {"a": "열 이름", "b": "열 이름"}),
             Tool("look_at_repeats",
@@ -273,14 +298,15 @@ class DiagnosisTools:
                  {"column": "의심하는 열", "target": "예측할 열"}),
             Tool("test_formula", "예측할 값이 다른 숫자 열들의 계산으로 나오는지 확인합니다.",
                  threaded(self.test_formula),
-                 {"target": "예측할 열", "columns": "숫자 열 목록(최대 6개)"}),
+                 {"target": "예측할 열", "columns": "숫자 열 목록(2개 이상)"}),
             Tool("search_past_cases", "예전에 진단한 비슷한 자료에서 사람이 어떻게 정했는지 찾습니다.",
                  self.search_past_cases,
                  {"query": "찾을 내용(분야·열 구성·고민)"}),
-            Tool("ask_person", "계산으로 알 수 없는 것을 사람에게 묻습니다. 답에 따라 그 열을 쓰거나 뺍니다.",
-                 self.ask_person,
-                 {"column": "관련된 열", "question": "쉬운 말로 된 질문 한 문장", "why": "답에 따라 무엇이 달라지는지",
-                  "must_answer": "답이 없으면 진행하면 안 될 때만 true"}),
+            Tool("ask_person", "계산으로 알 수 없는 것을 사람에게 묻습니다. 사람은 그 열을 쓸지 뺄지 고릅니다.",
+                 ask_person,
+                 {"column": "관련된 열(예측할 열은 안 됩니다)",
+                  "doubt": " | ".join(f"{k}: {v}" for k, v in DOUBTS.items()),
+                  "why": "그렇게 본 이유 한 문장"}),
             Tool("add_caution", "분석할 때 조심할 점을 기록합니다.", self.add_caution,
                  {"text": "조심할 점 한 문장(근거 숫자 포함)", "columns": "관련된 열 목록"}),
         ]  # fmt: skip

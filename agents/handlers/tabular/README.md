@@ -206,6 +206,8 @@ tests/handlers/tabular/
 ├── test_handler_registration.py               — 핸들러 등록
 ├── test_e2e.py                                — Titanic·Iris·Adult 전체 흐름
 ├── test_diagnosis.py                          — 1단계 데이터 진단
+├── test_known_answer_datasets.py             — 정답을 아는 자료 42개로 1단계 판정 점검
+├── test_leak_checks.py                        — 정답이 새는 열 찾기
 ├── test_measure_data_signals.py               — 신호 6 종
 ├── test_eda.py                                — 식별자·누수 의심·타깃 관계
 ├── test_preprocessor.py                       — 변환 15 종

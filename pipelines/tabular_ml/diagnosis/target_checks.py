@@ -1,4 +1,4 @@
-"""타깃 후보 점검 — 배울 수 있는 열인지, 답이 미리 새어 들어간 열은 없는지."""
+"""타깃 후보 점검 — 배울 수 있는 열인지, 지금 열들로 맞힐 수 있는지. 답이 새는 열은 ``leak_checks`` 가 찾는다."""
 
 from __future__ import annotations
 
@@ -11,12 +11,12 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import has_decimals, is_date, is_number
+from pipelines.tabular_ml.diagnosis.leak_checks import find_formula, giveaway, same_order, suspect
 from pipelines.tabular_ml.diagnosis.row_checks import find_time_order, row_hash
 
 MIN_ROWS = 100
 MIN_PER_CLASS = 20
-LEAK = 0.95  # 열 하나로 맞힌 정도(0=찍기, 1=완벽)
-LEAK_CHECK = 0.80
+TOO_GOOD = 0.99  # 열을 모두 합쳐 이만큼 맞히면(1=완벽) 정답이 섞여 들었는지 의심한다
 _SAMPLE = 4000
 
 _TARGET_EXACT = re.compile(r"(?i)^(?:target|label|class|y|outcome|result|타깃|타겟|정답|라벨|결과)$")
@@ -79,7 +79,7 @@ def encode(x: pd.Series, top_k: int = 30) -> np.ndarray:
     return np.column_stack([*blocks, x.isna().to_numpy()]).astype(float)
 
 
-def predict_score(X: np.ndarray, y: pd.Series, kind: str, model: Any = None) -> float:
+def predict_score(X: np.ndarray, y: pd.Series, kind: str) -> float:
     """얕은 나무로 교차 검증한 점수 — 분류는 찍기=0·완벽=1 로 맞춘 균형 정확도, 회귀는 설명력(R2)."""
     from sklearn.model_selection import KFold, StratifiedKFold, cross_val_score
     from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
@@ -95,36 +95,17 @@ def predict_score(X: np.ndarray, y: pd.Series, kind: str, model: Any = None) -> 
                 return 0.0
             # 나무는 한 번에 값 하나씩 가르므로, 종류가 많으면 그만큼 깊어야 정답을 옮겨 적은 열을 알아본다
             depth = min(max(4, k), 40)
-            m = model or DecisionTreeClassifier(
-                max_depth=depth, min_samples_leaf=5, class_weight="balanced", random_state=0
-            )
+            m = DecisionTreeClassifier(max_depth=depth, min_samples_leaf=5, class_weight="balanced", random_state=0)
             cv = StratifiedKFold(5, shuffle=True, random_state=0)
             s = cross_val_score(m, X, y, cv=cv, scoring="balanced_accuracy").mean()
             return max(0.0, float((s - 1 / k) / (1 - 1 / k)))
-        m = model or DecisionTreeRegressor(max_depth=4, min_samples_leaf=5, random_state=0)
+        m = DecisionTreeRegressor(max_depth=4, min_samples_leaf=5, random_state=0)
         s = cross_val_score(m, X, y, cv=KFold(5, shuffle=True, random_state=0), scoring="r2").mean()
         return max(0.0, float(s))
 
 
-def one_sided(x: pd.Series, y: pd.Series) -> str | None:
-    """값 하나(또는 빈 값)가 드문 클래스를 거의 확정하는지 — 정밀도 98%·30행·그 클래스의 20% 이상."""
-    key = x.isna().map({True: "빈 값", False: "값 있음"}) if is_number(x) or is_date(x) else x.where(x.notna(), "빈 값")
-    if key.nunique() > 1000:
-        return None
-    table = pd.crosstab(key, y)
-    major = y.value_counts().index[0]
-    row_sum, col_sum = table.sum(axis=1), table.sum(axis=0)
-    for c in table.columns:
-        if c == major:
-            continue
-        hit = (table[c] >= 30) & (table[c] / row_sum >= 0.98) & (table[c] >= 0.2 * col_sum[c])
-        if hit.any():
-            return str(hit.idxmax())
-    return None
-
-
-def signal_p_value(X: np.ndarray, y: pd.Series, kind: str, rounds: int = 200) -> float:
-    """입력 전체로 예측한 점수가, 타깃을 무작위로 섞은 점수보다 확실히 높은지."""
+def signal_strength(X: np.ndarray, y: pd.Series, kind: str, rounds: int = 200) -> tuple[float, float]:
+    """(찍기와 구별되지 않을 확률, 입력 전체로 맞힌 정도 — 분류는 AUC, 회귀는 상관)."""
     from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
     from sklearn.model_selection import KFold, StratifiedKFold, cross_val_predict
 
@@ -135,7 +116,7 @@ def signal_p_value(X: np.ndarray, y: pd.Series, kind: str, rounds: int = 200) ->
         out = cross_val_predict(RandomForestRegressor(max_features=0.5, **params), X, y, cv=cv)
         truth = y.to_numpy(dtype=float)
         if out.std() == 0:
-            return 1.0
+            return 1.0, 0.0
 
         def score(t: np.ndarray) -> float:
             return float(np.corrcoef(out, t)[0, 1])
@@ -154,7 +135,7 @@ def signal_p_value(X: np.ndarray, y: pd.Series, kind: str, rounds: int = 200) ->
             return float(np.mean((sums - sizes * (sizes + 1) / 2) / (sizes * (len(t) - sizes))))
 
     real = score(truth)
-    return (1 + sum(score(rng.permutation(truth)) >= real for _ in range(rounds))) / (rounds + 1)
+    return (1 + sum(score(rng.permutation(truth)) >= real for _ in range(rounds))) / (rounds + 1), real
 
 
 def _subsample(d: pd.DataFrame, y: pd.Series, kind: str) -> tuple[pd.DataFrame, pd.Series]:
@@ -176,7 +157,28 @@ def column_score(df: pd.DataFrame, column: str, target: str, kind: str) -> float
     """열 하나만으로 타깃을 맞히는 정도."""
     ok = df[target].notna()
     d, y = _subsample(df[ok], df.loc[ok, target], kind)
-    return predict_score(encode(d[column]), y, kind)
+    return _score(encode(d[column]), d[column], y, kind)
+
+
+def look_for_leak(df: pd.DataFrame, column: str, target: str, kind: str) -> tuple[float, dict[str, Any] | None]:
+    """열 하나를 따로 본다. (혼자 맞히는 정도, 의심하는 이유 또는 None)."""
+    ok = df[target].notna()
+    score = round(column_score(df, column, target, kind), 3)
+    value = giveaway(*_even_rows(df.loc[ok, column], df.loc[ok, target])) if kind == "classification" else None
+    return score, suspect(column, target, score, value)
+
+
+def _even_rows(x: pd.Series, y: pd.Series) -> tuple[pd.Series, pd.Series]:
+    """값 하나가 답을 정하는지는 원래 비율로 봐야 한다. 크면 종류를 가리지 않고 10만 행만 고르게 뽑는다."""
+    if len(x) <= 100_000:
+        return x, y
+    keep = np.random.default_rng(0).choice(len(x), 100_000, replace=False)
+    return x.iloc[keep], y.iloc[keep]
+
+
+def _score(encoded: np.ndarray, x: pd.Series, y: pd.Series, kind: str) -> float:
+    score = predict_score(encoded, y, kind)
+    return max(score, same_order(x, y)) if kind == "regression" else score
 
 
 def check_target(
@@ -225,26 +227,20 @@ def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[st
 
     ds, ys = _subsample(d, y, kind)
     encoded = {c: encode(ds[c]) for c in inputs}
-    # 값 하나가 답을 정하는지는 원래 비율로 봐야 한다 — ds 는 흔한 종류를 줄인 표본이다
-    even = np.random.default_rng(0).choice(len(d), 100_000, replace=False) if len(d) > 100_000 else slice(None)
-    scores = {c: round(predict_score(encoded[c], ys, kind), 3) for c in inputs}
+    scores = {c: round(_score(encoded[c], ds[c], ys, kind), 3) for c in inputs}
     out["scores"] = dict(sorted(scores.items(), key=lambda kv: -kv[1])[:30])
-    leaks, checks = [], []
+    suspects = []
     for c in inputs:
-        if scores[c] >= LEAK:
-            leaks.append({"column": c, "score": scores[c]})
-            continue
-        value = one_sided(d[c].iloc[even], y.iloc[even]) if kind == "classification" else None
-        if scores[c] >= LEAK_CHECK or value is not None:
-            checks.append({"column": c, "score": scores[c], "value": value})
-    out["leaks"], out["leak_checks"] = leaks, checks
+        value = giveaway(*_even_rows(d[c], y)) if kind == "classification" else None
+        suspects.append(suspect(c, target, scores[c], value))
+    out["leaks"] = sorted((s for s in suspects if s), key=lambda s: (not s["sure"], -s["score"]))
+    sure = {s["column"] for s in out["leaks"] if s["sure"]}
     if inputs:
+        out["formula"] = find_formula(ds, ys, [c for c in inputs if c not in sure]) if kind == "regression" else None
         X = np.hstack([encoded[c][:, :11] if encoded[c].shape[1] > 12 else encoded[c] for c in inputs])
-        if kind == "regression" and not leaks:
-            from sklearn.linear_model import LinearRegression
-
-            out["formula"] = predict_score(X, ys, kind, LinearRegression()) >= 0.999
-        out["signal_p"] = round(signal_p_value(X, ys, kind), 4)
+        p, together = signal_strength(X, ys, kind)
+        out["signal_p"], out["together"] = round(p, 4), round(together, 3)
+        out["too_good"] = together >= TOO_GOOD and not sure and not out["formula"]
     linked = []
     for c in ids:
         z = pd.to_numeric(ds[c].astype(str).str.replace(r"\D", "", regex=True).str[-12:], errors="coerce")
