@@ -130,7 +130,7 @@ class TestResidualChart:
 
 
 # ---------------------------------------------------------------------------
-# diagnostics 모듈 (Permutation / PDP / QQ Plot)
+# model_diagnostic_charts 모듈 (Permutation / PDP / QQ Plot)
 # ---------------------------------------------------------------------------
 
 

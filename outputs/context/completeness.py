@@ -175,7 +175,7 @@ def check_completeness(
                 message="비즈니스 임팩트(business_kpi) 가 비어있습니다. Executive Summary KPI 카드를 메트릭으로 "
                 "폴백합니다.",
                 stage="evaluation",
-                remediation="BusinessImpactQuantifier 미실행 — Phase 2 이후 보강.",
+                remediation="BusinessImpactQuantifier 실행 여부 확인.",
             )
         )
 
@@ -198,7 +198,7 @@ def check_completeness(
                 code="DOMAIN_CITATIONS_EMPTY",
                 message="도메인 인용·벤치마크가 없습니다. 도메인 벤치마크 슬라이드가 스킵됩니다.",
                 stage="domain",
-                remediation="DomainEnricher 미실행 — Phase 2 이후 보강.",
+                remediation="DomainEnricher 실행 여부 확인.",
             )
         )
 
@@ -231,7 +231,7 @@ def check_completeness(
                 code="CODE_ARTIFACTS_EMPTY",
                 message="코드 산출물(Companion zip 용) 이 비어있습니다. HTML 사이드카 zip 이 축소됩니다.",
                 stage="code",
-                remediation="CodeArtifactExtractor (Phase 1.9) 실행 여부 확인.",
+                remediation="CodeArtifactExtractor 실행 여부 확인.",
             )
         )
 

@@ -898,7 +898,7 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     if res_path:
         charts.append(res_path)
 
-    # 해석성·진단 차트 3종 (diagnostics 모듈로 분리).
+    # 해석성·진단 차트 3종 (model_diagnostic_charts 모듈로 분리).
     # 가드는 각 함수가 자체 처리 (baseline/DL/대용량/재로드 실패 → None).
     try:
         from agents.handlers.tabular import model_diagnostic_charts

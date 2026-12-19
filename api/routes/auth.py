@@ -157,7 +157,7 @@ async def me(
 
 
 # =============================================================================
-# 구글 OAuth 로그인 (v1) — STEP 5
+# 구글 OAuth 로그인
 #
 # 흐름 (OIDC Authorization Code):
 #   GET /auth/google           → state 발급 + 구글 동의화면으로 리다이렉트

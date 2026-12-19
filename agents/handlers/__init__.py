@@ -4,7 +4,7 @@
 
 서브 패키지:
     tabular/   ← 정형 머신러닝(tabular_ml)
-    common/    ← 카테고리 무관 헬퍼
+    table_and_chart_io.py ← 분석할 표 읽기와 차트 저장
 """
 
 from agents.handlers._base import (  # noqa: F401

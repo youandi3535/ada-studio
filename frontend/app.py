@@ -3500,7 +3500,7 @@ def _profile_widget() -> str:
 
 
 # ===========================================================================
-# 인증 — 구글 OAuth 로그인 팝업 (STEP 6)
+# 인증 — 구글 OAuth 로그인 팝업
 # ===========================================================================
 @st.experimental_dialog("ADA 시작하기")
 def _login_dialog() -> None:
@@ -3745,7 +3745,7 @@ if not st.session_state.get("studio_started"):
         if st.button(
             "분석 시작하기" if _logged_in else "지금 시작하기 / 로그인", type="primary", use_container_width=True
         ):
-            # STEP 6 — 로그인 안 했으면 먼저 로그인 팝업, 했으면 분석 스튜디오로.
+            # 로그인 안 했으면 먼저 로그인 팝업, 했으면 분석 스튜디오로.
             if _logged_in:
                 st.session_state["studio_started"] = True
                 st.session_state["_fresh_start"] = True
@@ -3781,7 +3781,7 @@ if not st.session_state.get("studio_started"):
                 unsafe_allow_html=True,
             )
 
-    # ── 로그인 실패 알림 + 팝업 트리거 (STEP 6) ──
+    # ── 로그인 실패 알림 + 팝업 트리거 ──
     if st.session_state.get("_auth_error"):
         _err = st.session_state.get("_auth_error")
         _msg = {
@@ -3794,7 +3794,7 @@ if not st.session_state.get("studio_started"):
     if st.session_state.get("_show_login"):
         _login_dialog()
 else:
-    # ── 로그인 사용자 표시 + 로그아웃 (사이드바, STEP 6) ──
+    # ── 로그인 사용자 표시 + 로그아웃 (사이드바) ──
     if st.session_state.get("auth_token"):
         with st.sidebar:
             _who = _html_escape(st.session_state.get("auth_email") or "로그인됨")
@@ -3813,4 +3813,4 @@ else:
                 st.query_params.clear()
                 st.rerun()
     _flow_screen()
-# ── STEP 6 (구글 OAuth 로그인 팝업·게이트) 끝 ──
+# ── 구글 OAuth 로그인 팝업·게이트 끝 ──
