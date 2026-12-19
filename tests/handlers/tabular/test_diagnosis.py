@@ -212,9 +212,13 @@ def test_every_rare_class_is_dropped_not_just_the_listed_ones():
     rng = np.random.default_rng(0)
     labels = ["A"] * 400 + ["B"] * 400 + [f"드문{i}" + "가" * 70 for i in range(30) for _ in range(1 + i % 3)]
     df = pd.DataFrame({"x": rng.normal(size=len(labels)), "z": rng.normal(size=len(labels)), "label": labels})
-    d = diagnose(df, {}, target="label")
-    assert len(d["target"]["rare_classes"]) <= 20
-    assert set(apply_plan(df, {}, d["plan"])["label"]) == {"A", "B"}
+    d = diagnose(df, {}, target="label")  # 종류 32가지 — 많은 것만 남기고 묶을지 묻는다
+    assert "target_many" in {q["id"] for q in d["questions"] if q["blocking"]}
+    d = diagnose(df, {}, target="label", answers={"target_many": "top"})
+    assert set(apply_plan(df, {}, d["plan"])["label"]) == {"A", "B", "기타"}
+    few = df[df["label"].isin(["A", "B", *(f"드문{i}" + "가" * 70 for i in range(12))])]
+    d = diagnose(few.reset_index(drop=True), {}, target="label", answers={"rare": "drop"})
+    assert set(apply_plan(few, {}, d["plan"])["label"]) == {"A", "B"}
 
 
 def test_same_missing_code_in_many_columns_is_asked_once():

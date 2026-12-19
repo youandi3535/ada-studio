@@ -7,7 +7,7 @@ orchestrator/graph.py 가 여기서 클래스를 import 한다. 클래스는 저
 from __future__ import annotations
 
 # A 데이터 진단 (1)
-from agents.data_diagnosis_agent import DataDiagnosisAgent
+from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
 from agents.eda_agent import EDAAgent
 
 # E 평가·해석 (3)

@@ -178,13 +178,13 @@ git push origin feat/{역할}-{주제}   # → PR → CI 통과 후 머지
 
 ```
 ada/            핵심 모듈 — 설정·상태·DB·보안·자기학습 기억(memory)·실패 기록
-agents/         에이전트 (BaseAgent 상속), gates/ 게이트, handlers/tabular/ 정형 ML 핸들러
+agents/         에이전트 (BaseAgent 상속), data_diagnosis/ 1단계 에이전트와 전용 도구, gates/ 게이트, handlers/tabular/ 정형 ML 핸들러
 orchestrator/   LangGraph 그래프 + Celery 워커
 pipelines/      학습 파이프라인 (tabular_ml), diagnosis/ 1단계 진단의 계산과 판정 기준
 outputs/        PPT 생성 (report_plan_ppt → architect → pptx_rendering)
 api/            FastAPI 라우트
 frontend/       Streamlit 화면
-tools/          에이전트가 쓰는 도구, 표 읽기, 파일 저장소, 글꼴·아이콘
+tools/          여럿이 함께 쓰는 도구, 표 읽기, 파일 저장소, 글꼴·아이콘
 assets/         글꼴(Pretendard), 아이콘(Lucide)
 migrations/     Alembic 마이그레이션
 docker/         Dockerfile, docker-compose

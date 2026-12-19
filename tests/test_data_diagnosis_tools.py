@@ -1,4 +1,4 @@
-"""tools.data_diagnosis_tools — 도구가 사실과 다른 빈 결과를 주지 않는지."""
+"""agents.data_diagnosis.diagnosis_tools — 도구가 사실과 다른 빈 결과를 주지 않는지."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import pandas as pd
 import pytest
 
 from ada.security.pii_masking import Masker
+from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
-from tools.data_diagnosis_tools import DiagnosisTools
 
 
 @pytest.fixture

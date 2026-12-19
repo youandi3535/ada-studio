@@ -1,0 +1,257 @@
+"""한 행의 뜻과 분석 종류 — 맡을 수 없는 자료는 이유를 말하고 멈추고, 멀쩡한 자료에는 묻지 않는다."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from pipelines.tabular_ml.diagnosis.analysis_type_checks import find_wide_series, time_in
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose, questions_before_ai
+from pipelines.tabular_ml.diagnosis.row_checks import find_unlabeled_totals
+from tools.table_reader import read_table
+
+
+def _run(df, target=None, answers=None, **kw):
+    table, info = read_table(df.to_csv(index=False).encode(), "csv")
+    return diagnose(table, info, target=target, answers=answers or {}, **kw)
+
+
+def _blocking(r):
+    return [q["id"] for q in r["questions"] if q["blocking"] and q["answer"] is None]
+
+
+def _codes(r):
+    return {f["code"] for f in r["findings"]}
+
+
+def _customers(n=1200, seed=0):
+    g = np.random.default_rng(seed)
+    a, b = g.normal(50, 8, n), g.gamma(3, 30, n)
+    return pd.DataFrame({"tenure": a.round(1), "spend": b.round(2), "plan": g.choice(list("ABC"), n),
+                         "churn": ((a - 50) / 8 + b / 60 + g.normal(0, 1, n) > 1.5).astype(int)})  # fmt: skip
+
+
+def _stores(months=12, stores=30):
+    g = np.random.default_rng(1)
+    rows = [(f"S{s:02d}", m, g.integers(0, 2), round(g.normal(200 + 3 * s, 10), 1))
+            for s in range(stores) for m in range(1, months + 1)]  # fmt: skip
+    return pd.DataFrame(rows, columns=["매장", "월", "행사", "매출"])
+
+
+@pytest.mark.parametrize("how", ["2024-03", "202403", "3월", "연월"])
+def test_records_in_time_order_are_asked_once(how):
+    df = _stores()
+    if how == "연월":
+        df.insert(1, "연도", 2024)
+    else:
+        df["월"] = [{"2024-03": f"2024-{m:02d}", "202403": f"2024{m:02d}", "3월": f"{m}월"}[how] for m in df["월"]]
+    r = _run(df, "매출")
+    assert _blocking(r) == ["row_time"] and r["plan"]["group_column"] == "매장"
+    assert _blocking(_run(df, "매출", {"row_time": "same_time"})) == []
+    r = _run(df, "매출", {"row_time": "future"})
+    assert r["stopped_by_answer"] and r["verdict"]["level"] == "hold"
+    assert _run(df, "매출", {"row_time": "unknown"})["verdict"]["level"] != "hold"
+
+
+def test_orders_with_dates_are_not_time_series():
+    g = np.random.default_rng(0)
+    df = _customers()
+    df["signup"] = (pd.Timestamp("2024-01-01") + pd.to_timedelta(g.integers(0, 400, len(df)), "D")).strftime("%Y-%m-%d")
+    assert _blocking(_run(df, "churn")) == []
+
+
+def test_answer_fixed_per_patient_is_still_asked():
+    g = np.random.default_rng(0)
+    df = pd.DataFrame(
+        {"환자번호": np.repeat([f"P{i}" for i in range(40)], 12),
+        "검사월": [f"2024-{m:02d}" for m in range(1, 13)] * 40,
+         "혈압": g.normal(120, 10, 480).round(), "당뇨여부": np.repeat(g.integers(0, 2, 40), 12)}
+    )  # fmt: skip
+    assert _blocking(_run(df, "당뇨여부")) == ["entity:환자번호"]
+    assert _run(df, "당뇨여부", {"entity:환자번호": "new"})["verdict"]["level"] == "hold"
+
+
+def test_summary_table_of_three_items():
+    g = np.random.default_rng(0)
+    rows = [(a, b, c, round(g.gamma(3, 90), 1)) for a in "가나다라마" for b in range(20) for c in "남여"]
+    df = pd.DataFrame(rows, columns=["지역", "제품", "성별", "매출"]).assign(제품=lambda d: "p" + d["제품"].astype(str))
+    for table in (df, df.sample(frac=0.85, random_state=0)):  # 몇 칸 비어도 알아본다
+        assert "grid" in _blocking(_run(table, "매출"))
+
+
+def test_periods_written_as_columns():
+    g = np.random.default_rng(0)
+    df = pd.DataFrame(
+        {"지점": [f"r{i}" for i in range(300)], **{f"매출_{y}": g.gamma(3, 50, 300) for y in range(2019, 2025)}}
+    )
+    df["우수"] = g.integers(0, 2, 300)
+    r = _run(df, "우수")  # 정답이 밖에 있으면 알리기만 한다
+    assert _blocking(r) == [] and "wide_series" in _codes(r)
+    assert _blocking(_run(df, "매출_2022")) == ["wide_series"]
+    r = _run(df, "매출_2022", {"wide_series": "keep"})
+    assert {"매출_2023", "매출_2024"} <= set(r["plan"]["exclude"]) and "매출_2021" in r["inputs"]
+    assert _run(df, "매출_2022", {"wide_series": "reshape"})["stopped_by_answer"]
+
+
+@pytest.mark.parametrize(
+    "names", [[f"q{i}" for i in range(1, 9)], [f"g{i}" for i in range(400)], [str(w) for w in range(400, 2500, 10)]]
+)
+def test_numbered_columns_are_not_periods(names):
+    assert find_wide_series([{"name": n, "kind": "number", "role": "input"} for n in names]) == []
+
+
+def test_reading_the_period_in_a_name():
+    assert time_in("2021년 매출")[2] == (2021,) and time_in("sales_202103")[2] == (2021, 3)
+    assert time_in("3월")[2] == (3,) and time_in("Q2 2023")[2] == (2023, 2) and time_in("Mar")[2] == (3,)
+    assert time_in("나이") is None and time_in("marriage") is None
+
+
+def test_survival_records():
+    g = np.random.default_rng(0)
+    df = (
+        _customers()
+        .drop(columns="churn")
+        .assign(추적기간=g.exponential(300, 1200).round(1), 재발여부=g.integers(0, 2, 1200))
+    )
+    for target in ("재발여부", "추적기간"):
+        assert "survival" in _blocking(_run(df, target))
+        assert _run(df, target, {"survival": "censored"})["stopped_by_answer"]
+    assert "survival" not in _blocking(_run(_customers(), "churn"))  # 가입 기간 + 해지 여부는 흔한 예측이다
+
+
+def test_only_user_and_item_numbers():
+    g = np.random.default_rng(0)
+    df = pd.DataFrame({"userId": g.integers(1, 300, 4000), "movieId": g.integers(1, 400, 4000),
+                       "rating": g.integers(1, 6, 4000)})  # fmt: skip
+    assert _blocking(_run(df, "rating")) == ["only_ids"]
+    assert _run(df, "rating", {"only_ids": "stop"})["stopped_by_answer"]
+
+
+def test_written_purpose():
+    df = _customers()
+    r = _run(df, "churn", purpose="고객을 비슷한 그룹으로 세분화하고 싶다")
+    assert _blocking(r) == ["purpose"]
+    assert _run(df, "churn", {"purpose": "other"}, purpose="고객 군집")["stopped_by_answer"]
+    assert _blocking(_run(df, "churn", purpose="앞으로 해지할 고객을 예측해 상품을 추천하고 싶다")) == []
+    assert _blocking(_run(df, "churn", analysis="cluster")) == []  # 예측할 열을 사람이 정했다
+
+
+def test_nothing_to_predict():
+    r = _run(_customers(), answers={"target": "__none__"})
+    assert r["stopped_by_answer"] and r["verdict"]["level"] == "hold" and r["plan"]["target"] is None
+
+
+def test_texts_and_two_values_in_one_cell():
+    g = np.random.default_rng(0)
+    text = [f"이 상품은 {i}번째로 산 것인데 정말 마음에 들고 배송도 빨랐어요" for i in range(1200)]
+    assert _run(pd.DataFrame({"후기": text, "긍정": g.integers(0, 2, 1200)}), "긍정")["verdict"]["level"] == "reject"
+    df = _customers().assign(후기=text, 혈압=[f"{a}/{a - 40}" for a in g.integers(100, 160, 1200)])
+    r = _run(df, "churn")
+    assert {"text_columns", "two_in_one"} <= _codes(r) and _blocking(r) == []
+
+
+def test_unmerged_cells_are_filled_only_when_the_person_says_so():
+    g = np.random.default_rng(0)
+    df = pd.DataFrame(
+        {"묶음": [f"L{i // 5}" if i % 5 == 0 else "" for i in range(600)], "온도": g.normal(5, 1, 600).round(2),
+         "압력": g.normal(3, 1, 600).round(2),
+         "판정": [g.choice(["합격", "불합격"]) if i % 5 == 0 else "" for i in range(600)]}
+    )  # fmt: skip
+    table, info = read_table(df.to_csv(index=False).encode(), "csv")
+    r = diagnose(table, info, target="판정")
+    assert [q["id"] for q in questions_before_ai(r, False, True)] == ["fill:묶음"]
+    r = diagnose(table, info, target="판정", answers={"fill:묶음": "yes"})
+    assert apply_plan(table, info, r["plan"])[["묶음", "판정"]].notna().all().all() and "entity:묶음" in _blocking(r)
+    r = diagnose(table, info, target="판정", answers={"fill:묶음": "no"})
+    assert r["plan"].get("fill_down") is None
+
+
+def test_scattered_blanks_are_not_unmerged_cells():
+    g = np.random.default_rng(0)
+    df = _customers()
+    df.insert(0, "비고", np.where(g.random(1200) < 0.7, "", g.choice(["가", "나", "다"], 1200)))
+    assert not any(q.startswith("fill:") for q in _blocking(_run(df, "churn")))
+
+
+def test_source_name_does_not_hide_copies():
+    import io
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for m in (1, 2, 3):
+            z.writestr(f"{m}월말.csv", _customers().to_csv(index=False))
+    table, info = read_table(out.getvalue(), "zip", sheet="모두 이어 붙인 표")
+    answers = {"sheet": info["sheet"]}
+    assert "copies" in _blocking(diagnose(table, info, target="churn", answers=answers))
+    r = diagnose(table, info, target="churn", answers={**answers, "copies": "dedupe"})
+    assert len(apply_plan(table, info, r["plan"])) == 1200
+
+
+def test_questions_come_one_stage_at_a_time():
+    df = _stores().assign(비고="")
+    df["등급"] = np.where(df["매출"] > 250, "Y", "")
+    r = _run(df.assign(월=[f"2024-{m:02d}" for m in df["월"]]), "등급")
+    assert [q["id"] for q in questions_before_ai(r, False, True) if q["answer"] is None] == ["row_time"]
+    r = _run(df.assign(월=[f"2024-{m:02d}" for m in df["월"]]), "등급", {"row_time": "same_time"})
+    first = questions_before_ai(r, False, True)
+    assert [q["id"] for q in first] == ["target_blank", "row_time"]  # 답한 것도 함께 보내 바꿀 수 있게 한다
+    assert questions_before_ai(r, False, False) == []  # 예측할 열을 AI 에게 맡겼으면 정답의 뜻은 나중에 묻는다
+
+
+def test_one_answer_per_batch_is_asked_however_the_batch_is_written():
+    g = np.random.default_rng(0)
+    df = pd.DataFrame({"묶음": np.repeat([f"L{i}" for i in range(120)], 5), "온도": g.normal(5, 1, 600).round(2),
+                       "압력": g.normal(3, 1, 600).round(2),
+                       "판정": np.repeat(g.choice(["합격", "불합격"], 120), 5)})  # fmt: skip
+    assert _blocking(_run(df, "판정")) == ["entity:묶음"]
+    assert _blocking(_run(df.assign(판정=g.choice(["합격", "불합격"], 600)), "판정")) == []
+    blank = df.assign(묶음=df["묶음"].where(~df["묶음"].duplicated(), ""), 판정=g.choice(["합격", "불합격"], 600))
+    r = _run(blank, "판정", {"fill:묶음": "yes"})
+    assert _blocking(r) == []
+
+
+def test_an_owner_called_a_group_is_not_kept_as_the_owner():
+    df = _stores().assign(월=lambda d: [f"2024-{m:02d}" for m in d["월"]])
+    df["등급"] = df["매장"].map(lambda s: "AB"[int(s[1:]) % 2])
+    r = _run(df, "등급", {"entity:매장": "group"})
+    assert not r["plan"].get("group_column") and r["plan"]["time_column"] == "월"
+
+
+def test_sums_that_match_by_accident_are_not_total_rows():
+    for seed in range(5):
+        g = np.random.default_rng(seed)
+        df = pd.DataFrame(g.normal(0, 1, (1500, 8)).round(2), columns=list("abcdefgh"))
+        assert find_unlabeled_totals(df) == []
+
+
+def test_small_total_rows_are_found_with_the_big_ones():
+    g = np.random.default_rng(1)
+    blocks, totals = [], []
+    for b in range(40):
+        part = g.gamma(2, 50 if b % 4 else 4, (5, 3)).round(1)  # 넷에 하나는 값이 작은 묶음이다
+        totals.append(b * 6 + 5)
+        blocks += [part, part.sum(axis=0, keepdims=True).round(1)]
+    df = pd.DataFrame(np.vstack(blocks), columns=["매출", "비용", "수량"])
+    assert find_unlabeled_totals(df) == totals
+
+
+def test_unrelated_column_suspected_by_ai_does_not_interrupt():
+    blocked = 0
+    for seed in range(30):
+        g = np.random.default_rng(seed + 1000)
+        df = _customers(700, seed).assign(메모수=g.normal(0, 1, 700).round(3))
+        doubt = {"column": "메모수", "doubt": "late", "why": "나중에 적는 값으로 보입니다"}
+        r = _run(df, "churn", extra_questions=[doubt])
+        q = next(q for q in r["questions"] if q["id"] == "leak:메모수")
+        blocked += q["blocking"]
+    assert blocked <= 1
+    doubt = {"column": "tenure", "doubt": "late", "why": "나중에 적는 값으로 보입니다"}
+    assert "leak:tenure" in _blocking(_run(_customers(700), "churn", extra_questions=[doubt]))
+
+
+def test_numbered_columns_are_not_years():
+    assert time_in("c1950") is None and time_in("x2001") is None
+    assert time_in("y2024") and time_in("sales2019") and time_in("2024년")

@@ -1,0 +1,253 @@
+"""분석 종류 가려내기 — 열 하나를 맞히는 예측으로 풀 수 없는 자료를 찾아, 이유와 바꾸는 방법을 알린다.
+
+이 프로그램이 맡는 것은 '한 행이 한 대상이고, 다른 열로 열 하나를 맞히는' 분석이다. 묶기·추천·생존·앞날 예측 같은
+다른 분석이 필요해 보이면 조용히 진행하지 않고 사람에게 묻는다.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import pandas as pd
+
+from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, ID_NAME, is_number
+from pipelines.tabular_ml.diagnosis.diagnosis_report import PURPOSE, TARGET, UNKNOWN, DiagnosisReport, names_of
+
+# 이름 → 적힌 목적에서 찾는 낱말
+OTHER_ANALYSIS = {
+    "cluster": ("비슷한 것끼리 묶기(군집)", r"군집|클러스터|세분화|비슷한.{0,10}(?:묶|나누|그룹)|segment|cluster"),
+    "anomaly": (
+        "정답 없이 이상한 것 찾기",
+        r"이상\s*(?:탐지|감지|징후)|이상치.{0,4}(?:찾|탐지)|anomal|outlier\s*detect",
+    ),
+    "recommend": ("추천", r"추천\s*(?:시스템|모델|해|하|분석|상품|알고)|recommend"),
+    "survival": ("언제 일어날지 보기(생존 분석)", r"생존\s*분석|survival\s*analysis|time.to.event"),
+    "causal": ("원인과 효과 확인(인과 분석)", r"인과|효과\s*(?:검증|측정|분석)|A/?B\s*테스트|causal|uplift"),
+    "text": ("글의 뜻 분석", r"감성\s*분석|글\s*요약|토픽|번역|sentiment|summari[sz]"),
+}
+_PREDICT = re.compile(r"(?i)예측|예상|분류|맞히|맞추|판별|predict|classif|regress|forecast")
+
+_FOLLOW_NAME = re.compile(
+    r"(?i)(?:추적|관찰|관측|생존|무병|무재발)[_\s]*(?:기간|시간|일수|개월|월수|일)"
+    r"|follow[_\s-]*up|surviv\w*[_\s]*(?:time|days|months|years)|time[_\s]*to[_\s]*(?:event|death|failure)|^(?:os|pfs|dfs)[_\s]?"
+    r"(?:days|months|time)$"
+)
+_LENGTH_NAME = re.compile(r"(?i)기간|개월수|일수|근속|tenure|duration|lifetime|수명|사용\s*시간|days$|months$")
+_EVENT_NAME = re.compile(
+    r"(?i)사건|사망|재발|절단|이탈|해지|탈퇴|고장|퇴사|발생|event|status|death|died|dead|censor|relapse|churn|fail|left$|attrition"
+)
+
+_YEAR = r"(?:19[5-9]\d|20[0-4]\d)"
+_TIME_PARTS = (  # 열 이름 속의 시각. 앞의 것부터 맞춰 본다
+    re.compile(rf"{_YEAR}[-./_]?(?:0[1-9]|1[0-2])[-./_]?(?:0[1-9]|[12]\d|3[01])(?!\d)"),
+    re.compile(rf"{_YEAR}\s*[-./_년]\s*(?:0?[1-9]|1[0-2])(?!\d)\s*월?|{_YEAR}(?:0[1-9]|1[0-2])(?!\d)"),
+    re.compile(rf"{_YEAR}\s*년?\s*[-_]?\s*(?:[1-4]\s*분기|[qQ][1-4])|[qQ][1-4]\s*[-_]?\s*{_YEAR}"),
+    # c1950 처럼 글자 하나에 붙은 네 자리 수는 열 번호다 (y2024 는 연도)
+    re.compile(rf"(?<!\d)(?<!(?<![A-Za-z])[A-XZa-xz]){_YEAR}(?!\d)\s*(?:년도|년)?"),
+    re.compile(r"(?<!\d)(?:1[0-2]|0?[1-9])\s*월"),
+    re.compile(r"(?<!\d)[1-4]\s*분기"),
+    re.compile(
+        r"(?i)(?<![a-z])(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+        r"(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?(?![a-z])"
+    ),
+)  # fmt: skip
+_MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+
+_FILE_PATH = re.compile(r"(?i)\.(?:jpe?g|png|gif|bmp|tiff?|wav|mp3|mp4|avi|mov|pdf|docx?|dcm|npy|txt)\s*$|^https?://")
+_TWO_VALUES = re.compile(r"-?\d+(?:\.\d+)?\s*[/~xX×*]\s*-?\d+(?:\.\d+)?\s*(?:mm|cm|m|mmhg)?\Z", re.I)
+
+
+def ask_purpose(r: DiagnosisReport, purpose: str, analysis: str, target_by_person: bool) -> None:
+    """적힌 목적이나 AI 의 판단이 '열 하나 맞히기'가 아니면 어떻게 할지 묻는다."""
+    found, who = None, "적어 주신 목적을 보면"
+    if purpose and not _PREDICT.search(purpose):
+        found = next((k for k, (_, words) in OTHER_ANALYSIS.items() if re.search(words, purpose, re.I)), None)
+    if not found and analysis in OTHER_ANALYSIS and not target_by_person:
+        found, who = analysis, "AI 가 조사해 보니"
+    if not found:
+        return
+    label = OTHER_ANALYSIS[found][0]
+    answer = r.ask(
+        "purpose", f"{label} — 이 분석이 꼭 필요한가요?",
+        f"{who} {label} 분석이 맞아 보입니다. 지금은 열 하나를 다른 열로 맞히는 예측만 할 수 있습니다.",
+        [("predict", "아니요, 열 하나를 맞히는 예측으로 진행합니다"), ("other", "네, 그 분석이 꼭 필요합니다")],
+        blocking=True, phase=PURPOSE,
+    )  # fmt: skip
+    if answer == "other":
+        r.stop(f"{label} 분석은 아직 할 수 없습니다. 맞힐 값이 든 열을 정해 예측으로 바꾸면 분석할 수 있습니다.")
+
+
+# ---------------------------------------------------------------------------
+# 생존 자료
+# ---------------------------------------------------------------------------
+def find_survival(df: pd.DataFrame, columns: list[dict[str, Any]], target: str) -> tuple[str, str] | None:
+    """(기간 열, 사건 여부 열). 아직 일어나지 않은 대상의 기간은 '지금까지'일 뿐이라 그대로 배우면 틀린다."""
+    by_name = {c["name"]: c for c in columns}
+
+    def amount(name: str) -> bool:
+        return is_number(df[name]) and by_name[name]["n_unique"] > 20
+
+    lengths = [n for n in by_name if amount(n) and _FOLLOW_NAME.search(n)]
+    if not lengths and amount(target) and _LENGTH_NAME.search(target):
+        lengths = [target]
+    events = [
+        n for n, c in by_name.items()
+        if n not in lengths and c["n_unique"] == 2 and c["role"] in ("input", "id") and _EVENT_NAME.search(n)
+    ]  # fmt: skip
+    for length in lengths:
+        if target == length and events:
+            return length, events[0]
+        if target in events:
+            return length, target
+    return None
+
+
+def ask_survival(r: DiagnosisReport, df: pd.DataFrame, columns: list[dict[str, Any]], target: str) -> None:
+    found = find_survival(df, columns, target)
+    if not found:
+        return
+    length, event = found
+    r.find(
+        2, "survival", "caution",
+        f"'{length}'(기간)과 '{event}'(일어났는지)가 함께 있습니다. 끝까지 지켜보지 못한 대상이 섞인 "
+        "생존 자료(중도절단)일 수 있습니다.", columns=[length, event],
+    )  # fmt: skip
+    answer = r.ask(
+        "survival", "아직 일이 일어나지 않아 기간이 끝나지 않은 대상이 섞여 있나요?",
+        f"'{event}' 이(가) 일어나지 않은 대상의 '{length}' 은(는) 지금까지의 기간일 뿐입니다. "
+        "그대로 배우면 실제보다 짧게 맞힙니다.",
+        [("plain", "아니요, 모두 정해진 기간을 끝까지 지켜본 기록입니다"),
+         ("censored", "네, 섞여 있습니다"),
+         (UNKNOWN, "모름")],
+        blocking=True, by_target=True, phase=TARGET,
+    )  # fmt: skip
+    if answer == "censored":
+        r.stop(
+            "생존 분석은 아직 할 수 없습니다. '정해진 기간(예: 1년) 안에 일어났는지'를 적은 열을 만들고, "
+            "그 기간을 다 지켜보지 못한 대상은 빼서 다시 올려 주세요."
+        )
+
+
+# ---------------------------------------------------------------------------
+# 시점이 열로 펼쳐진 표
+# ---------------------------------------------------------------------------
+def time_in(name: str) -> tuple[str, int, tuple[int, ...]] | None:
+    """(시각을 뺀 나머지 이름, 시각의 종류, 시각의 차례)."""
+    for i, pattern in enumerate(_TIME_PARTS):
+        m = pattern.search(name)
+        if m:
+            text = m.group().lower()
+            if i == 6:
+                order: tuple[int, ...] = (_MONTHS.index(text[:3]) + 1,)
+            else:
+                digits = [int(d) for d in re.findall(r"\d{4}|\d{1,2}", text)]
+                if i == 2 and text.startswith("q"):
+                    digits = digits[::-1]
+                order = tuple(digits)
+            return re.sub(r"[\s_\-.]+", "", name[: m.start()] + "#" + name[m.end() :]), i, order
+    return None
+
+
+def find_wide_series(columns: list[dict[str, Any]]) -> list[list[str]]:
+    """같은 값을 시점마다 한 열씩 적은 묶음들(시점 순서)."""
+    groups: dict[tuple[str, int], list[tuple[tuple[int, ...], str]]] = {}
+    bare_numbers = 0
+    for c in columns:
+        if c["kind"] not in ("number", "empty") or c["role"] == "id":
+            continue
+        bare_numbers += bool(re.fullmatch(r"\d+(?:\.\d+)?", c["name"]))
+        found = time_in(c["name"])
+        if found:
+            groups.setdefault(found[:2], []).append((found[2], c["name"]))
+    out = []
+    for (stem, _), items in groups.items():
+        if len({order for order, _ in items}) < 3:
+            continue
+        if stem == "#" and all(n.isdigit() for _, n in items) and bare_numbers > 1.5 * len(items):
+            continue  # 400, 410 … 2490 처럼 파장·번호를 적은 제목이다
+        out.append([name for _, name in sorted(items)])
+    return out
+
+
+def ask_wide_series(
+    r: DiagnosisReport, columns: list[dict[str, Any]], target: str | None, plan: dict[str, Any]
+) -> None:
+    """정답이 펼쳐진 시점 가운데 하나인지 본다. 정답보다 뒤 시점인 열은 뺀다."""
+    for series in find_wide_series(columns):
+        r.find(
+            2, "wide_series", "caution" if target in series else "info",
+            f"같은 값을 시점마다 한 열씩 적었습니다({names_of(series)}).", columns=series,
+        )  # fmt: skip
+        if target not in series:
+            continue
+        answer = r.ask(
+            "wide_series", "시점이 열로 펼쳐져 있습니다. 이대로 분석할까요?",
+            f"{names_of(series)} 은(는) 같은 값을 시점마다 적은 열입니다. '{target}' 을(를) 맞힐 때는 "
+            "그보다 앞선 시점만 씁니다.",
+            [("keep", "네, 앞선 시점들로 이 열을 맞힙니다"),
+             ("reshape", "아니요, 한 행에 한 시점씩 바꿔 다시 올리겠습니다"),
+             (UNKNOWN, "모름")],
+            blocking=True, by_target=True, phase=TARGET,
+        )  # fmt: skip
+        late = series[series.index(target) + 1 :]
+        if answer == "reshape":
+            r.stop("시점 열을 행으로 바꿔(한 행에 한 시점) 다시 올려 주세요.")
+        if late:
+            plan["exclude"] |= set(late)
+            r.find(7, "later_series", "info", f"'{target}' 보다 뒤 시점이라 뺀 열: {names_of(late)}", columns=late)
+
+
+# ---------------------------------------------------------------------------
+# 입력 열의 모양
+# ---------------------------------------------------------------------------
+def ask_only_ids(r: DiagnosisReport, columns: list[dict[str, Any]], inputs: list[str]) -> bool:
+    """입력이 대상 번호뿐인지(사용자 x 상품 x 점수). 그렇다면 묻고 True."""
+    by_name = {c["name"]: c for c in columns}
+    plain = [c for c in inputs if by_name[c]["role"] != "date" and not re.search(r"(?i)time|date|일시|시각", c)]
+    marks = [c for c in plain if (ENTITY_NAME.search(c) or ID_NAME.search(c)) and by_name[c]["n_unique"] > 20]
+    if len(marks) < 2 or len(marks) != len(plain):
+        return False
+    r.find(2, "only_ids", "caution", f"예측에 쓸 열이 대상 번호뿐입니다({names_of(marks)}).", columns=marks)
+    answer = r.ask(
+        "only_ids", "대상 번호만으로 맞히려는 건가요?",
+        f"{names_of(marks)} 은(는) 누구·무엇인지만 알려 줍니다. 이런 자료는 보통 추천 분석으로 풉니다.",
+        [("stop", "추천 분석이 필요합니다 — 여기서 멈춥니다"),
+         ("go", "그래도 진행합니다 — 이미 나온 번호만 맞힐 수 있습니다"),
+         (UNKNOWN, "모름")],
+        blocking=True, by_target=True, phase=TARGET, default="stop",
+    )  # fmt: skip
+    if answer == "stop" and not r.waiting("only_ids"):
+        r.stop("추천 분석은 아직 할 수 없습니다. 나이·가격처럼 대상의 특징을 적은 열을 넣어 다시 올려 주세요.")
+    return True
+
+
+def find_odd_inputs(r: DiagnosisReport, df: pd.DataFrame, columns: list[dict[str, Any]], inputs: list[str]) -> None:
+    """글·파일 경로·두 값을 한 칸에 적은 열."""
+    texts, pairs = [], []
+    for c in columns:
+        if c["name"] not in inputs or c["kind"] not in ("text", "category"):
+            continue
+        v = df[c["name"]].dropna().astype(str)
+        sample = v if len(v) <= 2000 else v.sample(2000, random_state=0)
+        if c["kind"] == "text" or sample.str.contains(_FILE_PATH).mean() >= 0.8:
+            texts.append(c["name"])
+        elif c["n_unique"] > 10 and sample.str.strip().str.fullmatch(_TWO_VALUES).mean() >= 0.8:
+            pairs.append(c["name"])
+    if texts:
+        r.find(
+            3, "text_columns", "caution",
+            f"긴 글이나 파일 경로가 든 열입니다: {names_of(texts)}. 지금은 뜻을 읽지 못하고 똑같은 글인지만 봅니다.",
+            "글에서 알아낸 것(분류·횟수 등)을 따로 열로 적으면 쓸 수 있습니다.", texts,
+        )  # fmt: skip
+    if pairs:
+        r.find(
+            3, "two_in_one", "caution", f"한 칸에 두 값이 들어 있습니다(예: 120/80): {names_of(pairs)}.",
+            "두 열로 나눠 다시 올리면 더 정확해집니다.", pairs,
+        )  # fmt: skip
+    if texts and set(texts) == set(inputs):
+        r.find(
+            8, "only_text", "reject",
+            "예측에 쓸 열이 긴 글이나 파일 경로뿐입니다. 글·그림의 뜻은 아직 분석하지 못합니다.",
+            "나이·금액·지역처럼 값이 적힌 열을 넣어 다시 올려 주세요.",
+        )  # fmt: skip

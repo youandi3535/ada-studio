@@ -20,6 +20,7 @@ ENTITY_NAME = re.compile(
 _YMD = re.compile(r"\d{4}\s?[-/.년]\s?\d{1,2}\s?[-/.월]\s?\d{1,2}일?(?:[ T].*)?\Z")
 _YM = re.compile(r"\d{4}\s?[-/.]\s?\d{1,2}\Z|\d{4}년\s?\d{1,2}월\Z")
 _DMY = re.compile(r"(\d{1,2})[-/.](\d{1,2})[-/.]\d{4}(?:\s.*)?\Z")
+_SHORT_YMD = re.compile(r"'?\d{2}\.\s?(?:0?[1-9]|1[0-2])\.\s?(?:0?[1-9]|[12]\d|3[01])\.?\Z")  # 24.01.15
 _SENTINELS = (9, 99, 999, 9999, 99999)
 _AGE = re.compile(r"(?:^|_)age$|^나이$|연령$", re.I)
 
@@ -43,10 +44,15 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
     if values.empty or is_date(s):
         return None, None
     if is_number(s):
-        if has_decimals(s) or values.min() < 19000101 or values.max() > 21001231:
+        if has_decimals(s):
+            return None, None
+        low, high = values.min(), values.max()
+        months = 190001 <= low and high <= 210012  # 202401 처럼 연·월만 적은 숫자
+        if not months and not (19000101 <= low and high <= 21001231):
             return None, None
         uniq = pd.Series(values.unique())
-        parsed = pd.to_datetime(uniq.astype("int64").astype(str), format="%Y%m%d", errors="coerce")
+        whole = uniq.astype("int64").astype(str) + ("01" if months else "")
+        parsed = pd.to_datetime(whole, format="%Y%m%d", errors="coerce")
         return (s.map(dict(zip(uniq, parsed, strict=False))), None) if parsed.notna().mean() >= 0.99 else (None, None)
     uniq = pd.Series(values.unique(), dtype=object).astype(str).str.strip()
     head = uniq.head(2000)
@@ -55,6 +61,8 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
         text = uniq.str.replace(r"\s?[년월]\s?", "-", regex=True).str.replace("일", "", regex=False)
     elif head.str.match(_YM).mean() >= 0.95:
         text = uniq.str.replace(r"\s?[년/.]\s?", "-", regex=True).str.replace("월", "", regex=False) + "-01"
+    elif head.str.match(_SHORT_YMD).mean() >= 0.95:
+        text = "20" + uniq.str.strip("'. ").str.replace(r"\.\s?", "-", regex=True)
     elif head.str.match(_DMY).mean() >= 0.95:
         text = uniq
         parts = uniq.str.extract(_DMY).dropna().astype(int)
@@ -181,7 +189,7 @@ def _quality(col: dict[str, Any], s: pd.Series, values: pd.Series, n: int) -> No
         counts = values.astype(str).value_counts()
         col["top"] = [[str(k)[:60], int(v)] for k, v in counts.head(10).items()]
         if col["role"] == "input" and col["kind"] == "category" and col["n_unique"] <= 5000:
-            squashed = pd.Series(counts.index).str.lower().str.replace(r"[\s_\-.]", "", regex=True)
+            squashed = pd.Series(counts.index).str.lower().str.replace(r"[\s_.]|(?<=\w)-(?=\w)", "", regex=True)
             dup = squashed[squashed.duplicated(keep=False)]
             if len(dup):
                 sample = [str(v) for v in counts.index[(squashed == dup.iloc[0]).to_numpy()]][:3]
@@ -199,8 +207,12 @@ def _quality(col: dict[str, Any], s: pd.Series, values: pd.Series, n: int) -> No
 def _sentinels(values: pd.Series) -> list[float]:
     """무응답 코드로 보이는 값 — 9·99·999 처럼 끝에 홀로 떨어져 있고 1% 이상 나오는 정수."""
     uniq = np.sort(values.unique().astype(float))
-    if len(uniq) <= 3:
+    if len(uniq) < 3:
         return []
+    if len(uniq) == 3:  # 0·1·9, 1·2·9 처럼 예/아니오 옆의 9 만 무응답으로 의심한다
+        two = [v for v in uniq if abs(v) not in _SENTINELS]
+        if two not in ([0, 1], [1, 2]):
+            return []
     out = []
     if uniq[-1] in _SENTINELS and uniq[-1] - uniq[-2] >= 2 and (values == uniq[-1]).mean() >= 0.01:
         out.append(float(uniq[-1]))

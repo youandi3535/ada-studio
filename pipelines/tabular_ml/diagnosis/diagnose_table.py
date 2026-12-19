@@ -17,8 +17,23 @@ import pandas as pd
 
 from ada.security.pii_masking import mask_text
 from pipelines.tabular_ml.diagnosis import row_checks
-from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_rows, clean_values, drop_copies
-from pipelines.tabular_ml.diagnosis.column_checks import describe_columns, has_decimals
+from pipelines.tabular_ml.diagnosis.analysis_type_checks import (
+    ask_only_ids,
+    ask_purpose,
+    ask_survival,
+    ask_wide_series,
+    find_odd_inputs,
+)
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_rows, clean_values, drop_copies, fill_down
+from pipelines.tabular_ml.diagnosis.column_checks import describe_columns
+from pipelines.tabular_ml.diagnosis.diagnosis_report import (
+    PURPOSE,
+    TABLE,
+    TARGET,
+    UNKNOWN,
+    DiagnosisReport,
+    names_of,
+)
 from pipelines.tabular_ml.diagnosis.target_checks import (
     MIN_PER_CLASS,
     MIN_ROWS,
@@ -28,74 +43,15 @@ from pipelines.tabular_ml.diagnosis.target_checks import (
     target_problem,
     target_type,
 )
+from pipelines.tabular_ml.diagnosis.target_meaning import (
+    apply_target_rule,
+    ask_target_meaning,
+    can_mean_absence,
+    notice_target,
+)
 
 VERDICT_LABEL = {"pass": "통과", "caution": "주의", "hold": "보류", "reject": "거절"}
-UNKNOWN = "unknown"
-
-
-class _Report:
-    """찾은 것과 물어볼 것을 모은다."""
-
-    def __init__(self, answers: dict[str, Any]) -> None:
-        self.answers = answers
-        self.findings: list[dict[str, Any]] = []
-        self.questions: list[dict[str, Any]] = []
-        self.assumptions: list[str] = []
-        self.holds: list[str] = []
-        self.rejects: list[str] = []
-
-    def find(self, step: int, code: str, level: str, text: str, fix: str = "", columns: Iterable[str] = ()) -> None:
-        """level: info | caution | strong | hold | reject."""
-        self.findings.append(
-            {"step": step, "code": code, "level": level, "text": text, "fix": fix, "columns": [str(c) for c in columns]}
-        )
-        if level == "reject":
-            self.rejects.append(text)
-
-    def ask(
-        self,
-        qid: str,
-        title: str,
-        why: str,
-        options: list[tuple[str, str]],
-        *,
-        blocking: bool,
-        default: Any = None,
-        kind: str = "single",
-        unknown_ok: str | None = None,
-        assumed: str = "",
-        by_target: bool = False,
-        group: str = "",
-        column: str = "",
-        reason: str = "",
-    ) -> Any:
-        """질문을 등록하고 지금 답(없으면 기본값)을 돌려준다.
-
-        blocking 질문은 답이 없거나 '모름'이면 보류다. unknown_ok 를 주면 '모름'일 때 그 가정으로 진행하고 기록한다.
-        assumed: 사람이 손대지 않으면 기본값으로 진행하며 남길 가정. 화면은 이런 기본값을 사람의 답으로 보내지 않는다.
-        by_target: 예측할 열에 달린 질문이라, 예측할 열이 바뀌면 다시 묻는다.
-        group·column·reason: 화면이 같은 종류의 질문을 한 쪽에 모아 열 이름과 이유만 짧게 보일 때 쓴다.
-        """
-        values = [v for v, _ in options]
-        raw = self.answers.get(qid)
-        if kind == "multi":
-            answer = [v for v in raw if v in values] if isinstance(raw, list) else None
-        else:
-            answer = raw if raw in values else None
-        self.questions.append(
-            {
-                "id": qid, "title": title, "why": why, "kind": kind, "blocking": blocking, "default": default,
-                "options": [{"value": v, "label": label} for v, label in options], "answer": answer,
-                "assumed": assumed, "by_target": by_target, "group": group, "column": column, "reason": reason,
-            }
-        )  # fmt: skip
-        if answer == UNKNOWN and unknown_ok:
-            self.assumptions.append(f"{title} → 모름. {unknown_ok}")
-        elif blocking and answer in (None, UNKNOWN):
-            self.holds.append(title)
-        elif answer is None and assumed:
-            self.assumptions.append(assumed)
-        return answer if answer is not None else default
+NO_TARGET = "__none__"  # '맞힐 열이 없습니다' 라는 답
 
 
 def diagnose(
@@ -108,6 +64,8 @@ def diagnose(
     extra_questions: Iterable[dict[str, Any]] = (),
     extra_cautions: Iterable[dict[str, Any]] = (),
     understanding: str = "",
+    purpose: str = "",
+    analysis: str = "",
     agent_done: bool = True,
     memo: dict[Any, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -115,11 +73,16 @@ def diagnose(
 
     extra_questions: 에이전트가 사람에게 묻기로 한 것 {"column", "doubt", "why"}. doubt 는 ``DOUBTS`` 의 키.
     understanding: 에이전트가 이해한 자료 설명. 사람이 맞는지 확인한다.
+    purpose: 사용자가 적은 분석 목적. analysis: 에이전트가 본 분석 종류(``OTHER_ANALYSIS`` 의 키 또는 predict).
     """
-    r = _Report(dict(answers or {}))
+    r = DiagnosisReport(dict(answers or {}))
+    _ask_table(r, info)
+    if r.holds:  # 어느 표인지 정해지기 전에는 나머지를 봐도 소용이 없다
+        return _waiting_for_table(r, df, info)
     pii = _ask_names(r, df, dict(pii or {}))
-    plan: dict[str, Any] = {"sheet": info.get("sheet")}
+    plan: dict[str, Any] = {"sheet": info.get("sheet"), "source_column": info.get("source_column")}
     _step_read(r, info)
+    ask_purpose(r, purpose, analysis, target_by_person=bool(target or r.answers.get("target")))
 
     # ② 표 구조 — 합계·설명 줄
     rows_raw = len(df)
@@ -127,6 +90,8 @@ def diagnose(
     table = clean_rows(df, info, plan)
     if info.get("note_rows"):
         r.find(2, "note_rows", "info", f"표 아래 설명 줄 {len(info['note_rows'])}개를 뺐습니다.")
+    _ask_fill_down(r, table, plan)
+    table = fill_down(table, plan)
 
     # ④ 열 이해 (날짜 순서·무응답 코드·단위는 답에 따라 다시 해석)
     work, columns = describe_columns(table, info, _date_orders(r))
@@ -149,7 +114,9 @@ def diagnose(
 
     # ② 표 구조 — 복제·대상 반복·격자·연도 열
     basis = work  # 대상 반복을 볼 표 — 복제가 의심되면 하나씩만 남긴 표
-    copies = row_checks.find_copies(work, [c["name"] for c in columns if c["role"] not in ("id", "unusable")])
+    copies = row_checks.find_copies(
+        work, [c["name"] for c in columns if c["role"] not in ("id", "unusable") and c["name"] != plan["source_column"]]
+    )
     if copies:
         choice = r.ask(
             "copies",
@@ -190,13 +157,32 @@ def diagnose(
         c["name"] for c in columns
         if c["role"] == "input" and c["name"] not in pii and target_problem(work[c["name"]]) is None
     ]  # fmt: skip
+    # 값이 한 가지뿐이거나 날짜여도, 빈칸이 '아니오'라는 뜻이면 적혀 있는지를 맞힐 수 있다
+    can_be_target += [
+        c["name"] for c in columns
+        if c["name"] not in can_be_target and c["name"] not in pii and c["role"] in ("input", "constant", "date")
+        and can_mean_absence(work[c["name"]])
+    ]  # fmt: skip
     wanted = r.answers.get("target") or target
     aim = wanted if wanted in by_name else guess_target(columns, [c for c in can_be_target if c not in plan["exclude"]])
+    if wanted == NO_TARGET:
+        aim = None
     late: dict[str, str] = {}  # 에이전트가 '예측할 때는 모르는 값'으로 본 열과 이유
     for q in extra_questions:
         _ask_extra(r, q, plan, by_name, aim, late)
     usable = [c for c in can_be_target if c not in plan["exclude"]]
     chosen = _ask_target(r, columns, usable, wanted)
+    kind = None
+    if chosen in usable and n >= MIN_ROWS:
+        coded = chosen in (plan.get("missing_codes") or {})  # 9 는 무응답이라고 이미 답했다
+        rule, kind = ask_target_meaning(r, work[chosen], chosen, target_type(work[chosen]), known_blank=coded)
+        plan["target_rule"] = rule
+        if rule:
+            same = basis is work
+            work = work.assign(**{chosen: apply_target_rule(work[chosen], rule)})
+            basis = work if same else basis.assign(**{chosen: apply_target_rule(basis[chosen], rule)})
+        ask_survival(r, work, columns, chosen)
+    ask_wide_series(r, columns, chosen, plan)
 
     inputs = [
         c["name"] for c in columns
@@ -209,7 +195,7 @@ def diagnose(
         )
     if not inputs:
         r.find(8, "no_inputs", "reject", "예측에 쓸 수 있는 열이 하나도 없습니다(빈 열·한 값뿐인 열·번호 열 제외).")
-    if not usable and n >= MIN_ROWS:  # 행이 모자라면 그 이유 하나만 말한다
+    if not usable and n >= MIN_ROWS and wanted != NO_TARGET:  # 행이 모자라면 그 이유 하나만 말한다
         r.find(
             8,
             "no_target",
@@ -218,11 +204,14 @@ def diagnose(
             "정답이 든 열을 넣어 다시 올려 주세요.",
         )
 
-    _ask_row_unit(r, basis, columns, chosen, plan)
+    only_ids = bool(chosen) and ask_only_ids(r, columns, inputs)
+    if not only_ids or r.answers.get("only_ids") == "go":
+        _ask_row_unit(r, basis, columns, chosen, plan)
+    find_odd_inputs(r, work, columns, inputs)
     _quality_findings(r, columns)
     result = None
-    if chosen and chosen in by_name and n >= MIN_ROWS:
-        inputs, result = _step_target(r, work, columns, chosen, inputs, plan, memo, late)
+    if kind:
+        inputs, result = _step_target(r, work, columns, chosen, kind, inputs, plan, memo, late)
     if n >= MIN_ROWS:
         ratio = 50 if result and result["type"] == "regression" else 10
         if n < 500:
@@ -242,6 +231,7 @@ def diagnose(
     if not agent_done:
         r.holds.append("AI 진단을 마치지 못했습니다. 1단계는 AI 진단을 꼭 거쳐야 합니다.")
 
+    _offer_other_table(r, info)
     plan["target"] = chosen
     plan["exclude"] = sorted({*plan["exclude"], *(c for c in pii if c != chosen and c in by_name)})
     level = (
@@ -258,11 +248,8 @@ def diagnose(
         c.pop("read", None)
     return {
         "verdict": {"level": level, "label": VERDICT_LABEL[level], "reasons": r.rejects or r.holds},
-        "table": {
-            "rows": n, "cols": len(columns), "rows_raw": rows_raw, "format": info.get("format"),
-            "encoding": info.get("encoding"), "delimiter": info.get("delimiter"), "header_row": info.get("header_row"),
-            "sheet": info.get("sheet"), "sheets": info.get("sheets") or [],
-        },
+        "stopped_by_answer": bool(r.stops) and level == "hold",
+        "table": _table_facts(info, n, len(columns), rows_raw),
         "columns": columns,
         "target": result or ({"name": chosen} if chosen else None),
         "target_options": usable,
@@ -279,28 +266,108 @@ def diagnose(
 # ---------------------------------------------------------------------------
 # 단계별
 # ---------------------------------------------------------------------------
-def _step_read(r: _Report, info: dict[str, Any]) -> None:
+def _table_facts(info: dict[str, Any], rows: int, cols: int, rows_raw: int) -> dict[str, Any]:
+    return {
+        "rows": rows, "cols": cols, "rows_raw": rows_raw, "format": info.get("format"),
+        "encoding": info.get("encoding"), "delimiter": info.get("delimiter"), "header_row": info.get("header_row"),
+        "sheet": info.get("sheet"), "sheets": info.get("sheets") or [],
+    }  # fmt: skip
+
+
+def _ask_table(r: DiagnosisReport, info: dict[str, Any]) -> None:
+    """① 파일에 표가 여럿이거나 모양을 바꿔야 하면 어느 표를 분석할지 묻는다."""
+    tables, question = info.get("tables") or [], info.get("table_question") or {}
+    if len(tables) < 2:
+        return
+    options = [
+        (t["name"], f"{t['name']} ({t['rows']:,}행 x {t['cols']:,}열{', 숨긴 시트' if t.get('hidden') else ''})")
+        for t in tables
+    ]
+    r.ask("sheet", "어느 표를 분석할까요?", question.get("why", ""), options, blocking=bool(question.get("must")),
+          default=question.get("default"), phase=TABLE)  # fmt: skip
+
+
+def _waiting_for_table(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any]) -> dict[str, Any]:
+    """어느 표인지 답을 기다리는 동안의 진단 — 다른 계산은 하지 않는다."""
+    return {
+        "verdict": {"level": "hold", "label": VERDICT_LABEL["hold"], "reasons": r.holds},
+        "stopped_by_answer": False, "waiting_table": True, "table": _table_facts(info, len(df), df.shape[1], len(df)),
+        "columns": [], "target": None, "target_options": [], "inputs": [], "findings": r.findings,
+        "questions": r.questions, "pii": {}, "answers": {}, "assumptions": [],
+        "plan": {"sheet": info.get("sheet"), "target": None, "exclude": [], "id_columns": []},
+    }  # fmt: skip
+
+
+def _offer_other_table(r: DiagnosisReport, info: dict[str, Any]) -> None:
+    """고른 표는 분석할 수 없어도 파일에 다른 표가 있으면, 거절하지 않고 다시 고르게 한다."""
+    others = [t for t in info.get("tables") or [] if t["name"] != info.get("sheet") and t["rows"] >= MIN_ROWS]
+    question = next((q for q in r.questions if q["id"] == "sheet"), None)
+    if not r.rejects or not others or question is None:
+        return
+    reason = f"'{info.get('sheet')}' 표로는 분석할 수 없습니다: {r.rejects[0]}"
+    default = question["default"] if question["default"] != info.get("sheet") else None
+    question.update(answer=None, blocking=True, default=default, why=f"{reason} 다른 표를 골라 주세요.")
+    r.questions[:] = [question]
+    r.holds[:] = [reason]
+    r.rejects.clear()
+    r.stops.clear()
+
+
+def _ask_fill_down(r: DiagnosisReport, table: pd.DataFrame, plan: dict[str, Any]) -> None:
+    columns = row_checks.find_fill_down(table)
+    if not columns:
+        return
+    answer = r.ask(
+        f"fill:{columns[0]}", f"'{columns[0]}' 의 빈칸은 바로 위 칸과 같은 값인가요?",
+        f"{names_of(columns)} 이(가) 묶음의 첫 줄에만 적혀 있습니다. 합친 칸을 풀면 이렇게 됩니다.",
+        [("yes", "네, 위 칸과 같습니다 — 채워서 분석합니다"),
+         ("no", "아니요, 정말 빈 값입니다"),
+         (UNKNOWN, "모름")],
+        blocking=True, default="yes", phase=PURPOSE, unknown_ok="빈 값 그대로 두고 진행합니다.",
+    )  # fmt: skip
+    if answer == "yes":
+        plan["fill_down"] = columns
+
+
+def _step_read(r: DiagnosisReport, info: dict[str, Any]) -> None:
     """① 읽기 — 해석한 내역을 공개한다."""
-    sheets = [s for s in info.get("sheets") or [] if s["rows"] > 1 and s["cols"] > 1]
-    if len(sheets) > 1:
-        size = sorted((s["rows"] * s["cols"] for s in sheets), reverse=True)
-        r.ask(
-            "sheet",
-            "어느 시트를 분석할까요?",
-            f"시트가 {len(sheets)}개 있습니다. 지금은 가장 큰 '{info.get('sheet')}' 시트를 읽었습니다.",
-            [(s["name"], f"{s['name']} ({s['rows']:,}행 x {s['cols']}열)") for s in sheets],
-            blocking=size[1] >= 0.2 * size[0],
-            default=info.get("sheet"),
-        )
+    if info.get("joined"):
+        r.find(
+            1, "joined", "info",
+            f"같은 모양의 표 {len(info['joined'])}개를 이어 붙이고, 어느 표에서 왔는지를 "
+            f"'{info.get('source_column')}' 열에 적었습니다.",
+        )  # fmt: skip
+    if info.get("reshaped"):
+        rows, cols = info["reshaped"]
+        r.find(1, "reshaped", "info", f"{rows:,}행 x {cols:,}열이던 표의 모양을 바꿔 읽었습니다({info.get('sheet')}).")
+    if info.get("two_row_header"):
+        r.find(1, "two_row_header", "info", "두 줄로 적힌 제목을 한 이름으로 합쳤습니다(예: 2023년 매출).")
+    if info.get("repeated_headers"):
+        r.find(1, "repeated_header", "info", f"자료 중간에 다시 나온 제목 줄 {info['repeated_headers']}개를 뺐습니다.")
+    hidden = [f"숨긴 줄 {info['hidden_rows']:,}개"] if info.get("hidden_rows") else []
+    hidden += ["숨긴 시트"] if info.get("hidden_sheet") else []
+    if hidden:
+        r.find(
+            1, "hidden_cells", "caution", f"엑셀에서 {', '.join(hidden)}도 함께 읽었습니다.",
+            "쓰지 않을 자료라면 지우고 다시 올려 주세요.",
+        )  # fmt: skip
+    if info.get("side_by_side"):
+        r.find(
+            2, "side_by_side", "caution",
+            "빈 열을 사이에 둔 양쪽을 한 표로 읽었습니다. 같은 줄이 서로 다른 대상이면 결과가 틀립니다.",
+            "서로 다른 표라면 시트를 나눠 다시 올려 주세요.",
+        )  # fmt: skip
+    if info.get("long_table"):
+        r.find(
+            2, "long_table", "caution",
+            "항목 이름이 한 열에 세로로 적힌 표입니다. 한 행이 한 대상이 아니라 '대상 하나의 항목 하나'입니다.",
+            "대상마다 한 행이 되도록 항목을 열로 펼쳐(피벗) 다시 올리면 대상 단위로 분석할 수 있습니다.",
+        )  # fmt: skip
     if info.get("truncated"):
         r.find(1, "truncated", "strong", info["truncated"], "원본에서 다시 내려받거나 CSV 로 저장해 올려 주세요.")
-    if len(info.get("members") or []) > 1:
-        r.find(
-            1,
-            "members",
-            "caution",
-            f"압축 파일 안의 표 {len(info['members'])}개 중 가장 큰 '{info['member']}'만 읽었습니다.",
-        )
+    if info.get("skipped_members"):
+        names = names_of(info["skipped_members"], 3)
+        r.find(1, "members", "caution", f"압축 파일 안에서 표로 읽지 못했거나 너무 커서 건너뛴 파일: {names}")
     if info.get("ragged_rows"):
         r.find(
             1,
@@ -359,6 +426,7 @@ def _step_read(r: _Report, info: dict[str, Any]) -> None:
     for code, level, text in (
         ("hidden_missing", "info", "빈 값 표시('-', 'NA' 등)를 빈 값으로 읽었습니다"),
         ("maybe_missing", "caution", "'없음·모름' 같은 글자를 빈 값이 아닌 실제 값으로 두었습니다"),
+        ("open_date", "info", "9999-12-31 은 '아직 끝나지 않음' 표시로 보고 빈 값으로 읽었습니다"),
         ("thousands", "info", "쉼표가 든 숫자(1,234)를 숫자로 읽었습니다"),
         ("unit", "info", "같은 단위가 붙은 값에서 단위를 떼고 숫자로 읽었습니다"),
         ("decimal_comma", "caution", "쉼표를 소수점으로 읽었습니다(3,14 → 3.14)"),
@@ -370,10 +438,10 @@ def _step_read(r: _Report, info: dict[str, Any]) -> None:
     ):
         cols = [c for c, note in notes.items() if note.get(code)]
         if cols:
-            r.find(1, code, level, f"{text}: {_names(cols)}", columns=cols)
+            r.find(1, code, level, f"{text}: {names_of(cols)}", columns=cols)
 
 
-def _ask_totals(r: _Report, df: pd.DataFrame, info: dict[str, Any], plan: dict[str, Any]) -> None:
+def _ask_totals(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any], plan: dict[str, Any]) -> None:
     options = [
         ("drop", "합계 행입니다 — 빼고 분석합니다"),
         ("keep", "실제 자료입니다 — 그대로 둡니다"),
@@ -383,7 +451,7 @@ def _ask_totals(r: _Report, df: pd.DataFrame, info: dict[str, Any], plan: dict[s
     if total:
         answer = r.ask(
             "total_rows", "합계로 보이는 행을 뺄까요?",
-            f"'합계·소계·total' 이 적힌 행이 {len(total)}개 있습니다. 섞여 있으면 같은 값을 두 번 세게 됩니다.",
+            f"합계·소계·평균으로 보이는 행이 {len(total)}개 있습니다. 섞여 있으면 같은 값을 두 번 세게 됩니다.",
             options, blocking=True, default="drop",
         )  # fmt: skip
         plan["drop_totals"] = answer != "keep"
@@ -401,11 +469,11 @@ def _ask_totals(r: _Report, df: pd.DataFrame, info: dict[str, Any], plan: dict[s
         r.find(2, "hidden_totals", "info", f"앞 행들의 합과 같은 행이 {len(hidden)}개 있습니다.")
 
 
-def _date_orders(r: _Report) -> dict[str, str]:
+def _date_orders(r: DiagnosisReport) -> dict[str, str]:
     return {k.split(":", 1)[1]: v for k, v in r.answers.items() if k.startswith("dateorder:") and v in ("mdy", "dmy")}
 
 
-def _ask_names(r: _Report, df: pd.DataFrame, pii: dict[str, str]) -> dict[str, str]:
+def _ask_names(r: DiagnosisReport, df: pd.DataFrame, pii: dict[str, str]) -> dict[str, str]:
     """몇 가지 값만 반복되는 '이름·주소' 열은 분류 값일 수도 있다 — 기본은 가리고 빼되, 사람이 되돌릴 수 있게 한다."""
     kept = {}
     for name, kind in pii.items():
@@ -426,7 +494,7 @@ def _ask_names(r: _Report, df: pd.DataFrame, pii: dict[str, str]) -> dict[str, s
     return kept
 
 
-def _ask_columns(r: _Report, columns: list[dict[str, Any]], plan: dict[str, Any]) -> None:
+def _ask_columns(r: DiagnosisReport, columns: list[dict[str, Any]], plan: dict[str, Any]) -> None:
     """날짜 순서·섞인 단위·무응답 코드."""
     exclude: set[str] = set()
     missing: dict[str, list[float]] = {}
@@ -438,7 +506,7 @@ def _ask_columns(r: _Report, columns: list[dict[str, Any]], plan: dict[str, Any]
         if len(names) > 3:
             answer = r.ask(
                 f"codes:{v:g}", f"열 {len(names)}개에 나오는 {v:g} 은(는) 실제 값인가요, '무응답' 표시인가요?",
-                f"{_names(names)} 에서 다른 값과 떨어져 {v:g} "
+                f"{names_of(names)} 에서 다른 값과 떨어져 {v:g} "
                 "만 반복됩니다. 무응답인데 숫자로 쓰면 평균과 관계가 틀어집니다.",
                 [("missing", "모두 무응답·해당 없음 표시입니다"), ("real", "모두 실제 값입니다"), (UNKNOWN, "모름")],
                 blocking=True, unknown_ok="빈 값으로 보고 진행합니다.",
@@ -494,41 +562,56 @@ def _ask_columns(r: _Report, columns: list[dict[str, Any]], plan: dict[str, Any]
     plan.update(exclude=exclude, missing_codes=missing, date_order=_date_orders(r))
 
 
-def _ask_target(r: _Report, columns: list[dict[str, Any]], usable: list[str], wanted: str | None) -> str | None:
+def _ask_target(r: DiagnosisReport, columns: list[dict[str, Any]], usable: list[str], wanted: str | None) -> str | None:
     """예측할 열을 정한다. 못 정하거나 쓸 수 없는 열이면 사람에게 묻는다."""
     names = {c["name"] for c in columns}
-    picked = wanted if wanted in names else guess_target(columns, usable)
-    options = [(c, c) for c in usable]
+    none = wanted == NO_TARGET
+    picked = None if none else wanted if wanted in names else guess_target(columns, usable)
+    by_blank = {c["name"] for c in columns if c["role"] in ("constant", "date")}
+    options = [(c, f"{c} (적혀 있는지 맞히기)" if c in by_blank else c) for c in usable]
+    options.append((NO_TARGET, "맞힐 열이 없습니다 (비슷한 것끼리 묶기·이상한 것 찾기)"))
     if picked and picked not in usable:
         options.insert(0, (picked, f"{picked} (지금은 쓸 수 없음)"))
     if usable:
-        r.answers["target"] = r.answers.get("target") if r.answers.get("target") in names else None
-        good = picked in usable
+        r.answers["target"] = r.answers.get("target") if r.answers.get("target") in {*names, NO_TARGET} else None
+        good = picked in usable or none
         r.ask(
             "target", "무엇을 예측할까요?",
             "이 열의 값을 나머지 열로 맞히는 것이 분석의 목표가 됩니다."
             if good else "예측할 열을 확실히 정하지 못했습니다. 직접 골라 주세요." if not picked
             else f"'{picked}' 은(는) 예측할 값으로 쓸 수 없습니다. 다른 열을 골라 주세요.",
-            options, blocking=not good, default=picked if good else None, kind="target",
+            options, blocking=not good, default=picked if picked in usable else None, kind="target",
         )  # fmt: skip
         if not good:
             r.questions[-1]["answer"] = None  # 쓸 수 없는 열을 고른 답은 답으로 치지 않고 다시 묻는다
             if "무엇을 예측할까요?" not in r.holds:
                 r.holds.append("무엇을 예측할까요?")
+    if none:
+        r.stop(
+            "맞힐 열이 없는 분석(비슷한 것끼리 묶기·이상한 것 찾기)은 아직 할 수 없습니다. "
+            "맞힐 값이 든 열을 고르거나, 정답을 적은 열을 넣어 다시 올려 주세요."
+        )
     return picked
 
 
 def _ask_row_unit(
-    r: _Report, work: pd.DataFrame, columns: list[dict[str, Any]], target: str | None, plan: dict[str, Any]
+    r: DiagnosisReport, work: pd.DataFrame, columns: list[dict[str, Any]], target: str | None, plan: dict[str, Any]
 ) -> None:
     """한 행의 뜻 — 대상 반복, 집계표, 펼쳐진 연도."""
     role = {c["name"]: c for c in columns}
-    entities = row_checks.find_entities(work, columns, target)
-    hidden = None if entities else row_checks.find_hidden_entity(work, columns, target)
+    entities = row_checks.find_entities(work, columns, target, (plan.get("fill_down") or [])[:1])
+    timed = _ask_time(r, work, columns, target, plan)
+    if timed is not None:  # 시간 기록의 대상은 이미 안다 — 정답이 대상마다 하나뿐일 때만 어떻게 쓰는지 더 묻는다
+        entities = [
+            e for e in entities
+            if e["column"] not in timed and not (timed and (work.groupby(timed)[e["column"]].nunique() <= 1).all())
+            or target and _fixed_per(work, e["column"], target)
+        ]  # fmt: skip
+    hidden = None if entities or timed is not None else row_checks.find_hidden_entity(work, columns, target)
     if hidden:
         r.find(
             2, "hidden_entity", "strong",
-            f"{_names(hidden['columns'])} 값이 몇 행씩 함께 "
+            f"{names_of(hidden['columns'])} 값이 몇 행씩 함께 "
             f"이어집니다({hidden['runs']:,}묶음). 같은 대상을 여러 번 적은 기록일 수 있습니다.",
             columns=hidden["columns"],
         )  # fmt: skip
@@ -541,7 +624,7 @@ def _ask_row_unit(
             blocking=True,
         )  # fmt: skip
         if answer == "repeated":
-            r.holds.append("대상을 구별하는 번호 열을 넣어 다시 올려 주세요.")
+            r.stop("대상을 구별하는 번호 열을 넣어 다시 올려 주세요.")
     for e in entities:
         name, count = e["column"], e["count"]
         r.find(
@@ -559,13 +642,13 @@ def _ask_row_unit(
             [
                 ("group", "소속이나 분류입니다 (지점·지역·제품군 등)"),
                 ("new", "기록이 반복되는 대상이고, 처음 보는 대상을 예측합니다"),
-                ("same", "기록이 반복되는 대상이고, 이미 아는 대상의 앞날을 예측합니다"),
+                ("same", "기록이 반복되는 대상이고, 이미 아는 대상의 다른 기록을 예측합니다"),
                 (UNKNOWN, "모름"),
             ],
             blocking=e["sure"], default=None if e["sure"] else "group",
             assumed=f"'{name}' 은(는) 소속이나 분류로 보았습니다.",
         )  # fmt: skip
-        if target and (work.groupby(name)[target].nunique() <= 1).mean() >= 0.99:
+        if target and _fixed_per(work, name, target):
             r.find(
                 7, "target_per_entity", "strong",
                 f"'{target}' 값이 '{name}' 마다 하나로 "
@@ -573,6 +656,8 @@ def _ask_row_unit(
             )  # fmt: skip
         if answer in ("new", "same"):
             plan["group_column"], plan["group_purpose"] = name, answer
+        elif answer == "group" and plan.get("group_column") == name:  # 시간 기록의 대상으로 보았지만 소속이라고 답했다
+            plan["group_column"] = plan["group_purpose"] = None
         if answer == "new":
             small = count < MIN_ROWS
             if (
@@ -585,7 +670,7 @@ def _ask_row_unit(
                 small = int((per_class >= MIN_PER_CLASS).sum()) < 2
             if small:
                 text = f"서로 다른 '{name}' 이(가) {count:,}개라, 처음 보는 대상을 예측하기에 부족합니다."
-                r.holds.append(text)
+                r.stop(text)
                 r.find(
                     2,
                     "entity_few",
@@ -594,13 +679,13 @@ def _ask_row_unit(
                     f"대상을 {MIN_ROWS}개 이상, 종류마다 {MIN_PER_CLASS}개 이상 모아 주세요.",
                     [name],
                 )
-    grid = row_checks.find_grid(work, columns, target)
-    if grid:
+    grid = None if timed is not None else row_checks.find_grid(work, columns, target)
+    if grid and not {e["column"] for e in entities} & set(grid):
         answer = r.ask(
-            "grid", f"'{grid[0]}' x '{grid[1]}' 로 정리한 집계표인가요?",
-            "두 항목의 모든 조합이 한 번씩만 나옵니다. 합계·평균을 모은 표라면 개별 건의 예측에는 쓸 수 없습니다.",
+            "grid", f"{' x '.join(grid)} 로 정리한 집계표인가요?",
+            "항목들의 조합이 한 번씩만 나옵니다. 합계·평균을 모은 표라면 개별 건의 예측에는 쓸 수 없습니다.",
             [
-                ("unit", "집계 단위 그대로 예측합니다 (예: 지역·월 매출 예측)"),
+                ("unit", "집계 단위 그대로 예측합니다 (예: 지역·제품마다의 매출)"),
                 ("records", "집계표가 아니라 실제 기록입니다"),
                 (UNKNOWN, "모름"),
             ],
@@ -610,24 +695,52 @@ def _ask_row_unit(
             2,
             "grid",
             "caution" if answer != "records" else "info",
-            f"'{grid[0]}' 과 '{grid[1]}' 의 모든 조합이 한 번씩 나옵니다.",
+            f"{names_of(grid)} 의 조합이 한 번씩만 나옵니다.",
+            columns=grid,
         )
-    years = row_checks.find_year_columns(columns)
-    if years:
-        answer = r.ask(
-            "wide_years", "연도가 열로 펼쳐져 있습니다. 이대로 분석할까요?",
-            f"{_names(years)} 열은 같은 값을 해마다 적은 것으로 보입니다.",
-            [("keep", "네, 지난 연도들로 다른 열을 예측합니다"),
-             ("reshape", "아니요, 한 행에 한 해씩 바꿔 다시 올리겠습니다"),
-             (UNKNOWN, "모름")],
-            blocking=True,
-        )  # fmt: skip
-        r.find(2, "wide_years", "caution", f"연도가 열로 펼쳐져 있습니다({_names(years)}).")
-        if answer == "reshape":
-            r.holds.append("연도 열을 행으로 바꿔 다시 올려 주세요.")
 
 
-def _quality_findings(r: _Report, columns: list[dict[str, Any]]) -> None:
+def _fixed_per(work: pd.DataFrame, name: str, target: str) -> bool:
+    """정답이 대상마다 하나로 정해져 있는지."""
+    return bool((work.groupby(name)[target].nunique() <= 1).mean() >= 0.99)
+
+
+def _ask_time(
+    r: DiagnosisReport, work: pd.DataFrame, columns: list[dict[str, Any]], target: str | None, plan: dict[str, Any]
+) -> list[str] | None:
+    """시간 순서로 이어진 기록인지 묻는다. 기록이면 대상 열들(하나뿐인 흐름이면 빈 목록), 아니면 None."""
+    found = row_checks.find_time_rows(work, columns, target)
+    if not found:
+        return None
+    times, owner = found["time"], found["owner"]
+    what = f"{names_of(owner)} 마다 {names_of(times)} 순서로" if owner else f"{names_of(times)} 순서로"
+    r.find(
+        2, "time_order", "caution",
+        f"{what} 이어진 기록입니다. 무작위로 나눠 평가하면 앞뒤 시점을 보고 맞혀 점수가 부풀 수 있습니다.",
+        columns=[*owner, *times],
+    )  # fmt: skip
+    plan["time_column"] = times[0]
+    if owner:
+        plan["group_column"], plan["group_purpose"] = owner[0], "same"
+        if target and _fixed_per(work, owner[0], target):
+            return owner  # 정답이 대상마다 하나라 앞날을 묻는 문제가 아니다 — 대상을 어떻게 쓰는지만 묻는다
+    answer = r.ask(
+        "row_time", "시간 순서로 이어진 기록입니다. 무엇을 맞히려고 하나요?",
+        f"한 행이 {what} 적은 한 시점입니다.",
+        [("same_time", "정답이 각 행에 적혀 있습니다 — 그 행의 다른 값으로 맞힙니다"),
+         ("future", "아직 적히지 않은 다음 시점의 값을 만들어야 합니다 (다음 달 매출 등)"),
+         (UNKNOWN, "모름")],
+        blocking=True, unknown_ok="각 행에 적힌 정답을 그 행의 다른 값으로 맞히는 것으로 보고 진행합니다.",
+    )  # fmt: skip
+    if answer == "future":
+        r.stop(
+            "앞날의 값을 이어서 만드는 시계열 예측은 아직 할 수 없습니다. '다음 달 값'처럼 맞힐 값을 각 행에 "
+            "열로 적어 다시 올리면 분석할 수 있습니다."
+        )
+    return owner
+
+
+def _quality_findings(r: DiagnosisReport, columns: list[dict[str, Any]]) -> None:
     """⑤ 품질 — 같은 문제끼리 묶어 한 줄로."""
     labels = {
         "empty": ("info", "값이 하나도 없는 열은 쓰지 않습니다"),
@@ -649,14 +762,15 @@ def _quality_findings(r: _Report, columns: list[dict[str, Any]]) -> None:
             hits.setdefault(issue["code"], []).append(c["name"])
     for code, (level, text) in labels.items():
         if code in hits:
-            r.find(5, code, level, f"{text}: {_names(hits[code])}", columns=hits[code])
+            r.find(5, code, level, f"{text}: {names_of(hits[code])}", columns=hits[code])
 
 
 def _step_target(
-    r: _Report,
+    r: DiagnosisReport,
     work: pd.DataFrame,
     columns: list[dict[str, Any]],
     target: str,
+    kind: str,
     inputs: list[str],
     plan: dict[str, Any],
     memo: dict[Any, dict[str, Any]] | None,
@@ -664,23 +778,8 @@ def _step_target(
 ) -> tuple[list[str], dict[str, Any]]:
     """⑦ 타깃 점검과 누수 질문. (답을 반영한 입력 열, 결과)."""
     ids = [c["name"] for c in columns if c["role"] == "id" and c["name"] != target]
-    guessed = target_type(work[target])
-    y = work[target]
-    # 숫자로 적힌 타깃은 값만으로 종류인지 크기인지 알 수 없다. 정수이고 50가지 이하면 '크기'로 짐작했어도 묻는다
-    few_integers = not has_decimals(y.dropna()) and y.nunique() <= 50
-    if pd.api.types.is_numeric_dtype(y) and y.nunique() > 2 and (guessed == "classification" or few_integers):
-        kind = r.ask(
-            "target_kind", f"'{target}' 의 숫자는 종류인가요, 크기인가요?",
-            "1·2·3 이 등급 이름이면 '종류 맞히기', 많고 적음이면 '숫자 맞히기'로 분석합니다.",
-            [("classification", "종류입니다"), ("regression", "크기입니다")], blocking=False, default=guessed,
-            by_target=True,
-            assumed=f"'{target}' 의 숫자는 {'종류' if guessed == 'classification' else '크기'}로 보았습니다.",
-        )  # fmt: skip
-    else:
-        kind = guessed
-
     kept, drop, out = _ask_leaks(r, work, target, inputs, ids, kind, memo, late)
-    rare = out.pop("rare_all", [])  # 빼는 데는 전부, 화면에는 앞의 몇 개만
+    out.pop("rare_all", None)
     if inputs:
         r.ask(
             "future_cols", "예측하는 시점에는 아직 모르는 열이 더 있나요?",
@@ -690,13 +789,17 @@ def _step_target(
         )  # fmt: skip
     plan["exclude"] |= drop
     if drop:
-        r.find(7, "excluded", "info", f"예측 시점에 알 수 없어 뺀 열: {_names(sorted(drop))}", columns=drop)
+        r.find(7, "excluded", "info", f"예측 시점에 알 수 없어 뺀 열: {names_of(sorted(drop))}", columns=drop)
     if inputs and not kept:
         r.find(8, "no_inputs", "reject", "뺄 열을 빼고 나니 예측에 쓸 열이 없습니다.")
 
     if out["problem"]:
         r.find(7, "target_bad", "strong", f"'{target}': {out['problem']}", columns=[target])
+        if any(q["phase"] == TARGET and q["blocking"] and q["answer"] is None for q in r.questions):
+            return kept, out  # 정답의 뜻을 아직 묻는 중이다
+        r.stop(f"'{target}' 은(는) 예측할 수 없습니다. {out['problem']}")
         return kept, out
+    notice_target(r, work[target], target, kind)
     if out["missing"]:
         r.find(
             7, "target_missing", "info", f"'{target}' 값이 빈 {out['missing']:,}행은 학습에서 뺍니다.", columns=[target]
@@ -709,39 +812,34 @@ def _step_target(
             r.find(
                 7, "small_class", "caution", f"가장 적은 종류가 {smallest}건이라 그 종류의 점수가 흔들릴 수 있습니다."
             )
-        if out["rare_classes"]:
-            answer = r.ask(
-                "rare", f"{MIN_PER_CLASS}건도 안 되는 드문 종류를 어떻게 할까요?",
-                f"{_names(out['rare_classes'])} 은(는) 너무 적어 배우고 확인하기 어렵습니다.",
-                [("drop", "그 행을 빼고 분석합니다"), ("keep", "그대로 둡니다")], blocking=False, default="drop",
-                by_target=True,
-            )  # fmt: skip
-            if answer == "drop":
-                plan["drop_classes"] = rare
     order = out["order"]
     if order["ordered"]:
         by = f"'{order['by']}' 순서" if order["by"] else "행 순서"
-        r.find(
-            7,
-            "time_order",
-            "caution",
-            f"'{target}' 값이 {by}를 따라 이어집니다. 무작위로 나눠 평가하면 점수가 부풀 수 있습니다.",
-        )
-        plan["time_column"] = order["by"]
+        if not plan.get("time_column"):
+            r.find(
+                7,
+                "time_order",
+                "caution",
+                f"'{target}' 값이 {by}를 따라 이어집니다. 무작위로 나눠 평가하면 점수가 부풀 수 있습니다.",
+            )
+            plan["time_column"] = order["by"]
     if order["sorted_by_target"]:
         r.find(7, "sorted", "info", f"행이 '{target}' 값 순서로 정렬돼 있습니다.")
-    if order["few_runs"] is not None:
+    group = plan.get("group_column")
+    if order["few_runs"] is not None and not (
+        group and _fixed_per(work, group, target)
+    ):  # 대상 질문이 같은 것을 묻는다
         answer = r.ask(
             "independent", f"이어진 '{target}' 구간은 각각 별개의 사건인가요?",
             f"같은 값이 한 덩어리로 길게 이어지고, 적은 쪽은 {order['few_runs']}덩어리뿐입니다. "
             f"한 덩어리가 사건 하나라면 배울 사례가 {order['few_runs']}건인 셈입니다.",
             [("rows", "행마다 별개의 사건입니다"), ("runs", "한 덩어리가 사건 하나입니다"), (UNKNOWN, "모름")],
             blocking=order["few_runs_sure"], default=None if order["few_runs_sure"] else "rows",
-            by_target=True, assumed=f"이어진 '{target}' 구간은 행마다 별개의 사건으로 보았습니다.",
+            by_target=True, phase=TARGET, assumed=f"이어진 '{target}' 구간은 행마다 별개의 사건으로 보았습니다.",
         )  # fmt: skip
         r.find(7, "few_runs", "strong", f"'{target}' 값이 {order['few_runs']}덩어리로만 나타납니다.")
         if answer == "runs":
-            r.holds.append(f"사건이 {order['few_runs']}건뿐입니다. 사건을 {MIN_PER_CLASS}건 이상 모아 주세요.")
+            r.stop(f"사건이 {order['few_runs']}건뿐입니다. 사건을 {MIN_PER_CLASS}건 이상 모아 주세요.")
     if out.get("contradictions", 0) >= 0.05:
         r.find(7, "contradiction", "caution", f"입력이 똑같은데 정답이 다른 행이 {out['contradictions']:.0%} 있습니다.")
     if out["linked_ids"]:
@@ -749,7 +847,7 @@ def _step_target(
             7,
             "linked_id",
             "caution",
-            f"번호 열로도 답이 어느 정도 맞습니다: {_names(out['linked_ids'])}. 모은 순서에 답이 섞였을 수 있습니다.",
+            f"번호 열로도 답이 어느 정도 맞습니다: {names_of(out['linked_ids'])}. 모은 순서에 답이 섞였을 수 있습니다.",
         )
     if out.get("too_good"):
         r.find(
@@ -761,7 +859,6 @@ def _step_target(
         )
     if out.get("signal_p", 0) > 0.05:
         r.find(7, "no_signal", "strong", f"지금 열들로는 '{target}' 을(를) 찍는 것보다 낫게 맞히지 못했습니다.")
-    group = plan.get("group_column")
     if group or order["ordered"]:
         r.assumptions.append(
             "학습·평가 단계는 아직 행을 무작위로 나눕니다. 대상이나 "
@@ -771,7 +868,7 @@ def _step_target(
 
 
 def _ask_leaks(
-    r: _Report,
+    r: DiagnosisReport,
     work: pd.DataFrame,
     target: str,
     inputs: list[str],
@@ -799,7 +896,8 @@ def _ask_leaks(
         score, found = look_for_leak(work, c, target, kind)
         seen = f"(이 열만으로 맞힌 정도 {score:.0%})"
         if c in late:
-            ask(c, f"AI 가 본 이유: {late[c]} {seen}", sure=True)
+            # 우연히 나올 만한 점수면 급히 물을 일이 아니다 — 마지막 확인에서 함께 보여 준다
+            ask(c, f"AI 가 본 이유: {late[c]} {seen}", sure=score >= _score_by_chance(work[target], kind))
             r.find(7, "leak_by_meaning", "strong", f"AI 의견: '{c}' 은(는) 결과가 나온 뒤에 적는 값일 수 있습니다. "
                    f"{late[c]}", "예측하는 시점에 알 수 있는 값인지 확인해 주세요.", [c])  # fmt: skip
         else:
@@ -838,7 +936,16 @@ def _ask_leaks(
     return kept, drop, out
 
 
-def _ask_leak(r: _Report, column: str, reason: str, *, sure: bool) -> Any:
+def _score_by_chance(y: pd.Series, kind: str) -> float:
+    """정답과 무관한 열도 우연히 얻는 점수(100번 가운데 99번은 이보다 낮다). 행이 적고 정답이 쏠릴수록 크다."""
+    n = float(y.notna().sum())
+    if kind == "classification" and n:
+        least = float(y.value_counts().min())
+        n = 4 * least * (n - least) / n
+    return min(0.1, 2.3 / max(n, 1.0) ** 0.5)
+
+
+def _ask_leak(r: DiagnosisReport, column: str, reason: str, *, sure: bool) -> Any:
     return r.ask(
         f"leak:{column}", f"'{column}' 은(는) 예측하기 전에 이미 아는 값인가요?",
         f"{reason} 결과가 나온 뒤에 적는 값이면 실제로 예측할 때는 쓸 수 없습니다.",
@@ -854,25 +961,29 @@ def _ask_leak(r: _Report, column: str, reason: str, *, sure: bool) -> Any:
 
 def _formula_text(target: str, formula: dict[str, Any]) -> str:
     how = {"sum": "더하거나 뺀", "product": "곱하거나 나눈", "mixed": "곱하고 더한"}[formula["how"]]
-    return f"'{target}' 은(는) {_names(formula['columns'], 10)} 을(를) {how} 값과 거의 같습니다."
+    return f"'{target}' 은(는) {names_of(formula['columns'], 10)} 을(를) {how} 값과 거의 같습니다."
 
 
-def questions_before_ai(report: dict[str, Any], ask_target: bool) -> list[dict[str, Any]]:
-    """AI 가 조사를 시작하기 전에 답을 받을 질문 — 계산만으로 이미 알고, 답에 따라 조사할 표나 정답이 달라지는 것."""
-    waiting = [
-        q for q in report["questions"]
-        if q["blocking"] and q["answer"] is None and not q["by_target"] and q["id"] != "target"
-    ]  # fmt: skip
-    if any(q["id"] == "sheet" for q in waiting):  # 시트가 바뀌면 나머지 질문도 모두 달라진다
-        return [q for q in waiting if q["id"] == "sheet"]
+def questions_before_ai(report: dict[str, Any], ask_target: bool, target_set: bool = False) -> list[dict[str, Any]]:
+    """AI 가 조사를 시작하기 전에 답을 받을 질문 — 계산만으로 이미 알고, 답에 따라 조사할 표나 정답이 달라지는 것.
+
+    앞 차례의 답이 뒤 차례의 질문을 바꾸므로 한 차례씩만 묻는다. 정답의 뜻은 예측할 열을 사람이 정했을 때만 묻는다.
+    이미 답한 질문도 뒤에 붙여 보내, 화면에서 답을 바꿀 수 있게 한다.
+    """
+    asked = [q for q in report["questions"] if q["blocking"] and q["group"] != "leak" and q["id"] != "target"]
+    waiting = [q for q in asked if q["answer"] is None and (target_set or not q["by_target"])]
     target = next((q for q in report["questions"] if q["id"] == "target"), None)
     if target and ask_target:
         let_ai = {"value": UNKNOWN, "label": "아직 모르겠습니다 — AI 가 조사해서 권해 줍니다"}
         waiting.insert(0, {**target, "blocking": True, "answer": None, "options": [*target["options"], let_ai]})
-    return waiting
+    if not waiting:
+        return []
+    now = min(q["phase"] for q in waiting)
+    done = [q for q in report["questions"] if q["blocking"] and q["answer"] is not None and q["id"] != "target"]
+    return [q for q in waiting if q["phase"] == now] + done
 
 
-def _ask_context(r: _Report, understanding: str) -> None:
+def _ask_context(r: DiagnosisReport, understanding: str) -> None:
     if understanding:
         r.ask(
             "understanding", "AI 가 이 자료를 바르게 이해했나요?", understanding,
@@ -900,7 +1011,7 @@ DOUBTS = {
 
 
 def _ask_extra(
-    r: _Report,
+    r: DiagnosisReport,
     q: dict[str, Any],
     plan: dict[str, Any],
     by_name: dict[str, Any],
@@ -930,8 +1041,3 @@ def _ask_extra(
     )  # fmt: skip
     if answer in ("exclude", UNKNOWN):
         plan["exclude"] |= {column}
-
-
-def _names(names: Iterable[str], limit: int = 5) -> str:
-    names = [str(n) for n in names]
-    return ", ".join(names[:limit]) + (f" 외 {len(names) - limit}개" if len(names) > limit else "")
