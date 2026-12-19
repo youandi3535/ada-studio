@@ -73,6 +73,19 @@ def _build_model(model_name: str, task: str, params: dict[str, Any]) -> Any:
     raise ValueError(f"Unknown model: {model_name}")
 
 
+def _take_rows(data: Any, idx: Any) -> Any:
+    """행을 위치로 고른다. DataFrame 에 ``X[idx]`` 를 쓰면 열 이름 조회가 되므로 ``.iloc`` 를 쓴다.
+
+    Args:
+        data: numpy 배열, pandas DataFrame 또는 Series.
+        idx: 고를 행의 정수 위치(교차검증 fold 인덱스 등).
+
+    Returns:
+        ``data`` 와 같은 형태의 고른 행.
+    """
+    return data.iloc[idx] if hasattr(data, "iloc") else data[idx]
+
+
 # Day 11 — 베이스라인 식별 헬퍼. evaluator / insight 가 격차 계산 시 사용.
 BASELINE_MODELS: frozenset[str] = frozenset({"Dummy", "LogisticRegression", "Ridge"})
 
@@ -370,8 +383,8 @@ class TabularMLPipeline(BasePipeline):
         )
         scores: list[float] = []
         for tr, val in splitter.split(X, y):
-            X_tr, X_val = X[tr], X[val]
-            y_tr, y_val = y[tr], y[val]
+            X_tr, X_val = _take_rows(X, tr), _take_rows(X, val)
+            y_tr, y_val = _take_rows(y, tr), _take_rows(y, val)
             model = _build_model(model_name, task, params)
             model.fit(X_tr, y_tr)
             m = self.evaluate(model, X_val, y_val, task)
@@ -424,8 +437,8 @@ class TabularMLPipeline(BasePipeline):
         all_keys: set[str] = set()
         try:
             for tr, val in splitter.split(X, y):
-                X_tr, X_val = X[tr], X[val]
-                y_tr, y_val = y[tr], y[val]
+                X_tr, X_val = _take_rows(X, tr), _take_rows(X, val)
+                y_tr, y_val = _take_rows(y, tr), _take_rows(y, val)
                 # stratify 가능 여부 안전 check (희소 fold 대비)
                 model = _build_model(model_name, task, params)
                 model.fit(X_tr, y_tr)

@@ -142,12 +142,52 @@ class TestTabularMLPipeline:
             pipe.train(X, y, "GhostModel", {})
 
 
-# ── 2. Tabular DL ─────────────────────────────────────────────────────────────
+# ── 교차검증 입력 형태 ─────────────────────────────────────────────────────────
 
 
-# ── 3. TimeSeries ─────────────────────────────────────────────────────────────
+def _cv_inputs(kind: str):
+    import pandas as pd
+
+    rng = np.random.default_rng(0)
+    X = rng.standard_normal((90, 3))
+    y = (X[:, 0] > 0).astype(int)
+    if kind == "numpy":
+        return X, y
+    index = rng.permutation(90) * 3 + 5  # 섞이고 비연속인 인덱스
+    frame = pd.DataFrame(X, columns=["a", "b", "c"], index=index)
+    frame["flag"] = X[:, 1] > 0
+    if kind == "dataframe":
+        return frame, y
+    return frame, pd.Series(y, index=index)
 
 
-# ── 4. Anomaly ────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("kind", ["numpy", "dataframe", "dataframe_series"])
+def test_train_with_cv_accepts_input(kind):
+    from pipelines.tabular_ml.pipeline import TabularMLPipeline
+
+    X, y = _cv_inputs(kind)
+    params = {"n_estimators": 5, "random_state": 42}
+    result = TabularMLPipeline().train_with_cv(X, y, "RandomForest", params, n_splits=3)
+    assert len(result["fold_scores"]) == 3
 
 
+@pytest.mark.parametrize("kind", ["numpy", "dataframe", "dataframe_series"])
+def test_evaluate_with_cv_accepts_input(kind):
+    from pipelines.tabular_ml.pipeline import TabularMLPipeline
+
+    X, y = _cv_inputs(kind)
+    params = {"n_estimators": 5, "random_state": 42}
+    result = TabularMLPipeline().evaluate_with_cv(X, y, "RandomForest", params, n_splits=3)
+    assert result["n_splits"] == 3
+
+
+def test_train_with_cv_regression_series():
+    import pandas as pd
+
+    from pipelines.tabular_ml.pipeline import TabularMLPipeline
+
+    rng = np.random.default_rng(1)
+    X = pd.DataFrame(rng.standard_normal((60, 2)), index=np.arange(60) + 1000)
+    y = pd.Series(X[0] * 2 + rng.standard_normal(60) * 0.1, index=X.index)
+    result = TabularMLPipeline().train_with_cv(X, y, "RandomForest", {"n_estimators": 5}, n_splits=3, task="regression")
+    assert len(result["fold_scores"]) == 3
