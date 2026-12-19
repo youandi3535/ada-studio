@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
@@ -28,6 +29,17 @@ def read_late_columns(value: Any) -> dict[str, str]:
     return out
 
 
+def read_when_known(value: Any) -> dict[str, str]:
+    """언제 적히는 값인지 답한 것 가운데 '일이 끝나야 적힌다(after)'고 한 열과 이유."""
+    out = {}
+    for column, said in value.items() if isinstance(value, dict) else ():
+        text = str(said)
+        last = max(("before", "after"), key=text.lower().rfind)  # 이유를 먼저 쓰고 끝에 고른다
+        if last in text.lower() and last == "after":
+            out[str(column)] = re.sub(r"\s*(?:→|->|=>)?\s*after\b.*$", "", text, flags=re.I | re.S).strip()[:240]
+    return out
+
+
 def build_agent_part(
     status: str, steps: list[dict[str, Any]], answer: dict[str, Any], kit: DiagnosisTools, report: dict[str, Any]
 ) -> dict[str, Any]:
@@ -42,7 +54,10 @@ def build_agent_part(
     asked = {q["column"] for q in kit.questions if q["doubt"] == "late"}
     late = [
         {"column": c, "doubt": "late", "why": why}
-        for c, why in read_late_columns(answer.get("late_columns")).items()
+        for c, why in {
+            **read_when_known(answer.get("when_known")),
+            **read_late_columns(answer.get("late_columns")),
+        }.items()
         if c in kit.facts and c not in asked
     ]
     return {

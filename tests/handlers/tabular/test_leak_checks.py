@@ -8,7 +8,14 @@ import pytest
 
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
-from pipelines.tabular_ml.diagnosis.leak_checks import find_formula, giveaway, same_order, sibling_result, sounds_late
+from pipelines.tabular_ml.diagnosis.leak_checks import (
+    find_formula,
+    find_pair,
+    giveaway,
+    same_order,
+    sibling_result,
+    sounds_late,
+)
 
 
 def _customers(n: int = 2000, seed: int = 0) -> pd.DataFrame:
@@ -220,3 +227,35 @@ def test_a_late_sounding_name_with_a_strong_score_blocks():
     d = _customers()
     d["처리결과"] = np.where(np.random.default_rng(9).random(len(d)) < 0.12, 1 - d.churn, d.churn)
     assert _question(diagnose(d, {}, target="churn"), "leak:처리결과")["blocking"]
+
+
+# ---------------------------------------------------------------------------
+# 둘을 함께 봐야 드러나는 누수, 조금 어긋난 셈, 적혀 있는지만으로 드러나는 누수
+# ---------------------------------------------------------------------------
+def test_two_answers_that_together_make_the_target_are_named():
+    g, n = np.random.default_rng(0), 3000
+    d = pd.DataFrame({"나이": g.integers(20, 45, n), "관심": g.integers(1, 11, n)})
+    d["내선택"], d["상대선택"] = g.integers(0, 2, n), g.integers(0, 2, n)
+    d["짝"] = d["내선택"] * d["상대선택"]
+    assert set(find_pair(d, d["짝"], ["나이", "관심", "내선택", "상대선택"])) == {"내선택", "상대선택"}
+    plain = pd.Series((g.random(n) < 1 / (1 + np.exp(2 - d["내선택"] - d["상대선택"]))).astype(int))
+    assert find_pair(d, plain, ["나이", "관심", "내선택", "상대선택"]) == []
+
+
+def test_tip_left_over_from_the_total_is_a_formula_even_with_hidden_fees():
+    """표에 없는 수수료가 몇 가지 정해진 값이면, 총액에서 요금을 뺀 값이 곧 팁이다."""
+    g, n = np.random.default_rng(1), 4000
+    fare, tolls = g.gamma(3, 4, n).round(1), np.where(g.random(n) < 0.1, 5.76, 0)
+    tip = np.where(g.random(n) < 0.35, 0, (fare * g.uniform(0.1, 0.3, n)).round(2))
+    total = (fare + tolls + tip + g.choice([0.8, 3.3, 3.8], n, p=[0.2, 0.5, 0.3])).round(2)
+    d = pd.DataFrame({"fare": fare, "tolls": tolls, "total": total, "passengers": g.integers(1, 6, n)})
+    assert {"fare", "total"} <= set(find_formula(d, pd.Series(tip), list(d))["columns"])
+    guess = pd.Series((fare * 0.18 + g.normal(0, 1, n)).round(2))
+    assert find_formula(d.drop(columns="total"), guess, ["fare", "tolls", "passengers"]) is None
+
+
+def test_column_filled_only_after_the_result_is_asked():
+    """값이 저마다 달라도, 적혀 있다는 것만으로 답이 정해진다(해지한 사람에게만 해지 사유 번호)."""
+    d, g = _customers(), np.random.default_rng(2)
+    d["close_note"] = np.where(d["churn"] == 1, g.normal(50, 9, len(d)).round(2), np.nan)
+    assert _question(diagnose(d, {}, target="churn"), "leak:close_note")["blocking"]

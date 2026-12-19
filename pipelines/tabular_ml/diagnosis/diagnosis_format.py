@@ -1,0 +1,110 @@
+"""진단 결과의 모양. state 에 JSON 으로 저장됐다 돌아오므로 모두 보통 dict 이고, 여기서는 이름과 자료형만 정한다.
+
+예전에 저장한 진단에는 나중에 더한 열쇠가 없다. 읽을 때는 ``.get`` 을 쓴다.
+"""
+
+from __future__ import annotations
+
+from typing import Any, TypedDict
+
+
+class Plan(TypedDict, total=False):
+    """사람이 확정한 해석. ``apply_confirmed_plan`` 이 진단·AI 도구·학습에 똑같이 적용한다."""
+
+    sheet: str | None  # 고른 표
+    source_column: str | None  # 여러 표를 이어 붙였을 때 어느 표에서 왔는지 적은 열
+    drop_totals: bool
+    drop_hidden_totals: bool
+    fill_down: list[str]  # 위 칸의 값으로 채울 열
+    as_number: list[str]  # 글자가 몇 건 섞였지만 숫자로 읽을 열
+    missing_codes: dict[str, list[Any]]  # 열 → 빈 값으로 볼 값들. 날짜는 '1900-01-01' 처럼 적는다
+    unit_scale: dict[str, dict[str, Any]]  # 열 → {"side": above|below, "at"} 쪽 값에 times 를 곱하고 plus 를 더한다
+    target_unknown: dict[str, Any]  # 정답 열의 모르는 값 {"column", "codes", "range"}. 원래 빈칸과 구별해 둔다
+    valid_range: dict[str, list[float | None]]  # 열 → [가장 작은 값, 가장 큰 값]. 벗어나면 빈 값, None 은 끝이 없음
+    date_order: dict[str, str]  # 열 → mdy | dmy | unix_s | unix_ms | excel
+    today: str  # 처음 진단한 날. 앞날인지 볼 때 쓴다 — 다시 진단해도 결과가 같게 한다
+    id_columns: list[str]
+    dedupe: bool  # 복사된 행을 하나만 남긴다
+    copy_ignore: list[str]  # 같은 행인지 볼 때 세지 않는 열(번호, 이어 붙인 시트 이름)
+    exclude: list[str]
+    target: str | None
+    target_rule: dict[str, Any] | None  # target_meaning 이 만든다
+    group_column: str | None  # 여러 행에 걸쳐 되풀이되는 대상
+    group_purpose: str | None  # new(처음 보는 대상) | same(이미 아는 대상)
+    time_column: str | None
+    drop_classes: list[str]  # 예전 진단에만 있다
+
+
+class ColumnFact(TypedDict, total=False):
+    """열 하나의 사실."""
+
+    name: str
+    kind: str  # number | category | text | date | empty
+    role: str  # input | id | date | constant | unusable
+    n_unique: int
+    missing: float
+    issues: list[dict[str, str]]
+    stats: dict[str, float]
+    top: list[list[Any]]
+    date_problem: str  # ambiguous | mixed
+    pii: str
+    read: dict[str, Any]
+
+
+class Finding(TypedDict):
+    """찾은 것 하나. level: info | caution | strong | hold | reject."""
+
+    step: int
+    code: str
+    level: str
+    text: str
+    fix: str
+    columns: list[str]
+
+
+class Question(TypedDict):
+    """사람에게 물을 것 하나."""
+
+    id: str
+    title: str
+    why: str
+    kind: str  # single | multi | target
+    blocking: bool
+    default: Any
+    options: list[dict[str, str]]
+    answer: Any
+    assumed: str
+    by_target: bool
+    group: str
+    column: str
+    reason: str
+    phase: int
+
+
+class Diagnosis(TypedDict, total=False):
+    """진단 한 번의 결과. 뒤쪽 열쇠는 1단계 에이전트가 더한다."""
+
+    verdict: dict[str, Any]  # level(pass | caution | hold | reject), label, reasons
+    stopped_by_answer: bool
+    waiting_table: bool
+    table: dict[str, Any]
+    columns: list[ColumnFact]
+    target: dict[str, Any] | None  # target_checks.check_target 의 결과
+    target_options: list[str]
+    inputs: list[str]
+    findings: list[Finding]
+    questions: list[Question]
+    pii: dict[str, str]
+    answers: dict[str, Any]
+    assumptions: list[str]
+    plan: Plan
+
+    agent: dict[str, Any] | None
+    sheet: str | None
+    gate: str
+    round: int
+    before_ai: bool
+    target_asked: bool
+    looked_for: str | None  # AI 가 조사할 때의 예측할 열
+    by_target: list[str]
+    passed: str

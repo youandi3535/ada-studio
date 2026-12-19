@@ -345,6 +345,18 @@ def _text_parts(body: bytes, info: dict[str, Any]) -> list[Part]:
     return parts or [Part("", "file", drop_repeated_headers(raw, info), info)]
 
 
+def _tabs_for_spaces(text: str) -> str | None:
+    """빈칸으로 칸을 나눈 글이면 탭으로 바꾼 글. 줄마다 칸 수가 같아야 표로 본다 — 문장은 낱말 수가 제각각이다."""
+    rows = [re.split(r"\s+", line.strip()) for line in text.splitlines() if line.strip()]
+    sizes = [len(r) for r in rows]
+    if len(rows) < 3 or "\t" in text:
+        return None
+    width = max(set(sizes), key=sizes.count)
+    if width < 2 or sizes.count(width) < 0.95 * len(sizes) or max(sizes) > width:
+        return None
+    return "\n".join("\t".join(r) for r in rows)
+
+
 def _read_text(body: bytes, info: dict[str, Any]) -> Any:
     import pandas as pd
 
@@ -380,6 +392,9 @@ def _read_text(body: bytes, info: dict[str, Any]) -> Any:
         if best is None or score > best[0]:
             best = (score, sep, width, rows)
     if best is None or best[2] < 2:
+        tabbed = _tabs_for_spaces(text)
+        if tabbed:
+            return _read_text(tabbed.encode(), info)
         raise TableReadError("열이 하나뿐이거나 구분 기호를 찾을 수 없어 표로 읽을 수 없습니다.")
     _, sep, width, rows = best
     info["delimiter"] = sep
@@ -467,7 +482,7 @@ def _excel_parts(body: bytes, info: dict[str, Any]) -> list[Part]:
     except ImportError:
         raise  # 프로그램이 빠진 것이지 파일 탓이 아니다
     except Exception as e:  # noqa: BLE001
-        raise TableReadError(f"엑셀 파일을 열 수 없습니다(암호가 걸렸거나 손상됨): {type(e).__name__}") from e
+        raise TableReadError("엑셀 파일을 열 수 없습니다. 암호가 걸렸거나 파일이 깨졌습니다.") from e
     sizes = {str(n): s.dropna(how="all").dropna(how="all", axis=1).shape for n, s in sheets.items()}
     info["sheets"] = [{"name": n, "rows": r, "cols": c} for n, (r, c) in sizes.items()]
     layout = _sheet_layouts(body)
@@ -647,7 +662,7 @@ def _find_parts(body: bytes, fmt: str) -> list[Part]:
         except ImportError:
             raise  # 프로그램이 빠진 것이지 파일 탓이 아니다
         except Exception as e:  # noqa: BLE001
-            raise TableReadError(f"parquet 파일을 열 수 없습니다: {type(e).__name__}") from e
+            raise TableReadError("parquet 파일을 열 수 없습니다. 파일이 깨졌거나 형식이 다릅니다.") from e
         raw.columns, info["renamed_columns"] = _unique_names([str(c) for c in raw.columns])
     else:
         raise TableReadError(f"표로 읽을 수 없는 파일 형식입니다: {fmt}")
@@ -681,6 +696,7 @@ def _convert_text(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]]:
     counts = np.bincount(codes, minlength=len(vals))
     note: dict[str, Any] = {}
     blank = np.array([v.lower() in _BLANK_TOKENS for v in vals], dtype=bool)
+    spaces = sum(int(n) for u, v, n in zip(uniques, vals, counts, strict=False) if not v and isinstance(u, str) and u)
     maybe = np.array([v.lower() in _MAYBE_BLANK_TOKENS or v == "none" for v in vals], dtype=bool)
     blank &= ~maybe  # 'None' 은 프로그램이 적은 빈 값, 소문자 'none' 은 사람이 적은 '없음'일 수 있다
     others = [v for v, b, m in zip(vals, blank, maybe, strict=False) if not (b or m)]
@@ -696,6 +712,8 @@ def _convert_text(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]]:
             blank |= endless
             vals = ["" if e else v for v, e in zip(vals, endless, strict=False)]
     hidden = {v: int(n) for v, n, b in zip(vals, counts, blank, strict=False) if b and v}
+    if spaces:
+        hidden["(빈칸 글자)"] = spaces
     real = ~(blank | maybe)
     total = int(counts[real].sum())
 
@@ -773,6 +791,8 @@ def _convert_text(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]]:
             n_num = int(counts[plain & real].sum())
             if n_num and share(plain) >= 0.3:  # 숫자와 글자가 크게 섞인 열
                 note["mixed_types"] = {"number": n_num, "text": total - n_num}
+                if any(p and "." in v for v, p in zip(vals, plain, strict=False)):
+                    note["mixed_types"]["decimals"] = 1
             return as_text()
 
     digits = [

@@ -1166,15 +1166,20 @@ function askSource(){
   const live=(gateData.stage_partial||{}).diagnosis_questions||{};   // 회차가 지난 것은 이미 답한 질문이다
   return analyzing()&&live.round>_diagSentRound&&(live.items||[]).length ? {key:jobId+':early:'+live.round, d:{questions:live.items}, early:true} : null;
 }
+const ASK_TOGETHER={
+  code:['값 대신 적은 표시인가요?','아래 값은 실제 값이 아니라 무응답·재지 않음을 뜻하는 표시일 수 있습니다. 표시를 값으로 쓰면 평균과 관계가 틀어집니다.'],
+  leak:['예측하기 전에 이미 아는 값인가요?','아래 열은 예측하는 시점에는 아직 모르는 값일 수 있습니다. 결과가 나온 뒤에 적는 값이면 실제로 예측할 때는 쓸 수 없습니다.']};
 function askBuild(src, all){
   const d=src.d, lv=(d.verdict||{}).level, qs=d.questions||[];
   if(lv==='reject') return [];
   const must=qs.filter(function(q){ return q.blocking && (all || (q.answer==null && diagAnswers[q.id]==null)); });
-  const leaks=must.filter(function(q){ return q.group==='leak'; });
-  const pages=must.filter(function(q){ return leaks.indexOf(q)<0; })
+  const pages=must.filter(function(q){ return !ASK_TOGETHER[q.group]; })
     .sort(function(a,b){ return (b.id==='target')-(a.id==='target'); })
     .map(function(q){ return {kind:'one', ids:[q.id]}; });
-  if(leaks.length) pages.push({kind:leaks.length>1?'leaks':'one', ids:leaks.map(function(q){return q.id;})});
+  Object.keys(ASK_TOGETHER).forEach(function(g){   // 같은 종류의 질문은 한 쪽에 모은다
+    const ids=must.filter(function(q){ return q.group===g; }).map(function(q){ return q.id; });
+    if(ids.length) pages.push({kind:ids.length>1?g:'one', ids:ids});
+  });
   const rest=qs.filter(function(q){ return !q.blocking && (all || q.answer==null || q.confirm); });
   const canGoOn=lv!=='hold' || qs.some(function(q){ return q.blocking && q.answer==null; });   // 답으로 풀 수 없는 보류면 확인할 것도 없다
   if(rest.length && !src.early && !diagNoAi(d) && (all||canGoOn)) pages.push({kind:'check', ids:rest.map(function(q){return q.id;})});
@@ -1240,14 +1245,14 @@ function askHtml(src){
     const q=qs[0], opts=askOptions(q,0,d);
     body+='<h2 class="asktitle" id="askTitle">'+esc(q.title)+'</h2><div class="askwhy">'+esc(q.why)+'</div>'+(q.kind!=='multi'&&q.options.length>6?opts:'<div class="askopts">'+opts+'</div>');
   } else {
-    const leak=page.kind==='leaks';
-    body+='<h2 class="asktitle" id="askTitle">'+(leak?'예측하기 전에 이미 아는 값인가요?':'이대로 진행할까요?')+'</h2><div class="askwhy">'
-      +(leak?'아래 열은 예측하는 시점에는 아직 모르는 값일 수 있습니다. 결과가 나온 뒤에 적는 값이면 실제로 예측할 때는 쓸 수 없습니다.'
+    const many=ASK_TOGETHER[page.kind];
+    body+='<h2 class="asktitle" id="askTitle">'+(many?many[0]:'이대로 진행할까요?')+'</h2><div class="askwhy">'
+      +(many?many[1]
         :askNewTarget(d)?'예측할 열을 바꾸면 AI 가 새 열에 맞춰 다시 조사합니다.':'지금은 아래처럼 보고 있습니다. 다른 것만 바꿔 주세요.')+'</div>'
-      +(leak?'<div class="askalls">'+[0,1].map(function(j){ return '<button class="dgopt" data-k="all'+j+'" onclick="askPickAll('+j+')">모두: '+esc(qs[0].options[j].label)+'</button>'; }).join('')+'</div>':'');
+      +(many?'<div class="askalls">'+[0,1].map(function(j){ return '<button class="dgopt" data-k="all'+j+'" onclick="askPickAll('+j+')">모두: '+esc(qs[0].options[j].label)+'</button>'; }).join('')+'</div>':'');
     body+=qs.map(function(q){
       const opts=askOptions(q,page.ids.indexOf(q.id),d), need=q.blocking&&diagPicked(q,d)==null;
-      return '<div class="askrow'+(need?' need':'')+'"><div class="t">'+esc(leak?q.column:q.title)+'</div><div class="w">'+esc(leak?q.reason:q.why)+(q.kind==='multi'?' (여러 개 고를 수 있습니다)':'')+'</div><div class="dgopts">'+opts+'</div></div>';
+      return '<div class="askrow'+(need?' need':'')+'"><div class="t">'+esc(many?q.column:q.title)+'</div><div class="w">'+esc(many?q.reason:q.why)+(q.kind==='multi'?' (여러 개 고를 수 있습니다)':'')+'</div><div class="dgopts">'+opts+'</div></div>';
     }).join('');
   }
   return '<div class="askcard" role="dialog" aria-modal="true" aria-labelledby="askTitle" tabindex="-1">'
@@ -1303,7 +1308,8 @@ function diagnosisScreen(d){
   const v=d.verdict||{}, look=DIAG_LOOK[v.level]||DIAG_LOOK.hold, ag=d.agent||{}, rep=ag.report||{}, t=d.table||{}, tg=d.target||{};
   let h='<div class="ahdr"><h2>데이터 진단 결과</h2><div class="en">G1 — Data Diagnosis</div></div>';
   h+='<div class="dgverdict" style="border-color:'+look[1]+';background:'+look[2]+'"><div class="dgvt" style="color:'+look[1]+'">'+look[0]+' '+esc(v.label||'')+' <span>'+(v.level==='hold'&&diagNoAi(d)?'AI 진단을 마쳐야 다음 단계로 갈 수 있습니다.':d.stopped_by_answer?'답해 주신 내용으로는 지금 분석할 수 없습니다. 답을 바꾸거나 자료를 고쳐 다시 올려 주세요.':d.before_ai?'답해 주시면 AI 가 조사를 시작합니다.':look[3])+'</span></div>'
-    +((v.reasons||[]).length?'<ul>'+v.reasons.map(function(r){return '<li>'+esc(r)+'</li>';}).join('')+'</ul>':'')+'</div>';
+    +((v.reasons||[]).length?'<ul>'+v.reasons.map(function(r){return '<li>'+esc(r)+'</li>';}).join('')+'</ul>':'')
+    +(v.level==='reject'?'<div style="margin-top:16px"><button class="dgopt on" id="startOverBtn" onclick="resetAll()">📁 처음으로 돌아가 다른 파일 올리기</button></div>':'')+'</div>';
   const aiNote=v.level==='reject'&&diagNoAi(d)?'AI 조사를 마치지 못해, 계산으로 확인한 결과만 보여 드립니다.':DIAG_AI[ag.status];
   if(aiNote) h+='<div class="dgnote">'+aiNote+'</div>';
   const facts=[];
@@ -1332,7 +1338,7 @@ function diagnosisScreen(d){
     h+=diagFold('cols','열 '+d.columns.length+'개 자세히','<div class="dgtblw"><table class="dgtbl"><tr><th>열</th><th>뜻</th><th>종류</th><th>쓰임</th><th>빈 값</th><th>값의 가짓수</th></tr>'
       +d.columns.slice(0,200).map(function(c){ return '<tr><td><b>'+esc(c.name)+'</b></td><td>'+esc(cm[c.name]||'')+(un.indexOf(c.name)>=0?' <i>(확실하지 않음)</i>':'')+'</td><td>'+esc(KO[c.kind]||c.kind)+'</td><td>'+esc(c.pii?'개인정보 — 뺌':ex.indexOf(c.name)>=0?'뺌':c.name===tg.name?'예측할 값':(RO[c.role]||c.role))+'</td><td>'+(100*(c.missing||0)).toFixed(0)+'%</td><td>'+esc(c.n_unique)+'</td></tr>'; }).join('')+'</table></div>');
   }
-  h+='<div style="margin-top:22px"><button class="dgopt" onclick="resetAll()">📁 다른 파일 올리기</button></div>';
+  if(v.level!=='reject') h+='<div style="margin-top:22px"><button class="dgopt" onclick="resetAll()">📁 다른 파일 올리기</button></div>';
   return h;
 }
 // 이전 단계(뒤로가기) 게이트 표시. 정지 후 prev 로 지난 단계로 가면

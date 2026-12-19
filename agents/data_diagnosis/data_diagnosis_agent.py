@@ -10,6 +10,7 @@
 3. 사람의 답을 받아 다시 판정한다. 통과·주의면 다음 단계로, 보류·거절이면 이유와 고칠 방법을 보여 주고 멈춘다.
 
 판정 기준은 코드에 고정돼 있다. 에이전트는 위험을 더 찾아낼 수만 있고 기준을 낮출 수는 없다.
+1번에서 이미 자격 미달이면 조사하지 않고 이유와 함께 바로 거절한다. 조사는 거절을 풀 수 없다.
 2번을 마치지 못하면(LLM 연결 안 됨·중간에 끊김) 보류다. 계산 결과만으로는 다음 단계로 넘어가지 않는다.
 """
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from ada.core.state import CATEGORIES, PipelineState
@@ -30,7 +32,7 @@ from agents.data_diagnosis.ai_report import (
     understanding_text,
 )
 from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
-from agents.data_diagnosis.investigation_prompt import FINISH, GOAL, write_briefing
+from agents.data_diagnosis.investigation_prompt import GOAL, finish_for, write_briefing
 from agents.data_diagnosis.person_answers import forget_guess, merge_answers, remember_target_answers, show_carried
 from agents.data_diagnosis.progress_display import (
     announce_next_screen,
@@ -54,7 +56,8 @@ from pipelines.tabular_ml.diagnosis.data_profile_and_card import (
     contribute_dataset_and_domain,
     sanitize_for_serialization,
 )
-from pipelines.tabular_ml.diagnosis.diagnose_table import VERDICT_LABEL, diagnose, questions_before_ai
+from pipelines.tabular_ml.diagnosis.diagnose_table import VERDICT_LABEL, diagnose
+from pipelines.tabular_ml.diagnosis.diagnosis_report import questions_before_ai
 from tools.file_store import load_raw_table
 from tools.table_reader import TableReadError
 
@@ -97,20 +100,26 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 target = settled  # 화면에 보여 주고 넘어간 타깃은, 뒤늦게 연결된 AI 가 바꾸지 못한다
             pii = await asyncio.to_thread(find_pii_columns, df)
             agent_part = None if moved else previous.get("agent")
+            looked_for = None if moved else previous.get("looked_for")  # AI 가 조사할 때의 예측할 열
+            if target and looked_for and target != looked_for and looked_into(agent_part):
+                target_changed = True  # 앞 차례에 바꿨지만 답 때문에 멈춰, 새 열로는 아직 조사하지 못했다
             memo: dict[Any, dict[str, Any]] = {}  # 이번 실행 안에서 같은 점검을 두 번 계산하지 않는다
             purpose = state.user_question or state.user_intent or ""
-            report = await asyncio.to_thread(self._judge, df, info, answers, target, pii, agent_part, memo, purpose)
+            today = (previous.get("plan") or {}).get("today", "")  # 며칠 뒤에 답해도 처음 진단한 날을 기준으로 본다
+            judge = partial(self._judge, df, info, answers, pii=pii, memo=memo, purpose=purpose, today=today)
+            report = await asyncio.to_thread(judge, target, agent_part)
             masker = Masker(report["pii"])  # 사람이 '개인정보가 아니다'라고 답한 열은 빠져 있다
             unfinished = not looked_into(agent_part)
             target_asked = not moved and bool(previous.get("target_asked"))
-            if report["stopped_by_answer"] and (unfinished or target_changed):
-                # 사람의 답으로 이미 멈췄다 — 몇 분 걸리는 조사를 해도 결과가 바뀌지 않는다
+            settled_already = report["stopped_by_answer"] or report["verdict"]["level"] == "reject"
+            if settled_already and (unfinished or target_changed):
+                # 자격 미달이거나 사람의 답으로 이미 멈췄다 — 몇 분 걸리는 조사를 해도 결과가 바뀌지 않는다
                 report.update(
                     agent=agent_part, sheet=info.get("sheet"), gate=self.gate_code, round=next_round(previous)
                 )
-                report["target_asked"] = target_asked
+                report.update(target_asked=target_asked, looked_for=looked_for)
                 return self._stop(state, remember_target_answers(report, previous))
-            if agent_part is None and report["verdict"]["level"] != "reject":
+            if agent_part is None:
                 # 계산만으로 아는 질문은 몇 분 걸리는 조사 전에 바로 묻는다
                 usable = target in report["target_options"]
                 ask_target = not usable if target else not target_asked
@@ -126,7 +135,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 def live(kit: DiagnosisTools) -> None:
                     """조사하며 생긴 질문을 바로 띄운다."""
                     so_far = join_agent_parts(earlier, build_agent_part("done", [], {}, kit, report))
-                    now = self._judge(df, info, answers, by_person, pii, so_far, memo, purpose)
+                    now = judge(by_person, so_far)
                     if not by_person:  # 예측할 열을 AI 가 고르는 중이면 그 열에 달린 질문은 아직 정해지지 않았다
                         now["questions"] = [q for q in now["questions"] if not q["by_target"]]
                     publish_questions(state.job_id, now, next_round(previous))
@@ -136,10 +145,12 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 agent_part = join_agent_parts(agent_part, looked)  # 이번에 못 마쳤으면 상태도 '못 마침'이 되어 보류된다
                 # 사람이 고른 타깃이 항상 먼저다. 에이전트의 제안은 아직 정해지지 않았을 때만 쓴다
                 target = target or agent_part["report"].get("target")
-                report = await asyncio.to_thread(self._judge, df, info, answers, target, pii, agent_part, memo, purpose)
+                report = await asyncio.to_thread(judge, target, agent_part)
+                if looked_into(looked):
+                    looked_for = report["plan"]["target"]
 
             report.update(agent=agent_part, sheet=info.get("sheet"), gate=self.gate_code, round=next_round(previous))
-            report["target_asked"] = target_asked
+            report.update(target_asked=target_asked, looked_for=looked_for)
             remember_target_answers(report, previous)
             if target_asked and not target and not looked_into(agent_part):
                 forget_guess(report)  # AI 에게 맡겼는데 아직 조사하지 못했다
@@ -230,7 +241,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
             goal=goal,
             briefing=write_briefing(report, masker, asked),
             tools=kit.tools(),
-            finish=FINISH,
+            finish=finish_for(report),
             check=check,
             on_step=show,
             max_steps=6 if earlier else None,
@@ -255,10 +266,12 @@ class DataDiagnosisAgent(ToolUsingAgent):
         info: dict[str, Any],
         answers: dict[str, Any],
         target: str | None,
-        pii: dict[str, str],
         agent: dict[str, Any] | None,
+        *,
+        pii: dict[str, str],
         memo: dict[Any, dict[str, Any]],
         purpose: str = "",
+        today: str = "",
     ) -> dict[str, Any]:
         agent = agent or {}
         return diagnose(
@@ -273,6 +286,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
             purpose=purpose,
             analysis=(agent.get("report") or {}).get("analysis") or "",
             agent_done=looked_into(agent) if agent else True,  # 조사 전의 1차 판정에는 묻지 않는다
+            today=today,
             memo=memo,
         )
 
@@ -354,7 +368,6 @@ class DataDiagnosisAgent(ToolUsingAgent):
         def build() -> tuple[Any, dict[str, Any], dict[str, Any] | None]:
             table = apply_plan(df, info, plan)
             profile, card = build_profile_and_card(table, new, domain)
-            profile["id_like_columns"] = [c for c in plan["id_columns"] if c in table.columns]
             profile["sample_rows"] = masker.rows(profile.get("sample_rows") or [])
             return table, profile, card
 

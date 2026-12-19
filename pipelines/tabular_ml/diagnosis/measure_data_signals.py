@@ -1,11 +1,17 @@
-"""measure_data_signals — 자료의 신호 재기 (불균형·상관·범주 개수·식별자 의심·누수 의심·타깃 관련도).
+"""measure_data_signals — 자료의 신호 재기 (불균형·상관·범주 개수·타깃 관련도).
 
 1단계에서만 부른다. 결과는 data_profile 에 담겨 모델 추천·전처리·해석 단계가 읽는다.
+분류/회귀·번호 열·정답이 새는 열은 여기서 판정하지 않고 1단계가 확정한 것을 옮겨 적는다.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+from ada.core.logger import get_logger
+from pipelines.tabular_ml.diagnosis.facts_from_diagnosis import facts_from_diagnosis
+
+log = get_logger("measure_data_signals")
 
 
 def compute_preprocessing_thresholds_suggested(
@@ -77,13 +83,13 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
 
     extra: dict[str, Any] = {}
     target = state.target_column
+    facts = facts_from_diagnosis(df, state)
+    extra["id_like_columns"], extra["target_leakage_suspects"] = facts["ids"], facts["leaks"]
     try:
-        # 클래스 불균형 — 분류 한정
-        if target and target in df.columns:
-            vc = df[target].value_counts(normalize=True, dropna=False)
-            if 1 < len(vc) <= 50:
-                imbalance = float(vc.max() / max(vc.min(), 1e-9))
-                extra["class_imbalance_ratio"] = round(imbalance, 3)
+        if facts["task"] == "classification":
+            counts = df[target].value_counts()
+            if len(counts) > 1:
+                extra["class_imbalance_ratio"] = round(float(counts.max() / counts.min()), 3)
 
         # 카디널리티 등급
         card_levels: dict[str, str] = {}
@@ -143,18 +149,12 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
             extra["correlation_clusters"] = {f"cluster_{i}": g for i, g in enumerate(grouped)}
 
     except Exception as e:
-        extra["tabular_warning"] = str(e)
-
-    # EDA 보강: id-like / target leakage / mutual_info
-    try:
-        extra.update(_detect_id_like_and_leakage(df, target))
-    except Exception as e:
-        extra["eda_detection_warning"] = str(e)
+        log.warning("data_signals_partial", part="correlation", error=str(e)[:200])
 
     try:
-        extra["mutual_info_top"] = _compute_mutual_info_top(df, target)
+        extra["mutual_info_top"] = _compute_mutual_info_top(df, target, facts["task"])
     except Exception as e:
-        extra["mutual_info_warning"] = str(e)
+        log.warning("data_signals_partial", part="mutual_info", error=str(e)[:200])
 
     extra["preprocessing_thresholds_suggested"] = compute_preprocessing_thresholds_suggested(df, extra)
 
@@ -190,88 +190,16 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
 
         extra["archetype"] = classify_archetypes(merged_profile, state)
     except Exception as e:
-        extra["archetype_warning"] = str(e)
+        log.warning("data_signals_partial", part="archetype", error=str(e)[:200])
 
     return extra
 
 
-# ───────────────────────────────────────────────────────────────────────────
-# EDA 보강 헬퍼
-# ───────────────────────────────────────────────────────────────────────────
-
-
-def _detect_id_like_and_leakage(df: Any, target: str | None) -> dict[str, Any]:
-    """id-like 컬럼 + target leakage 의심 컬럼 검출.
-
-    id-like : unique_ratio ≥ 0.99 → PK 추정. 학습 피처로 부적절.
-    target leakage : target 과 |corr| ≥ 0.95 numeric 컬럼 → 누수 의심.
-                     (예: target=label, feature=label_encoded_id 같은 거)
-    """
-    import numpy as np
-
-    n_rows = int(len(df))
-    if n_rows == 0:
-        return {"id_like_columns": [], "target_leakage_suspects": []}
-
-    id_like: list[str] = []
-    for col in df.columns:
-        if col == target:
-            continue
-        try:
-            # 연속 float 는 unique_ratio=1.0 이 정상 — id-like 오탐 방지
-            if "float" in str(df[col].dtype).lower():
-                continue
-            uniq = int(df[col].nunique(dropna=True))
-            if n_rows > 0 and (uniq / n_rows) >= 0.99:
-                id_like.append(str(col))
-        except Exception:
-            continue
-
-    leakage: list[dict[str, Any]] = []
-    if target and target in df.columns:
-        try:
-            # numeric 컬럼만 — 상관계수 계산 가능
-            num_df = df.select_dtypes(include=[np.number])
-            if target in num_df.columns and num_df.shape[1] >= 2:
-                # target 이 numeric 이면 직접 corr
-                corrs = num_df.corr()[target].drop(labels=[target], errors="ignore")
-                for col, c in corrs.items():
-                    if not np.isfinite(c):
-                        continue
-                    if abs(float(c)) >= 0.95 and str(col) != target:
-                        leakage.append({"column": str(col), "correlation": round(float(c), 4)})
-            elif target in df.columns:
-                # target 이 categorical — class encoding 후 numeric 피처들과 corr 추정
-                # (간이: target 을 factorize 한 코드와의 상관)
-                try:
-                    import pandas as pd  # noqa: WPS433
-
-                    y_code, _ = pd.factorize(df[target].astype(str))
-                    for col in num_df.columns:
-                        if col == target:
-                            continue
-                        x = df[col].fillna(df[col].median()).values
-                        if x.std() == 0:
-                            continue
-                        c = float(np.corrcoef(x, y_code)[0, 1])
-                        if not np.isfinite(c):
-                            continue
-                        if abs(c) >= 0.95:
-                            leakage.append({"column": str(col), "correlation": round(c, 4)})
-                except Exception:
-                    pass
-        except Exception:
-            pass
-
-    return {"id_like_columns": id_like, "target_leakage_suspects": leakage}
-
-
-def _compute_mutual_info_top(df: Any, target: str | None, top_k: int = 10) -> dict[str, float]:
+def _compute_mutual_info_top(df: Any, target: str | None, task: str | None, top_k: int = 10) -> dict[str, float]:
     """피처 ↔ target mutual information score top K.
 
     sklearn.feature_selection.mutual_info_classif / mutual_info_regression 활용.
     n_rows > 50000 시 무거우니 50000 행 샘플링 가드.
-    target categorical(분류) vs numeric(회귀) 자동 분기.
     """
     import pandas as pd
 
@@ -286,10 +214,7 @@ def _compute_mutual_info_top(df: Any, target: str | None, top_k: int = 10) -> di
     if n_rows > 50_000:
         sample_df = df.sample(n=50_000, random_state=42)
 
-    # 분류/회귀 결정
     y = sample_df[target]
-    n_unique = int(y.nunique(dropna=True))
-    is_classification = n_unique <= 50
 
     # numeric 피처만 (categorical 은 mutual_info 가 자동 처리 가능하나 일관성 위해 단순화)
     feature_cols = [c for c in sample_df.columns if c != target]
@@ -308,7 +233,7 @@ def _compute_mutual_info_top(df: Any, target: str | None, top_k: int = 10) -> di
     y_arr = y.fillna(y.mode().iloc[0] if y.mode().size > 0 else 0).to_numpy()
 
     try:
-        if is_classification:
+        if task == "classification":
             from sklearn.feature_selection import mutual_info_classif
 
             mi = mutual_info_classif(X_arr, y_arr, random_state=42)

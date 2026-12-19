@@ -221,14 +221,15 @@ def test_every_rare_class_is_dropped_not_just_the_listed_ones():
     assert set(apply_plan(few, {}, d["plan"])["label"]) == {"A", "B"}
 
 
-def test_same_missing_code_in_many_columns_is_asked_once():
+def test_same_missing_code_in_many_columns_is_asked_on_one_page():
     rng = np.random.default_rng(0)
     df = pd.DataFrame({f"q{i}": np.where(rng.random(800) < 0.05, 99, rng.integers(1, 6, 800)) for i in range(12)})
     df["churn"] = rng.integers(0, 2, 800)
-    codes = [q["id"] for q in diagnose(df, {}, target="churn")["questions"] if q["id"].startswith("code")]
-    assert codes == ["codes:99"]
-    d = diagnose(df, {}, target="churn", answers={"codes:99": "missing"})
-    assert len(d["plan"]["missing_codes"]) == 12
+    codes = [q for q in diagnose(df, {}, target="churn")["questions"] if q["id"].startswith("code")]
+    assert [q["id"] for q in codes] == [f"code:q{i}=99" for i in range(12)]
+    assert {q["group"] for q in codes} == {"code"}  # 화면이 한 쪽에 모아 보인다
+    d = diagnose(df, {}, target="churn", answers={q["id"]: "missing" for q in codes} | {"code:q3=99": "real"})
+    assert d["plan"]["missing_codes"] == {f"q{i}": [99] for i in range(12) if i != 3}
 
 
 def test_one_value_deciding_the_answer_is_measured_on_the_real_mix():
@@ -285,3 +286,82 @@ def test_first_row_that_may_be_titles_is_shown_to_the_person():
         ]
         df, info = read_table("\n".join(rows).encode(), "csv")
         assert code in _codes(diagnose(df, info))
+
+
+# ---------------------------------------------------------------------------
+# 거절은 무슨 답을 해도 안 되는 자료에만 한다
+# ---------------------------------------------------------------------------
+def _copied(times=5):
+    g = np.random.default_rng(0)
+    one = pd.DataFrame({"나이": g.integers(20, 70, 80), "금액": g.normal(50, 9, 80), "해지": g.integers(0, 2, 80)})
+    return pd.concat([one] * times, ignore_index=True)
+
+
+def test_answer_that_leaves_too_few_rows_can_be_changed():
+    r = diagnose(_copied(), {}, target="해지", answers={"copies": "dedupe"})
+    assert r["verdict"]["level"] == "hold" and r["stopped_by_answer"] and "80개뿐" in r["verdict"]["reasons"][0]
+    assert not [f for f in r["findings"] if f["level"] == "reject"]
+    assert not diagnose(_copied(), {}, target="해지", answers={"copies": "keep"})["stopped_by_answer"]
+
+
+def test_answer_that_drops_every_column_can_be_changed():
+    g = np.random.default_rng(0)
+    y = g.integers(0, 2, 400)
+    df = pd.DataFrame({"점수": y + g.normal(0, 0.05, 400), "y": y})
+    r = diagnose(df, {}, target="y", answers={"leak:점수": "later"})
+    assert r["verdict"]["level"] == "hold" and r["stopped_by_answer"]
+
+
+def test_table_no_answer_can_save_is_refused_even_with_answers():
+    assert diagnose(_copied(1), {}, target="해지")["verdict"]["level"] == "reject"
+    only_id = pd.DataFrame({"id": [f"K{i:05d}" for i in range(400)], "y": [0, 1] * 200})
+    for given in ({"target": "y"}, {"answers": {"target": "y"}}):
+        assert diagnose(only_id, {}, **given)["verdict"]["level"] == "reject"
+
+
+def test_last_question_shows_strong_columns_first():
+    g = np.random.default_rng(0)
+    y = g.integers(0, 2, 600)
+    df = pd.DataFrame({"약함": g.normal(size=600), "걸린시간": y * 1.2 + g.normal(size=600), "y": y})
+    q = next(q for q in diagnose(df, {}, target="y")["questions"] if q["id"] == "future_cols")
+    assert q["options"][0]["value"] == "걸린시간" and "맞힌 정도" in q["options"][0]["label"]
+    assert q["options"][1] == {"value": "약함", "label": "약함"}
+
+
+def test_column_mistaken_for_names_is_asked_before_refusing():
+    df = pd.DataFrame({"담당자명": ["김민수", "이서연", "박지훈", "최유진"] * 100, "재구매": [0, 1, 1, 0, 1] * 80})
+    given = {"target": "재구매", "pii": {"담당자명": "이름"}}
+    r = diagnose(df, {}, **given)
+    assert r["verdict"]["level"] == "hold" and not r["stopped_by_answer"]
+    assert [q["id"] for q in r["questions"] if q["blocking"]] == ["pii:담당자명"]
+    assert diagnose(df, {}, **given, answers={"pii:담당자명": "keep"})["verdict"]["level"] in ("pass", "caution")
+    assert diagnose(df, {}, **given, answers={"pii:담당자명": "personal"})["stopped_by_answer"]
+
+
+def test_question_that_cannot_help_does_not_delay_the_refusal():
+    df = pd.DataFrame({"id": [f"K{i:05d}" for i in range(400)], "상수": "x", "y": ["Y", None] * 200})
+    assert diagnose(df, {}, target="y")["verdict"]["level"] == "reject"
+
+
+def test_two_answers_that_block_together_can_be_changed():
+    g = np.random.default_rng(0)
+    y = g.integers(0, 2, 80)
+    df = pd.concat([pd.DataFrame({"점수": y + g.normal(0, 0.05, 80), "y": y})] * 5, ignore_index=True)
+    both = {"copies": "dedupe", "leak:점수": "later"}  # 하나만 바꿔서는 살아나지 않는다
+    r = diagnose(df, {}, target="y", answers=both)
+    assert r["verdict"]["level"] == "hold" and r["stopped_by_answer"], r["verdict"]
+    for one in both:
+        kept = {k: v for k, v in both.items() if k == one}
+        assert diagnose(df, {}, target="y", answers=kept)["verdict"]["level"] != "reject"
+
+
+def test_refusal_does_not_try_answers_without_end(monkeypatch):
+    """모호한 날짜 열이 많은 표 — 답을 바꿔 보는 횟수에 끝이 있고, 다 못 해 봤으면 거절하지 않고 묻는다."""
+    from pipelines.tabular_ml.diagnosis import diagnose_table
+
+    g, n = np.random.default_rng(0), 400
+    days = {f"d{i}": [f"{a:02d}/{b:02d}/2024" for a, b in g.integers(1, 13, (n, 2))] for i in range(12)}
+    df, calls, real = pd.DataFrame(days), [], diagnose_table.diagnose
+    monkeypatch.setattr(diagnose_table, "diagnose", lambda *a, **k: calls.append(1) or real(*a, **k))
+    r = real(df, {})
+    assert len(calls) <= diagnose_table.MAX_RETRIES + 1 and r["verdict"]["level"] == "hold"

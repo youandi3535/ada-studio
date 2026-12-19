@@ -67,9 +67,8 @@ class PipelineState(BaseModel):
     preprocessed_data_id: str | None = None
 
     # G1 데이터 파악 종합 산출물 "Data Card v1".
-    # 11 섹션 dict: identity / schema / dictionary / granularity / dq_score /
-    # category_target / category_specific / pii_legal / temporal_drift /
-    # reproducibility / next_steps. data_diagnosis 가 채우고 다음 단계가 참조.
+    # identity / schema / dictionary / granularity / category_target / temporal_drift /
+    # reproducibility. data_diagnosis 가 채우고 다음 단계가 참조.
     data_card: dict[str, Any] | None = None
 
     # EDA

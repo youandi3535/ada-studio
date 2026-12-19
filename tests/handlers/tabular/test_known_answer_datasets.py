@@ -18,7 +18,7 @@ from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
 from tools.table_reader import read_table
 
 # 자료 번호 → 고칠 묶음 (4: 이상한 값·중복·반복·시간)
-LATER = {"18": 4, "24": 4, "25": 4, "26": 4, "27": 4, "28": 4}
+LATER: dict[str, int] = {}
 
 CASES: dict[str, tuple[str, Callable[[], tuple[pd.DataFrame, str | None, Callable[[dict[str, Any]], bool]]]]] = {}
 
@@ -451,7 +451,7 @@ def known_26():
     d, z, g = customers(2000, 25)
     w = g.normal(2.5, 0.5, 2000)
     d["weight"] = np.where(g.random(2000) < 0.3, w * 1000, w).round(2)
-    return d, "churn", lambda r: "weight" in columns(r, "outliers", "impossible") or asks(r, "unit:weight")
+    return d, "churn", lambda r: "weight" in columns(r, "unit_mix") and asks(r, "scale:weight")
 
 
 @case("26b", "단위 혼합(글자: '2.5kg'/'2500g') → 단위 질문")

@@ -94,3 +94,22 @@ class DiagnosisReport:
 def names_of(names: Iterable[str], limit: int = 5) -> str:
     names = [str(n) for n in names]
     return ", ".join(names[:limit]) + (f" 외 {len(names) - limit}개" if len(names) > limit else "")
+
+
+def questions_before_ai(report: dict[str, Any], ask_target: bool, target_set: bool = False) -> list[dict[str, Any]]:
+    """AI 가 조사를 시작하기 전에 답을 받을 질문 — 계산만으로 이미 알고, 답에 따라 조사할 표나 정답이 달라지는 것.
+
+    앞 차례의 답이 뒤 차례의 질문을 바꾸므로 한 차례씩만 묻는다. 정답의 뜻은 예측할 열을 사람이 정했을 때만 묻는다.
+    이미 답한 질문도 뒤에 붙여 보내, 화면에서 답을 바꿀 수 있게 한다.
+    """
+    asked = [q for q in report["questions"] if q["blocking"] and q["group"] != "leak" and q["id"] != "target"]
+    waiting = [q for q in asked if q["answer"] is None and (target_set or not q["by_target"])]
+    target = next((q for q in report["questions"] if q["id"] == "target"), None)
+    if target and ask_target:
+        let_ai = {"value": UNKNOWN, "label": "아직 모르겠습니다 — AI 가 조사해서 권해 줍니다"}
+        waiting.insert(0, {**target, "blocking": True, "answer": None, "options": [*target["options"], let_ai]})
+    if not waiting:
+        return []
+    now = min(q["phase"] for q in waiting)
+    done = [q for q in report["questions"] if q["blocking"] and q["answer"] is not None and q["id"] != "target"]
+    return [q for q in waiting if q["phase"] == now] + done

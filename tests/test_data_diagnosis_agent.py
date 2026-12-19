@@ -289,6 +289,50 @@ async def test_unreadable_file_is_a_refusal_not_an_error(monkeypatch, put):
     assert d["findings"][0]["fix"]
 
 
+async def test_new_target_is_investigated_even_after_a_stop(monkeypatch, put):
+    """예측할 열을 바꾸면서 멈추는 답을 해도, 답을 고치면 새 열로 AI 가 다시 조사한다."""
+    g = np.random.default_rng(3)
+    df = _frame().drop(columns=["close_code", "customer_name"])
+    df["grade"] = np.where(np.arange(900) < 2, "Z", g.choice(["A", "B", "C"], 900))  # Z 는 2건뿐이다
+    other = {**FINISH, "finish": {**FINISH["finish"], "target": "grade"}}
+    agent, prompts = _agent(monkeypatch, [LOOK, FINISH, _look("grade"), other])
+    out = await _start(agent, _state(put(df.to_csv(index=False).encode())))
+    assert len(prompts) == 2
+    out = await agent(_reply(out, {"target": "grade", "rare": "stop"}))
+    assert saved_diagnosis(out)["stopped_by_answer"] and len(prompts) == 2
+    out = await agent(_reply(out, {"rare": "drop"}))
+    assert len(prompts) == 4 and "grade" in prompts[2] and saved_diagnosis(out)["plan"]["target"] == "grade"
+    out = await agent(_reply(out, _answer_all(out)))
+    assert out.current_gate is None and out.target_column == "grade" and len(prompts) == 4  # 한 번만 더 조사한다
+
+
+async def test_unreadable_target_is_offered_as_numbers_before_the_ai(monkeypatch, put):
+    g = np.random.default_rng(0)
+    sales = g.integers(1000, 9000, 900).astype(object)
+    sales[g.random(900) < 0.12] = "확인중"
+    df = _frame().drop(columns=["close_code", "customer_name", "churn"]).assign(매출=sales)
+    agent, prompts = _agent(monkeypatch, [])
+    out = await agent(_state(put(df.to_csv(index=False).encode()), target_column="매출"))
+    assert "number:매출" in _ids(out) and not prompts
+
+
+async def test_unfit_table_is_refused_at_once_without_the_ai(monkeypatch, put):
+    words = pd.Series(range(300)).map(lambda i: f"{i}번째 손님이 남긴 긴 이야기입니다. " * 4)
+    unfit = {
+        "few_rows": _frame().head(60),
+        "no_target": pd.DataFrame({"a": [1] * 300, "b": ["x"] * 300}),
+        "no_inputs": pd.DataFrame({"id": [f"K{i:05d}" for i in range(300)], "y": [0, 1] * 150}),
+        "only_text": pd.DataFrame({"memo": words, "y": [0, 1] * 150}),
+    }
+    for code, df in unfit.items():
+        agent, prompts = _agent(monkeypatch, [])
+        out = await agent(_state(put(df.to_csv(index=False).encode())))
+        d = saved_diagnosis(out)
+        assert d["verdict"]["level"] == "reject" and d["verdict"]["reasons"] and not prompts, code
+        assert code in [f["code"] for f in d["findings"] if f["level"] == "reject"], code
+        assert out.current_gate == "G1" and out.error is None, code
+
+
 async def test_person_choice_beats_agent_choice(monkeypatch, put):
     agent, _ = _agent(monkeypatch, [LOOK, FINISH])
     out = await _start(agent, _state(put(_frame().to_csv(index=False).encode()), target_column="spend"))
@@ -486,6 +530,18 @@ async def test_late_column_the_agent_found_reaches_the_person(monkeypatch, put):
     assert q["blocking"] and "해지 뒤 정산한 요금" in q["why"]
     out = await agent(_reply(out, {"leak:fee": "later", "leak:close_code": "later"}))
     assert out.current_gate is None and "fee" not in load_dataframe_from_state(out).columns
+
+
+async def test_agent_is_made_to_say_when_strong_columns_are_written(monkeypatch, put):
+    """답을 잘 맞히는 열은 언제 적히는 값인지 하나씩 답하게 하고, 일이 끝나야 적히는 열은 사람에게 묻는다."""
+    when = {"tenure": "가입하면 바로 세는 값 → before", "fee": "해지 뒤 정산한 금액 → after(일이 끝나야 적힘)"}
+    agent, prompts = _agent(monkeypatch, [LOOK, {**FINISH, "finish": {**FINISH["finish"], "when_known": when}}])
+    out = await _start(agent, _state(put(_frame().to_csv(index=False).encode())))
+    assert "when_known" in prompts[0]
+    questions = {q["id"]: q for q in saved_diagnosis(out)["questions"]}
+    assert "해지 뒤 정산한 금액" in questions["leak:fee"]["why"]
+    assert "after" not in questions["leak:fee"]["why"]
+    assert "leak:tenure" not in questions
 
 
 async def test_agent_cannot_finish_without_looking(monkeypatch, put):

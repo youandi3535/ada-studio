@@ -6,17 +6,23 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from pipelines.tabular_ml.diagnosis.column_checks import is_number, parse_dates
+from pipelines.tabular_ml.diagnosis.column_checks import is_date, is_number, parse_dates
+from pipelines.tabular_ml.diagnosis.copy_checks import find_copies
+from pipelines.tabular_ml.diagnosis.diagnosis_format import Plan
 from pipelines.tabular_ml.diagnosis.row_checks import find_unlabeled_totals
 from pipelines.tabular_ml.diagnosis.target_meaning import apply_target_rule
 
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 
-def clean_rows(df: pd.DataFrame, info: dict[str, Any], plan: dict[str, Any]) -> pd.DataFrame:
+
+def clean_rows(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
     """표 아래 설명 줄과, 빼기로 한 합계 행을 뺀다."""
     drop = set(info.get("note_rows") or [])
     if plan.get("drop_totals", True):
@@ -29,34 +35,97 @@ def clean_rows(df: pd.DataFrame, info: dict[str, Any], plan: dict[str, Any]) -> 
     return out
 
 
-def fill_down(df: pd.DataFrame, plan: dict[str, Any]) -> pd.DataFrame:
+def fill_down(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
     """합친 칸이 풀려 첫 줄에만 남은 값을 아래 줄까지 채운다."""
     columns = [c for c in plan.get("fill_down") or [] if c in df.columns]
     return df.assign(**{c: df[c].ffill() for c in columns}) if columns else df
 
 
-def clean_values(df: pd.DataFrame, plan: dict[str, Any]) -> pd.DataFrame:
-    """무응답 코드를 빈 값으로 바꾼다."""
-    codes = {c: v for c, v in (plan.get("missing_codes") or {}).items() if c in df.columns}
-    if not codes:
-        return df
-    out = df.copy()
-    for c, values in codes.items():
-        out[c] = out[c].where(~out[c].isin(values), np.nan)
+def read_numbers(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
+    """글자가 몇 건 섞여 글자로 읽은 열을 숫자로 바꾼다. 숫자로 읽을 수 없는 칸은 빈 값."""
+    out = {
+        c: pd.to_numeric(df[c].astype(str).str.replace(",", ""), errors="coerce")
+        for c in plan.get("as_number") or [] if c in df.columns and not is_number(df[c])
+    }  # fmt: skip
+    return df.assign(**out) if out else df
+
+
+def clean_values(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
+    """값을 정리한다 — 무응답 표시 → 무한대 → 섞인 단위 → 있을 수 없는 값. 이 순서라야 표시에 배율을 곱하지 않는다."""
+    out: dict[str, pd.Series] = {}
+    for c, codes in (plan.get("missing_codes") or {}).items():
+        if c in df.columns:
+            out[c] = df[c].mask(_is_code(df[c], codes, (plan.get("date_order") or {}).get(c)))
+    for c in df.columns:
+        if df[c].dtype.kind == "f" and np.isinf(df[c].to_numpy()).any():
+            out[c] = out.get(c, df[c]).replace([np.inf, -np.inf], np.nan)
+    for c, unit in (plan.get("unit_scale") or {}).items():
+        if c in df.columns:
+            s = out.get(c, df[c]).astype(float)
+            other = s > unit["at"] if unit["side"] == "above" else (s < unit["at"]) & (s > 0)
+            unknown = (
+                (plan.get("target_unknown") or {}) if c == (plan.get("target_unknown") or {}).get("column") else {}
+            )
+            other &= ~_is_code(s, unknown.get("codes") or [], None)
+            out[c] = s.mask(other, s * unit["times"] + unit["plus"])
+    for c, (low, high) in (plan.get("valid_range") or {}).items():
+        if c in df.columns:
+            s = out.get(c, df[c])
+            out[c] = s.mask((s < (-np.inf if low is None else low)) | (s > (np.inf if high is None else high)))
+    return df.assign(**out) if out else df
+
+
+def _is_code(s: pd.Series, codes: list[Any], date_order: str | None) -> pd.Series:
+    """무응답 표시인 칸. 날짜는 어떻게 적었든(1900/01/01, 19000101) 같은 날이면 같은 것으로 본다."""
+    if any(isinstance(v, str) and _ISO_DAY.match(v) for v in codes):
+        dates = s if is_date(s) else parse_dates(s, date_order)[0]
+        if dates is not None:
+            return dates.dt.strftime("%Y-%m-%d").isin(codes) | (dates.isna() & s.astype(str).isin(codes))
+    if is_number(s):  # 숫자로 적은 날짜(20241301)의 표시는 글자로 적혀 있다
+        return s.isin(pd.to_numeric(pd.Series(codes, dtype=object), errors="coerce").dropna())
+    return s.astype(str).isin([str(v) for v in codes])
+
+
+def unknown_target(df: pd.DataFrame, plan: Plan, target: str | None) -> pd.Series | None:
+    """정답 열에서 '모르는 값'이라고 정한 칸(무응답 표시·있을 수 없는 값). 원래 빈칸과는 뜻이 다를 수 있어 따로 둔다."""
+    unknown = plan.get("target_unknown") or {}
+    if not target or unknown.get("column") != target or target not in df.columns:
+        return None
+    s = df[target]
+    out = s.notna() & _is_code(s, unknown.get("codes") or [], (plan.get("date_order") or {}).get(target))
+    low, high = unknown.get("range") or (None, None)
+    if is_number(s):
+        out |= (s < (-np.inf if low is None else low)) | (s > (np.inf if high is None else high))
     return out
 
 
-def drop_copies(df: pd.DataFrame, plan: dict[str, Any]) -> pd.DataFrame:
-    # 번호와, 이어 붙일 때 적은 시트·파일 이름은 같은 행인지 볼 때 세지 않는다
+def drop_copies(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
+    """복사된 행은 하나만 남긴다."""
+    if not plan.get("dedupe"):
+        return df
+    if "copy_ignore" in plan:
+        copies = find_copies(df, plan["copy_ignore"])
+        return without_rows(df, copies["rows"]) if copies else df
+    # 예전에 저장한 계획 — 번호와, 이어 붙일 때 적은 시트·파일 이름만 빼고 견준다
     ids = [c for c in [*(plan.get("id_columns") or []), plan.get("source_column")] if c in df.columns]
-    keep = ~df.drop(columns=ids).duplicated()
-    return df[keep].reset_index(drop=True)
+    return df[~df.drop(columns=ids).duplicated()].reset_index(drop=True)
 
 
-def rows_for_diagnosis(df: pd.DataFrame, info: dict[str, Any], plan: dict[str, Any]) -> pd.DataFrame:
+def without_rows(df: pd.DataFrame, rows: np.ndarray) -> pd.DataFrame:
+    """rows 번째 행들을 뺀 표."""
+    return df.drop(index=df.index[rows]).reset_index(drop=True)
+
+
+RowStep = Callable[[pd.DataFrame, dict[str, Any], Plan], pd.DataFrame]
+# 표를 정리하는 순서는 여기 하나뿐이다. 진단도 이 순서대로 한 걸음씩 묻고 적용한다
+ROW_STEPS: tuple[RowStep, ...] = (clean_rows, fill_down, read_numbers, clean_values, drop_copies)
+
+
+def rows_for_diagnosis(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
     """사람의 답대로 행과 값을 정리한 표. 진단·에이전트의 도구·학습이 모두 이 표를 본다."""
-    out = clean_values(fill_down(clean_rows(df, info, plan), plan), plan)
-    return drop_copies(out, plan) if plan.get("dedupe") else out
+    for step in ROW_STEPS:
+        df = step(df, info, plan)
+    return df
 
 
 def _as_shown(y: pd.Series) -> pd.Series:
@@ -64,17 +133,20 @@ def _as_shown(y: pd.Series) -> pd.Series:
     return y.map({True: "True", False: "False"}) if pd.api.types.is_bool_dtype(y.dtype) else y
 
 
-def apply_plan(df: pd.DataFrame, info: dict[str, Any], plan: dict[str, Any]) -> pd.DataFrame:
+def apply_plan(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
     """원본 표 → 분석용 표."""
     if not plan:
         return df
     out = rows_for_diagnosis(df, info, plan)
+    target = plan.get("target")
+    unknown = unknown_target(out, plan, target)
     for c, order in (plan.get("date_order") or {}).items():
         if c in out.columns:
             dates, _ = parse_dates(out[c], order)
             if dates is not None:  # 이후 단계는 날짜를 글자로 다룬다 — 헷갈리지 않는 연-월-일로 통일
-                out = out.assign(**{c: dates.dt.strftime("%Y-%m-%d").where(dates.notna(), np.nan)})
-    target = plan.get("target")
+                clock = (dates.dropna() != dates.dropna().dt.normalize()).any()
+                text = dates.dt.strftime("%Y-%m-%d %H:%M:%S" if clock else "%Y-%m-%d")
+                out = out.assign(**{c: text.where(dates.notna(), np.nan)})
     exclude = [c for c in plan.get("exclude") or [] if c in out.columns and c != target]
     if exclude:
         out = out.drop(columns=exclude)
@@ -82,6 +154,8 @@ def apply_plan(df: pd.DataFrame, info: dict[str, Any], plan: dict[str, Any]) -> 
         rule = plan.get("target_rule") or {}
         if rule.get("column") == target:
             out = out.assign(**{target: apply_target_rule(_as_shown(out[target]), rule)})
+        if unknown is not None:
+            out = out.assign(**{target: out[target].mask(unknown)})
         rare = plan.get("drop_classes") or []  # 예전에 통과한 진단이 남긴 것
         keep = out[target].notna() & ~out[target].astype(str).isin(rare)
         if not keep.all():

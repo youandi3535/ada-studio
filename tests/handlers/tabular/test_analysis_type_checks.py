@@ -8,7 +8,8 @@ import pytest
 
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import find_wide_series, time_in
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose, questions_before_ai
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.diagnosis_report import questions_before_ai
 from pipelines.tabular_ml.diagnosis.row_checks import find_unlabeled_totals
 from tools.table_reader import read_table
 
