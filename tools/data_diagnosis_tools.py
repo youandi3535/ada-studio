@@ -13,11 +13,12 @@ import numpy as np
 import pandas as pd
 
 from ada.security.pii_masking import Masker
-from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_rows, clean_values
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import rows_for_diagnosis
 from pipelines.tabular_ml.diagnosis.column_checks import describe_columns, is_date, is_number
 from pipelines.tabular_ml.diagnosis.diagnose_table import DOUBTS
 from pipelines.tabular_ml.diagnosis.leak_checks import find_formula, value_groups
 from pipelines.tabular_ml.diagnosis.target_checks import check_target, column_score, target_type
+from pipelines.tabular_ml.diagnosis.target_meaning import apply_target_rule
 from tools.tool_definition import Tool
 
 MAX_QUESTIONS = 3  # '나중에 적는 값' 은 놓치면 안 되므로 세지 않는다
@@ -37,8 +38,12 @@ class DiagnosisTools:
         memo: dict[Any, dict[str, Any]] | None = None,
     ) -> None:
         plan = report["plan"]
-        table = clean_values(clean_rows(df, info, plan), plan)
-        self.work, self.columns = describe_columns(table, info, plan.get("date_order") or {})
+        self.work, self.columns = describe_columns(
+            rows_for_diagnosis(df, info, plan), info, plan.get("date_order") or {}
+        )
+        rule = plan.get("target_rule") or {}
+        if rule.get("column") in self.work.columns:  # 사람이 정한 정답의 뜻대로 본다
+            self.work[rule["column"]] = apply_target_rule(self.work[rule["column"]], rule)
         self.facts = {c["name"]: c for c in self.columns}
         self.report = report
         self.masker = masker
@@ -55,6 +60,9 @@ class DiagnosisTools:
         if name not in self.facts:
             raise ValueError(f"'{name}' 열이 없습니다. 열 이름을 글자 그대로 쓰세요.")
         return str(name)
+
+    def _target(self) -> str | None:
+        return (self.report["target"] or {}).get("name")
 
     def _open_col(self, name: Any) -> str:
         """계산 결과에 실제 값이 드러나는 도구용 — 개인정보 열은 받지 않는다."""
@@ -131,7 +139,8 @@ class DiagnosisTools:
     def check_target(self, name: str) -> dict[str, Any]:
         name = self._open_col(name)
         ids = [c["name"] for c in self.columns if c["role"] == "id" and c["name"] != name]
-        out = check_target(self.work, name, self._inputs(name), ids, memo=self.memo)
+        kind = (self.report["target"] or {}).get("type") if name == self._target() else None
+        out = check_target(self.work, name, self._inputs(name), ids, kind=kind, memo=self.memo)
         out.pop("rare_all", None)
         for key in ("classes", "leaks"):
             out[key] = (out.get(key) or [])[:12]
@@ -141,7 +150,8 @@ class DiagnosisTools:
     def check_leak(self, column: str, target: str) -> dict[str, Any]:
         """열 하나가 정답을 얼마나, 어떤 값에서 드러내는지."""
         column, target = self._open_col(column), self._open_col(target)
-        kind = target_type(self.work[target])
+        kind = (self.report["target"] or {}).get("type") if target == self._target() else None
+        kind = kind or target_type(self.work[target])
         d = self.work[[column, target]].dropna(subset=[target])
         out: dict[str, Any] = {
             "혼자서 맞힌 정도(0~1)": round(column_score(self.work, column, target, kind), 3),
@@ -250,7 +260,7 @@ class DiagnosisTools:
         column = self._col(column)
         if doubt not in DOUBTS:
             raise ValueError(f"doubt 는 다음 중 하나입니다: {DOUBTS}")
-        if column == (self.report["target"] or {}).get("name"):
+        if column == self._target():
             return "예측할 열은 묻지 않아도 됩니다. 무엇을 예측할지는 화면에서 사람이 따로 확인합니다."
         if any(q["column"] == column for q in self.questions):
             return "이 열은 이미 물었습니다. 답은 조사가 끝난 뒤에 받으니, 기다리지 말고 다른 것을 확인하세요."

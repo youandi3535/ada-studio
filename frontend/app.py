@@ -1213,6 +1213,7 @@ function askDone(){
   });
   askAll=false; doResume();
 }
+function askQuick(q, v){ return v===q.default||v==='unknown'||v==='__none__'; }   // 긴 목록을 펼치지 않고 바로 누를 답
 function askOptions(q, k, d){
   const picked=diagPicked(q,d), isOn=function(v){ return q.kind==='multi' ? (picked||[]).indexOf(v)>=0 : picked===v; };
   const label=function(o){ return esc(o.label)+(q.blocking&&q.default!=null&&o.value===q.default?' · 추천':''); };
@@ -1221,8 +1222,8 @@ function askOptions(q, k, d){
   };
   if(q.kind!=='multi' && q.options.length>6){
     // 추천과 '모르겠습니다'는 목록을 펼치지 않고 바로 누를 수 있게 꺼내 둔다
-    const quick=q.blocking?q.options.map(function(o,j){ return o.value===q.default||o.value==='unknown'?button(o,j):''; }).join(''):'';
-    const inList=picked!=null&&!(q.blocking&&(picked===q.default||picked==='unknown'));
+    const quick=q.blocking?q.options.map(function(o,j){ return askQuick(q,o.value)?button(o,j):''; }).join(''):'';
+    const inList=picked!=null&&!(q.blocking&&askQuick(q,picked));
     return (quick?'<div class="askopts">'+quick+'</div>':'')+'<select class="dgsel" data-k="s'+k+'" aria-label="'+attrEsc(q.title)+'" onchange="askPick('+k+',+this.value)">'
       +(inList?'':'<option value="" selected disabled>'+(quick?'다른 것 고르기':'골라 주세요')+'</option>')
       +q.options.map(function(o,j){ return '<option value="'+j+'"'+(inList&&isOn(o.value)?' selected':'')+'>'+label(o)+'</option>'; }).join('')+'</select>';
@@ -1301,7 +1302,7 @@ const DIAG_AI={offline:'AI 에게 연결하지 못했습니다. AI 연결을 확
 function diagnosisScreen(d){
   const v=d.verdict||{}, look=DIAG_LOOK[v.level]||DIAG_LOOK.hold, ag=d.agent||{}, rep=ag.report||{}, t=d.table||{}, tg=d.target||{};
   let h='<div class="ahdr"><h2>데이터 진단 결과</h2><div class="en">G1 — Data Diagnosis</div></div>';
-  h+='<div class="dgverdict" style="border-color:'+look[1]+';background:'+look[2]+'"><div class="dgvt" style="color:'+look[1]+'">'+look[0]+' '+esc(v.label||'')+' <span>'+(v.level==='hold'&&diagNoAi(d)?'AI 진단을 마쳐야 다음 단계로 갈 수 있습니다.':d.before_ai?'답해 주시면 AI 가 조사를 시작합니다.':look[3])+'</span></div>'
+  h+='<div class="dgverdict" style="border-color:'+look[1]+';background:'+look[2]+'"><div class="dgvt" style="color:'+look[1]+'">'+look[0]+' '+esc(v.label||'')+' <span>'+(v.level==='hold'&&diagNoAi(d)?'AI 진단을 마쳐야 다음 단계로 갈 수 있습니다.':d.stopped_by_answer?'답해 주신 내용으로는 지금 분석할 수 없습니다. 답을 바꾸거나 자료를 고쳐 다시 올려 주세요.':d.before_ai?'답해 주시면 AI 가 조사를 시작합니다.':look[3])+'</span></div>'
     +((v.reasons||[]).length?'<ul>'+v.reasons.map(function(r){return '<li>'+esc(r)+'</li>';}).join('')+'</ul>':'')+'</div>';
   const aiNote=v.level==='reject'&&diagNoAi(d)?'AI 조사를 마치지 못해, 계산으로 확인한 결과만 보여 드립니다.':DIAG_AI[ag.status];
   if(aiNote) h+='<div class="dgnote">'+aiNote+'</div>';

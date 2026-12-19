@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from itertools import combinations
 from typing import Any
 
 import numpy as np
@@ -40,8 +42,10 @@ def find_copies(df: pd.DataFrame, columns: list[str]) -> dict[str, Any] | None:
     return {"rows": n, "distinct": distinct}
 
 
-def find_entities(df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None) -> list[dict[str, Any]]:
-    """같은 대상(사람·설비·매장)이 여러 행에 걸쳐 반복되는 열."""
+def find_entities(
+    df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None, known: Sequence[str] = ()
+) -> list[dict[str, Any]]:
+    """같은 대상(사람·설비·매장)이 여러 행에 걸쳐 반복되는 열. known: 묶음의 이름인 것을 이미 아는 열."""
     n = len(df)
     usable = [c for c in columns if c["role"] == "input" and c["name"] != target]
     codes = {c["name"]: pd.factorize(df[c["name"]])[0] for c in usable}
@@ -49,7 +53,7 @@ def find_entities(df: pd.DataFrame, columns: list[dict[str, Any]], target: str |
     found: list[dict[str, Any]] = []
     for col in usable:
         name, k = col["name"], col["n_unique"]
-        named = bool(ENTITY_NAME.search(name)) and name.lower() != "no"  # 'no' 는 낱말일 수도 있다
+        named = name in known or bool(ENTITY_NAME.search(name)) and name.lower() != "no"  # 'no' 는 낱말일 수도 있다
         decimal = col["kind"] == "number" and has_decimals(df[name])
         if k < 2 or k >= 0.9 * n or not (named or ((col["kind"] != "number" or decimal) and k < n / 3)):
             continue
@@ -71,8 +75,10 @@ def find_entities(df: pd.DataFrame, columns: list[dict[str, Any]], target: str |
             numeric = other["kind"] == "number"
             strong |= (numeric and has_decimals(df[o])) or (numeric and not one_to_one) or (decimal and numeric)
         strong |= sum(1 for o in fixed if df[o].nunique() != k) >= 3
-        if strong or named:
-            found.append({"column": name, "count": k, "fixed": fixed, "named": named, "sure": strong or not has_row_id})
+        tied = target in df and name != target and _one_answer_each(df[name], df[target], k)
+        if strong or named or tied:
+            sure = strong or tied or (not has_row_id and name not in known)
+            found.append({"column": name, "count": k, "fixed": fixed, "named": named, "sure": sure})
     # 다른 대상 열에 딸린 속성(환자 → 그 환자의 소득)은 따로 묻지 않는다
     found.sort(key=lambda e: (-e["count"], not e["named"]))
     out: list[dict[str, Any]] = []
@@ -83,6 +89,19 @@ def find_entities(df: pd.DataFrame, columns: list[dict[str, Any]], target: str |
         ):
             out.append(e)
     return out[:3]
+
+
+def _one_answer_each(owner: pd.Series, y: pd.Series, count: int) -> bool:
+    """정답이 묶음마다 하나로 정해져 있는지. 정답이 한쪽에 쏠려 우연히 같은 경우는 빼고 본다."""
+    if count < 20 or y.nunique() < 2:
+        return False
+
+    def share(values: pd.Series) -> float:
+        g = values.groupby(owner.to_numpy())
+        return float((g.nunique()[g.size() > 1] <= 1).mean())
+
+    shuffled = pd.Series(np.random.default_rng(0).permutation(y.to_numpy()), index=y.index)
+    return share(y) >= 0.99 and share(shuffled) < 0.7
 
 
 def find_hidden_entity(df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None) -> dict[str, Any] | None:
@@ -117,24 +136,156 @@ def find_hidden_entity(df: pd.DataFrame, columns: list[dict[str, Any]], target: 
     return {"columns": list(changes), "runs": runs}
 
 
-def find_grid(df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None) -> tuple[str, str] | None:
-    """지역 x 월 처럼 두 항목의 모든 조합이 한 번씩만 나오는 표(집계표에 흔하다)."""
+def find_grid(df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None) -> tuple[str, ...] | None:
+    """지역 x 월 처럼 두세 항목의 조합이 한 번씩만 나오고 거의 다 차 있는 표(집계표에 흔하다)."""
     n = len(df)
     cats = [
         c for c in columns
-        if c["role"] == "input" and c["name"] != target and 2 < c["n_unique"] < n / 2
+        if c["role"] == "input" and c["name"] != target and 2 <= c["n_unique"] < n / 2 and not c["missing"]
         and (c["kind"] == "category" or (c["kind"] == "number" and not has_decimals(df[c["name"]])))
     ]  # fmt: skip
-    for i, p in enumerate(cats):
-        for q in cats[i + 1 :]:
-            if p["n_unique"] * q["n_unique"] == n and not df.duplicated([p["name"], q["name"]]).any():
-                return p["name"], q["name"]
+    for size in (2, 3):
+        for picked in combinations(cats[:20], size):
+            cells = float(np.prod([c["n_unique"] for c in picked], dtype=float))
+            if sum(c["n_unique"] > 2 for c in picked) < 2 or not n <= cells <= n / 0.8:
+                continue
+            names = [c["name"] for c in picked]
+            if not df.duplicated(names).any():
+                return tuple(names)
     return None
 
 
-def find_year_columns(columns: list[dict[str, Any]]) -> list[str]:
-    names = [c["name"] for c in columns if re.fullmatch(r"(?:19|20)\d\d년?", c["name"])]
-    return names if len(names) >= 3 else []
+_YEAR_NAME = re.compile(
+    r"(?i)^(?:기준|회계|조사|관측|측정)?[_\s]?(?:연도|년도|년|해|year|yr|yyyy)$|(?:_|\s)(?:year|연도|년도)$"
+)
+_PART_NAME = {
+    12: re.compile(r"(?i)^(?:기준|관측|측정)?[_\s]?(?:월|month|mon|mm)$|_(?:month|월)$"),
+    4: re.compile(r"(?i)^(?:분기|quarter|qtr|q)$"),
+    53: re.compile(r"(?i)^(?:주차|주|week|wk)$"),
+    31: re.compile(r"(?i)^(?:일|일자|day|dd)$"),
+    24: re.compile(r"(?i)^(?:시|시간|시간대|hour|hh)$"),
+}
+
+
+def _time_columns(
+    df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None
+) -> list[tuple[list[str], pd.Series]]:
+    """시각으로 볼 수 있는 열(또는 연·월로 나뉜 열들)과, 순서를 매긴 값."""
+    out: list[tuple[list[str], pd.Series]] = []
+    years, parts = [], {}
+    for c in columns:
+        name, s = c["name"], df[c["name"]]
+        if name == target or c["n_unique"] < 3 and c["role"] != "date":
+            continue
+        if is_date(s):
+            out.append(([name], _days(s)))
+        elif is_number(s) and not has_decimals(s):
+            low, high = s.min(), s.max()
+            if _YEAR_NAME.search(name) and 1900 <= low and high <= 2100:
+                years.append(name)
+            else:
+                size = next((k for k, p in _PART_NAME.items() if p.search(name) and 0 <= low and high <= k), None)
+                if size:
+                    parts[size] = name
+        elif c["kind"] == "category" and c["n_unique"] <= 2000:
+            order = _spoken_times([str(v) for v in s.dropna().unique()])
+            if order:
+                out.append(([name], s.map(lambda v, order=order: order.get(str(v)))))
+    if years or parts:
+        names = [years[0]] if years else []
+        total = df[years[0]].astype(float) if years else pd.Series(0.0, index=df.index)
+        for size in (4, 12, 53, 31, 24):
+            if size in parts and not (size == 4 and 12 in parts):
+                names.append(parts[size])
+                total = total * (size + 1) + df[parts[size]].astype(float)
+        out.append((names, total))
+    return out
+
+
+def _days(s: pd.Series) -> pd.Series:
+    return (s - s.min()) / pd.Timedelta(days=1)
+
+
+def _spoken_times(values: list[str]) -> dict[str, float] | None:
+    """'1월', '2024년 3월', '1분기', '1주차' 처럼 글자로 적은 시각이면 차례. 아니면 None."""
+    found = {v: re.sub(r"\s+", "", v) for v in values}
+    order: dict[str, float] = {}
+    for v, text in found.items():
+        m = re.search(
+            r"((?:19|20)\d\d)?년?[-_.]?(\d{1,2})(월|분기|주차|주|일차|회차|차)|((?:19|20)\d\d)년?(?!\d)", text
+        )
+        if not m:
+            return None
+        if m[4]:
+            order[v] = float(m[4]) * 60
+        else:
+            order[v] = float(m[1] or 0) * 60 + float(m[2]) * (5 if m[3] == "월" else 15 if m[3] == "분기" else 1)
+    return order if len(set(order.values())) == len(order) >= 3 else None
+
+
+def find_time_rows(df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None) -> dict[str, Any] | None:
+    """같은 대상을 일정한 간격으로 적은 기록인지. {"time": [열], "owner": [대상 열 — 하나뿐인 흐름이면 빈 목록]}."""
+    n = len(df)
+    if n < 30:
+        return None
+    for names, when in _time_columns(df, columns, target):
+        if when.isna().mean() > 0.01:
+            continue
+        keys = [
+            c for c in columns
+            if c["role"] == "input" and c["name"] not in (target, *names) and 2 <= c["n_unique"] <= n / 3
+            and not c["missing"] and (c["kind"] == "category" or not has_decimals(df[c["name"]]))
+        ]  # fmt: skip
+        keys.sort(key=lambda c: (not ENTITY_NAME.search(c["name"]), c["kind"] != "category", -c["n_unique"]))
+        singles = [[c["name"]] for c in keys[:15]]
+        pairs = [[a["name"], b["name"]] for a, b in combinations([c for c in keys if c["kind"] == "category"][:6], 2)]
+        for owner in ([], *singles, *pairs):
+            if _evenly_recorded(df, owner, when):
+                return {"time": names, "owner": owner}
+    return None
+
+
+def _evenly_recorded(df: pd.DataFrame, owner: list[str], when: pd.Series) -> bool:
+    """대상마다 시각이 겹치지 않고, 간격이 일정하거나 모든 시각이 거의 채워져 있는지."""
+    n, times = len(df), when.nunique()
+    group = df.groupby(owner, sort=False).ngroup().to_numpy() if owner else np.zeros(n, dtype=int)
+    groups = int(group.max()) + 1
+    if n < 3 * groups or groups * times < 0.99 * n:
+        return False
+    d = pd.DataFrame({"g": group, "t": when.to_numpy(dtype=float)})
+    if d.duplicated().mean() > 0.01:
+        return False
+    if groups > 1 and n >= 0.8 * groups * times:
+        return True
+    d = d.sort_values(["g", "t"])
+    steps = d["t"].diff()[(d["g"].diff() == 0).to_numpy()].round(6)
+    steps = steps[steps > 0]
+    if not len(steps):
+        return False
+    for low, high in ((28, 31), (89, 92), (365, 366)):  # 한 달·분기·해는 날수가 조금씩 다르다
+        steps = steps.where(~steps.between(low, high), low)
+    return float(steps.value_counts(normalize=True).iloc[0]) >= 0.8
+
+
+def find_fill_down(df: pd.DataFrame) -> list[str]:
+    """합친 칸이 풀려 묶음의 첫 줄에만 값이 남은 열들 — 첫 줄이 차 있고, 빈 줄이 고르게 이어진다."""
+    if len(df) < 20:
+        return []
+    starts: dict[str, np.ndarray] = {}
+    for c in df.columns:
+        blank = df[c].isna().to_numpy()
+        if not 0.5 <= blank.mean() <= 0.97 or blank[0]:
+            continue
+        at = np.flatnonzero(~blank)
+        sizes = np.diff(np.r_[at, len(df)])
+        if len(at) >= 3 and (sizes >= 2).mean() >= 0.9 and sizes.max() <= 4 * np.median(sizes):
+            starts[str(c)] = at
+    # 앞쪽 열에서 시작한 모양일 때만. 같은 줄이 비는 뒤쪽 열(묶음마다 한 번 적은 판정 등)은 함께 채운다
+    first = next((str(c) for c in list(df.columns)[:3] if str(c) in starts), None)
+    if first is None:
+        return []
+    at = set(starts[first].tolist())
+    return [c for c, own in starts.items() if at <= set(own.tolist())]
 
 
 def find_unlabeled_totals(df: pd.DataFrame) -> list[int]:
@@ -143,7 +294,8 @@ def find_unlabeled_totals(df: pd.DataFrame) -> list[int]:
         return []
     nums: list[str] = []
     for c in df.columns:
-        if len(nums) < 8 and is_number(df[c]) and df[c].nunique() > 20:
+        # 음수와 양수가 섞인 열은 합이 0 근처를 맴돌아 우연히 맞기 쉽다
+        if len(nums) < 8 and is_number(df[c]) and df[c].nunique() > 20 and (df[c].dropna() >= 0).mean() >= 0.95:
             if all(abs(df[c].corr(df[p])) < 0.999 for p in nums):  # 같은 내용의 열은 하나로 센다
                 nums.append(c)
     if len(nums) < 2:
@@ -156,19 +308,32 @@ def find_unlabeled_totals(df: pd.DataFrame) -> list[int]:
     rng = np.random.default_rng(0)
     if out and max(len(_rows_equal_to_sum(rng.permutation(values))) for _ in range(5)) * 2 >= len(out):
         return []
-    return out
+    return _same_span_totals(values, out) if len(out) >= 3 else sorted(out)
 
 
-def _rows_equal_to_sum(values: np.ndarray) -> list[int]:
+def _same_span_totals(values: np.ndarray, found: dict[int, int]) -> list[int]:
+    """합계 행이 여럿 확인됐으면, 같은 간격으로 더한 값과 맞는 작은 합계 행도 함께 찾는다."""
+    cum = np.vstack([np.zeros(values.shape[1]), np.cumsum(values, axis=0)])
+    rows = set(found)
+    for span in {s for s in found.values() if list(found.values()).count(s) >= 3}:
+        at = np.arange(span, len(values))
+        hit = np.isclose(cum[at] - cum[at - span], values[at], rtol=1e-9, atol=1e-6) & (values[at] != 0)
+        rows |= {int(i) for i in at[hit.sum(axis=1) >= 2]}
+    return sorted(rows)
+
+
+def _rows_equal_to_sum(values: np.ndarray) -> dict[int, int]:
+    """{합계로 보이는 행: 더한 행 수}."""
     cum = np.vstack([np.zeros(values.shape[1]), np.cumsum(values, axis=0)])
     median = np.median(values, axis=0)
-    out = []
+    out: dict[int, int] = {}
     for i in range(3, len(values)):
         if (values[i] > 2 * median).sum() < 2:
             continue
         hit = np.isclose(cum[i] - cum[: i - 2], values[i], rtol=1e-9, atol=1e-6) & (values[i] > 2 * median)
-        if (hit.sum(axis=1) >= 2).any():
-            out.append(i)
+        starts = np.flatnonzero(hit.sum(axis=1) >= 2)
+        if len(starts):
+            out[i] = i - int(starts[-1])
     return out
 
 

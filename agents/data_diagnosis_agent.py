@@ -24,6 +24,7 @@ from typing import Any
 from ada.core.state import CATEGORIES, PipelineState
 from ada.security.pii_masking import Masker, find_pii_columns, mask_text
 from agents.tool_use_loop import Investigation, ToolUsingAgent
+from pipelines.tabular_ml.diagnosis.analysis_type_checks import OTHER_ANALYSIS
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.data_profile_and_card import (
     build_profile_and_card,
@@ -42,7 +43,9 @@ _GOAL = """처음 보는 표를 진단해, 머신러닝으로 분석해도 되�
 2) 무엇을 예측하는 것이 자연스러운지 정하고 check_target 으로 확인합니다.
 3) 예측하는 시점에는 알 수 없는 열(결과가 나온 뒤에 적히는 값)을 빠짐없이 찾습니다. 점수가 낮아도 열의 뜻을 보고
    의심하고, 찾으면 바로 ask_person(doubt="late") 로 묻고 마지막 답의 late_columns 에도 적습니다.
-4) 자동 검진이 놓친 문제(뜻이 이상한 값, 섞인 단위, 이름과 내용이 다른 열, 숨은 반복)를 찾습니다.
+4) 열 하나를 맞히는 분석으로 풀 수 있는지 봅니다. 맞힐 값이 없거나 추천·생존·글 분석이 맞는 자료면
+   analysis 에 적고 target 은 null 로 둡니다.
+5) 자동 검진이 놓친 문제(뜻이 이상한 값, 섞인 단위, 이름과 내용이 다른 열, 숨은 반복)를 찾습니다.
 계산으로 알 수 없고 결과를 바꾸는 것만 ask_person 으로 묻습니다. 답은 조사가 끝난 뒤에 받습니다.
 조심할 점은 add_caution 으로 남깁니다."""
 
@@ -50,6 +53,8 @@ _FINISH = {
     "domain": "자료의 분야(짧게)",
     "summary": "무슨 자료인지 한두 문장",
     "row_meaning": "한 행이 뜻하는 것",
+    "analysis": "predict(열 하나 맞히기) | cluster(묶기) | anomaly(정답 없이 이상 찾기) | recommend(추천) "
+    "| survival(생존 분석) | causal(인과 분석) | text(글의 뜻)",
     "target": "예측할 열 이름. 정할 수 없으면 null",
     "target_reason": "그 열을 고른 근거 한 문장",
     "late_columns": [
@@ -89,23 +94,30 @@ class DataDiagnosisAgent(ToolUsingAgent):
             except Exception as e:  # noqa: BLE001 — 파일 저장소 오류 등 자료 탓이 아닌 실패
                 return state.with_update(error=f"file load failed: {e}", next_agent="error_recovery")
 
-            moved = bool(previous) and previous.get("sheet") != info.get("sheet")
-            if moved:  # 다른 시트는 다른 자료다 — 앞 시트의 답을 쓰지 않는다
+            waited = bool(previous.get("waiting_table"))  # 앞 차례에는 어느 표인지만 물었다
+            moved = bool(previous) and not waited and previous.get("sheet") != info.get("sheet")
+            if moved:  # 다른 표는 다른 자료다 — 앞 표의 답을 쓰지 않는다
                 answers, target, target_changed = {"sheet": info.get("sheet")}, None, False
             elif target is None and settled in (previous.get("target_options") or []):
                 target = settled  # 화면에 보여 주고 넘어간 타깃은, 뒤늦게 연결된 AI 가 바꾸지 못한다
             pii = await asyncio.to_thread(find_pii_columns, df)
             agent_part = None if moved else previous.get("agent")
             memo: dict[Any, dict[str, Any]] = {}  # 이번 실행 안에서 같은 점검을 두 번 계산하지 않는다
-            report = await asyncio.to_thread(self._judge, df, info, answers, target, pii, agent_part, memo)
+            purpose = state.user_question or state.user_intent or ""
+            report = await asyncio.to_thread(self._judge, df, info, answers, target, pii, agent_part, memo, purpose)
             masker = Masker(report["pii"])  # 사람이 '개인정보가 아니다'라고 답한 열은 빠져 있다
             unfinished = not _looked_into(agent_part)
             target_asked = not moved and bool(previous.get("target_asked"))
+            if report["stopped_by_answer"] and (unfinished or target_changed):
+                # 사람의 답으로 이미 멈췄다 — 몇 분 걸리는 조사를 해도 결과가 바뀌지 않는다
+                report.update(agent=agent_part, sheet=info.get("sheet"), gate=self.gate_code, round=_round(previous))
+                report["target_asked"] = target_asked
+                return self._stop(state, _remember_target_answers(report, previous))
             if agent_part is None and report["verdict"]["level"] != "reject":
                 # 계산만으로 아는 질문은 몇 분 걸리는 조사 전에 바로 묻는다
                 usable = target in report["target_options"]
                 ask_target = not usable if target else not target_asked
-                ask_first = questions_before_ai(report, ask_target)
+                ask_first = questions_before_ai(report, ask_target, target_set=usable)
                 if ask_first:
                     target_asked = target_asked or ask_target
                     return self._ask_before_ai(state, report, ask_first, previous, info, bool(target), target_asked)
@@ -117,7 +129,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 def live(kit: DiagnosisTools) -> None:
                     """조사하며 생긴 질문을 바로 띄운다."""
                     so_far = _joined(earlier, _agent_part("done", [], {}, kit, report))
-                    now = self._judge(df, info, answers, by_person, pii, so_far, memo)
+                    now = self._judge(df, info, answers, by_person, pii, so_far, memo, purpose)
                     if not by_person:  # 예측할 열을 AI 가 고르는 중이면 그 열에 달린 질문은 아직 정해지지 않았다
                         now["questions"] = [q for q in now["questions"] if not q["by_target"]]
                     _publish_questions(state.job_id, now, _round(previous))
@@ -127,17 +139,18 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 agent_part = _joined(agent_part, looked)  # 이번에 못 마쳤으면 상태도 '못 마침'이 되어 보류된다
                 # 사람이 고른 타깃이 항상 먼저다. 에이전트의 제안은 아직 정해지지 않았을 때만 쓴다
                 target = target or agent_part["report"].get("target")
-                report = await asyncio.to_thread(self._judge, df, info, answers, target, pii, agent_part, memo)
+                report = await asyncio.to_thread(self._judge, df, info, answers, target, pii, agent_part, memo, purpose)
 
             report.update(agent=agent_part, sheet=info.get("sheet"), gate=self.gate_code, round=_round(previous))
             report["target_asked"] = target_asked
+            _remember_target_answers(report, previous)
             if target_asked and not target and not _looked_into(agent_part):
                 _forget_guess(report)  # AI 에게 맡겼는데 아직 조사하지 못했다
             # 처음이거나, 1단계에서 시트·예측할 열을 바꿔 새로 찾은 것이 있으면 사람에게 보여 준다
             first_look = unfinished and _looked_into(agent_part)  # AI 가 이제야 조사를 마쳤다 — 새 질문·주의가 있다
             chosen_here = target_changed and state.target_column != target and report["verdict"]["level"] != "pass"
             carried = target_changed and _show_carried(report)
-            stay = not previous or moved or first_look or chosen_here or carried
+            stay = not previous or moved or waited or first_look or chosen_here or carried
             if stay or report["verdict"]["level"] in ("hold", "reject"):
                 return self._stop(state, report)
             return await self._pass(state, df, info, report, masker)
@@ -248,6 +261,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
         pii: dict[str, str],
         agent: dict[str, Any] | None,
         memo: dict[Any, dict[str, Any]],
+        purpose: str = "",
     ) -> dict[str, Any]:
         agent = agent or {}
         return diagnose(
@@ -259,6 +273,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
             extra_questions=agent.get("questions") or (),
             extra_cautions=agent.get("cautions") or (),
             understanding=_understanding(agent.get("report") or {}),
+            purpose=purpose,
+            analysis=(agent.get("report") or {}).get("analysis") or "",
             agent_done=_looked_into(agent) if agent else True,  # 조사 전의 1차 판정에는 묻지 않는다
             memo=memo,
         )
@@ -274,20 +290,21 @@ class DataDiagnosisAgent(ToolUsingAgent):
         target_asked: bool,
     ) -> PipelineState:
         """조사를 시작하기 전에 멈추고 묻는다. 답이 오면 그 답으로 정리한 표를 AI 가 조사한다."""
+        report["by_target"] = [q["id"] for q in report["questions"] if q["by_target"]]
         report["questions"] = questions
         report["verdict"] = {
             "level": "hold",
             "label": VERDICT_LABEL["hold"],
-            "reasons": [q["title"] for q in questions],
+            "reasons": [q["title"] for q in questions if q["answer"] is None],
         }
         if not target_given:
             _forget_guess(report)
-        target_asked = target_asked and questions[0]["id"] != "sheet"
+        target_asked = target_asked and any(q["id"] == "target" for q in questions)
         report.update(
             agent=None, before_ai=True, target_asked=target_asked, sheet=info.get("sheet"), gate=self.gate_code,
             round=_round(previous),
         )  # fmt: skip
-        return self._stop(state, report)
+        return self._stop(state, _remember_target_answers(report, previous))
 
     def _stop(self, state: PipelineState, report: dict[str, Any]) -> PipelineState:
         """사람의 확인을 기다린다."""
@@ -422,27 +439,35 @@ def _merge_answers(state: PipelineState, previous: dict[str, Any]) -> tuple[dict
     names = {c["name"] for c in previous.get("columns") or []}
     if previous.get("passed") and state.target_column != settled and state.target_column in names:
         answers["target"] = state.target_column  # 2단계에서 다른 열을 예측하기로 했다
-    target = answers.get("target") or (None if previous else state.target_column)
-    changed = bool(previous) and bool(target) and target != settled
+    first = not previous or bool(previous.get("waiting_table"))
+    target = answers.get("target") or (state.target_column if first else None)
+    changed = not first and bool(target) and target != settled
     if changed and settled:
-        answers = _for_new_target(answers, target, previous.get("questions") or [])
+        answers = _for_new_target(answers, target, previous)
     return answers, target, changed
 
 
-def _for_new_target(answers: dict[str, Any], target: str, questions: list[dict[str, Any]]) -> dict[str, Any]:
+def _remember_target_answers(report: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
+    """예측할 열에 달린 질문이 무엇이었는지 쌓아 둔다. 조사 전에는 질문 일부만 화면에 보내기 때문이다."""
+    now = [q["id"] for q in report["questions"] if q["by_target"]]
+    report["by_target"] = sorted({*(previous.get("by_target") or []), *(report.get("by_target") or []), *now})
+    return report
+
+
+def _for_new_target(answers: dict[str, Any], target: str, previous: dict[str, Any]) -> dict[str, Any]:
     """앞 타깃을 두고 한 답은 새 타깃에 쓰지 않고 다시 묻는다. 빼기로 한 열만 계속 뺀다."""
-    still = {q["id"] for q in questions if not q.get("by_target")} | {"target"}
+    gone = {*(previous.get("by_target") or []), *(q["id"] for q in previous["questions"] if q.get("by_target"))}
     later = list(answers.get("future_cols") or [])
     later += [k.removeprefix("leak:") for k, v in answers.items() if k.startswith("leak:") and v != "known"]
     later = [c for c in dict.fromkeys(later) if c != target]
-    kept = {k: v for k, v in answers.items() if k in still and not (k.startswith("agent:") and v == "keep")}
+    kept = {k: v for k, v in answers.items() if k not in gone and not (k.startswith("agent:") and v == "keep")}
     return {**kept, "future_cols": later} if later else kept
 
 
 def _forget_guess(report: dict[str, Any]) -> None:
     """이름으로 짐작했을 뿐인 예측할 열을 지운다. 그 열을 두고 묻거나 찾은 것도 함께 지운다."""
     gone = {q["title"] for q in report["questions"] if q["by_target"]}
-    report["plan"]["target"] = None
+    report["plan"].update(target=None, target_rule=None)
     report.update(target=None, inputs=[], assumptions=[])
     report["questions"] = [q for q in report["questions"] if not q["by_target"]]
     report["findings"] = [f for f in report["findings"] if f["step"] != 7]
@@ -501,6 +526,7 @@ def _agent_part(
             "domain": str(answer.get("domain") or "")[:80],
             "summary": str(answer.get("summary") or "")[:400],
             "row_meaning": str(answer.get("row_meaning") or "")[:200],
+            "analysis": _analysis(answer.get("analysis")),
             "target": target if isinstance(target, str) and target in report["target_options"] else None,
             "target_reason": str(answer.get("target_reason") or "")[:300],
             "column_meanings": {str(k): str(v)[:120] for k, v in meanings.items() if str(k) in kit.facts},
@@ -510,6 +536,12 @@ def _agent_part(
         "cautions": kit.notes,
         "past_cases": [c for c in _texts(answer.get("past_cases")) if c in kit.cited],
     }
+
+
+def _analysis(value: Any) -> str:
+    """에이전트가 적은 분석 종류. 'recommend(추천)' 처럼 설명을 붙여 적어도 읽는다."""
+    word = str(value or "").strip().lower().split("(")[0].strip()
+    return word if word in OTHER_ANALYSIS else "predict" if word == "predict" else ""
 
 
 def _joined(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, Any]:
@@ -526,6 +558,7 @@ def _joined(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, Any]:
         "past_cases": list(dict.fromkeys([*(old.get("past_cases") or []), *new["past_cases"]])),
         "report": {
             **{k: after[k] or before.get(k) for k in ("domain", "summary", "row_meaning")},
+            "analysis": after["analysis"],
             "target": after["target"],
             "target_reason": after["target_reason"],
             "column_meanings": {**(before.get("column_meanings") or {}), **after["column_meanings"]},
@@ -590,6 +623,8 @@ def _case_summary(report: dict[str, Any]) -> str:
 
 
 def _label(q: dict[str, Any]) -> str:
+    if q["by_target"] and not q["column"]:  # 정답의 뜻을 묻는 질문은 선택지 글에 실제 값이 들어 있다
+        return str(q["answer"]) or "없음"
     labels = {o["value"]: o["label"] for o in q["options"]}
     picked = q["answer"] if isinstance(q["answer"], list) else [q["answer"]]
     return ", ".join(str(labels.get(v, v)) for v in picked) or "없음"

@@ -197,7 +197,9 @@ def check_target(
     kind = kind or target_type(df[target])
     if memo is None:
         return _check_target(df, target, inputs, ids, kind)
-    key = (target, kind, len(df), tuple(inputs), tuple(ids))
+    # 같은 열이라도 사람이 정한 뜻에 따라 값이 바뀐다
+    values = int(pd.util.hash_pandas_object(df[target], index=False).sum())
+    key = (target, kind, len(df), values, tuple(inputs), tuple(ids))
     if key not in memo:
         memo[key] = _check_target(df, target, inputs, ids, kind)
     return copy.deepcopy(memo[key])

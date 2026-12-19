@@ -17,6 +17,16 @@ import re
 import zipfile
 from typing import Any
 
+from tools.table_finder import (
+    STATUS_WORD,
+    UNDER,
+    Part,
+    drop_repeated_headers,
+    has_second_header,
+    pick_table,
+    split_grid,
+)
+
 # pandas 가 원래 빈 값으로 보는 글자 + 엑셀 수식 오류
 _BLANK_TOKENS = {
     "", "na", "n/a", "#n/a", "#n/a n/a", "#na", "nan", "-nan", "null", "none", "<na>",
@@ -41,6 +51,9 @@ _KOREAN_AMOUNT = re.compile(r"\d[\d,]*\s*(?:조|억|만|천)\s*\d[\d,]*\s*(?:억
 _DECIMAL_COMMA = re.compile(r"[-+]?\d+(?:,\d+)?\Z")
 
 _TOTAL_CELL = re.compile(r"(?:합\s*계|소\s*계|총\s*계|총\s*합|누\s*계|^계|(?:^|\s)(?:sub|grand\s*)?total)\s*\Z", re.I)
+_WHOLE_CELL = re.compile(
+    r"(?:전체|전국|평균|average|avg|mean|all|overall)\s*\Z", re.I
+)  # 숫자로 확인될 때만 합계 행으로 본다
 _NOTE_CELL = re.compile(r"(?:※|\*\s|주\s*[:)]|자료\s*:|출처\s*:|비고\s*:|note\s*:|source\s*:)", re.I)
 
 _MIN_NUMERIC_SHARE = 0.95  # 이 비율 이상이 숫자면 숫자 열로 본다(나머지는 '섞인 값'으로 알린다)
@@ -91,9 +104,6 @@ def _is_blank(text: str) -> bool:
 # ---------------------------------------------------------------------------
 # 제목 줄 찾기
 # ---------------------------------------------------------------------------
-_STATUS = re.compile(r"(?i)불가|없음|오류|미상|미정|미측정|결측|초과|미만|검출|error|fail|unknown|missing|invalid")
-
-
 def _header_from_numbers(row: list[str]) -> bool:
     """숫자만 있는 줄이 제목(0,1,2… 또는 연도 나열)인지."""
     try:
@@ -140,7 +150,7 @@ def _first_row_is_header(cells: list[list[str]], numeric: list[int], info: dict[
     numbers = [top[j] for j in numeric if _is_number(top[j])]
     if named and len(set(top)) == len(top):  # 숫자 열의 첫 줄에만 글자가 있다
         # 숫자가 더 많고 그 글자가 '측정불가' 같은 말이면 제목이 아니라 자료다. 400,410,420 처럼 차례대로면 제목이다
-        if len(named) >= len(numbers) or not any(_STATUS.search(top[j]) for j in named) or _in_order(numbers):
+        if len(named) >= len(numbers) or not any(STATUS_WORD.search(top[j]) for j in named) or _in_order(numbers):
             return True
     if not named and len(numbers) >= 3:  # 분류 열의 첫 글자가 아래에 안 나오면 숫자 제목일 수 있다
         clue = False
@@ -215,6 +225,45 @@ def _names_above_units(rows: list[list[str]], k: int, width: int, info: dict[str
     return row
 
 
+def _two_row_names(rows: list[list[str]], width: int) -> tuple[int, list[str]] | None:
+    """'2023년' 아래 '매출·비용' 처럼 두 줄로 적은 제목. (아래 줄의 위치, 합친 이름들)."""
+    cells = [[str(c).strip() for c in (r + [""] * width)[:width]] for r in rows[:30]]
+    for i in range(min(6, len(cells) - 2)):
+        top, sub = cells[i], cells[i + 1]
+        groups = {c for c in top if c}
+        if len(groups) < 2 or any(_is_number(c) for c in sub if c):
+            continue
+        if all(sub) and len(set(sub)) == width:  # 아랫줄만으로 이름이 된다
+            continue
+        names, group = [], ""
+        for a, b in zip(top, sub, strict=True):
+            group = a or group
+            names.append(a if not b or a == b else f"{group} {b}".strip())
+        if not all(names) or len(set(names)) != width or sum(not a for a in top) + sum(not b for b in sub) == 0:
+            continue
+        below = cells[i + 2 :]
+        numeric = [j for j in range(width) if sum(_is_number(r[j]) for r in below) > 0.8 * len(below)]
+        if numeric and sum(bool(sub[j]) for j in numeric) >= 0.5 * len(numeric):
+            return i + 1, names
+    return None
+
+
+def _header(rows: list[list[str]], width: int, info: dict[str, Any]) -> tuple[int | None, list[str]]:
+    """(제목 줄의 위치 — 없으면 None, 열 이름들)."""
+    two = _two_row_names(rows, width)
+    if two:
+        info["two_row_header"] = True
+        skipped = rows[: two[0] - 1]
+        k, names = two
+    else:
+        k = _find_header(rows, width, info)
+        names = _names_above_units(rows, k, width, info) if k is not None else [f"열{j + 1}" for j in range(width)]
+        skipped = rows[: max(0, (k or 0) - bool(info.get("unit_row")))]
+    info["skipped_lines"] = [" ".join(c for c in r if c.strip())[:80] for r in skipped][:5]
+    names, info["renamed_columns"] = _unique_names(names)
+    return k, names
+
+
 def _unique_names(names: list[str]) -> tuple[list[str], list[str]]:
     seen: dict[str, int] = {}
     out, renamed = [], []
@@ -258,6 +307,44 @@ def _read_html(text: str, info: dict[str, Any]) -> Any:
     return _grid_to_table(pd.DataFrame(max(tables, key=lambda rows: sum(map(len, rows)))), info)
 
 
+def _split_text(text: str, raw: Any, info: dict[str, Any]) -> list[Part]:
+    """쉼표로 나눈 파일 하나에 표가 여럿이면 나눈다. 그럴 낌새(칸 수가 다름·빈 열·중간의 제목 줄)가 있을 때만 본다."""
+    import pandas as pd
+
+    empty = any(str(c).startswith("Unnamed: ") and (raw.iloc[:, j] == "").all() for j, c in enumerate(raw.columns))
+    if len(text) > 100_000_000 or not (info.get("ragged_rows") or empty or has_second_header(raw)):
+        return []
+    rows = list(csv.reader(io.StringIO(text), delimiter=info["delimiter"]))
+    width = max(map(len, rows))
+    if width > 5000:
+        return []
+    grid = pd.DataFrame([[c if c.strip() else None for c in r] + [None] * (width - len(r)) for r in rows], dtype=object)
+    blocks = split_grid(grid, info)
+    return _grids_to_parts(blocks, "", "part", {k: info.get(k) for k in ("format", "encoding", "delimiter")})
+
+
+def _grids_to_parts(blocks: list[Any], name: str, kind: str, base: dict[str, Any]) -> list[Part]:
+    """격자마다 표 하나로 읽는다. 표로 읽히지 않는 덩어리는 뺀다."""
+    if len(blocks) < 2:
+        return []
+    parts = []
+    for block in blocks:
+        info = {"sheets": [], "skipped_lines": [], "ragged_rows": 0, "truncated": None, **base}
+        try:
+            raw = drop_repeated_headers(_grid_to_table(block, info), info)
+        except TableReadError:
+            continue
+        label = f"표 {len(parts) + 1}"
+        parts.append(Part(f"{name}{UNDER}{label}" if name else label, kind, raw, info))
+    return parts if len(parts) > 1 else []
+
+
+def _text_parts(body: bytes, info: dict[str, Any]) -> list[Part]:
+    raw = _read_text(body, info)
+    parts = _split_text(info.pop("text"), raw, info) if "text" in info else []
+    return parts or [Part("", "file", drop_repeated_headers(raw, info), info)]
+
+
 def _read_text(body: bytes, info: dict[str, Any]) -> Any:
     import pandas as pd
 
@@ -297,15 +384,9 @@ def _read_text(body: bytes, info: dict[str, Any]) -> Any:
     _, sep, width, rows = best
     info["delimiter"] = sep
 
-    k = _find_header([r for _, r in rows], width, info)
+    k, names = _header([r for _, r in rows], width, info)
     start_line = rows[k][0] if k is not None else rows[0][0]
     info["header_row"] = start_line + 1 if k is not None else None
-    info["skipped_lines"] = [" ".join(c for c in r if c.strip())[:80] for _, r in rows[: k or 0]][:5]
-    head_rows = [r for _, r in rows]
-    names = _names_above_units(head_rows, k, width, info) if k is not None else [f"열{j + 1}" for j in range(width)]
-    if info.get("unit_row"):
-        info["skipped_lines"] = info["skipped_lines"][: k - 1]
-    names, info["renamed_columns"] = _unique_names(names)
     data_line = rows[k + 1][0] if k is not None and k + 1 < len(rows) else (start_line if k is None else None)
     if data_line is None:
         raise TableReadError("제목 줄만 있고 자료가 없습니다.")
@@ -348,6 +429,7 @@ def _read_text(body: bytes, info: dict[str, Any]) -> Any:
             fixed.append((r + [""] * width)[:width])
         raw = pd.DataFrame(fixed, columns=names, dtype=str)
         info["ragged_rows"] = ragged
+    info["text"] = text
     return raw.fillna("") if raw.isna().any(axis=None) else raw  # 칸이 모자란 줄
 
 
@@ -367,20 +449,15 @@ def _grid_to_table(grid: Any, info: dict[str, Any]) -> Any:
         return str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
 
     sample = [[txt(v) for v in r] for r in grid.head(400).itertuples(index=False)]
-    k = _find_header(sample, grid.shape[1], info)
+    k, names = _header(sample, grid.shape[1], info)
     info["header_row"] = int(grid.index[k]) + 1 if k is not None else None
-    info["skipped_lines"] = [" ".join(c for c in r if c)[:80] for r in sample[: k or 0]][:5]
-    width = grid.shape[1]
-    names = _names_above_units(sample, k, width, info) if k is not None else [f"열{j + 1}" for j in range(width)]
-    if info.get("unit_row"):
-        info["skipped_lines"] = info["skipped_lines"][: k - 1]
-    names, info["renamed_columns"] = _unique_names(names)
     out = grid.iloc[(k + 1) if k is not None else 0 :].reset_index(drop=True)
     out.columns = names
     return out
 
 
-def _read_excel(body: bytes, info: dict[str, Any], sheet: str | None) -> Any:
+def _excel_parts(body: bytes, info: dict[str, Any]) -> list[Part]:
+    """엑셀 파일 안의 모든 표 — 시트마다, 한 시트에 여러 표가 있으면 그 표마다."""
     import pandas as pd
 
     try:
@@ -393,21 +470,61 @@ def _read_excel(body: bytes, info: dict[str, Any], sheet: str | None) -> Any:
         raise TableReadError(f"엑셀 파일을 열 수 없습니다(암호가 걸렸거나 손상됨): {type(e).__name__}") from e
     sizes = {str(n): s.dropna(how="all").dropna(how="all", axis=1).shape for n, s in sheets.items()}
     info["sheets"] = [{"name": n, "rows": r, "cols": c} for n, (r, c) in sizes.items()]
-    name = sheet if sheet in sizes else max(sizes, key=lambda n: sizes[n][0] * sizes[n][1])
-    info["sheet"] = name
-    grid = next(s for n, s in sheets.items() if str(n) == name)
-    info["merged_cells"], info["merged_numbers"] = _fill_merged(body, name, grid)
-    if len(grid) in _EXCEL_ROW_LIMITS:
-        info["truncated"] = f"엑셀 한 시트의 최대 행 수({len(grid):,})와 같아, 자료가 잘렸을 수 있습니다."
-    return _grid_to_table(grid, info)
+    layout = _sheet_layouts(body)
+    parts: list[Part] = []
+    problem: TableReadError | None = None
+    for key, grid in sheets.items():
+        name = str(key)
+        hidden, xml = layout.get(name, (False, b""))
+        own = {**info, "skipped_lines": [], "hidden_sheet": hidden, "hidden_rows": _hidden_rows(xml, len(grid))}
+        own["merged_cells"], own["merged_numbers"] = _fill_merged(xml, grid)
+        if len(grid) in _EXCEL_ROW_LIMITS:
+            own["truncated"] = f"엑셀 한 시트의 최대 행 수({len(grid):,})와 같아, 자료가 잘렸을 수 있습니다."
+        several = _grids_to_parts(split_grid(grid, own), name, "part", own)
+        if not several:
+            try:
+                several = [Part(name, "sheet", drop_repeated_headers(_grid_to_table(grid, own), own), own)]
+            except TableReadError as e:
+                problem = problem or e
+                continue
+        for p in several:
+            p.hidden = hidden
+        parts += several
+    if not parts:
+        raise problem or TableReadError("빈 파일입니다.")
+    return parts
 
 
-def _fill_merged(body: bytes, sheet: str, grid: Any) -> tuple[int, int]:
-    """세로로 병합된 칸은 첫 칸에만 값이 있다 — 아래 칸까지 같은 값으로 채운다. (채운 병합 수, 그중 숫자였던 수)."""
+def _sheet_layouts(body: bytes) -> dict[str, tuple[bool, bytes]]:
+    """시트 이름 → (숨긴 시트인지, 시트의 모양을 적은 글). 옛 .xls 이거나 구조가 다른 파일은 빈 결과."""
     from xml.etree import ElementTree
 
     def tag(e: Any) -> str:
         return e.tag.rsplit("}", 1)[-1]
+
+    out: dict[str, tuple[bool, bytes]] = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(body)) as zf:
+            book = ElementTree.fromstring(zf.read("xl/workbook.xml"))
+            links = ElementTree.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            paths = {r.get("Id"): str(r.get("Target")).lstrip("/") for r in links}
+            for s in book.iter():
+                if tag(s) == "sheet":
+                    path = paths[next(v for k, v in s.attrib.items() if k.endswith("}id"))]
+                    xml = zf.read(path if path.startswith("xl/") else f"xl/{path}")
+                    out[str(s.get("name"))] = s.get("state", "visible") != "visible", xml
+    except Exception:  # noqa: BLE001
+        return out
+    return out
+
+
+def _hidden_rows(xml: bytes, rows: int) -> int:
+    found = {int(m[1]) for m in re.finditer(rb'<(?:\w+:)?row [^>]*?\br="(\d+)"[^>]*\bhidden="(?:1|true)"', xml)}
+    return sum(r <= rows for r in found)
+
+
+def _fill_merged(xml: bytes, grid: Any) -> tuple[int, int]:
+    """세로로 병합된 칸은 첫 칸에만 값이 있다 — 아래 칸까지 같은 값으로 채운다. (채운 병합 수, 그중 숫자였던 수)."""
 
     def column(letters: str) -> int:
         n = 0
@@ -415,18 +532,6 @@ def _fill_merged(body: bytes, sheet: str, grid: Any) -> tuple[int, int]:
             n = n * 26 + ord(ch) - 64
         return n - 1
 
-    try:
-        with zipfile.ZipFile(io.BytesIO(body)) as zf:
-            book = ElementTree.fromstring(zf.read("xl/workbook.xml"))
-            links = ElementTree.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
-            rid = next(
-                v for s in book.iter() if tag(s) == "sheet" and s.get("name") == sheet
-                for k, v in s.attrib.items() if k.endswith("}id")
-            )  # fmt: skip
-            path = next(r.get("Target") for r in links if r.get("Id") == rid).lstrip("/")
-            xml = zf.read(path if path.startswith("xl/") else f"xl/{path}")
-    except Exception:  # noqa: BLE001 — 옛 .xls 이거나 구조가 다른 파일은 그대로 둔다
-        return 0, 0
     filled = numbers = 0
     for m in re.finditer(rb'<(?:\w+:)?mergeCell ref="([A-Z]+)(\d+):[A-Z]+(\d+)"', xml):
         col, top, bottom = column(m[1].decode()), int(m[2]) - 1, int(m[3])
@@ -463,44 +568,77 @@ def _read_json(body: bytes, info: dict[str, Any]) -> Any:
     return df
 
 
-def read_raw(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any, dict[str, Any]]:
-    """파일 → (값을 바꾸지 않은 표, 읽은 내역)."""
+_TABLE_FILES = (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".json", ".parquet")
+
+
+def _zip_parts(body: bytes) -> list[Part]:
+    """압축 파일 안의 모든 표."""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(body))
+    except zipfile.BadZipFile as e:
+        raise TableReadError("압축 파일이 깨져 있어 열 수 없습니다.") from e
+    with zf:
+        members = [
+            i for i in zf.infolist()
+            if i.filename.lower().endswith(_TABLE_FILES) and not i.filename.startswith("__MACOSX")
+        ]  # fmt: skip
+        if not members:
+            raise TableReadError("압축 파일 안에 표 파일(CSV·엑셀 등)이 없습니다.")
+        members.sort(key=lambda i: -i.file_size)
+        if members[0].file_size > 1_000_000_000:
+            raise TableReadError("압축을 푼 크기가 너무 큽니다(1GB 초과).")
+        read: list[Any] = []
+        for m in members:  # 큰 것부터. 표는 풀면 파일의 몇 배가 되므로 모두 합쳐 100MB 까지만 연다
+            if read and (len(read) >= 100 or sum(i.file_size for i in read) + m.file_size > 100_000_000):
+                break
+            read.append(m)
+        short = [i.filename.rsplit("/", 1)[-1] for i in members]
+        parts: list[Part] = []
+        problem: TableReadError | None = None
+        skipped = [i.filename for i in members[len(read) :]]
+        for m in sorted(read, key=zf.infolist().index):
+            base = m.filename.rsplit("/", 1)[-1]
+            name = base if short.count(base) == 1 else m.filename
+            try:
+                inner = _find_parts(zf.read(m), m.filename.rsplit(".", 1)[-1])
+            except (RuntimeError, zipfile.BadZipFile) as e:  # RuntimeError = 암호가 걸린 압축
+                raise TableReadError("압축 파일에 암호가 걸렸거나 깨져 있어 열 수 없습니다.") from e
+            except TableReadError as e:
+                problem = problem or e
+                skipped.append(m.filename)
+                continue
+            for p in inner:
+                p.info["member"] = m.filename
+                if len(inner) == 1:
+                    p.inner, p.name, p.kind = p.name, name, "file"
+                else:
+                    p.name = f"{name}{UNDER}{p.name}"
+            parts += inner
+    if not parts:
+        raise problem or TableReadError("압축 파일 안에 표가 없습니다.")
+    if len(members) == 1 and len(parts) == 1:
+        parts[0].name = ""
+    for p in parts:
+        p.info.update(members=[i.filename for i in members], skipped_members=skipped)
+    return parts
+
+
+def _find_parts(body: bytes, fmt: str) -> list[Part]:
+    """파일 안의 모든 표(값을 바꾸지 않은 그대로)."""
     import pandas as pd
 
     fmt = fmt.lower().lstrip(".")
     info: dict[str, Any] = {"format": fmt, "sheets": [], "skipped_lines": [], "ragged_rows": 0, "truncated": None}
     if fmt == "zip":
-        try:
-            zf = zipfile.ZipFile(io.BytesIO(body))
-        except zipfile.BadZipFile as e:
-            raise TableReadError("압축 파일이 깨져 있어 열 수 없습니다.") from e
-        with zf:
-            members = [
-                i for i in zf.infolist()
-                if i.filename.lower().endswith((".csv", ".tsv", ".txt", ".xlsx", ".xls", ".json", ".parquet"))
-                and not i.filename.startswith("__MACOSX")
-            ]  # fmt: skip
-            if not members:
-                raise TableReadError("압축 파일 안에 표 파일(CSV·엑셀 등)이 없습니다.")
-            pick = max(members, key=lambda i: i.file_size)
-            if pick.file_size > 1_000_000_000:
-                raise TableReadError("압축을 푼 크기가 너무 큽니다(1GB 초과).")
-            try:
-                content = zf.read(pick)
-            except (RuntimeError, zipfile.BadZipFile) as e:  # RuntimeError = 암호가 걸린 압축
-                raise TableReadError("압축 파일에 암호가 걸렸거나 깨져 있어 열 수 없습니다.") from e
-            raw, inner = read_raw(content, pick.filename.rsplit(".", 1)[-1], sheet=sheet)
-        inner["members"] = [i.filename for i in members]
-        inner["member"] = pick.filename
-        return raw, inner
+        return _zip_parts(body)
     really_excel = body[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0")
     if really_excel and fmt in ("csv", "tsv", "txt", "html"):  # 이름만 바꾼 엑셀 파일
         fmt = "xlsx"
     if fmt in ("csv", "tsv", "txt", "html") or (fmt in ("xlsx", "xls") and not really_excel):
-        raw = _read_text(body, info)  # 이름만 엑셀이고 속은 글자인 파일도 여기로
-    elif fmt in ("xlsx", "xls"):
-        raw = _read_excel(body, info, sheet)
-    elif fmt == "json":
+        return _text_parts(body, info)  # 이름만 엑셀이고 속은 글자인 파일도 여기로
+    if fmt in ("xlsx", "xls"):
+        return _excel_parts(body, info)
+    if fmt == "json":
         raw = _read_json(body, info)
     elif fmt == "parquet":
         try:
@@ -513,7 +651,12 @@ def read_raw(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any, d
         raw.columns, info["renamed_columns"] = _unique_names([str(c) for c in raw.columns])
     else:
         raise TableReadError(f"표로 읽을 수 없는 파일 형식입니다: {fmt}")
-    return raw, info
+    return [Part("", "file", raw, info)]
+
+
+def read_raw(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any, dict[str, Any]]:
+    """파일 → (값을 바꾸지 않은 표, 읽은 내역). sheet 는 고른 표의 이름 — 없으면 가장 큰 표를 읽는다."""
+    return pick_table(_find_parts(body, fmt), sheet, TableReadError)
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +665,10 @@ def read_raw(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any, d
 def _clean_number(text: str) -> str:
     m = _PAREN_NUM.match(text)
     return "-" + m.group(1).replace(",", "") if m else text.replace(",", "")
+
+
+_OPEN_DATE = re.compile(r"9999[-/.]?12[-/.]?31(?:[ T].*)?\Z")
+_LOOKS_DATE = re.compile(r"(?:19|20)\d\d[-/.]?\d{1,2}[-/.]?\d{1,2}(?:[ T].*)?\Z")
 
 
 def _convert_text(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]]:
@@ -539,6 +686,15 @@ def _convert_text(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]]:
     others = [v for v, b, m in zip(vals, blank, maybe, strict=False) if not (b or m)]
     if others and not any(ch.isalnum() for v in others for ch in v):
         blank &= np.array([not v for v in vals], dtype=bool)  # '+'·'-' 로 적은 양성·음성 — '-' 는 빈 값이 아니다
+    endless = np.array([bool(_OPEN_DATE.match(v)) for v in vals], dtype=bool)
+    if endless.any():  # 날짜 열의 9999-12-31 은 '아직 끝나지 않음' 표시다
+        rest = [
+            bool(_LOOKS_DATE.match(v)) for v, b, e in zip(vals, blank | maybe, endless, strict=False) if not (b or e)
+        ]
+        if not rest or sum(rest) >= 0.95 * len(rest):
+            note["open_date"] = int(counts[endless].sum())
+            blank |= endless
+            vals = ["" if e else v for v, e in zip(vals, endless, strict=False)]
     hidden = {v: int(n) for v, n, b in zip(vals, counts, blank, strict=False) if b and v}
     real = ~(blank | maybe)
     total = int(counts[real].sum())
@@ -681,7 +837,8 @@ def _convert_column(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]
         if all(issubclass(k, (int, float, np.number, Decimal)) and not issubclass(k, bool) for k in kinds):
             return pd.to_numeric(s.map(lambda v: float(v) if isinstance(v, Decimal) else v), errors="coerce"), {}
         if all(issubclass(k, (dt.datetime, dt.date, np.datetime64)) for k in kinds):
-            return pd.to_datetime(s, errors="coerce"), {}
+            endless = int(s.map(lambda v: getattr(v, "year", 0) == 9999).sum())
+            return pd.to_datetime(s, errors="coerce"), {"open_date": endless} if endless else {}
 
     nested = any(issubclass(k, (list, dict, tuple, set, np.ndarray)) for k in kinds)
     if kinds - {str}:
@@ -700,6 +857,51 @@ def _convert_column(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]
     return out, note
 
 
+def _adds_up(raw: Any, column: int, marked: Any, skip: Any) -> bool:
+    """표시된 행의 숫자가 나머지 행들의 합이나 평균과 맞는지 — 바로 앞·뒤 묶음, 또는 다른 열이 같은 묶음끼리."""
+    import numpy as np
+    import pandas as pd
+
+    n = len(raw)
+    if n > 200_000:
+        return False
+    numbers, keys = [], []
+    for j in range(raw.shape[1]):
+        if j == column:
+            continue
+        s = raw.iloc[:, j]
+        v = pd.to_numeric(s.astype(str).str.replace(",", "", regex=False), errors="coerce")
+        if v.notna().mean() >= 0.8 and s.nunique() > 0.2 * n:
+            numbers.append(v.to_numpy(dtype=float))
+        elif 1 < s.nunique() <= n / 2:
+            keys.append(j)
+    if not numbers:
+        return False
+    use = ~skip
+    spot = np.flatnonzero(marked & use)
+
+    def close(a: Any, b: Any) -> Any:
+        return np.abs(a - b) <= np.maximum(0.006 * np.abs(b), 0.06)
+
+    def share(parts: Any, rows: Any) -> float:
+        """parts: 행마다 묶음 번호(표시된 행은 자기가 맡은 묶음). 맞는 비율 — 숫자 열 가운데 가장 좋은 것."""
+        best = 0.0
+        for v in numbers:
+            d = pd.DataFrame({"p": parts, "v": v, "m": marked})[use]
+            g = d[~d["m"]].groupby("p")["v"].agg(["sum", "mean", "size"])
+            goal = d[d["m"]].join(g, on="p")
+            ok = (close(goal["sum"], goal["v"]) | close(goal["mean"], goal["v"])) & (goal["size"] >= 2)
+            best = max(best, float(ok.sum()) / max(len(rows), 1))
+        return best
+
+    before = np.cumsum(np.r_[0, marked[:-1]])  # 소계가 묶음의 끝에 있는 표
+    after = np.cumsum(marked)  # 소계가 묶음의 처음에 있는 표
+    tries = [before, after, np.zeros(n, dtype=int)]
+    if keys:
+        tries.append(raw.iloc[:, keys].astype(str).groupby(list(raw.columns[keys]), sort=False).ngroup().to_numpy())
+    return max(share(t, spot) for t in tries) >= 0.8
+
+
 def _find_total_and_note_rows(raw: Any) -> tuple[list[int], list[int]]:
     """이름표가 붙은 합계 행과 표 아래 각주 행의 위치."""
     import numpy as np
@@ -709,6 +911,11 @@ def _find_total_and_note_rows(raw: Any) -> tuple[list[int], list[int]]:
     total = np.zeros(n, dtype=bool)
     filled = np.zeros(n, dtype=int)
     first_filled: Any = None
+    # 맨 아래 줄을 볼 때 각주처럼 칸이 거의 빈 줄은 세지 않는다
+    filled_rows = raw.notna().to_numpy() & (raw != "").to_numpy()
+    filled_rows = filled_rows.sum(axis=1) >= 2
+    if not filled_rows.any():
+        filled_rows[:] = True
     for j, c in enumerate(raw.columns):
         s = raw[c]
         if s.dtype != object:
@@ -717,9 +924,17 @@ def _find_total_and_note_rows(raw: Any) -> tuple[list[int], list[int]]:
         codes, uniques = pd.factorize(s, use_na_sentinel=False)
         texts = ["" if u is None or (isinstance(u, float) and u != u) else str(u).strip() for u in uniques]
         filled += np.array([bool(t) for t in texts])[codes]
-        hit = np.array([0 < len(t) < 20 and bool(_TOTAL_CELL.search(t)) for t in texts], dtype=bool)[codes]
-        if 0 < hit.mean() <= 0.3:
-            total |= hit
+        named = np.array([0 < len(t) < 20 and bool(_TOTAL_CELL.search(t)) for t in texts], dtype=bool)[codes]
+        whole = np.array([0 < len(t) < 20 and bool(_WHOLE_CELL.search(t)) for t in texts], dtype=bool)[codes]
+        if 0 < named.mean() <= 0.3:
+            total |= named
+        elif named.any():
+            whole |= named  # 너무 많으면 소계인지 원래 있는 값인지 숫자로 확인한다
+        whole &= ~total
+        if whole.any() and whole.mean() <= 0.7:
+            bottom = whole.sum() == 1 and int(np.flatnonzero(whole)[0]) == int(np.flatnonzero(~total & filled_rows)[-1])
+            if bottom or _adds_up(raw, j, whole, total):
+                total |= whole
         if j == 0:
             first_filled = np.array([bool(_NOTE_CELL.match(t)) for t in texts], dtype=bool)[codes]
     note = np.zeros(n, dtype=bool)

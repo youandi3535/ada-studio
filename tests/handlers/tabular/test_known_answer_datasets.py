@@ -17,8 +17,8 @@ from ada.security.pii_masking import find_pii_columns
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
 from tools.table_reader import read_table
 
-# 자료 번호 → 고칠 묶음 (3: 정답의 종류, 4: 이상한 값·중복·반복·시간)
-LATER = {"09": 4, "10": 4, "11": 4, "14": 3, "16b": 4, "18": 4, "24": 4, "25": 4, "26": 4, "27": 4, "28": 4}
+# 자료 번호 → 고칠 묶음 (4: 이상한 값·중복·반복·시간)
+LATER = {"18": 4, "24": 4, "25": 4, "26": 4, "27": 4, "28": 4}
 
 CASES: dict[str, tuple[str, Callable[[], tuple[pd.DataFrame, str | None, Callable[[dict[str, Any]], bool]]]]] = {}
 
@@ -196,7 +196,7 @@ def known_10():
     return d, "sales", lambda r: "time_order" in codes(r) and r["plan"].get("time_column") == "date"
 
 
-@case("11", "여러 매장 시계열(30매장x100일) → 매장 반복 질문 + time_column=date")
+@case("11", "여러 매장 시계열(30매장x100일) → 시간 기록 질문 + time_column=date·group_column=store")
 def known_11():
     g = np.random.default_rng(10)
     stores = 30
@@ -215,7 +215,13 @@ def known_11():
             )
     d = pd.DataFrame(rows, columns=["date", "store", "promo", "sales"])
     d["sales"] = d.sales.round(1)
-    return d, "sales", lambda r: asks(r, "entity:store") and r["plan"].get("time_column") == "date"
+    return (
+        d,
+        "sales",
+        lambda r: (
+            blocking(r) == ["row_time"] and (r["plan"]["time_column"], r["plan"]["group_column"]) == ("date", "store")
+        ),
+    )
 
 
 @case("12", "환자 반복 측정(250명x6) → patient_id 반복을 막는 질문으로")
