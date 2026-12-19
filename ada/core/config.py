@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     #   걸려 중단)를 막는다. 진행 중이던 정상 추론은 더 기다려 완료시키고, 정말 멈춘 경우만
     #   Celery soft_time_limit(pipeline_timeout_min) 가 최종 안전망. .env OLLAMA_TIMEOUT_SEC 로 조정.
     ollama_timeout_sec: int = Field(default=300, validation_alias="OLLAMA_TIMEOUT_SEC")
+    # 답하기 전에 '속으로 생각하는 글'을 쓰는 모델(gemma4 등)의 생각 기능. 기본은 끈다.
+    #   켜면 생각이 답 길이 한도(num_predict)를 다 써서 빈 답이 올 수 있다.
+    ollama_think: bool = Field(default=False, validation_alias="OLLAMA_THINK")
 
 
 @lru_cache(maxsize=1)

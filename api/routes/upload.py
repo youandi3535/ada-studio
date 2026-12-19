@@ -204,6 +204,7 @@ async def prefetch_analyze(payload: dict) -> dict:
                             {"role": "user", "content": user_prompt},
                         ],
                         "stream": False,
+                        "think": settings.ollama_think,
                         "format": "json",  # Ollama 구조화 출력 강제
                         "options": {"num_predict": 200, "temperature": 0.0, "top_p": 0.9},
                     },

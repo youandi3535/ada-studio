@@ -62,9 +62,9 @@ def _mark_analysis_active(ttl: int = 300) -> None:
 
 # G1 단축 T — module-level stop 토큰 (Ollama 호출 공통).
 # γ streaming 호출에서도 동일 사용.
+# "```" 는 넣지 않는다 — gemma4 는 답을 "```json" 으로 시작할 때가 많아 첫 글자에서 멈추고 빈 답이 온다.
+#   펜스는 응답을 받은 뒤 _strip_md_fence 가 떼어 낸다.
 _OLLAMA_STOP_TOKENS: list[str] = [
-    "```",  # markdown fence
-    "\n```",
     "\n\n참고:",
     "\n\n설명:",
     "\n\nNote:",
@@ -707,6 +707,7 @@ class BaseAgent(abc.ABC):
                 {"role": "user", "content": user_prompt},
             ],
             "stream": False,
+            "think": settings.ollama_think,
             # 모델을 30분 메모리 상주시켜 G1→G2→G3 간 재로드(콜드스타트) 방지.
             #   콜드스타트가 G2 재작성 타임아웃의 주원인 → 워밍 유지로 후속 호출 대폭 단축.
             "keep_alive": "30m",
@@ -838,6 +839,7 @@ class BaseAgent(abc.ABC):
                     {"role": "user", "content": user_prompt},
                 ],
                 "stream": True,
+                "think": settings.ollama_think,
                 # non-streaming 과 동일하게 모델 30분 상주(콜드스타트 방지).
                 #   _dynamic_insights 가 streaming 으로 전환되며 단계 간 재로드가 생기지 않게 유지.
                 "keep_alive": "30m",
