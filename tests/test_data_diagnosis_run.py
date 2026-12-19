@@ -56,8 +56,10 @@ def redis(monkeypatch):
 
     monkeypatch.setattr(BaseAgent, "_call_llm", no_llm)
 
-    async def looked(self, **kw):  # 1단계 에이전트만 연결돼 있다 — 조사를 한 차례에 끝낸다
-        finish = {"summary": "고객 기록", "target": None, "column_meanings": {}}
+    async def looked(self, **kw):  # 1단계 에이전트만 연결돼 있다 — 행을 한 번 보고 조사를 끝낸다
+        if "번째 차례 — 당신]" not in kw["user_prompt"]:
+            return json.dumps({"thought": "행부터 본다", "actions": [{"tool": "show_rows", "args": {"start": 0}}]})
+        finish = {"summary": "고객 기록", "target": None, "late_columns": [], "column_meanings": {}}
         return json.dumps({"thought": "확인 끝", "finish": finish}, ensure_ascii=False)
 
     monkeypatch.setattr(DataDiagnosisAgent, "_call_llm", looked)
@@ -89,10 +91,14 @@ def _frame(n=900):
     return pd.DataFrame({"tenure": (a * 10 + 40).round(1), "fee": (b * 5 + 60).round(2), "churn": y, "closed": y * 3})
 
 
-async def _start(redis, fid):
-    from orchestrator.runner import _invoke
+async def _start(redis, fid, target="unknown"):
+    from orchestrator.runner import _invoke, _resume
 
     await _invoke(job_id=JOB, state=PipelineState(job_id=JOB, file_id=fid, category="pending"), resume=False)
+    gate = json.loads(redis.get(f"ada:gate_data:{JOB}"))
+    if gate["diagnosis"].get("before_ai"):  # 예측할 열을 조사 전에 먼저 묻는다
+        assert [q["id"] for q in gate["diagnosis"]["questions"]][0] == "target"
+        await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"answers": {"target": target}}})
     return json.loads(redis.get(f"ada:gate_data:{JOB}")), json.loads(redis.get(f"ada:progress:{JOB}"))
 
 
@@ -136,7 +142,7 @@ async def test_stage_two_never_opens_without_the_agent(redis, monkeypatch):
 
     with monkeypatch.context() as offline:
         offline.setattr(DataDiagnosisAgent, "_call_llm", no_llm)
-        await _start(redis, _upload(_frame(), "e2e4"))
+        await _start(redis, _upload(_frame(), "e2e4"), target="churn")
         gate = await press({"leak:closed": "later"})
         assert gate["gate"] == "G1" and gate["diagnosis"]["verdict"]["level"] == "hold"
     gate = await press({})

@@ -60,6 +60,27 @@ def _short(value: Any, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + " …(뒤 생략)"
 
 
+def _read_move(text: str) -> dict[str, Any] | None:
+    """한 차례의 답을 읽는다. 객체 하나에 "tool" 을 두 번 적으면 뒤의 것만 남으므로, 나눠서 모두 살린다."""
+
+    def split(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        starts = [i for i, (k, _) in enumerate(pairs) if k == "tool"]
+        if len(starts) < 2:
+            return dict(pairs)
+        starts[0] = 0
+        return {"several": [dict(pairs[a:b]) for a, b in zip(starts, [*starts[1:], len(pairs)], strict=True)]}
+
+    try:
+        move = json.loads(text[text.index("{") : text.rindex("}") + 1], object_pairs_hook=split)
+    except ValueError:
+        return None
+    if isinstance(move.get("actions"), list):
+        move["actions"] = [
+            one for a in move["actions"] for one in (a["several"] if isinstance(a, dict) and "several" in a else [a])
+        ]
+    return move
+
+
 class ToolUsingAgent(BaseAgent):
     """생각 → 도구 → 관찰을 반복하는 에이전트."""
 
@@ -130,7 +151,9 @@ class ToolUsingAgent(BaseAgent):
             tokens_in += self._last_input_tokens
             tokens_out += self._last_output_tokens
 
-            move = self._parse_json_object(text)
+            move = _read_move(text) or self._parse_json_object(text)
+            # 짝이 깨진 글자가 남으면 나중에 저장할 때 오류가 난다
+            move = json.loads(json.dumps(move, ensure_ascii=False).encode("utf-8", "replace"))
             thought = str((move or {}).get("thought") or "")[:600]
             record: dict[str, Any] = {"step": step, "thought": thought, "actions": []}
             answer = (move or {}).get("finish")
@@ -150,6 +173,11 @@ class ToolUsingAgent(BaseAgent):
                 seen = []
                 for action in actions[:_MAX_ACTIONS]:
                     seen.append(await self._use(action, by_name, done, record))
+                if len(actions) > _MAX_ACTIONS:
+                    left_out = len(actions) - _MAX_ACTIONS
+                    seen.append(
+                        f"도구는 한 차례에 {_MAX_ACTIONS}개까지입니다. 뒤의 {left_out}개는 실행하지 않았습니다."
+                    )
                 result = "\n".join(seen)
                 failures = 0
             else:
@@ -194,12 +222,16 @@ class ToolUsingAgent(BaseAgent):
         if tool is None:
             entry["error"] = "없는 도구"
             return f"[{name}] 없는 도구입니다. 쓸 수 있는 도구: {', '.join(tools)}"
+        wrong = [k for k in args if k not in tool.args]
+        if wrong:
+            entry["error"] = f"없는 입력: {', '.join(map(str, wrong))}"
+            return f"[{name}] 실행하지 않았습니다. {entry['error']}. 쓸 수 있는 입력: {', '.join(tool.args) or '없음'}"
         key = name + json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)
         if key in done:
             entry["error"] = "이미 본 결과"
             return f"[{name}] 같은 값으로 이미 확인했습니다. 앞의 결과를 쓰거나 다른 것을 확인하세요."
         try:
-            result = tool.run(**{k: v for k, v in args.items() if k in tool.args})
+            result = tool.run(**args)
             if inspect.isawaitable(result):
                 result = await result
         except Exception as e:  # noqa: BLE001 — 도구 오류는 에이전트에게 알려 다시 판단하게 한다

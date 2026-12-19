@@ -2,7 +2,8 @@
 
 - column_checks : 열의 실제 자료형·역할·품질
 - row_checks : 한 행의 뜻에 관한 검사 (대상 반복·복제·합계 행·격자·시간 순서)
-- target_checks : 타깃 후보 점검 (건수·누수·신호)
+- leak_checks : 정답이 새어 들어간 열 찾기 (옮겨 적은 값·나중에 적는 값·계산식)
+- target_checks : 타깃 후보 점검 (건수·점수·신호)
 - diagnose_table : 표 하나를 8단계로 검사하고, 사람의 답을 모아 통과·주의·보류·거절을 정한다
 - apply_confirmed_plan : 확정된 해석을 표에 적용한다 (모든 분석 단계가 같은 표를 쓰게 한다)
 - measure_data_signals : 자료의 신호(불균형·상관·식별자 의심·타깃 관련도)를 잰다

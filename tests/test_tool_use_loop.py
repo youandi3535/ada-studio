@@ -75,3 +75,23 @@ async def test_stops_after_last_step():
 async def test_unusable_llm_never_raises(replies, status):
     _, got = await _run(replies)
     assert got.status == status and got.result == {}
+
+
+async def test_wrong_argument_names_are_not_dropped_in_silence():
+    agent, got = await _run([_use("add", a=1, names=["b"]), {"finish": {"answer": 1}}])
+    assert "없는 입력: names" in agent.prompts[1] and "a, b" in agent.prompts[1]
+    assert got.trace[0]["actions"][0]["error"]
+
+
+async def test_two_tools_written_in_one_object_both_run():
+    two = '{"tool": "add", "args": {"a": 1, "b": 2}, "tool": "add", "args": {"a": 5, "b": 6}}'
+    text = f'{{"thought": "t", "actions": [{two}]}}'
+    agent, got = await _run([text, {"finish": {"answer": 1}}])
+    assert "[add] 3" in agent.prompts[1] and "[add] 11" in agent.prompts[1]
+    assert len(got.trace[0]["actions"]) == 2
+
+
+async def test_tools_over_the_limit_are_reported():
+    many = {"thought": "t", "actions": [{"tool": "add", "args": {"a": i, "b": 0}} for i in range(6)]}
+    agent, _ = await _run([many, {"finish": {"answer": 1}}])
+    assert "뒤의 2개는 실행하지 않았습니다" in agent.prompts[1]
