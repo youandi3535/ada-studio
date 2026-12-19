@@ -25,12 +25,14 @@ def g1(state: Any) -> list[dict[str, Any]]:
     ]
     primary = _archetype_primary(state)
     if primary == "p_gg_n":
-        base.append({
-            "id": 4,
-            "title": "차원 축소·피처 선택",
-            "rationale": "피처가 행보다 많거나 동등 — 정규화 선형 모델 또는 피처 선택 우선",
-            "score": 0.75,
-        })
+        base.append(
+            {
+                "id": 4,
+                "title": "차원 축소·피처 선택",
+                "rationale": "피처가 행보다 많거나 동등 — 정규화 선형 모델 또는 피처 선택 우선",
+                "score": 0.75,
+            }
+        )
     return base
 
 

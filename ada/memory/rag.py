@@ -161,7 +161,6 @@ class KBRAG:
                 pass
         return results
 
-
     # ------------------------------------------------------------------
     async def fetch_warm_start_map(self, category: str) -> dict[str, dict[str, Any]]:
         """hpo_warm_start KB → {model_name: best_params}. 인용은 실제 적용 시 호출측에서."""

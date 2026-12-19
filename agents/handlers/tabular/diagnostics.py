@@ -131,9 +131,7 @@ def permutation_importance_chart(state: Any) -> str | None:
         ax.grid(True, axis="x", alpha=0.3)
         fig.tight_layout()
 
-        return save_chart(
-            fig, kind="tabular/permutation_importance", job_id=getattr(state, "job_id", "")
-        )
+        return save_chart(fig, kind="tabular/permutation_importance", job_id=getattr(state, "job_id", ""))
 
     except Exception as exc:
         logger.warning("permutation_importance_chart_failed: %s", exc)

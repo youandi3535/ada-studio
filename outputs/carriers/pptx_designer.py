@@ -133,6 +133,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
         "risk_mitigation": "Risk & Drift — SWOT",
         "roadmap": "실행 로드맵 — 후속 작업",
     }
+
     def _rebuild_agenda() -> None:
         """목차 항목 재구성 — 카피라이터 적용 *후* 호출해야 본문 제목과 일치.
 
@@ -145,12 +146,9 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
         for i, sl in enumerate(slides_flat):
             if sl is agenda_sl:
                 for j, body_sl in enumerate(slides_flat[i + 1 : -1], 1):
-                    title = (
-                        _AGENDA_STORY_LABELS.get(body_sl.id)
-                        or body_sl.title_ko
-                        or body_sl.id
-                        or f"슬라이드 {j}"
-                    )[:60]
+                    title = (_AGENDA_STORY_LABELS.get(body_sl.id) or body_sl.title_ko or body_sl.id or f"슬라이드 {j}")[
+                        :60
+                    ]
                     body_titles.append(f"{j:02d}.  {title}")
                 break
         if body_titles:
@@ -183,9 +181,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
     except Exception as _e:  # noqa: BLE001
         import logging
 
-        logging.getLogger("pptx_designer").warning(
-            "prefill_copy_failed_keep_draft: %s", _e, exc_info=True
-        )
+        logging.getLogger("pptx_designer").warning("prefill_copy_failed_keep_draft: %s", _e, exc_info=True)
 
     # 카피라이터가 제목을 다듬은 뒤 목차를 최종 제목으로 재구성
     _rebuild_agenda()
@@ -201,9 +197,7 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
         # (2026-06-11 사고: LLMDesigner abstract TypeError 가 여기서 삼켜져 무로그 폴백)
         import logging
 
-        logging.getLogger("pptx_designer").warning(
-            "prepick_designs_failed_fallback_to_rules: %s", _e, exc_info=True
-        )
+        logging.getLogger("pptx_designer").warning("prepick_designs_failed_fallback_to_rules: %s", _e, exc_info=True)
 
     for sl in slides_flat:
         page_num += 1
@@ -217,7 +211,10 @@ def generate_pptx_designed(plan: ReportPlan, ctx: ReportContext, output_path) ->
 
             logging.getLogger("pptx_designer").warning(
                 "draw_slide_failed_skip: id=%s err=%s: %s",
-                getattr(sl, "id", "?"), type(_e).__name__, _e, exc_info=True,
+                getattr(sl, "id", "?"),
+                type(_e).__name__,
+                _e,
+                exc_info=True,
             )
         try:
             _draw_footer(slide, ctx, treat, page_num, total, muted, format_date_ko)
@@ -1022,8 +1019,14 @@ def _draw_chart_callout(slide, sl, ctx, primary, accent, ink, muted, light_bg, r
     # 목표치 덱 페어 2줄 구조: "사실" 줄 + "→ 시사점" 강조 들여쓰기 줄.
     # 카피라이터 페어 bullet("사실 — 시사점") 을 " — " 에서 분해해 2층으로 그림.
     _add_pair_bullets(
-        slide, callout_x + 0.5, 6.2, callout_w - 1.0, SLIDE_H - 9.0,
-        sl.body_outline[:5], ink, primary,
+        slide,
+        callout_x + 0.5,
+        6.2,
+        callout_w - 1.0,
+        SLIDE_H - 9.0,
+        sl.body_outline[:5],
+        ink,
+        primary,
     )
 
 
@@ -1567,18 +1570,18 @@ def _prepick_designs(slides_flat: list, ctx) -> None:
     # 이 슬라이드들은 차트·전용 레이아웃이 *결정적*이라 LLM 변동성을 차단한다.
     # (EDA 의 'vs' 가 split_compare 를 부르고, CM 이 비차트로 새던 결함의 근본 차단)
     _DESIGN_LOCKED = {
-        "p1_market": "background_questions",      # S6 분석 배경
-        "method_model": "chart_key_insights",     # S8 EDA
+        "p1_market": "background_questions",  # S6 분석 배경
+        "method_model": "chart_key_insights",  # S8 EDA
         "tech_architecture": "chart_key_insights",  # S9 EDA
-        "tech_stack": "chart_key_insights",       # S10 EDA
+        "tech_stack": "chart_key_insights",  # S10 EDA
         "s3_differentiation": "chart_key_insights",  # S11 EDA
-        "i1_kpi": "chart_key_insights",           # S12 성능
-        "eda_findings": "chart_key_insights",     # S13 SHAP
-        "error_analysis": "case_cards_3",         # S14 사례
+        "i1_kpi": "chart_key_insights",  # S12 성능
+        "eda_findings": "chart_key_insights",  # S13 SHAP
+        "error_analysis": "case_cards_3",  # S14 사례
         "insights_derived": "chart_key_insights",  # S15 CM
-        "as_is_to_be": "chart_key_insights",      # S16 세그먼트
-        "i3_roi": "policy_steps",                 # S17 정책
-        "roadmap": "roadmap_upgrades",            # S19 로드맵
+        "as_is_to_be": "chart_key_insights",  # S16 세그먼트
+        "i3_roi": "policy_steps",  # S17 정책
+        "roadmap": "roadmap_upgrades",  # S19 로드맵
         "insight_synthesis": "insight_synthesis_panel",  # S3 종합
     }
     for sl in slides_flat:
@@ -1632,6 +1635,4 @@ def _prepick_designs(slides_flat: list, ctx) -> None:
     import logging
 
     _n_llm = sum(1 for r in results if isinstance(r, dict) and r.get("_source") == "llm")
-    logging.getLogger("pptx_designer").info(
-        "prepick_designs_done: %d/%d slides via LLM", _n_llm, len(task_slides)
-    )
+    logging.getLogger("pptx_designer").info("prepick_designs_done: %d/%d slides via LLM", _n_llm, len(task_slides))

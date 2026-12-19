@@ -134,5 +134,3 @@ def test_decode_accepts_both_when_rs_available(monkeypatch):
     # 새 환경에서 decode 시도 → 통과해야 함 (호환)
     decoded = jwt_mod.decode_token(hs_tok)
     assert decoded["sub"] == "old"
-
-

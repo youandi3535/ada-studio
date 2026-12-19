@@ -33,8 +33,7 @@ def test_draw_slide_calls_check_and_log_miss_at_entry():
     from outputs.carriers import pptx_designer as m
 
     src = Path(m.__file__).read_text(encoding="utf-8")
-    assert "check_and_log_miss(sl)" in src, \
-        "부족 신호 카운터 호출 누락"
+    assert "check_and_log_miss(sl)" in src, "부족 신호 카운터 호출 누락"
 
 
 # ==============================================================

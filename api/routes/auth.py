@@ -196,8 +196,13 @@ async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
     except OAuthError as e:  # state 불일치·교환 실패 등
         _log.warning("google_oauth_error", error=str(e))
         await log_event(
-            db, event_type="login", action="google_oauth", result="failure",
-            ip_address=ip, user_agent=ua, details={"reason": "oauth_error"},
+            db,
+            event_type="login",
+            action="google_oauth",
+            result="failure",
+            ip_address=ip,
+            user_agent=ua,
+            details={"reason": "oauth_error"},
         )
         return _front_redirect(auth_error="google_oauth_failed")
 
@@ -250,9 +255,14 @@ async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
     # 5) 비활성 계정 차단
     if user is None or not user.is_active:
         await log_event(
-            db, event_type="login", action="google_oauth", result="blocked",
+            db,
+            event_type="login",
+            action="google_oauth",
+            result="blocked",
             actor_user_id=str(user.id) if user else None,
-            ip_address=ip, user_agent=ua, details={"reason": "inactive"},
+            ip_address=ip,
+            user_agent=ua,
+            details={"reason": "inactive"},
         )
         return _front_redirect(auth_error="account_inactive")
 
@@ -260,9 +270,15 @@ async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
     user.last_login_at = datetime.utcnow()
     role = user.role or "analyst"
     await log_event(
-        db, event_type="login", action="google_oauth", result="success",
-        actor_user_id=str(user.id), actor_role=role,
-        ip_address=ip, user_agent=ua, details={"provider": "google"},
+        db,
+        event_type="login",
+        action="google_oauth",
+        result="success",
+        actor_user_id=str(user.id),
+        actor_role=role,
+        ip_address=ip,
+        user_agent=ua,
+        details={"provider": "google"},
     )
     access = create_access_token(sub=str(user.id), role=role)
     return _front_redirect(token=access, role=role, email=user.email)

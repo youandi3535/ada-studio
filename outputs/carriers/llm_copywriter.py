@@ -192,9 +192,7 @@ class LLMCopywriter(BaseAgent):
                 # ReportContext 의 ① 데이터 프로파일 필드명은 dataset (probe 로 실측 확인)
                 "shape": _safe(lambda: dict(ctx.dataset.shape), {}),
                 "missing_top": _safe(
-                    lambda: dict(
-                        sorted(ctx.dataset.missing_rate.items(), key=lambda kv: -kv[1])[:5]
-                    ),
+                    lambda: dict(sorted(ctx.dataset.missing_rate.items(), key=lambda kv: -kv[1])[:5]),
                     {},
                 ),
                 "target": _safe(lambda: ctx.dataset.detected_target, None),
@@ -223,8 +221,7 @@ class LLMCopywriter(BaseAgent):
                 "chosen": _safe(lambda: dict(ctx.model_selection.chosen), {}),
                 "candidates": _safe(
                     lambda: [
-                        {"name": c.name, "score": getattr(c, "score", None)}
-                        for c in ctx.model_selection.candidates
+                        {"name": c.name, "score": getattr(c, "score", None)} for c in ctx.model_selection.candidates
                     ][:5],
                     [],
                 ),
@@ -248,9 +245,7 @@ class LLMCopywriter(BaseAgent):
                 [],
             ),
             # S14 개별 사례 재료
-            "local_examples": _safe(
-                lambda: list(ctx.interpretation.local_examples or [])[:3], []
-            ),
+            "local_examples": _safe(lambda: list(ctx.interpretation.local_examples or [])[:3], []),
             # '어디까지 볼 수 있나' (사정거리) 재료: 한계·데이터 공백
             "limitations": {
                 "model_caveats": _safe(lambda: list(ctx.limitations.model_caveats or [])[:5], []),
@@ -260,9 +255,7 @@ class LLMCopywriter(BaseAgent):
 
     # ------------------------------------------------------------------
 
-    def _validate(
-        self, slides_out: dict, payload: dict, targets: list[Any]
-    ) -> dict[str, dict]:
+    def _validate(self, slides_out: dict, payload: dict, targets: list[Any]) -> dict[str, dict]:
         """형식·예산·수치 출처 검증. 통과 필드만 채택."""
         data_blob = json.dumps(payload["data"], ensure_ascii=False)
         valid_ids = {sl.id for sl in targets}
@@ -322,17 +315,11 @@ class LLMCopywriter(BaseAgent):
                     v = float(n) / 100.0
                 except ValueError:
                     return False
-                return any(
-                    f"{v:.{prec}f}".rstrip("0") in data_blob for prec in (2, 3, 4)
-                )
+                return any(f"{v:.{prec}f}".rstrip("0") in data_blob for prec in (2, 3, 4))
 
-            suspicious = [
-                n for n in re.findall(r"\d+(?:\.\d+)?", joined) if len(n) >= 2 and not _known(n)
-            ]
+            suspicious = [n for n in re.findall(r"\d+(?:\.\d+)?", joined) if len(n) >= 2 and not _known(n)]
             if suspicious:
-                self.logger.info(
-                    "copywriter_number_unverified", slide_id=sid, numbers=suspicious[:5]
-                )
+                self.logger.info("copywriter_number_unverified", slide_id=sid, numbers=suspicious[:5])
 
             if out:
                 fills[sid] = out

@@ -213,12 +213,9 @@ def make_rich_ctx(category: str, verdict: str = "adopt") -> ReportContext:
             GlobalImportance(feature="feat_4", importance=0.08, method="shap"),
         ],
         local_examples=[
-            {"prediction": 1, "true": 1, "score": 0.91,
-             "contributions": [{"feature": "feat_0", "value": 1.2}]},
-            {"prediction": 0, "true": 0, "score": 0.05,
-             "contributions": [{"feature": "feat_2", "value": -0.4}]},
-            {"prediction": 1, "true": 0, "score": 0.78,
-             "contributions": [{"feature": "feat_ratio", "value": 0.9}]},
+            {"prediction": 1, "true": 1, "score": 0.91, "contributions": [{"feature": "feat_0", "value": 1.2}]},
+            {"prediction": 0, "true": 0, "score": 0.05, "contributions": [{"feature": "feat_2", "value": -0.4}]},
+            {"prediction": 1, "true": 0, "score": 0.78, "contributions": [{"feature": "feat_ratio", "value": 0.9}]},
         ],
         per_feature_story={"feat_0": "feat_0 이 가장 강한 신호"},
     )
@@ -267,4 +264,3 @@ def _category_env_packages(category: str) -> dict[str, str]:
 
 
 __all__ = ["make_empty_ctx", "make_rich_ctx"]
-

@@ -20,9 +20,7 @@ from typing import Any
 
 CATEGORY_TABULAR_ML = "tabular_ml"
 
-SUPPORTED_CATEGORIES: tuple[str, ...] = (
-    CATEGORY_TABULAR_ML,
-)
+SUPPORTED_CATEGORIES: tuple[str, ...] = (CATEGORY_TABULAR_ML,)
 
 
 def _normalize_category(category: str | None) -> str:
@@ -193,25 +191,20 @@ class VerdictTone:
 VERDICT_TONES: dict[str, VerdictTone] = {
     "adopt": VerdictTone(
         s2_so_what_template=(
-            "{chosen} 모델로 {use_case} 를 {metric_value} {metric_name} 으로 예측 — "
-            "{horizon} 내 도입 권장"
+            "{chosen} 모델로 {use_case} 를 {metric_value} {metric_name} 으로 예측 — {horizon} 내 도입 권장"
         ),
         s17_section_label="도입 정책 · 운영 룰",
         s19_phase_pattern="Phase 1 (30일) 파일럿 → Phase 2 (90일) 전사 확장",
         accent="primary",
     ),
     "iterate": VerdictTone(
-        s2_so_what_template=(
-            "{chosen} 모델 성능 {metric_value} {metric_name} — 부족 영역 보강 후 재학습 권장"
-        ),
+        s2_so_what_template=("{chosen} 모델 성능 {metric_value} {metric_name} — 부족 영역 보강 후 재학습 권장"),
         s17_section_label="보강 우선순위 · 재시도 조건",
         s19_phase_pattern="Phase 1 데이터 보강 → Phase 2 재학습 → Phase 3 재평가",
         accent="warning",
     ),
     "reject": VerdictTone(
-        s2_so_what_template=(
-            "{chosen} 모델 성능 {metric_value} {metric_name} — 현 모델 도입 불가, 대안 모색 필요"
-        ),
+        s2_so_what_template=("{chosen} 모델 성능 {metric_value} {metric_name} — 현 모델 도입 불가, 대안 모색 필요"),
         s17_section_label="폐기 사유 · 대안 권고",
         s19_phase_pattern="Phase 1 문제 재정의 → Phase 2 대안 모델 탐색 → Phase 3 검증",
         accent="danger",
@@ -226,10 +219,22 @@ VERDICT_TONES: dict[str, VerdictTone] = {
 # 카테고리 → 허용 metric family 목록.
 # evaluation.primary_metric.name 이 여기 속하지 않으면 fallback 슬라이드 변형 트리거.
 METRIC_FAMILY_BY_CATEGORY: dict[str, frozenset[str]] = {
-    CATEGORY_TABULAR_ML: frozenset({
-        "accuracy", "f1", "precision", "recall", "roc_auc", "pr_auc", "log_loss",
-        "mae", "mse", "rmse", "r2", "mape",  # regression 도 허용
-    }),
+    CATEGORY_TABULAR_ML: frozenset(
+        {
+            "accuracy",
+            "f1",
+            "precision",
+            "recall",
+            "roc_auc",
+            "pr_auc",
+            "log_loss",
+            "mae",
+            "mse",
+            "rmse",
+            "r2",
+            "mape",  # regression 도 허용
+        }
+    ),
 }
 
 

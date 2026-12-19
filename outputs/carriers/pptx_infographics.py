@@ -43,8 +43,7 @@ def _ws_cut(text, max_chars, suffix="…"):
     return cut.rstrip(" ,·/—") + suffix
 
 
-def _add_paragraphs(slide, x, y, w, h, lines, size_pt=12, color_hex="#0F172A",
-                    bold=False, space_after_pt=8):
+def _add_paragraphs(slide, x, y, w, h, lines, size_pt=12, color_hex="#0F172A", bold=False, space_after_pt=8):
     """여러 줄을 단락 간격(space_after)과 함께 한 텍스트박스에 — 가독성용.
 
     빽빽한 caption 을 문장 단위로 끊어 단락 간격 부여.
@@ -54,6 +53,7 @@ def _add_paragraphs(slide, x, y, w, h, lines, size_pt=12, color_hex="#0F172A",
     from pptx.util import Cm, Pt
 
     _lines = [str(ln).strip() for ln in lines if str(ln).strip()]
+
     # 높이 추정: 한 줄 ≈ size_pt*0.045cm 높이, w(cm) 당 글자수로 줄 수 환산
     def _est_height(sz: float, gap: float) -> float:
         char_per_line = max(6, int(w / (sz * 0.021)))
@@ -3269,10 +3269,32 @@ def draw_roadmap_timeline(slide, phases, primary, accent, ink, muted, light_bg):
         cx = x + cw / 2
         # 타임라인 노드 + 기간 배지
         add_oval(slide, cx - 0.45, axis_y - 0.37, 0.9, 0.9, primary)
-        add_text_box(slide, cx - 0.45, axis_y - 0.37, 0.9, 0.9, str(i + 1), size_pt=15,
-                     bold=True, color_hex="#FFFFFF", align="center", vcenter=True)
-        add_text_box(slide, x, top_y + 1.5, cw, 0.7, str(p.get("period", "")), size_pt=13,
-                     bold=True, color_hex=accent, align="center", vcenter=True)
+        add_text_box(
+            slide,
+            cx - 0.45,
+            axis_y - 0.37,
+            0.9,
+            0.9,
+            str(i + 1),
+            size_pt=15,
+            bold=True,
+            color_hex="#FFFFFF",
+            align="center",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            x,
+            top_y + 1.5,
+            cw,
+            0.7,
+            str(p.get("period", "")),
+            size_pt=13,
+            bold=True,
+            color_hex=accent,
+            align="center",
+            vcenter=True,
+        )
 
         # 카드 — 높이를 내용에 맞게 고정(8.8cm)해 중간 빈 공간 제거.
         # (기존 SLIDE_H 기준 가변 높이는 활동 텍스트가 짧으면 활동↔게이트 사이가 크게
@@ -3282,29 +3304,84 @@ def draw_roadmap_timeline(slide, phases, primary, accent, ink, muted, light_bg):
         add_rounded_rect(slide, x, card_y, cw, card_h, "#FFFFFF", line_hex=primary)
         # 제목 (primary 헤더) — 가운데 정렬 (단계 헤더 통일)
         add_rounded_rect(slide, x, card_y, cw, 1.2, primary)
-        add_text_box(slide, x + 0.4, card_y, cw - 0.8, 1.2, str(p.get("title", "")), size_pt=16,
-                     bold=True, color_hex="#FFFFFF", align="center", vcenter=True)
+        add_text_box(
+            slide,
+            x + 0.4,
+            card_y,
+            cw - 0.8,
+            1.2,
+            str(p.get("title", "")),
+            size_pt=16,
+            bold=True,
+            color_hex="#FFFFFF",
+            align="center",
+            vcenter=True,
+        )
         # 활동 — 문장 단위 단락 (가독성)
-        add_text_box(slide, x + 0.4, card_y + 1.5, cw - 0.8, 0.6, "활동", size_pt=10,
-                     bold=True, color_hex=muted, align="left", vcenter=True)
+        add_text_box(
+            slide,
+            x + 0.4,
+            card_y + 1.5,
+            cw - 0.8,
+            0.6,
+            "활동",
+            size_pt=10,
+            bold=True,
+            color_hex=muted,
+            align="left",
+            vcenter=True,
+        )
         _act = str(p.get("action", "")).strip()
         _act_lines = [s.strip() for s in _act.replace(". ", ".\n").split("\n") if s.strip()]
-        _add_paragraphs(slide, x + 0.4, card_y + 2.1, cw - 0.8, 3.2, _act_lines[:3],
-                        size_pt=12, color_hex=ink, space_after_pt=7)
+        _add_paragraphs(
+            slide, x + 0.4, card_y + 2.1, cw - 0.8, 3.2, _act_lines[:3], size_pt=12, color_hex=ink, space_after_pt=7
+        )
         # 게이트 (성공 기준) — accent 박스 강조
         gate = str(p.get("gate", ""))
         if gate:
             gy = card_y + card_h - 3.2
             add_rounded_rect(slide, x + 0.3, gy, cw - 0.6, 1.9, light_bg, line_hex=accent)
-            add_text_box(slide, x + 0.55, gy + 0.15, cw - 1.0, 0.6, "✓ 다음 단계 조건", size_pt=10,
-                         bold=True, color_hex=primary, align="left", vcenter=True)
-            add_text_box(slide, x + 0.55, gy + 0.75, cw - 1.0, 1.1, gate[:70], size_pt=12,
-                         bold=True, color_hex=ink, align="left", vcenter=False)
+            add_text_box(
+                slide,
+                x + 0.55,
+                gy + 0.15,
+                cw - 1.0,
+                0.6,
+                "✓ 다음 단계 조건",
+                size_pt=10,
+                bold=True,
+                color_hex=primary,
+                align="left",
+                vcenter=True,
+            )
+            add_text_box(
+                slide,
+                x + 0.55,
+                gy + 0.75,
+                cw - 1.0,
+                1.1,
+                gate[:70],
+                size_pt=12,
+                bold=True,
+                color_hex=ink,
+                align="left",
+                vcenter=False,
+            )
         # 산출물
         out = str(p.get("output", ""))
         if out:
-            add_text_box(slide, x + 0.4, card_y + card_h - 1.1, cw - 0.8, 0.9,
-                         f"📄 산출 · {out[:30]}", size_pt=11, color_hex=muted, align="left", vcenter=True)
+            add_text_box(
+                slide,
+                x + 0.4,
+                card_y + card_h - 1.1,
+                cw - 0.8,
+                0.9,
+                f"📄 산출 · {out[:30]}",
+                size_pt=11,
+                color_hex=muted,
+                align="left",
+                vcenter=True,
+            )
 
 
 def draw_policy_decision(slide, badge, kpis, rules, primary, accent, ink, muted, light_bg):
@@ -3321,27 +3398,73 @@ def draw_policy_decision(slide, badge, kpis, rules, primary, accent, ink, muted,
     # 하단 룰 카드 공간 확보 (룰 잘림 방지).
     by, bh = 4.5, 3.4
     add_rounded_rect(slide, 1.5, by, 11.0, bh, badge_color)
-    add_text_box(slide, 2.1, by + 0.4, 3.0, 2.6, glyph, size_pt=54, bold=True,
-                 color_hex="#FFFFFF", align="center", vcenter=True)
-    add_text_box(slide, 5.0, by + 0.45, 7.0, 1.5, label, size_pt=44, bold=True,
-                 color_hex="#FFFFFF", align="left", vcenter=True)
-    add_text_box(slide, 5.0, by + 2.05, 7.0, 1.1, str(desc), size_pt=17, bold=True,
-                 color_hex="#FFFFFF", align="left", vcenter=True)
+    add_text_box(
+        slide, 2.1, by + 0.4, 3.0, 2.6, glyph, size_pt=54, bold=True, color_hex="#FFFFFF", align="center", vcenter=True
+    )
+    add_text_box(
+        slide, 5.0, by + 0.45, 7.0, 1.5, label, size_pt=44, bold=True, color_hex="#FFFFFF", align="left", vcenter=True
+    )
+    add_text_box(
+        slide,
+        5.0,
+        by + 2.05,
+        7.0,
+        1.1,
+        str(desc),
+        size_pt=17,
+        bold=True,
+        color_hex="#FFFFFF",
+        align="left",
+        vcenter=True,
+    )
     # 우측 KPI 스탯 3
     kx = 13.5
     kw = (SLIDE_W - kx - 1.5 - 2 * 0.4) / max(len(kpis) or 1, 1)
     for i, (nm, val) in enumerate(kpis[:3]):
         x = kx + i * (kw + 0.4)
         add_rounded_rect(slide, x, by, kw, bh, light_bg, line_hex=primary)
-        add_text_box(slide, x, by + 0.45, kw, 1.6, str(val), size_pt=38, bold=True,
-                     color_hex=primary, align="center", vcenter=True)
+        add_text_box(
+            slide,
+            x,
+            by + 0.45,
+            kw,
+            1.6,
+            str(val),
+            size_pt=38,
+            bold=True,
+            color_hex=primary,
+            align="center",
+            vcenter=True,
+        )
         add_rect(slide, x + kw / 2 - 1.0, by + 2.1, 2.0, 0.06, accent)
-        add_text_box(slide, x, by + 2.35, kw, 0.9, str(nm)[:16], size_pt=12, bold=True,
-                     color_hex=muted, align="center", vcenter=True)
+        add_text_box(
+            slide,
+            x,
+            by + 2.35,
+            kw,
+            0.9,
+            str(nm)[:16],
+            size_pt=12,
+            bold=True,
+            color_hex=muted,
+            align="center",
+            vcenter=True,
+        )
 
     # 하단 — 운영 룰 3 아이콘 카드
-    add_text_box(slide, 1.5, by + bh + 0.5, SLIDE_W - 3.0, 0.7, "운영 룰 · OPERATING RULES",
-                 size_pt=12, bold=True, color_hex=primary, align="left", vcenter=True)
+    add_text_box(
+        slide,
+        1.5,
+        by + bh + 0.5,
+        SLIDE_W - 3.0,
+        0.7,
+        "운영 룰 · OPERATING RULES",
+        size_pt=12,
+        bold=True,
+        color_hex=primary,
+        align="left",
+        vcenter=True,
+    )
     ry = by + bh + 1.4
     rh = SLIDE_H - ry - 1.8
     n = min(len(rules), 3)
@@ -3353,24 +3476,45 @@ def draw_policy_decision(slide, badge, kpis, rules, primary, accent, ink, muted,
         x = 1.5 + i * (rw + gap)
         add_rounded_rect(slide, x, ry, rw, rh, "#FFFFFF", line_hex=primary)
         add_oval(slide, x + 0.5, ry + 0.5, 1.5, 1.5, primary)
-        add_text_box(slide, x + 0.5, ry + 0.5, 1.5, 1.5, glyphs[i % 3], size_pt=22,
-                     color_hex="#FFFFFF", align="center", vcenter=True)
-        add_text_box(slide, x + 2.2, ry + 0.6, rw - 2.6, 1.3, str(r.get("title", ""))[:24],
-                     size_pt=16, bold=True, color_hex=primary, align="left", vcenter=True)
+        add_text_box(
+            slide,
+            x + 0.5,
+            ry + 0.5,
+            1.5,
+            1.5,
+            glyphs[i % 3],
+            size_pt=22,
+            color_hex="#FFFFFF",
+            align="center",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            x + 2.2,
+            ry + 0.6,
+            rw - 2.6,
+            1.3,
+            str(r.get("title", ""))[:24],
+            size_pt=16,
+            bold=True,
+            color_hex=primary,
+            align="left",
+            vcenter=True,
+        )
         # 문장 단위 줄바꿈 + 단락 간격 (빽빽함·잘림 해소, 사용자 지적)
         _cap = str(r.get("caption", "")).strip()
         _sents = [s.strip() for s in _cap.replace(". ", ".\n").split("\n") if s.strip()]
         # 운영 룰에 데이터셋 설명문("이 데이터셋은 …")이 카피라이터 변환으로
         # 섞여 들어오면 제거(행동 지침이 아니라 배경 설명이라 부적절).
         _sents = [
-            s for s in _sents
-            if not s.lstrip().startswith(("이 데이터셋", "본 데이터셋", "데이터셋은", "이 데이터"))
+            s for s in _sents if not s.lstrip().startswith(("이 데이터셋", "본 데이터셋", "데이터셋은", "이 데이터"))
         ]
         # 문장이 카드 폭을 크게 넘으면 단어 경계 절단(…)으로 잘림면 방지
         # + 최대 3문장으로 카드 높이 내 안착.
         _sents = [_ws_cut(s, 72) for s in _sents][:3]
-        _add_paragraphs(slide, x + 0.5, ry + 2.3, rw - 1.0, rh - 2.6, _sents,
-                        size_pt=12, color_hex=ink, space_after_pt=8)
+        _add_paragraphs(
+            slide, x + 0.5, ry + 2.3, rw - 1.0, rh - 2.6, _sents, size_pt=12, color_hex=ink, space_after_pt=8
+        )
 
 
 def draw_background_brief(slide, purpose, questions, kpi_line, primary, accent, ink, muted, light_bg):
@@ -3380,10 +3524,32 @@ def draw_background_brief(slide, purpose, questions, kpi_line, primary, accent, 
     """
     # 상단 — 목적 배너 (primary 솔리드, 흰 글씨)
     add_rounded_rect(slide, 1.5, 4.5, SLIDE_W - 3.0, 2.4, primary)
-    add_text_box(slide, 2.1, 4.75, SLIDE_W - 4.2, 0.7, "분석 목적 · WHY",
-                 size_pt=12, bold=True, color_hex="#BFDBFE", align="left", vcenter=True)
-    add_text_box(slide, 2.1, 5.45, SLIDE_W - 4.2, 1.4, str(purpose)[:120],
-                 size_pt=15, bold=True, color_hex="#FFFFFF", align="left", vcenter=True)
+    add_text_box(
+        slide,
+        2.1,
+        4.75,
+        SLIDE_W - 4.2,
+        0.7,
+        "분석 목적 · WHY",
+        size_pt=12,
+        bold=True,
+        color_hex="#BFDBFE",
+        align="left",
+        vcenter=True,
+    )
+    add_text_box(
+        slide,
+        2.1,
+        5.45,
+        SLIDE_W - 4.2,
+        1.4,
+        str(purpose)[:120],
+        size_pt=15,
+        bold=True,
+        color_hex="#FFFFFF",
+        align="left",
+        vcenter=True,
+    )
 
     # 중단 — 질문 3 카드
     n = min(len(questions), 3)
@@ -3395,23 +3561,67 @@ def draw_background_brief(slide, purpose, questions, kpi_line, primary, accent, 
         x = 1.5 + i * (cw + gap)
         add_rounded_rect(slide, x, qy, cw, qh, light_bg, line_hex=primary)
         add_oval(slide, x + 0.5, qy + 0.5, 1.4, 1.4, accent)
-        add_text_box(slide, x + 0.5, qy + 0.5, 1.4, 1.4, f"Q{i + 1}",
-                     size_pt=16, bold=True, color_hex="#FFFFFF", align="center", vcenter=True)
-        add_text_box(slide, x + 0.5, qy + 2.1, cw - 1.0, 1.6, str(q)[:60],
-                     size_pt=15, bold=True, color_hex=ink, align="left", vcenter=False)
+        add_text_box(
+            slide,
+            x + 0.5,
+            qy + 0.5,
+            1.4,
+            1.4,
+            f"Q{i + 1}",
+            size_pt=16,
+            bold=True,
+            color_hex="#FFFFFF",
+            align="center",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            x + 0.5,
+            qy + 2.1,
+            cw - 1.0,
+            1.6,
+            str(q)[:60],
+            size_pt=15,
+            bold=True,
+            color_hex=ink,
+            align="left",
+            vcenter=False,
+        )
         add_rect(slide, x + 0.5, qy + 3.6, cw - 1.0, 0.05, accent)
-        add_text_box(slide, x + 0.5, qy + 3.8, cw - 1.0, qh - 4.0, f"→ {str(a)[:120]}",
-                     size_pt=12, color_hex=ink, align="left", vcenter=False)
+        add_text_box(
+            slide,
+            x + 0.5,
+            qy + 3.8,
+            cw - 1.0,
+            qh - 4.0,
+            f"→ {str(a)[:120]}",
+            size_pt=12,
+            color_hex=ink,
+            align="left",
+            vcenter=False,
+        )
 
     # 하단 — KPI 결과 스트립
     if kpi_line:
         add_rounded_rect(slide, 1.5, qy + qh + 0.4, SLIDE_W - 3.0, 1.3, "#F1F5F9")
-        add_text_box(slide, 2.1, qy + qh + 0.4, SLIDE_W - 4.2, 1.3, str(kpi_line)[:90],
-                     size_pt=14, bold=True, color_hex=primary, align="left", vcenter=True)
+        add_text_box(
+            slide,
+            2.1,
+            qy + qh + 0.4,
+            SLIDE_W - 4.2,
+            1.3,
+            str(kpi_line)[:90],
+            size_pt=14,
+            bold=True,
+            color_hex=primary,
+            align="left",
+            vcenter=True,
+        )
 
 
-def draw_insight_synthesis(slide, insights, applications, evidence, primary, accent, ink, muted, light_bg,
-                           top_features=None):
+def draw_insight_synthesis(
+    slide, insights, applications, evidence, primary, accent, ink, muted, light_bg, top_features=None
+):
     """발견 종합 — 좌 60% 인사이트(大, 번호뱃지+SHAP 미니바) / 우 40% 접목(단계) / 하단 근거.
 
     데이터·패턴 균등 4열 폐지, 인사이트·접목 비중 확대 + 미니비주얼 (사용자 지시).
@@ -3424,64 +3634,204 @@ def draw_insight_synthesis(slide, insights, applications, evidence, primary, acc
 
     # 좌측 — 인사이트 패널 (번호 뱃지 + 하단 SHAP 미니바)
     add_rounded_rect(slide, 1.5, y0, left_w, h0, light_bg, line_hex=primary)
-    add_text_box(slide, 2.1, y0 + 0.4, left_w - 1.2, 0.8, "이 분석이 밝힌 것",
-                 size_pt=14, bold=True, color_hex=primary, align="left", vcenter=True)
+    add_text_box(
+        slide,
+        2.1,
+        y0 + 0.4,
+        left_w - 1.2,
+        0.8,
+        "이 분석이 밝힌 것",
+        size_pt=14,
+        bold=True,
+        color_hex=primary,
+        align="left",
+        vcenter=True,
+    )
     _ins = (insights or [])[:2]
     iy = y0 + 1.5
     for i, (head, detail) in enumerate(_ins, 1):
         add_oval(slide, 2.1, iy + 0.05, 0.9, 0.9, accent)
-        add_text_box(slide, 2.1, iy + 0.05, 0.9, 0.9, str(i), size_pt=15, bold=True,
-                     color_hex="#FFFFFF", align="center", vcenter=True)
-        add_text_box(slide, 3.2, iy, left_w - 2.3, 1.0, f"{str(head)[:40]}",
-                     size_pt=15, bold=True, color_hex=ink, align="left", vcenter=True)
-        add_text_box(slide, 3.2, iy + 1.0, left_w - 2.7, 1.7, str(detail)[:110],
-                     size_pt=12, color_hex=ink, align="left", vcenter=False)
+        add_text_box(
+            slide,
+            2.1,
+            iy + 0.05,
+            0.9,
+            0.9,
+            str(i),
+            size_pt=15,
+            bold=True,
+            color_hex="#FFFFFF",
+            align="center",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            3.2,
+            iy,
+            left_w - 2.3,
+            1.0,
+            f"{str(head)[:40]}",
+            size_pt=15,
+            bold=True,
+            color_hex=ink,
+            align="left",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            3.2,
+            iy + 1.0,
+            left_w - 2.7,
+            1.7,
+            str(detail)[:110],
+            size_pt=12,
+            color_hex=ink,
+            align="left",
+            vcenter=False,
+        )
         iy += 2.9
 
     # 좌측 하단 — SHAP 기여 미니바 (top_features 가 있을 때)
     if top_features:
-        add_text_box(slide, 2.1, iy + 0.1, left_w - 1.2, 0.6, "핵심 변수 기여 · SHAP",
-                     size_pt=11, bold=True, color_hex=muted, align="left", vcenter=True)
+        add_text_box(
+            slide,
+            2.1,
+            iy + 0.1,
+            left_w - 1.2,
+            0.6,
+            "핵심 변수 기여 · SHAP",
+            size_pt=11,
+            bold=True,
+            color_hex=muted,
+            align="left",
+            vcenter=True,
+        )
         by = iy + 0.85
         _bars = list(top_features)[:3]
         _mx = max((abs(float(v)) for _, v in _bars), default=1.0) or 1.0
         bar_full = left_w - 4.5
         for nm, val in _bars:
             w = max(0.2, bar_full * abs(float(val)) / _mx)
-            add_text_box(slide, 2.1, by - 0.05, 2.0, 0.6, str(nm)[:10], size_pt=11,
-                         bold=True, color_hex=ink, align="left", vcenter=True)
+            add_text_box(
+                slide,
+                2.1,
+                by - 0.05,
+                2.0,
+                0.6,
+                str(nm)[:10],
+                size_pt=11,
+                bold=True,
+                color_hex=ink,
+                align="left",
+                vcenter=True,
+            )
             add_rect(slide, 4.2, by + 0.08, w, 0.42, primary)
-            add_text_box(slide, 4.3 + w, by - 0.05, 1.6, 0.6, f"{float(val):.2f}", size_pt=11,
-                         bold=True, color_hex=primary, align="left", vcenter=True)
+            add_text_box(
+                slide,
+                4.3 + w,
+                by - 0.05,
+                1.6,
+                0.6,
+                f"{float(val):.2f}",
+                size_pt=11,
+                bold=True,
+                color_hex=primary,
+                align="left",
+                vcenter=True,
+            )
             by += 0.75
 
     # 우측 — 접목(APPLICATION) 카드 (단계 화살표로 연결)
     add_rounded_rect(slide, right_x, y0, right_w, h0, primary)
-    add_text_box(slide, right_x + 0.6, y0 + 0.4, right_w - 1.2, 0.8, "활용 가치",
-                 size_pt=14, bold=True, color_hex="#FFFFFF", align="left", vcenter=True)
+    add_text_box(
+        slide,
+        right_x + 0.6,
+        y0 + 0.4,
+        right_w - 1.2,
+        0.8,
+        "활용 가치",
+        size_pt=14,
+        bold=True,
+        color_hex="#FFFFFF",
+        align="left",
+        vcenter=True,
+    )
     _apps = (applications or [])[:3]
     ay = y0 + 1.6
     _step = (h0 - 1.8) / max(len(_apps), 1)
     for i, a in enumerate(_apps):
         head, _, tail = str(a).partition(" — ")
         add_oval(slide, right_x + 0.6, ay + 0.1, 0.7, 0.7, accent)
-        add_text_box(slide, right_x + 0.6, ay + 0.1, 0.7, 0.7, str(i + 1), size_pt=13,
-                     bold=True, color_hex="#FFFFFF", align="center", vcenter=True)
-        add_text_box(slide, right_x + 1.5, ay, right_w - 2.1, 0.9, f"{head[:24]}",
-                     size_pt=14, bold=True, color_hex="#FFFFFF", align="left", vcenter=True)
+        add_text_box(
+            slide,
+            right_x + 0.6,
+            ay + 0.1,
+            0.7,
+            0.7,
+            str(i + 1),
+            size_pt=13,
+            bold=True,
+            color_hex="#FFFFFF",
+            align="center",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            right_x + 1.5,
+            ay,
+            right_w - 2.1,
+            0.9,
+            f"{head[:24]}",
+            size_pt=14,
+            bold=True,
+            color_hex="#FFFFFF",
+            align="left",
+            vcenter=True,
+        )
         if tail:
-            add_text_box(slide, right_x + 1.5, ay + 0.85, right_w - 2.1, 1.3, tail[:64],
-                         size_pt=12, color_hex="#DBEAFE", align="left", vcenter=False)
+            add_text_box(
+                slide,
+                right_x + 1.5,
+                ay + 0.85,
+                right_w - 2.1,
+                1.3,
+                tail[:64],
+                size_pt=12,
+                color_hex="#DBEAFE",
+                align="left",
+                vcenter=False,
+            )
         # 단계 화살표 (마지막 제외)
         if i < len(_apps) - 1:
-            add_text_box(slide, right_x + 0.75, ay + _step - 0.55, 0.7, 0.6, GLYPHS["arrow_r"],
-                         size_pt=16, bold=True, color_hex=accent, align="center", vcenter=True)
+            add_text_box(
+                slide,
+                right_x + 0.75,
+                ay + _step - 0.55,
+                0.7,
+                0.6,
+                GLYPHS["arrow_r"],
+                size_pt=16,
+                bold=True,
+                color_hex=accent,
+                align="center",
+                vcenter=True,
+            )
         ay += _step
 
     # 하단 — 근거 한 줄 (데이터·패턴 격하)
     if evidence:
-        add_text_box(slide, 1.5, y0 + h0 + 0.3, SLIDE_W - 3.0, 0.9, str(evidence)[:130],
-                     size_pt=11, color_hex=muted, align="left", vcenter=True)
+        add_text_box(
+            slide,
+            1.5,
+            y0 + h0 + 0.3,
+            SLIDE_W - 3.0,
+            0.9,
+            str(evidence)[:130],
+            size_pt=11,
+            color_hex=muted,
+            align="left",
+            vcenter=True,
+        )
 
 
 def draw_exec_summary_v32(slide, findings, boxes, primary, accent, ink, muted, light_bg):
@@ -3506,27 +3856,58 @@ def draw_exec_summary_v32(slide, findings, boxes, primary, accent, ink, muted, l
         add_rounded_rect(slide, x, y1, card_w, h1, "#FFFFFF", line_hex=primary)
         add_rect(slide, x + 0.3, y1, card_w - 0.6, 0.12, accent)
         add_text_box(
-            slide, x + 0.6, y1 + 0.4, card_w - 1.2, 0.7,
+            slide,
+            x + 0.6,
+            y1 + 0.4,
+            card_w - 1.2,
+            0.7,
             str(f.get("label", f"FINDING {i + 1:02d}")),
-            size_pt=10, bold=True, color_hex=muted, align="left", vcenter=True,
+            size_pt=10,
+            bold=True,
+            color_hex=muted,
+            align="left",
+            vcenter=True,
         )
         add_text_box(
-            slide, x + 0.6, y1 + 1.1, card_w - 1.2, 2.3,
+            slide,
+            x + 0.6,
+            y1 + 1.1,
+            card_w - 1.2,
+            2.3,
             str(f.get("big", "-"))[:12],
-            size_pt=46, bold=True, color_hex=primary, align="left", vcenter=True,
+            size_pt=46,
+            bold=True,
+            color_hex=primary,
+            align="left",
+            vcenter=True,
         )
         add_text_box(
-            slide, x + 0.6, y1 + 3.5, card_w - 1.2, 0.9,
+            slide,
+            x + 0.6,
+            y1 + 3.5,
+            card_w - 1.2,
+            0.9,
             str(f.get("feature", ""))[:20],
-            size_pt=14, bold=True, color_hex=ink, align="left", vcenter=True,
+            size_pt=14,
+            bold=True,
+            color_hex=ink,
+            align="left",
+            vcenter=True,
         )
         add_rect(slide, x + 0.6, y1 + 4.4, 2.5, 0.06, accent)
         sub = f.get("sub", "")
         sub_lines = sub if isinstance(sub, list) else [s for s in str(sub).split("\n") if s]
         add_text_box(
-            slide, x + 0.6, y1 + 4.7, card_w - 1.2, h1 - 5.0,
+            slide,
+            x + 0.6,
+            y1 + 4.7,
+            card_w - 1.2,
+            h1 - 5.0,
             "\n".join(str(s)[:40] for s in sub_lines[:3]),
-            size_pt=10, color_hex=muted, align="left", vcenter=False,
+            size_pt=10,
+            color_hex=muted,
+            align="left",
+            vcenter=False,
         )
 
     # ── Row 2: METHOD / PERFORMANCE / LIMITATION ──
@@ -3537,22 +3918,42 @@ def draw_exec_summary_v32(slide, findings, boxes, primary, accent, ink, muted, l
         bg = primary if solid else "#FFFFFF"
         add_rounded_rect(slide, x, y2, card_w, h2, bg, line_hex=None if solid else primary)
         add_text_box(
-            slide, x + 0.6, y2 + 0.35, card_w - 1.2, 0.7,
+            slide,
+            x + 0.6,
+            y2 + 0.35,
+            card_w - 1.2,
+            0.7,
             str(label).upper(),
-            size_pt=10, bold=True,
-            color_hex="#BFDBFE" if solid else muted, align="left", vcenter=True,
+            size_pt=10,
+            bold=True,
+            color_hex="#BFDBFE" if solid else muted,
+            align="left",
+            vcenter=True,
         )
         add_text_box(
-            slide, x + 0.6, y2 + 1.0, card_w - 1.2, 1.0,
+            slide,
+            x + 0.6,
+            y2 + 1.0,
+            card_w - 1.2,
+            1.0,
             str(headline)[:24],
-            size_pt=18, bold=True,
-            color_hex="#FFFFFF" if solid else ink, align="left", vcenter=True,
+            size_pt=18,
+            bold=True,
+            color_hex="#FFFFFF" if solid else ink,
+            align="left",
+            vcenter=True,
         )
         add_text_box(
-            slide, x + 0.6, y2 + 2.1, card_w - 1.2, h2 - 2.5,
+            slide,
+            x + 0.6,
+            y2 + 2.1,
+            card_w - 1.2,
+            h2 - 2.5,
             "\n".join(str(ln)[:42] for ln in (lines or [])[:3]),
             size_pt=11,
-            color_hex="#E2E8F0" if solid else ink, align="left", vcenter=False,
+            color_hex="#E2E8F0" if solid else ink,
+            align="left",
+            vcenter=False,
         )
 
 
@@ -3572,8 +3973,19 @@ def draw_solution_overview(slide, caption, steps, specs, primary, accent, ink, m
     """
     # 좌측 패널 (실측: 1.0,4.5 / 14.5×12.6)
     add_rounded_rect(slide, 1.0, 4.5, 14.5, 12.6, light_bg, line_hex=primary)
-    add_text_box(slide, 1.4, 4.8, 13.8, 0.9, str(caption)[:60], size_pt=12, bold=True,
-                 color_hex=primary, align="left", vcenter=True)
+    add_text_box(
+        slide,
+        1.4,
+        4.8,
+        13.8,
+        0.9,
+        str(caption)[:60],
+        size_pt=12,
+        bold=True,
+        color_hex=primary,
+        align="left",
+        vcenter=True,
+    )
 
     n = min(len(steps), 3) or 1
     card_w, card_h, gap = 4.2, 4.6, 0.55
@@ -3582,21 +3994,74 @@ def draw_solution_overview(slide, caption, steps, specs, primary, accent, ink, m
     for i, st in enumerate(steps[:3]):
         x = x0 + i * (card_w + gap)
         add_rounded_rect(slide, x, 8.7, card_w, card_h, "#FFFFFF", line_hex=accent)
-        add_text_box(slide, x, 9.0, card_w, 0.8, str(st.get("label", ""))[:12].upper(),
-                     size_pt=12, bold=True, color_hex=accent, align="center", vcenter=True)
-        add_text_box(slide, x + 0.3, 10.0, card_w - 0.6, card_h - 1.6, str(st.get("text", ""))[:70],
-                     size_pt=10, color_hex=ink, align="center", vcenter=False)
+        add_text_box(
+            slide,
+            x,
+            9.0,
+            card_w,
+            0.8,
+            str(st.get("label", ""))[:12].upper(),
+            size_pt=12,
+            bold=True,
+            color_hex=accent,
+            align="center",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            x + 0.3,
+            10.0,
+            card_w - 0.6,
+            card_h - 1.6,
+            str(st.get("text", ""))[:70],
+            size_pt=10,
+            color_hex=ink,
+            align="center",
+            vcenter=False,
+        )
         if i < n - 1:
-            add_text_box(slide, x + card_w, 10.3, gap, 1.2, "→", size_pt=16, bold=True,
-                         color_hex=primary, align="center", vcenter=True)
+            add_text_box(
+                slide,
+                x + card_w,
+                10.3,
+                gap,
+                1.2,
+                "→",
+                size_pt=16,
+                bold=True,
+                color_hex=primary,
+                align="center",
+                vcenter=True,
+            )
 
     # 우측 스펙 (실측: 19.5, 5.1 시작 / label 1.0 + value 1.8 / step 3.0)
     y = 5.1
     for sp in specs[:4]:
-        add_text_box(slide, 19.5, y, 13.0, 0.9, str(sp.get("label", ""))[:20], size_pt=13,
-                     bold=True, color_hex=primary, align="left", vcenter=True)
-        add_text_box(slide, 19.5, y + 1.0, 13.0, 1.9, str(sp.get("text", ""))[:110], size_pt=11,
-                     color_hex=ink, align="left", vcenter=False)
+        add_text_box(
+            slide,
+            19.5,
+            y,
+            13.0,
+            0.9,
+            str(sp.get("label", ""))[:20],
+            size_pt=13,
+            bold=True,
+            color_hex=primary,
+            align="left",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            19.5,
+            y + 1.0,
+            13.0,
+            1.9,
+            str(sp.get("text", ""))[:110],
+            size_pt=11,
+            color_hex=ink,
+            align="left",
+            vcenter=False,
+        )
         y += 3.0
 
 
@@ -3610,23 +4075,75 @@ def draw_lineage_2col(slide, bars, cards, primary, accent, ink, muted, light_bg)
     # 좌측 바 (실측: 1.5, 4.5 + i*3.16 / 19.1×2.6)
     for i, b in enumerate(bars[:4]):
         y = 4.5 + i * 3.16
-        add_rounded_rect(slide, 1.5, y, 19.1, 2.6, light_bg if i % 2 == 0 else "#FFFFFF",
-                         line_hex=primary)
-        add_text_box(slide, 1.9, y + 0.3, 1.6, 2.0, f"{i + 1:02d}", size_pt=22, bold=True,
-                     color_hex=accent, align="left", vcenter=True)
-        add_text_box(slide, 3.8, y + 0.25, 16.4, 0.9, str(b.get("label", ""))[:30], size_pt=12,
-                     bold=True, color_hex=ink, align="left", vcenter=True)
-        add_text_box(slide, 3.8, y + 1.2, 16.4, 1.2, str(b.get("text", ""))[:90], size_pt=10,
-                     color_hex=muted, align="left", vcenter=False)
+        add_rounded_rect(slide, 1.5, y, 19.1, 2.6, light_bg if i % 2 == 0 else "#FFFFFF", line_hex=primary)
+        add_text_box(
+            slide,
+            1.9,
+            y + 0.3,
+            1.6,
+            2.0,
+            f"{i + 1:02d}",
+            size_pt=22,
+            bold=True,
+            color_hex=accent,
+            align="left",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            3.8,
+            y + 0.25,
+            16.4,
+            0.9,
+            str(b.get("label", ""))[:30],
+            size_pt=12,
+            bold=True,
+            color_hex=ink,
+            align="left",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            3.8,
+            y + 1.2,
+            16.4,
+            1.2,
+            str(b.get("text", ""))[:90],
+            size_pt=10,
+            color_hex=muted,
+            align="left",
+            vcenter=False,
+        )
 
     # 우측 카드 (실측: 21.2, 4.5 + i*4.15 / 11.1×3.8)
     for i, c in enumerate(cards[:3]):
         y = 4.5 + i * 4.15
         add_rounded_rect(slide, 21.2, y, 11.1, 3.8, light_bg, line_hex=accent)
-        add_text_box(slide, 21.6, y + 0.3, 10.3, 0.8, str(c.get("label", ""))[:24], size_pt=11,
-                     bold=True, color_hex=primary, align="left", vcenter=True)
-        add_text_box(slide, 21.6, y + 1.3, 10.3, 2.2, str(c.get("text", ""))[:110], size_pt=10,
-                     color_hex=ink, align="left", vcenter=False)
+        add_text_box(
+            slide,
+            21.6,
+            y + 0.3,
+            10.3,
+            0.8,
+            str(c.get("label", ""))[:24],
+            size_pt=11,
+            bold=True,
+            color_hex=primary,
+            align="left",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            21.6,
+            y + 1.3,
+            10.3,
+            2.2,
+            str(c.get("text", ""))[:110],
+            size_pt=10,
+            color_hex=ink,
+            align="left",
+            vcenter=False,
+        )
 
 
 def draw_icon_columns(slide, items, primary, accent, ink, muted, light_bg):
@@ -3641,13 +4158,44 @@ def draw_icon_columns(slide, items, primary, accent, ink, muted, light_bg):
     for i, it in enumerate(items[:4]):
         x = 1.5 + i * (col_w + gap)
         add_rounded_rect(slide, x, 5.0, col_w, 12.1, light_bg, line_hex=primary)
-        add_text_box(slide, x, 5.5, col_w, 0.9, str(it.get("tag", ""))[:14].upper(), size_pt=11,
-                     bold=True, color_hex=accent, align="center", vcenter=True)
-        add_text_box(slide, x, 6.5, col_w, 1.0, str(it.get("label", ""))[:16], size_pt=16,
-                     bold=True, color_hex=ink, align="center", vcenter=True)
+        add_text_box(
+            slide,
+            x,
+            5.5,
+            col_w,
+            0.9,
+            str(it.get("tag", ""))[:14].upper(),
+            size_pt=11,
+            bold=True,
+            color_hex=accent,
+            align="center",
+            vcenter=True,
+        )
+        add_text_box(
+            slide,
+            x,
+            6.5,
+            col_w,
+            1.0,
+            str(it.get("label", ""))[:16],
+            size_pt=16,
+            bold=True,
+            color_hex=ink,
+            align="center",
+            vcenter=True,
+        )
         glyph = GLYPHS.get(str(it.get("glyph", "")), GLYPHS.get("data", "")) or ""
-        add_text_box(slide, x, 8.0, col_w, 1.6, glyph, size_pt=28, color_hex=primary,
-                     align="center", vcenter=True)
+        add_text_box(slide, x, 8.0, col_w, 1.6, glyph, size_pt=28, color_hex=primary, align="center", vcenter=True)
         # 본문 10→13pt + 세로 중앙 (인사이트 종합 글씨 작고 짧다 지적)
-        add_text_box(slide, x + 0.4, 10.0, col_w - 0.8, 6.7, str(it.get("text", ""))[:220],
-                     size_pt=13, color_hex=ink, align="left", vcenter=True)
+        add_text_box(
+            slide,
+            x + 0.4,
+            10.0,
+            col_w - 0.8,
+            6.7,
+            str(it.get("text", ""))[:220],
+            size_pt=13,
+            color_hex=ink,
+            align="left",
+            vcenter=True,
+        )

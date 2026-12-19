@@ -36,9 +36,7 @@ class Settings(BaseSettings):
     #   컨테이너로 보고 예외를 낸다 — 기본값을 두지 않는 것이 의도.
 
     # ----- MLflow -----
-    mlflow_tracking_uri: str = Field(
-        default="file:///app/models_cache/mlruns", validation_alias="MLFLOW_TRACKING_URI"
-    )
+    mlflow_tracking_uri: str = Field(default="file:///app/models_cache/mlruns", validation_alias="MLFLOW_TRACKING_URI")
 
     # ----- Security -----
     secret_key: str = Field(default="dev-secret", validation_alias="SECRET_KEY")

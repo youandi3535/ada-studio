@@ -81,12 +81,10 @@ def summarize_dtypes(ctx: ReportContext) -> str:
     if not dtypes:
         return "타입 정보 없음"
     num_count = sum(
-        1 for v in dtypes.values()
-        if str(v).lower() in {"int", "int64", "float", "float64", "number", "numeric"}
+        1 for v in dtypes.values() if str(v).lower() in {"int", "int64", "float", "float64", "number", "numeric"}
     )
     cat_count = sum(
-        1 for v in dtypes.values()
-        if str(v).lower() in {"object", "category", "categorical", "str", "string"}
+        1 for v in dtypes.values() if str(v).lower() in {"object", "category", "categorical", "str", "string"}
     )
     other = len(dtypes) - num_count - cat_count
     parts: list[str] = []
@@ -135,7 +133,7 @@ def summarize_target(ctx: ReportContext) -> str:
         for it in cat_top[:3]:
             val = _safe_value(it)
             cnt = _safe_count(it)
-            parts.append(f"{val} {cnt/total*100:.1f}%")
+            parts.append(f"{val} {cnt / total * 100:.1f}%")
         return " · ".join(parts) if parts else f"{target} (분포 미산출)"
     num_stats = (ctx.dataset.numeric_stats or {}).get(target, {})
     if num_stats:
@@ -158,11 +156,13 @@ def select_top_eda_charts(ctx: ReportContext, n: int = 3) -> list[Any]:
         return []
     sev_order = {"critical": 0, "important": 1, "info": 2}
     indexed = [(i, c) for i, c in enumerate(charts)]
-    indexed.sort(key=lambda t: (
-        sev_order.get(getattr(t[1], "severity", "info"), 2),
-        -len(getattr(t[1], "finding", "") or ""),
-        t[0],
-    ))
+    indexed.sort(
+        key=lambda t: (
+            sev_order.get(getattr(t[1], "severity", "info"), 2),
+            -len(getattr(t[1], "finding", "") or ""),
+            t[0],
+        )
+    )
     return [c for _, c in indexed[:n]]
 
 
@@ -221,9 +221,7 @@ def build_eda_slide_from_chart(
     insights = eda_key_insights(chart, ctx)
     body = insights if insights else [f"{feature} — 분석 결과 적립 후 채워짐"]
 
-    chart_type = getattr(chart, "chart_type", "") or (
-        variant.visual_type if variant else "chart_annotated_bar"
-    )
+    chart_type = getattr(chart, "chart_type", "") or (variant.visual_type if variant else "chart_annotated_bar")
     ref_id = getattr(chart, "ref_id", None)
 
     sp = SlideSpec(
@@ -273,7 +271,7 @@ def build_eda_placeholder(
     """ctx.eda.charts 가 빈 경우의 placeholder."""
     category = ctx.meta.category or "tabular_ml"
     variant = resolve_slide(role_key, category)
-    title_ko = (variant.title_ko if variant else f"EDA · 슬라이드 {slide_index}")
+    title_ko = variant.title_ko if variant else f"EDA · 슬라이드 {slide_index}"
     return SlideSpec(
         id=slide_id,
         section_id=section_id,
@@ -329,12 +327,14 @@ def build_derived_features_slide(
         formula = getattr(f, "formula", "") or ""
         rationale = getattr(f, "rationale", "") or ""
         importance = getattr(f, "importance", None)
-        items.append({
-            "name": name,
-            "formula": formula,
-            "rationale": rationale,
-            "importance": importance,
-        })
+        items.append(
+            {
+                "name": name,
+                "formula": formula,
+                "rationale": rationale,
+                "importance": importance,
+            }
+        )
         imp_str = ""
         if importance is not None:
             try:
@@ -347,10 +347,12 @@ def build_derived_features_slide(
     dropped_items: list[dict[str, str]] = []
     for d in dropped:
         if isinstance(d, dict):
-            dropped_items.append({
-                "name": str(d.get("name", "")),
-                "reason": str(d.get("reason", "")),
-            })
+            dropped_items.append(
+                {
+                    "name": str(d.get("name", "")),
+                    "reason": str(d.get("reason", "")),
+                }
+            )
 
     return SlideSpec(
         id=slide_id,
@@ -393,25 +395,30 @@ def build_method_steps(ctx: ReportContext) -> list[dict[str, str]]:
     # 각 노드에 caption 직접 부여(빈 노드·코드값 'impute_numeric'
     # 노출 방지). t_method_5step 은 step.caption 을 최우선 사용한다.
     if pp_steps:
-        steps.append({"label": f"전처리 ({len(pp_steps)}단계)", "kind": "preprocessing",
-                      "caption": "결측 보정·인코딩·스케일 등 전처리 적용"})
+        steps.append(
+            {
+                "label": f"전처리 ({len(pp_steps)}단계)",
+                "kind": "preprocessing",
+                "caption": "결측 보정·인코딩·스케일 등 전처리 적용",
+            }
+        )
     # created 리스트가 비고 개수(final_feature_count)만 적립되는
     # 실제 파이프라인 케이스 폴백 (S7 단계 2 누락·번호 1·3·4 점프 결함)
     feats = list(ctx.features.created or [])
     _n_feat = len(feats) or (ctx.features.final_feature_count or 0)
     if _n_feat:
-        steps.append({"label": f"신규 피처 {_n_feat}개", "kind": "feature",
-                      "caption": "비선형·상호작용 신호를 파생 피처로 보강"})
+        steps.append(
+            {"label": f"신규 피처 {_n_feat}개", "kind": "feature", "caption": "비선형·상호작용 신호를 파생 피처로 보강"}
+        )
     chosen_name = (ctx.model_selection.chosen or {}).get("name") or ""
     if chosen_name:
-        steps.append({"label": f"모델 {chosen_name}", "kind": "model",
-                      "caption": "데이터 특성 점수로 후보 중 자동 선정"})
+        steps.append(
+            {"label": f"모델 {chosen_name}", "kind": "model", "caption": "데이터 특성 점수로 후보 중 자동 선정"}
+        )
     if ctx.training.runs or chosen_name:
-        steps.append({"label": "학습 · 튜닝", "kind": "training",
-                      "caption": "하이퍼파라미터 탐색 후 학습 수행"})
+        steps.append({"label": "학습 · 튜닝", "kind": "training", "caption": "하이퍼파라미터 탐색 후 학습 수행"})
     if ctx.evaluation.primary_metric:
-        steps.append({"label": "평가 · 검증", "kind": "evaluation",
-                      "caption": "hold-out·Baseline 비교로 성능 검증"})
+        steps.append({"label": "평가 · 검증", "kind": "evaluation", "caption": "hold-out·Baseline 비교로 성능 검증"})
     if not steps:
         steps = [
             {"label": "1 · 전처리", "kind": "preprocessing"},
@@ -447,12 +454,14 @@ def build_method_whys(ctx: ReportContext) -> list[dict[str, str]]:
                 break
         if not result:
             result = "결측 처리·인코딩 등 전처리 적용 완료"
-        cards.append({
-            "header": f"단계 {_next()} · 전처리",
-            "what": what,
-            "why": rationale or "데이터 분포 보강 — 모델 학습 안정성 향상",
-            "result": result,
-        })
+        cards.append(
+            {
+                "header": f"단계 {_next()} · 전처리",
+                "what": what,
+                "why": rationale or "데이터 분포 보강 — 모델 학습 안정성 향상",
+                "result": result,
+            }
+        )
 
     # ② 피처 엔지니어링 — created 비어도 final_feature_count 로 카드 생성
     feats = list(ctx.features.created or [])
@@ -464,12 +473,14 @@ def build_method_whys(ctx: ReportContext) -> list[dict[str, str]]:
             (getattr(f, "rationale", "") for f in top if getattr(f, "rationale", "")),
             "",
         )
-        cards.append({
-            "header": f"단계 {_next()} · 신규 피처 {_n_feat}개",
-            "what": names or f"파생·변환 피처 {_n_feat}개 생성",
-            "why": rationale or "비선형·상호작용 신호 포착 — 단일 변수로 못 잡는 패턴을 모델에 공급",
-            "result": f"최종 피처 수 {ctx.features.final_feature_count or _n_feat}개로 확장",
-        })
+        cards.append(
+            {
+                "header": f"단계 {_next()} · 신규 피처 {_n_feat}개",
+                "what": names or f"파생·변환 피처 {_n_feat}개 생성",
+                "why": rationale or "비선형·상호작용 신호 포착 — 단일 변수로 못 잡는 패턴을 모델에 공급",
+                "result": f"최종 피처 수 {ctx.features.final_feature_count or _n_feat}개로 확장",
+            }
+        )
 
     # ③ 모델 선정
     chosen = ctx.model_selection.chosen or {}
@@ -483,15 +494,15 @@ def build_method_whys(ctx: ReportContext) -> list[dict[str, str]]:
             c_score = getattr(c, "score", None)
             if c_name and c_score is not None:
                 result_lines.append(f"{c_name} {c_score:.3f}")
-        result = " / ".join(result_lines) if result_lines else (
-            f"후보 {len(candidates)}개 비교 후 선택"
+        result = " / ".join(result_lines) if result_lines else (f"후보 {len(candidates)}개 비교 후 선택")
+        cards.append(
+            {
+                "header": f"단계 {_next()} · 모델 선정",
+                "what": chosen_name,
+                "why": justification or "후보 모델 비교 — 본 데이터 특성에 가장 적합",
+                "result": result,
+            }
         )
-        cards.append({
-            "header": f"단계 {_next()} · 모델 선정",
-            "what": chosen_name,
-            "why": justification or "후보 모델 비교 — 본 데이터 특성에 가장 적합",
-            "result": result,
-        })
 
     # ④ 검증 방식
     runs = ctx.training.runs or []
@@ -516,12 +527,14 @@ def build_method_whys(ctx: ReportContext) -> list[dict[str, str]]:
                     )
                 except (TypeError, ValueError):
                     pass
-        cards.append({
-            "header": f"단계 {_next()} · 평가·검증",
-            "what": split,
-            "why": "모델의 추가 가치 정량화 — Baseline 직접 비교로 향상폭 측정",
-            "result": result or "Baseline 비교 완료",
-        })
+        cards.append(
+            {
+                "header": f"단계 {_next()} · 평가·검증",
+                "what": split,
+                "why": "모델의 추가 가치 정량화 — Baseline 직접 비교로 향상폭 측정",
+                "result": result or "Baseline 비교 완료",
+            }
+        )
 
     # placeholder 카드 제거 (실데이터 단계만 표시, "ctx 적립 후" 노출 방지)
     return cards[:4]

@@ -102,9 +102,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 target = target or agent_part["report"].get("target")
                 report = await asyncio.to_thread(self._judge, df, info, answers, target, pii, agent_part, memo)
 
-            report.update(
-                agent=agent_part, sheet=info.get("sheet"), gate=self.gate_code, round=_round(previous)
-            )
+            report.update(agent=agent_part, sheet=info.get("sheet"), gate=self.gate_code, round=_round(previous))
             # 처음이거나, 1단계에서 시트·예측할 열을 바꿔 새로 찾은 것이 있으면 사람에게 보여 준다
             first_look = offline and agent_part["status"] != "offline"  # AI 가 이제야 조사했다 — 새 질문·주의가 있다
             chosen_here = target_changed and state.target_column != target and report["verdict"]["level"] != "pass"

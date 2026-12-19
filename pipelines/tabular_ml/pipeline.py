@@ -303,9 +303,7 @@ class TabularMLPipeline(BasePipeline):
                     elif proba.ndim == 2:
                         metrics["val_roc_auc"] = float(roc_auc_score(y_val, proba, multi_class="ovr"))
                         try:
-                            metrics["val_pr_auc"] = float(
-                                average_precision_score(y_val, proba, average="weighted")
-                            )
+                            metrics["val_pr_auc"] = float(average_precision_score(y_val, proba, average="weighted"))
                         except Exception:
                             pass
                         try:

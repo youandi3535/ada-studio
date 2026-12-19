@@ -72,8 +72,8 @@ ARCHETYPE_PRIORITY: list[str] = [
     "extreme_imbalance",
     # priority 1 — 형태 기반
     "p_gg_n",
-    "id_overload",              # high_cardinality_heavy 보다 앞 (수치 unique 오탐 방지)
-    "multicollinear_heavy",     # high_cardinality_heavy 보다 앞
+    "id_overload",  # high_cardinality_heavy 보다 앞 (수치 unique 오탐 방지)
+    "multicollinear_heavy",  # high_cardinality_heavy 보다 앞
     "high_cardinality_heavy",
     # priority 2 — 세부 라우팅
     "imbalanced_moderate",
@@ -98,7 +98,9 @@ EXPECTED_DECISIONS: dict[str, dict[str, Any]] = {
     },
     "extreme_imbalance": {
         "insight_must_mention": ["극단 불균형"],
-        "warnings": ["클래스 비율 1:1000 이상 — 소수 클래스 표본이 적어 결과 신뢰도 낮음 (가중치·비용 기반 임계값 적용)"],
+        "warnings": [
+            "클래스 비율 1:1000 이상 — 소수 클래스 표본이 적어 결과 신뢰도 낮음 (가중치·비용 기반 임계값 적용)"
+        ],
         "preprocessing_should_not": ["smote_resample"],  # 메모리 폭주
         "threshold_strategy": "cost_min",
     },
@@ -113,7 +115,8 @@ EXPECTED_DECISIONS: dict[str, dict[str, Any]] = {
     "high_cardinality_heavy": {
         "selector_top1_in": {"CatBoost", "LightGBM"},
         "preprocessing_must": ["target_encoding", "smote_resample"]  # high-card + 보통 imbalance 와 동반
-        if False else ["target_encoding"],
+        if False
+        else ["target_encoding"],
         "insight_must_mention": ["고차원 범주", "범주형"],
         "threshold_strategy": "f1_max",
     },
@@ -207,9 +210,7 @@ def _compute_confidence(archetype: str, signals: dict[str, Any], profile: dict[s
         leak = profile.get("target_leakage_suspects") or []
         if not leak:
             return 0.0
-        max_corr = max(
-            (abs(float(x.get("correlation", 0) or 0)) for x in leak), default=0.95
-        )
+        max_corr = max((abs(float(x.get("correlation", 0) or 0)) for x in leak), default=0.95)
         return _sigmoid_confidence(max_corr, 0.95, 0.015)
 
     if archetype == "extreme_imbalance":
@@ -290,7 +291,8 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
     cond_number = float(
         (profile.get("preprocessing_thresholds_suggested") or {})
         .get("_computed_with", {})
-        .get("corr_condition_number", 1.0) or 1.0
+        .get("corr_condition_number", 1.0)
+        or 1.0
     )
 
     # missing 평균
@@ -299,8 +301,7 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
 
     dtypes_map = profile.get("dtypes") or {}
     high_card_count = sum(
-        1 for col, lvl in card_levels.items()
-        if lvl == "high" and not _is_numeric_dtype(dtypes_map.get(col, ""))
+        1 for col, lvl in card_levels.items() if lvl == "high" and not _is_numeric_dtype(dtypes_map.get(col, ""))
     )
 
     # task 추정 — selector 와 동일 룰
@@ -336,10 +337,7 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
         matched.append("high_cardinality_heavy")
         signals["high_cardinality_count"] = high_card_count
 
-    if (
-        len(corr_clusters) >= _MULTICOLLINEAR_CLUSTER_THRESHOLD
-        or cond_number >= _MULTICOLLINEAR_COND_NUMBER
-    ):
+    if len(corr_clusters) >= _MULTICOLLINEAR_CLUSTER_THRESHOLD or cond_number >= _MULTICOLLINEAR_COND_NUMBER:
         matched.append("multicollinear_heavy")
         signals["corr_clusters"] = len(corr_clusters)
         signals["corr_condition_number"] = cond_number

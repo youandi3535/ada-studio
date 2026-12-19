@@ -1273,7 +1273,6 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             final_dict = _final_to_dict(final)
             _passes -= 1
 
-
         # 백그라운드 인사이트 윤색(create_task) 회수. G4 등에서 각 agent 가
         # 윤색을 백그라운드로 던지고 전진했으므로, 게이트(G5) 도달 직전에 미완 윤색을
         # 모달에 마저 반영한다. pending 없으면 즉시 반환(no-op).

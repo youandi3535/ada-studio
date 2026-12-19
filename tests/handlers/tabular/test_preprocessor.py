@@ -130,6 +130,7 @@ class TestClassWeight:
         cw = _artifacts(state_out)["class_weight"]
         assert cw["strategy"] == "disabled_due_to_smote"
 
+
 # ---------------------------------------------------------------------------
 # SMOTE: #11~#17 — SMOTE Resample
 # ---------------------------------------------------------------------------

@@ -70,9 +70,7 @@ class OAuthAccount(Base):
     """
 
     __tablename__ = "oauth_accounts"
-    __table_args__ = (
-        UniqueConstraint("provider", "provider_account_id", name="uq_oauth_provider_account"),
-    )
+    __table_args__ = (UniqueConstraint("provider", "provider_account_id", name="uq_oauth_provider_account"),)
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(

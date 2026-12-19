@@ -80,9 +80,7 @@ def _confusion(y_true: Any, y_pred: Any) -> tuple[int, int, int, int]:
     return tn, fp, fn, tp
 
 
-def compute_expected_cost(
-    y_true: Any, y_proba: Any, threshold: float, cost_matrix: dict[str, float]
-) -> float:
+def compute_expected_cost(y_true: Any, y_proba: Any, threshold: float, cost_matrix: dict[str, float]) -> float:
     """주어진 임계치에서 expected_cost = TN·c_tn + FP·c_fp + FN·c_fn + TP·c_tp."""
     import numpy as np
 
@@ -143,10 +141,7 @@ def find_f1_max(y_true: Any, y_proba: Any, cost_matrix: dict[str, float] | None 
         "f1": round(m["f1"], 4),
         "precision": round(m["precision"], 4),
         "recall": round(m["recall"], 4),
-        "expected_cost": (
-            round(compute_expected_cost(y_true, y_proba, t, cost_matrix), 2)
-            if cost_matrix else None
-        ),
+        "expected_cost": (round(compute_expected_cost(y_true, y_proba, t, cost_matrix), 2) if cost_matrix else None),
     }
 
 
@@ -155,9 +150,7 @@ def find_cost_min(y_true: Any, y_proba: Any, cost_matrix: dict[str, float]) -> d
     import numpy as np
 
     grid = _grid()
-    costs = np.array([
-        compute_expected_cost(y_true, y_proba, t, cost_matrix) for t in grid
-    ])
+    costs = np.array([compute_expected_cost(y_true, y_proba, t, cost_matrix) for t in grid])
     best_idx = int(np.argmin(costs))
     t = float(grid[best_idx])
     m = _metrics_at(y_true, y_proba, t)
@@ -189,10 +182,7 @@ def find_youden_j(y_true: Any, y_proba: Any, cost_matrix: dict[str, float] | Non
         "fpr": round(m["fpr"], 4),
         "j_statistic": round(float(js_arr[best_idx]), 4),
         "f1": round(m["f1"], 4),
-        "expected_cost": (
-            round(compute_expected_cost(y_true, y_proba, t, cost_matrix), 2)
-            if cost_matrix else None
-        ),
+        "expected_cost": (round(compute_expected_cost(y_true, y_proba, t, cost_matrix), 2) if cost_matrix else None),
     }
 
 
@@ -223,10 +213,7 @@ def find_recall_min(
         "precision": round(m["precision"], 4),
         "f1": round(m["f1"], 4),
         "target_recall": round(target_recall, 3),
-        "expected_cost": (
-            round(compute_expected_cost(y_true, y_proba, t, cost_matrix), 2)
-            if cost_matrix else None
-        ),
+        "expected_cost": (round(compute_expected_cost(y_true, y_proba, t, cost_matrix), 2) if cost_matrix else None),
     }
 
 
@@ -247,11 +234,7 @@ def _get_calibrated_proba(model_obj: Any, X_val: Any, y_val: Any, state: Any) ->
         return raw_proba[:, 1] if raw_proba.ndim == 2 else raw_proba
     proba = raw_proba[:, 1]
 
-    cal_info = (
-        (getattr(state, "category_extras", None) or {})
-        .get("tabular", {})
-        .get("calibration") or {}
-    )
+    cal_info = (getattr(state, "category_extras", None) or {}).get("tabular", {}).get("calibration") or {}
     method = cal_info.get("method")
     if not method:
         return proba
@@ -346,9 +329,7 @@ def optimize_thresholds(
         strategies: dict[str, Any] = {}
         strategies["f1_max"] = find_f1_max(y_arr, y_proba, cost_matrix)
 
-        if cost_matrix and (
-            cost_matrix.get("fp", 0) > 0 or cost_matrix.get("fn", 0) > 0
-        ):
+        if cost_matrix and (cost_matrix.get("fp", 0) > 0 or cost_matrix.get("fn", 0) > 0):
             strategies["cost_min"] = find_cost_min(y_arr, y_proba, cost_matrix)
         else:
             strategies["cost_min"] = None
@@ -365,9 +346,7 @@ def optimize_thresholds(
         # 차트
         chart_path = _build_strategy_chart(y_arr, y_proba, strategies, state)
 
-        calibrated = bool(
-            (cat_extras.get("calibration") or {}).get("method")
-        )
+        calibrated = bool((cat_extras.get("calibration") or {}).get("method"))
 
         return {
             "strategies": strategies,
@@ -390,9 +369,7 @@ def optimize_thresholds(
 # ──────────────────────────────────────────────────────────────────────────────
 
 
-def _build_strategy_chart(
-    y_true: Any, y_proba: Any, strategies: dict[str, Any], state: Any
-) -> str | None:
+def _build_strategy_chart(y_true: Any, y_proba: Any, strategies: dict[str, Any], state: Any) -> str | None:
     """PR curve 위에 4 전략 임계치 위치 마킹."""
     try:
         import matplotlib.pyplot as plt
@@ -442,9 +419,7 @@ def _build_strategy_chart(
         ax.legend(loc="lower left", fontsize=9)
         fig.tight_layout()
 
-        return save_chart(
-            fig, kind="tabular/threshold_strategies", job_id=getattr(state, "job_id", "")
-        )
+        return save_chart(fig, kind="tabular/threshold_strategies", job_id=getattr(state, "job_id", ""))
     except Exception as exc:
         logger.warning("threshold_chart_failed: %s", exc)
         return None
@@ -457,11 +432,7 @@ def _build_strategy_chart(
 
 def threshold_strategies_chart(state: Any) -> str | None:
     """output_extras 가 호출. category_extras 캐시 우선."""
-    cached = (
-        (getattr(state, "category_extras", None) or {})
-        .get("tabular", {})
-        .get("threshold_strategies")
-    )
+    cached = (getattr(state, "category_extras", None) or {}).get("tabular", {}).get("threshold_strategies")
     if isinstance(cached, dict) and cached.get("chart_path"):
         return cached["chart_path"]
     result = optimize_thresholds(state)

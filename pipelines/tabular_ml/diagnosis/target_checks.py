@@ -20,7 +20,9 @@ LEAK_CHECK = 0.80
 _SAMPLE = 4000
 
 _TARGET_EXACT = re.compile(r"(?i)^(?:target|label|class|y|outcome|result|타깃|타겟|정답|라벨|결과)$")
-_TARGET_HINT = re.compile(r"(?i)(?:여부$|이탈|해지|불량|고장|합격|재구매|churn|survived|default|fraud|target|label|is_)")
+_TARGET_HINT = re.compile(
+    r"(?i)(?:여부$|이탈|해지|불량|고장|합격|재구매|churn|survived|default|fraud|target|label|is_)"
+)
 
 
 def target_type(y: pd.Series) -> str:

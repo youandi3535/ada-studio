@@ -249,16 +249,12 @@ class TestOptimizeGuards:
         assert result["skipped_reason"] == "no_best_model"
 
     def test_baseline_skip(self):
-        state = _SimpleState(
-            best_model={"model_name": "Dummy", "metrics": {"val_f1": 0.5}}
-        )
+        state = _SimpleState(best_model={"model_name": "Dummy", "metrics": {"val_f1": 0.5}})
         result = ts_mod.optimize_thresholds(state)
         assert result["skipped_reason"] == "baseline_skip"
 
     def test_regression_skip(self):
-        state = _SimpleState(
-            best_model={"model_name": "RandomForest", "metrics": {"val_r2": 0.7}}
-        )
+        state = _SimpleState(best_model={"model_name": "RandomForest", "metrics": {"val_r2": 0.7}})
         result = ts_mod.optimize_thresholds(state)
         assert result["skipped_reason"] == "regression_not_supported"
 
@@ -274,8 +270,14 @@ class TestSkippedResultShape:
     def test_skipped_has_all_keys(self):
         result = ts_mod._skipped_result("test_reason")
         required = {
-            "strategies", "recommended", "cost_matrix", "calibrated",
-            "target_recall", "chart_path", "n_samples_used", "skipped_reason",
+            "strategies",
+            "recommended",
+            "cost_matrix",
+            "calibrated",
+            "target_recall",
+            "chart_path",
+            "n_samples_used",
+            "skipped_reason",
         }
         assert required.issubset(result.keys())
 

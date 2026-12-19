@@ -183,7 +183,13 @@ def find_time_order(df: pd.DataFrame, y: pd.Series, kind: str) -> dict[str, Any]
     else:
         is_sorted = bool(code.is_monotonic_increasing or code.is_monotonic_decreasing)
     dates = [c for c in df.columns if is_date(df[c])]
-    out: dict[str, Any] = {"sorted_by_target": is_sorted and not dates, "ordered": False, "by": None, "few_runs": None, "few_runs_sure": False}
+    out: dict[str, Any] = {
+        "sorted_by_target": is_sorted and not dates,
+        "ordered": False,
+        "by": None,
+        "few_runs": None,
+        "few_runs_sure": False,
+    }
     orders: list[tuple[str | None, pd.Series]] = [] if out["sorted_by_target"] else [(None, code)]
     orders += [(c, code.loc[df.loc[y.index, c].sort_values(kind="stable").index]) for c in dates]
     for by, o in orders:

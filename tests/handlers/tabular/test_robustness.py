@@ -64,11 +64,17 @@ def _build_profile(
         "cols": int(df.shape[1]),
         "dtypes": {c: str(df[c].dtype) for c in df.columns},
         "cardinality_levels": {
-            c: ("high" if df[c].nunique() > 50
-                else "medium" if df[c].nunique() > 10
-                else "low" if df[c].nunique() > 2
-                else "binary")
-            for c in df.columns if c != target
+            c: (
+                "high"
+                if df[c].nunique() > 50
+                else "medium"
+                if df[c].nunique() > 10
+                else "low"
+                if df[c].nunique() > 2
+                else "binary"
+            )
+            for c in df.columns
+            if c != target
         },
         "target_leakage_suspects": [],
         "id_like_columns": [],
@@ -102,6 +108,7 @@ class TestDistributionShiftRobustness:
             pytest.skip("shifted val 에 한 클래스만")
 
         from sklearn.ensemble import RandomForestClassifier
+
         model = RandomForestClassifier(n_estimators=20, random_state=42)
         model.fit(X_train, y_train)
         proba_shifted = model.predict_proba(X_val_shifted)[:, 1]
@@ -123,6 +130,7 @@ class TestDistributionShiftRobustness:
             pytest.skip("shifted val 에 한 클래스만")
 
         from sklearn.ensemble import RandomForestClassifier
+
         model = RandomForestClassifier(n_estimators=20, random_state=7)
         model.fit(X_train, y_train)
         proba = model.predict_proba(X_val_shifted)[:, 1]
@@ -148,6 +156,7 @@ class TestDistributionShiftRobustness:
             pytest.skip("shifted val 에 한 클래스만")
 
         from sklearn.ensemble import RandomForestClassifier
+
         model = RandomForestClassifier(n_estimators=20, random_state=11)
         model.fit(X_train, y_train)
         proba = model.predict_proba(X_val_shifted)[:, 1]
@@ -173,20 +182,22 @@ class TestConceptDriftRobustness:
         """동일 archetype 데이터의 early/late split 둘 다 같은 archetype 으로 매칭."""
         rng = np.random.default_rng(13)
         n = 600
-        df = pd.DataFrame({
-            "x1": rng.normal(0, 1, n),
-            "x2": rng.normal(0, 1, n),
-            "y": rng.integers(0, 2, n),
-        })
+        df = pd.DataFrame(
+            {
+                "x1": rng.normal(0, 1, n),
+                "x2": rng.normal(0, 1, n),
+                "y": rng.integers(0, 2, n),
+            }
+        )
         # 시간순 split
         early = df.iloc[: n // 2]
         late = df.iloc[n // 2 :]
 
         # 두 split 모두 imbalance ratio 비슷
-        ir_early = (early["y"].value_counts(normalize=True).max() /
-                    max(early["y"].value_counts(normalize=True).min(), 1e-9))
-        ir_late = (late["y"].value_counts(normalize=True).max() /
-                   max(late["y"].value_counts(normalize=True).min(), 1e-9))
+        ir_early = early["y"].value_counts(normalize=True).max() / max(
+            early["y"].value_counts(normalize=True).min(), 1e-9
+        )
+        ir_late = late["y"].value_counts(normalize=True).max() / max(late["y"].value_counts(normalize=True).min(), 1e-9)
 
         profile_early = _build_profile(early, "y", imbalance_ratio=ir_early)
         profile_late = _build_profile(late, "y", imbalance_ratio=ir_late)
@@ -201,13 +212,9 @@ class TestConceptDriftRobustness:
             {"target_leakage_suspected"},
             {"extreme_imbalance"},
         ]
-        same_group = any(
-            arch_early["primary"] in g and arch_late["primary"] in g
-            for g in safe_groups
-        )
+        same_group = any(arch_early["primary"] in g and arch_late["primary"] in g for g in safe_groups)
         assert arch_early["primary"] == arch_late["primary"] or same_group, (
-            f"time-split 의 archetype 이 너무 다름: "
-            f"early={arch_early['primary']}, late={arch_late['primary']}"
+            f"time-split 의 archetype 이 너무 다름: early={arch_early['primary']}, late={arch_late['primary']}"
         )
 
     def test_calibration_works_on_both_splits(self):
@@ -218,6 +225,7 @@ class TestConceptDriftRobustness:
         y = (X[:, 0] > 0).astype(int)
 
         from sklearn.ensemble import RandomForestClassifier
+
         model = RandomForestClassifier(n_estimators=20, random_state=17)
         model.fit(X[: n // 2], y[: n // 2])  # early 로 학습
 
@@ -314,11 +322,13 @@ class TestExtremeImbalanceMemorySafety:
         """클래스 비율 ≥ 1000 이면 archetype = extreme_imbalance 정확히 매칭."""
         # 합성 — 20000 행, 양성 2 개 → ratio = 9999
         n_neg, n_pos = 19998, 2
-        df = pd.DataFrame({
-            "x1": np.concatenate([np.zeros(n_neg), np.ones(n_pos)]),
-            "x2": np.concatenate([np.zeros(n_neg), np.ones(n_pos)]),
-            "y": np.concatenate([np.zeros(n_neg, dtype=int), np.ones(n_pos, dtype=int)]),
-        })
+        df = pd.DataFrame(
+            {
+                "x1": np.concatenate([np.zeros(n_neg), np.ones(n_pos)]),
+                "x2": np.concatenate([np.zeros(n_neg), np.ones(n_pos)]),
+                "y": np.concatenate([np.zeros(n_neg, dtype=int), np.ones(n_pos, dtype=int)]),
+            }
+        )
         ir = n_neg / n_pos  # 9999
 
         profile = _build_profile(df, "y", imbalance_ratio=ir)
@@ -326,8 +336,7 @@ class TestExtremeImbalanceMemorySafety:
 
         arch = archetype_mod.classify_archetypes(profile, state)
         assert arch["primary"] == "extreme_imbalance", (
-            f"1:{int(ir)} imbalance 에서 archetype = '{arch['primary']}', "
-            f"기대 'extreme_imbalance'"
+            f"1:{int(ir)} imbalance 에서 archetype = '{arch['primary']}', 기대 'extreme_imbalance'"
         )
 
     def test_expected_decisions_forbids_smote_for_extreme(self):
@@ -341,10 +350,12 @@ class TestExtremeImbalanceMemorySafety:
     def test_extreme_imbalance_archetype_runs_fast(self):
         """20000 행 archetype 분류 + EXPECTED_DECISIONS 조회 < 5 초."""
         n_neg, n_pos = 19998, 2
-        df = pd.DataFrame({
-            "x1": np.concatenate([np.zeros(n_neg), np.ones(n_pos)]),
-            "y": np.concatenate([np.zeros(n_neg, dtype=int), np.ones(n_pos, dtype=int)]),
-        })
+        df = pd.DataFrame(
+            {
+                "x1": np.concatenate([np.zeros(n_neg), np.ones(n_pos)]),
+                "y": np.concatenate([np.zeros(n_neg, dtype=int), np.ones(n_pos, dtype=int)]),
+            }
+        )
         profile = _build_profile(df, "y", imbalance_ratio=9999)
         state = _SimpleState(target_column="y")
 

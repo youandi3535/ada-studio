@@ -28,5 +28,3 @@ _COMMON_ICONS: dict[str, str] = {
 def lucide_icon_name(concept: str) -> str | None:
     """공통 개념 → lucide 아이콘 이름."""
     return _COMMON_ICONS.get(concept.lower())
-
-

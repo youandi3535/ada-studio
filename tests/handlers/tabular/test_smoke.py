@@ -19,4 +19,3 @@ def test_profiler_imbalance(tab_state, tab_df):
     extra = profile(tab_df, tab_state)
     assert "class_imbalance_ratio" in extra
     assert "cardinality_levels" in extra
-

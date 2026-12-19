@@ -59,9 +59,7 @@ def _extract_signals(state: Any) -> dict[str, Any]:
     feature_dtypes = {k: v for k, v in dtypes.items() if k != target}
     if feature_dtypes:
         numeric_count = sum(
-            1
-            for t in feature_dtypes.values()
-            if any(s in str(t).lower() for s in ("int", "float", "number"))
+            1 for t in feature_dtypes.values() if any(s in str(t).lower() for s in ("int", "float", "number"))
         )
         numeric_ratio = numeric_count / len(feature_dtypes)
     else:
@@ -257,11 +255,7 @@ def score(state: Any, recipes: list[dict[str, Any]]) -> dict[str, Any]:
     # archetype 매칭 결과를 사용자 가시 rationale 에 1 줄 추가
     primary = archetype_info.get("primary")
     if primary and primary != "clean_balanced" and adjust_notes:
-        rationale = (
-            f"{base_rationale} 데이터 archetype='{primary}' 으로 추가 보정: "
-            + "; ".join(adjust_notes)
-            + "."
-        )
+        rationale = f"{base_rationale} 데이터 archetype='{primary}' 으로 추가 보정: " + "; ".join(adjust_notes) + "."
     else:
         rationale = base_rationale
 

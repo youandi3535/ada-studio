@@ -3,6 +3,7 @@
 DATABASE_URL 환경변수를 그대로 사용한다 (코드 내 시크릿 하드코딩 금지, R-001).
 Day02 부터 alembic revision --autogenerate 로 실제 테이블 추가.
 """
+
 from __future__ import annotations
 
 import os

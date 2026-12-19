@@ -173,9 +173,7 @@ class TestPreprocessorArchetypeRules:
 
         steps_after = prep_mod._apply_archetype_rules_to_plan(steps_before, profile_with_forbid)
         names_after = {s["name"] for s in steps_after}
-        assert "smote_resample" not in names_after, (
-            f"extreme_imbalance 에서 smote_resample 차단 실패: {names_after}"
-        )
+        assert "smote_resample" not in names_after, f"extreme_imbalance 에서 smote_resample 차단 실패: {names_after}"
         # 다른 step 은 보존
         assert "scale_numeric" in names_after
 
@@ -231,9 +229,7 @@ class TestPreprocessorArchetypeRules:
         steps_after = prep_mod._apply_archetype_rules_to_plan(steps_before, profile_low_conf)
         names_after = {s["name"] for s in steps_after}
         # confidence 너무 낮으면 룰 무시 → smote 그대로
-        assert "smote_resample" in names_after, (
-            "confidence 0.3 인데 룰이 적용됨 — cliff 회피 룰 위반"
-        )
+        assert "smote_resample" in names_after, "confidence 0.3 인데 룰이 적용됨 — cliff 회피 룰 위반"
 
     def test_clean_balanced_no_rules_no_change(self):
         """clean_balanced archetype 은 룰 비어있어 plan 변경 없음."""
@@ -251,9 +247,7 @@ class TestPreprocessorArchetypeRules:
         steps_after = prep_mod._apply_archetype_rules_to_plan(steps_before, profile_clean)
         names_before = {s["name"] for s in steps_before}
         names_after = {s["name"] for s in steps_after}
-        assert names_before == names_after, (
-            "clean_balanced 인데 plan 변경됨"
-        )
+        assert names_before == names_after, "clean_balanced 인데 plan 변경됨"
 
     def test_no_archetype_no_change(self):
         """archetype 정보 없는 profile 은 plan 그대로."""
@@ -277,8 +271,14 @@ class TestPlanIntegrationWithArchetype:
                 "rows": 500,
                 "cols": 6,
                 "n_numeric": 5,
-                "dtypes": {"x1": "float64", "x2": "float64", "x3": "float64",
-                          "x4": "float64", "x5": "float64", "y": "int64"},
+                "dtypes": {
+                    "x1": "float64",
+                    "x2": "float64",
+                    "x3": "float64",
+                    "x4": "float64",
+                    "x5": "float64",
+                    "y": "int64",
+                },
                 "missing": {},
                 "class_imbalance_ratio": 1.5,
                 "cardinality_levels": {},

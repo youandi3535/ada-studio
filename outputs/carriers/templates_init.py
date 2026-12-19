@@ -410,6 +410,7 @@ def init_registry() -> None:
 
     # ---- Comparison ----
     REGISTRY.register("as_is_to_be", t_as_is_to_be, fit=has_layout("comparison_before_after"), tags=["compare"])
+
     def fit_split_compare(sl, c):
         # evidence(EDA·해석) 슬라이드 제외 + 제목에 명시적 대비어만
         if getattr(sl, "role", "") == "evidence":
@@ -556,11 +557,13 @@ def t_hyp_evidence_insight(slide, sl, ctx, primary, accent, ink, muted, light_bg
         elif len(parts) == 2 and all(parts):
             head, rest = parts
             sub = [p.strip() for p in re.split(r"\s+—\s+", rest, maxsplit=1)]
-            items.append({
-                "hypothesis": head,
-                "evidence": sub[0],
-                "insight": sub[1] if len(sub) > 1 else "",
-            })
+            items.append(
+                {
+                    "hypothesis": head,
+                    "evidence": sub[0],
+                    "insight": sub[1] if len(sub) > 1 else "",
+                }
+            )
 
     if not items:
         pm = ctx.evaluation.primary_metric or {}
@@ -569,11 +572,13 @@ def t_hyp_evidence_insight(slide, sl, ctx, primary, accent, ink, muted, light_bg
         top3 = [g for g in gi[:3]]
         if top3:
             for g in top3:
-                items.append({
-                    "hypothesis": f"{g.feature} 가 결정적 신호",
-                    "evidence": f"SHAP importance {float(g.importance):.2f}",
-                    "insight": f"{g.feature} 기준 세그먼트 분해 검토 권장",
-                })
+                items.append(
+                    {
+                        "hypothesis": f"{g.feature} 가 결정적 신호",
+                        "evidence": f"SHAP importance {float(g.importance):.2f}",
+                        "insight": f"{g.feature} 기준 세그먼트 분해 검토 권장",
+                    }
+                )
         else:
             items = [
                 {
@@ -773,8 +778,7 @@ def t_chart_key_insights(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         _bo = list(getattr(sl, "body_outline", None) or [])
         if any(("미적립" in str(b)) or ("per_segment 채움" in str(b)) for b in _bo):
             _segs = [
-                s for s in (ctx.evaluation.per_segment or [])
-                if isinstance(s, dict) and s.get("value") is not None
+                s for s in (ctx.evaluation.per_segment or []) if isinstance(s, dict) and s.get("value") is not None
             ]
             if _segs:
                 _sv = sorted(_segs, key=lambda s: float(s["value"]), reverse=True)
@@ -826,10 +830,7 @@ def t_lineage_2col(slide, sl, ctx, primary, accent, ink, muted, light_bg):
             bars.append({"label": str(k), "text": str(v)})
         for k, v in list(spec.get("quality_items") or [])[:1]:
             bars.append({"label": f"품질 · {k}", "text": str(v)})
-        cards = [
-            {"label": str(k), "text": str(v)}
-            for k, v in list(spec.get("stack_items") or [])[:3]
-        ]
+        cards = [{"label": str(k), "text": str(v)} for k, v in list(spec.get("stack_items") or [])[:3]]
         if bars:
             I.draw_lineage_2col(slide, bars[:4], cards, primary, accent, ink, muted, light_bg)
             return
@@ -853,9 +854,7 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     findings = spec.get("findings") or []
     # skeleton 빌드 시점에 interpretation 이 비어 findings 가
     # placeholder("-") 로 굳던 결함 → carrier 시점 ctx 에서 재구성 (안전망)
-    _placeholder = (not findings) or all(
-        str((f or {}).get("big", "-")) in ("-", "") for f in findings
-    )
+    _placeholder = (not findings) or all(str((f or {}).get("big", "-")) in ("-", "") for f in findings)
     if _placeholder:
         gi = list(ctx.interpretation.global_importance or [])[:3]
         if gi:
@@ -872,12 +871,14 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
                     _rel = f"1위 {gi[0].feature} 대비 {_imp / max(float(gi[0].importance), 1e-9):.0%} 수준 보조 신호"
                 else:
                     _rel = "단일 핵심 신호"
-                findings.append({
-                    "label": f"FINDING {i + 1:02d}",
-                    "feature": str(g.feature),
-                    "big": f"{_imp:.2f}",
-                    "sub": f"상위 3개 영향의 {_share:.0%}\n{_rel}",
-                })
+                findings.append(
+                    {
+                        "label": f"FINDING {i + 1:02d}",
+                        "feature": str(g.feature),
+                        "big": f"{_imp:.2f}",
+                        "sub": f"상위 3개 영향의 {_share:.0%}\n{_rel}",
+                    }
+                )
 
     pm = ctx.evaluation.primary_metric or {}
     pm_v = pm.get("value")
@@ -909,9 +910,7 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
 
     # LIMITATION 이 "추가 분석 필요"×3 placeholder 로 나가던 결함:
     # ctx.limitations 미적립 시 실데이터(취약 세그먼트·FN·결측)로 자동 구성.
-    _lim_placeholder = (not limitation_items) or all(
-        "추가 분석" in str(p) for p in limitation_items
-    )
+    _lim_placeholder = (not limitation_items) or all("추가 분석" in str(p) for p in limitation_items)
     if _lim_placeholder:
         auto_lims: list[tuple[str, str]] = []
         try:
@@ -920,10 +919,12 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
                 key=lambda s: float(s["value"]),
             )
             if segs:
-                auto_lims.append((
-                    "취약 세그먼트",
-                    f"{segs[0].get('segment', '?')} accuracy {float(segs[0]['value']):.0%} — 보강 대상",
-                ))
+                auto_lims.append(
+                    (
+                        "취약 세그먼트",
+                        f"{segs[0].get('segment', '?')} accuracy {float(segs[0]['value']):.0%} — 보강 대상",
+                    )
+                )
         except Exception:
             pass
         try:
@@ -937,10 +938,12 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
             mr = ctx.dataset.missing_rate or {}
             top_miss = sorted(mr.items(), key=lambda kv: -float(kv[1]))[:1]
             if top_miss and float(top_miss[0][1]) > 0.3:
-                auto_lims.append((
-                    f"{top_miss[0][0]} 결측",
-                    f"{float(top_miss[0][1]):.0%} — 정보 손실, 파생·보강 여지",
-                ))
+                auto_lims.append(
+                    (
+                        f"{top_miss[0][0]} 결측",
+                        f"{float(top_miss[0][1]):.0%} — 정보 손실, 파생·보강 여지",
+                    )
+                )
         except Exception:
             pass
         if auto_lims:
@@ -1005,8 +1008,19 @@ def t_method_5step(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     # S6 에서 이관된 데이터·도구 한 줄 (헤더 부제 아래)
     _dt = str(spec.get("data_tools_line") or "")
     if _dt:
-        I.add_text_box(slide, 1.5, 3.95, I.SLIDE_W - 3.0, 0.7, _dt,
-                       size_pt=12, bold=True, color_hex=muted, align="left", vcenter=True)
+        I.add_text_box(
+            slide,
+            1.5,
+            3.95,
+            I.SLIDE_W - 3.0,
+            0.7,
+            _dt,
+            size_pt=12,
+            bold=True,
+            color_hex=muted,
+            align="left",
+            vcenter=True,
+        )
 
     # "시각자료·설명 부족" (사용자): 하단에 WHY 카드 3개 추가
     # (단계별 무엇을/왜/결과 — 목표치 S7 의 단계 상세 카드 이식)
@@ -1025,13 +1039,45 @@ def t_method_5step(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         for _i, (_h, _why, _res) in enumerate(_cards):
             _cx = 1.5 + _i * (_cw + 0.5)
             I.add_rounded_rect(slide, _cx, _cy, _cw, 3.9, light_bg, line_hex=primary)
-            I.add_text_box(slide, _cx + 0.4, _cy + 0.25, _cw - 0.8, 0.8,
-                           _h, size_pt=13, bold=True, color_hex=primary, align="left", vcenter=True)
-            I.add_text_box(slide, _cx + 0.4, _cy + 1.1, _cw - 0.8, 1.8,
-                           _why, size_pt=11, color_hex=ink, align="left", vcenter=False)
+            I.add_text_box(
+                slide,
+                _cx + 0.4,
+                _cy + 0.25,
+                _cw - 0.8,
+                0.8,
+                _h,
+                size_pt=13,
+                bold=True,
+                color_hex=primary,
+                align="left",
+                vcenter=True,
+            )
+            I.add_text_box(
+                slide,
+                _cx + 0.4,
+                _cy + 1.1,
+                _cw - 0.8,
+                1.8,
+                _why,
+                size_pt=11,
+                color_hex=ink,
+                align="left",
+                vcenter=False,
+            )
             if _res:
-                I.add_text_box(slide, _cx + 0.4, _cy + 2.95, _cw - 0.8, 0.8,
-                               f"→ {_res}", size_pt=11, bold=True, color_hex=primary, align="left", vcenter=True)
+                I.add_text_box(
+                    slide,
+                    _cx + 0.4,
+                    _cy + 2.95,
+                    _cw - 0.8,
+                    0.8,
+                    f"→ {_res}",
+                    size_pt=11,
+                    bold=True,
+                    color_hex=primary,
+                    align="left",
+                    vcenter=True,
+                )
 
 
 def t_background_questions(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -1070,9 +1116,7 @@ def t_insight_synthesis_panel(slide, sl, ctx, primary, accent, ink, muted, light
         if h.strip():
             insights.append((h.strip()[:46], d.strip()))
     if not insights:
-        insights = [
-            (str(h), str(d)) for h, d in (spec.get("insights") or []) if str(h).strip()
-        ][:3]
+        insights = [(str(h), str(d)) for h, d in (spec.get("insights") or []) if str(h).strip()][:3]
     # SHAP 미니바 재료 (좌측 하단 시각화)
     top_features = []
     try:
@@ -1082,8 +1126,9 @@ def t_insight_synthesis_panel(slide, sl, ctx, primary, accent, ink, muted, light
         ]
     except Exception:
         top_features = []
-    I.draw_insight_synthesis(slide, insights, applications, evidence, primary, accent, ink, muted, light_bg,
-                             top_features=top_features)
+    I.draw_insight_synthesis(
+        slide, insights, applications, evidence, primary, accent, ink, muted, light_bg, top_features=top_features
+    )
 
 
 def t_case_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
@@ -1094,9 +1139,7 @@ def t_case_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """
     import re as _re
 
-    locals_ = [
-        ex for ex in (ctx.interpretation.local_examples or []) if isinstance(ex, dict)
-    ][:3]
+    locals_ = [ex for ex in (ctx.interpretation.local_examples or []) if isinstance(ex, dict)][:3]
     items = []
     for i, ex in enumerate(locals_):
         kind = str(ex.get("case") or ex.get("kind") or f"사례 {i + 1}")
@@ -1130,11 +1173,13 @@ def t_case_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         }.get(big, (kind, ""))
         lines.append(f"→ {_story[1]}" if _story[1] else "")
         lines = [ln for ln in lines if ln]
-        items.append({
-            "tier": f"사례 {i + 1} · {_story[0]} ({big})",
-            "value": big,
-            "lines": lines,
-        })
+        items.append(
+            {
+                "tier": f"사례 {i + 1} · {_story[0]} ({big})",
+                "value": big,
+                "lines": lines,
+            }
+        )
     if not items:
         # 재료 없으면 body 텍스트 폴백 (정직 표기 유지)
         for i, b in enumerate((sl.body_outline or [])[:3]):
@@ -1147,8 +1192,16 @@ def t_case_cards(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     )
     if _tail:
         I.add_text_box(
-            slide, 1.5, I.SLIDE_H - 1.9, I.SLIDE_W - 3.0, 1.2,
-            _tail[:120], size_pt=12, color_hex=muted, align="left", vcenter=True,
+            slide,
+            1.5,
+            I.SLIDE_H - 1.9,
+            I.SLIDE_W - 3.0,
+            1.2,
+            _tail[:120],
+            size_pt=12,
+            color_hex=muted,
+            align="left",
+            vcenter=True,
         )
 
 
@@ -1165,7 +1218,7 @@ def t_policy_steps(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     # S3·S19 처럼 카피라이터가 다듬은 body_outline("{제목} · {내용}")
     # 우선 파싱 (LLM 도메인 변환본). 실패 시 spec.policy_items 폴백.
     _cw_pairs = []
-    for b in (getattr(sl, "body_outline", None) or []):
+    for b in getattr(sl, "body_outline", None) or []:
         s = str(b).strip()
         if " · " in s:
             k, v = s.split(" · ", 1)
@@ -1239,10 +1292,12 @@ def t_policy_steps(slide, sl, ctx, primary, accent, ink, muted, light_bg):
             items.append({"title": str(p)[:30], "caption": ""})
     biz = spec.get("biz_kpi")
     if isinstance(biz, dict) and biz.get("name"):
-        items.append({
-            "title": "비즈니스 KPI",
-            "caption": f"{biz.get('name', '')} {biz.get('estimated_value', '')}{biz.get('unit', '')}",
-        })
+        items.append(
+            {
+                "title": "비즈니스 KPI",
+                "caption": f"{biz.get('name', '')} {biz.get('estimated_value', '')}{biz.get('unit', '')}",
+            }
+        )
     if not items:
         items = _items_from_body(sl, 4)
 
@@ -1294,19 +1349,20 @@ def t_roadmap_upgrades(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     for i, p in enumerate(raw[:3]):
         if isinstance(p, dict) and (p.get("action") or p.get("gate")):
             _action = _cw_body[i] if i < len(_cw_body) else str(p.get("action", ""))
-            phases.append({
-                "period": str(p.get("period", f"단계 {i + 1}")),
-                "title": str(p.get("title", "")),
-                "action": _fix(_action),
-                "gate": str(p.get("gate", "")),
-                "output": str(p.get("output", "")),
-            })
+            phases.append(
+                {
+                    "period": str(p.get("period", f"단계 {i + 1}")),
+                    "title": str(p.get("title", "")),
+                    "action": _fix(_action),
+                    "gate": str(p.get("gate", "")),
+                    "output": str(p.get("output", "")),
+                }
+            )
     if not phases:
         # 폴백 — body 에서 유도
         for i, b in enumerate((sl.body_outline or [])[:3]):
             head, _, gate = str(b).partition(" → ")
-            phases.append({"period": f"단계 {i + 1}", "title": head[:20],
-                           "action": head, "gate": gate, "output": ""})
+            phases.append({"period": f"단계 {i + 1}", "title": head[:20], "action": head, "gate": gate, "output": ""})
     I.draw_roadmap_timeline(slide, phases, primary, accent, ink, muted, light_bg)
 
 
@@ -1341,9 +1397,9 @@ def register_phase12() -> None:
         # 소실돼 (probe 는 통과, 실분석은 소실) EDA 에 split_compare 가 끼고
         # S12 가 percentage_grid 로 새던 결함 — id 기반은 직렬화와 무관.
         _fixed_ids = (
-            "insights_derived",   # S15 CM — 수치만 있으면 히트맵 직접 렌더
-            "i1_kpi",             # S12 성능 — baseline·지표 hbar
-            "method_model",       # S8~11 EDA 4장 — 차트+페어 고정
+            "insights_derived",  # S15 CM — 수치만 있으면 히트맵 직접 렌더
+            "i1_kpi",  # S12 성능 — baseline·지표 hbar
+            "method_model",  # S8~11 EDA 4장 — 차트+페어 고정
             "tech_architecture",
             "tech_stack",
             "s3_differentiation",
@@ -1371,6 +1427,7 @@ def register_phase12() -> None:
         min_score=60.0,
         tags=["solution", "architecture"],
     )
+
     def fit_lineage(sl, c):
         # (2차 개편) p1_market 은 background_questions 로 이동 — lineage 고정 해제
         base = combine(
@@ -1387,6 +1444,7 @@ def register_phase12() -> None:
         min_score=60.0,
         tags=["architecture", "flow"],
     )
+
     def fit_icon_columns(sl, c):
         # 인사이트 종합 장은 고정 라우팅
         if getattr(sl, "id", "") == "insight_synthesis":

@@ -321,7 +321,6 @@ def _cw_apply(df, step, state):
     }
     extra_artifacts: dict = {"class_weight": artifact}
 
-
     return df, extra_artifacts
 
 

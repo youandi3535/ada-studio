@@ -41,12 +41,14 @@ def _gen_clean_balanced(seed: int = 42) -> tuple[pd.DataFrame, str]:
     """깨끗한 균형 분류 — 정상 baseline."""
     rng = np.random.default_rng(seed)
     n = 800
-    df = pd.DataFrame({
-        "x1": rng.normal(0, 1, n),
-        "x2": rng.normal(0, 1, n),
-        "x3": rng.normal(0, 1, n),
-        "cat": rng.choice(["A", "B", "C"], n),
-    })
+    df = pd.DataFrame(
+        {
+            "x1": rng.normal(0, 1, n),
+            "x2": rng.normal(0, 1, n),
+            "x3": rng.normal(0, 1, n),
+            "cat": rng.choice(["A", "B", "C"], n),
+        }
+    )
     df["y"] = (df["x1"] + df["x2"] > 0).astype(int)
     return df, "y"
 
@@ -55,16 +57,20 @@ def _gen_extreme_imbalance(seed: int = 42) -> tuple[pd.DataFrame, str]:
     """1:1500 극단 불균형 데이터."""
     rng = np.random.default_rng(seed)
     n_neg, n_pos = 6000, 4  # ratio ≈ 1500
-    df_neg = pd.DataFrame({
-        "x1": rng.normal(0, 1, n_neg),
-        "x2": rng.normal(0, 1, n_neg),
-        "y": np.zeros(n_neg, dtype=int),
-    })
-    df_pos = pd.DataFrame({
-        "x1": rng.normal(3, 1, n_pos),
-        "x2": rng.normal(3, 1, n_pos),
-        "y": np.ones(n_pos, dtype=int),
-    })
+    df_neg = pd.DataFrame(
+        {
+            "x1": rng.normal(0, 1, n_neg),
+            "x2": rng.normal(0, 1, n_neg),
+            "y": np.zeros(n_neg, dtype=int),
+        }
+    )
+    df_pos = pd.DataFrame(
+        {
+            "x1": rng.normal(3, 1, n_pos),
+            "x2": rng.normal(3, 1, n_pos),
+            "y": np.ones(n_pos, dtype=int),
+        }
+    )
     df = pd.concat([df_neg, df_pos], ignore_index=True).sample(frac=1, random_state=seed).reset_index(drop=True)
     return df, "y"
 
@@ -74,12 +80,14 @@ def _gen_target_leakage(seed: int = 42) -> tuple[pd.DataFrame, str]:
     rng = np.random.default_rng(seed)
     n = 500
     y = rng.normal(0, 1, n)
-    df = pd.DataFrame({
-        "leak": y + rng.normal(0, 0.05, n),  # corr ≈ 0.998
-        "x1": rng.normal(0, 1, n),
-        "x2": rng.normal(0, 1, n),
-        "y": y,
-    })
+    df = pd.DataFrame(
+        {
+            "leak": y + rng.normal(0, 0.05, n),  # corr ≈ 0.998
+            "x1": rng.normal(0, 1, n),
+            "x2": rng.normal(0, 1, n),
+            "y": y,
+        }
+    )
     return df, "y"
 
 
@@ -98,14 +106,16 @@ def _gen_high_cardinality(seed: int = 42) -> tuple[pd.DataFrame, str]:
     """high-cardinality 컬럼 4 개 (city, merchant_id, product_id, user_segment)."""
     rng = np.random.default_rng(seed)
     n = 1000
-    df = pd.DataFrame({
-        "city": rng.choice([f"city_{i}" for i in range(200)], n),
-        "merchant_id": rng.choice([f"m_{i}" for i in range(500)], n),
-        "product_id": rng.choice([f"p_{i}" for i in range(800)], n),
-        "user_segment": rng.choice([f"seg_{i}" for i in range(150)], n),
-        "amount": rng.normal(100, 30, n),
-        "y": rng.integers(0, 2, n),
-    })
+    df = pd.DataFrame(
+        {
+            "city": rng.choice([f"city_{i}" for i in range(200)], n),
+            "merchant_id": rng.choice([f"m_{i}" for i in range(500)], n),
+            "product_id": rng.choice([f"p_{i}" for i in range(800)], n),
+            "user_segment": rng.choice([f"seg_{i}" for i in range(150)], n),
+            "amount": rng.normal(100, 30, n),
+            "y": rng.integers(0, 2, n),
+        }
+    )
     return df, "y"
 
 
@@ -115,15 +125,17 @@ def _gen_multicollinear(seed: int = 42) -> tuple[pd.DataFrame, str]:
     n = 500
     base1 = rng.normal(0, 1, n)
     base2 = rng.normal(0, 1, n)
-    df = pd.DataFrame({
-        "a1": base1,
-        "a2": base1 + rng.normal(0, 0.05, n),  # cluster 1
-        "a3": base1 + rng.normal(0, 0.05, n),  # cluster 1
-        "b1": base2,
-        "b2": base2 + rng.normal(0, 0.05, n),  # cluster 2
-        "b3": base2 + rng.normal(0, 0.05, n),  # cluster 2
-        "y": (base1 + base2 > 0).astype(int),
-    })
+    df = pd.DataFrame(
+        {
+            "a1": base1,
+            "a2": base1 + rng.normal(0, 0.05, n),  # cluster 1
+            "a3": base1 + rng.normal(0, 0.05, n),  # cluster 1
+            "b1": base2,
+            "b2": base2 + rng.normal(0, 0.05, n),  # cluster 2
+            "b3": base2 + rng.normal(0, 0.05, n),  # cluster 2
+            "y": (base1 + base2 > 0).astype(int),
+        }
+    )
     return df, "y"
 
 
@@ -131,16 +143,20 @@ def _gen_imbalanced_moderate(seed: int = 42) -> tuple[pd.DataFrame, str]:
     """1:20 중간 불균형."""
     rng = np.random.default_rng(seed)
     n_neg, n_pos = 4000, 200
-    df_neg = pd.DataFrame({
-        "x1": rng.normal(0, 1, n_neg),
-        "x2": rng.normal(0, 1, n_neg),
-        "y": np.zeros(n_neg, dtype=int),
-    })
-    df_pos = pd.DataFrame({
-        "x1": rng.normal(2, 1, n_pos),
-        "x2": rng.normal(2, 1, n_pos),
-        "y": np.ones(n_pos, dtype=int),
-    })
+    df_neg = pd.DataFrame(
+        {
+            "x1": rng.normal(0, 1, n_neg),
+            "x2": rng.normal(0, 1, n_neg),
+            "y": np.zeros(n_neg, dtype=int),
+        }
+    )
+    df_pos = pd.DataFrame(
+        {
+            "x1": rng.normal(2, 1, n_pos),
+            "x2": rng.normal(2, 1, n_pos),
+            "y": np.ones(n_pos, dtype=int),
+        }
+    )
     df = pd.concat([df_neg, df_pos], ignore_index=True).sample(frac=1, random_state=seed).reset_index(drop=True)
     return df, "y"
 
@@ -149,27 +165,29 @@ def _gen_id_overload(seed: int = 42) -> tuple[pd.DataFrame, str]:
     """id-like 컬럼이 전체의 30% 이상."""
     rng = np.random.default_rng(seed)
     n = 500
-    df = pd.DataFrame({
-        "user_id": np.arange(n),         # unique_ratio=1.0
-        "session_id": np.arange(n) + 1000,  # unique_ratio=1.0
-        "request_id": np.arange(n) + 2000,  # unique_ratio=1.0
-        "x1": rng.normal(0, 1, n),
-        "x2": rng.normal(0, 1, n),
-        "y": rng.integers(0, 2, n),
-    })
+    df = pd.DataFrame(
+        {
+            "user_id": np.arange(n),  # unique_ratio=1.0
+            "session_id": np.arange(n) + 1000,  # unique_ratio=1.0
+            "request_id": np.arange(n) + 2000,  # unique_ratio=1.0
+            "x1": rng.normal(0, 1, n),
+            "x2": rng.normal(0, 1, n),
+            "y": rng.integers(0, 2, n),
+        }
+    )
     return df, "y"
 
 
 # 시나리오 catalogue
 SCENARIOS = {
-    "clean_balanced":        (_gen_clean_balanced,        "clean_balanced"),
-    "extreme_imbalance":     (_gen_extreme_imbalance,     "extreme_imbalance"),
-    "target_leakage":        (_gen_target_leakage,        "target_leakage_suspected"),
-    "p_gg_n":                (_gen_p_gg_n,                "p_gg_n"),
-    "high_cardinality":      (_gen_high_cardinality,      "high_cardinality_heavy"),
-    "multicollinear":        (_gen_multicollinear,        "multicollinear_heavy"),
-    "imbalanced_moderate":   (_gen_imbalanced_moderate,   "imbalanced_moderate"),
-    "id_overload":           (_gen_id_overload,           "id_overload"),
+    "clean_balanced": (_gen_clean_balanced, "clean_balanced"),
+    "extreme_imbalance": (_gen_extreme_imbalance, "extreme_imbalance"),
+    "target_leakage": (_gen_target_leakage, "target_leakage_suspected"),
+    "p_gg_n": (_gen_p_gg_n, "p_gg_n"),
+    "high_cardinality": (_gen_high_cardinality, "high_cardinality_heavy"),
+    "multicollinear": (_gen_multicollinear, "multicollinear_heavy"),
+    "imbalanced_moderate": (_gen_imbalanced_moderate, "imbalanced_moderate"),
+    "id_overload": (_gen_id_overload, "id_overload"),
 }
 
 
@@ -229,9 +247,7 @@ def _audit(decisions: dict[str, Any], expected_archetype: str) -> tuple[int, int
     if decisions["archetype_primary"] == expected_archetype:
         matched += 1
     else:
-        missed.append(
-            f"archetype_primary: expected={expected_archetype}, got={decisions['archetype_primary']}"
-        )
+        missed.append(f"archetype_primary: expected={expected_archetype}, got={decisions['archetype_primary']}")
 
     # check 2: selector_top1_in 만족
     sel_in = expected.get("selector_top1_in")
@@ -260,9 +276,7 @@ def _audit(decisions: dict[str, Any], expected_archetype: str) -> tuple[int, int
         if decisions["proposer_g2_top"] == proposer_rec:
             matched += 1
         else:
-            missed.append(
-                f"proposer_recommends_category: expected={proposer_rec}, got={decisions['proposer_g2_top']}"
-            )
+            missed.append(f"proposer_recommends_category: expected={proposer_rec}, got={decisions['proposer_g2_top']}")
 
     return matched, total, missed
 
@@ -296,10 +310,7 @@ def test_per_scenario_decision_quality(scenario_id: str, decision_audit_results:
     """각 시나리오별 결정 정확도 ≥ 0.70 (최악 케이스 보호선)."""
     r = decision_audit_results[scenario_id]
     rate = r["match_rate"]
-    assert rate >= 0.70, (
-        f"{scenario_id}: 결정 정확도 {rate:.0%} < 0.70 — "
-        f"missed: {'; '.join(r['missed'])}"
-    )
+    assert rate >= 0.70, f"{scenario_id}: 결정 정확도 {rate:.0%} < 0.70 — missed: {'; '.join(r['missed'])}"
 
 
 def test_average_decision_quality(decision_audit_results: dict[str, Any]) -> None:
@@ -324,9 +335,7 @@ def test_no_false_positive_on_clean_data(decision_audit_results: dict[str, Any])
         "p_gg_n",
         "id_overload",
     }
-    assert primary not in forbidden, (
-        f"clean_balanced 데이터에 archetype='{primary}' 잘못 매칭 — false positive 발생"
-    )
+    assert primary not in forbidden, f"clean_balanced 데이터에 archetype='{primary}' 잘못 매칭 — false positive 발생"
 
 
 def test_target_leakage_excludes_gbdt_top1(decision_audit_results: dict[str, Any]) -> None:
@@ -334,9 +343,7 @@ def test_target_leakage_excludes_gbdt_top1(decision_audit_results: dict[str, Any
     r = decision_audit_results["target_leakage"]
     top1 = r["decisions"]["selector_top3"][0]
     safe_models = {"RandomForest", "LogisticRegression", "Ridge", "Dummy"}
-    assert top1 in safe_models, (
-        f"target_leakage 데이터에서 selector top1='{top1}' 이 안전 집합 {safe_models} 에 없음"
-    )
+    assert top1 in safe_models, f"target_leakage 데이터에서 selector top1='{top1}' 이 안전 집합 {safe_models} 에 없음"
 
 
 def test_p_gg_n_excludes_tree_top1(decision_audit_results: dict[str, Any]) -> None:
@@ -344,6 +351,4 @@ def test_p_gg_n_excludes_tree_top1(decision_audit_results: dict[str, Any]) -> No
     r = decision_audit_results["p_gg_n"]
     top1 = r["decisions"]["selector_top3"][0]
     tree_models = {"RandomForest", "XGBoost", "LightGBM", "CatBoost"}
-    assert top1 not in tree_models, (
-        f"p≫n 데이터에서 selector top1='{top1}' 가 트리 모델 — 정규화 선형 권고 기대"
-    )
+    assert top1 not in tree_models, f"p≫n 데이터에서 selector top1='{top1}' 가 트리 모델 — 정규화 선형 권고 기대"

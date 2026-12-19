@@ -146,11 +146,13 @@ class TestShapValuesToTop:
 
     def test_simple_2d_array(self):
         # 3 sample x 4 feature, feature 2 가 가장 큰 영향
-        sv = np.array([
-            [0.1, 0.2, 0.8, 0.05],
-            [0.1, 0.3, 0.9, 0.04],
-            [0.2, 0.1, 0.7, 0.06],
-        ])
+        sv = np.array(
+            [
+                [0.1, 0.2, 0.8, 0.05],
+                [0.1, 0.3, 0.9, 0.04],
+                [0.2, 0.1, 0.7, 0.06],
+            ]
+        )
         feature_names = ["f0", "f1", "f2", "f3"]
         top = shap_mod._shap_values_to_top(sv, feature_names, top_k=3)
 
@@ -206,12 +208,14 @@ def _train_dummy_tree_model(seed: int = 42):
 
     rng = np.random.default_rng(seed)
     n = 300
-    df = pd.DataFrame({
-        "important_1": rng.normal(0, 1, n),
-        "important_2": rng.normal(0, 1, n),
-        "noise_1": rng.normal(0, 1, n),
-        "noise_2": rng.normal(0, 1, n),
-    })
+    df = pd.DataFrame(
+        {
+            "important_1": rng.normal(0, 1, n),
+            "important_2": rng.normal(0, 1, n),
+            "noise_1": rng.normal(0, 1, n),
+            "noise_2": rng.normal(0, 1, n),
+        }
+    )
     # 중요한 두 피처가 라벨 결정
     df["y"] = ((df["important_1"] + df["important_2"]) > 0).astype(int)
 
@@ -265,8 +269,7 @@ class TestShapSanityVsPermutation:
         important_ranks = [ranks.get("important_1", 99), ranks.get("important_2", 99)]
         noise_ranks = [ranks.get("noise_1", 99), ranks.get("noise_2", 99)]
         assert max(important_ranks) < min(noise_ranks), (
-            f"important features ({important_ranks}) 가 noise ({noise_ranks}) 보다 "
-            f"낮은 순위 — SHAP 가 신호를 못 잡음"
+            f"important features ({important_ranks}) 가 noise ({noise_ranks}) 보다 낮은 순위 — SHAP 가 신호를 못 잡음"
         )
 
 

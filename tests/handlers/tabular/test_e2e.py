@@ -80,12 +80,10 @@ def _synth_adult(n: int = 500, seed: int = _SEED) -> pd.DataFrame:
     workclass = rng.choice(["Private", "Self-emp", "Gov", "Federal", "Local"], size=n)
     sex = rng.choice(["male", "female"], size=n)
     age = (
-        18
-        + 1.5 * education_num
-        + 0.25 * hours
-        + 6.0 * (sex == "male")
-        + rng.normal(0, 4, size=n)
-    ).clip(17, 90).round(1)
+        (18 + 1.5 * education_num + 0.25 * hours + 6.0 * (sex == "male") + rng.normal(0, 4, size=n))
+        .clip(17, 90)
+        .round(1)
+    )
     return pd.DataFrame(
         {
             "education_num": education_num,
@@ -121,9 +119,7 @@ def _fetch_real(name: str) -> pd.DataFrame | None:
             from sklearn.datasets import fetch_openml
 
             d = fetch_openml("adult", version=2, as_frame=True)
-            df = d.frame.rename(
-                columns={"education-num": "education_num", "hours-per-week": "hours_per_week"}
-            )
+            df = d.frame.rename(columns={"education-num": "education_num", "hours-per-week": "hours_per_week"})
             cols = ["education_num", "hours_per_week", "workclass", "sex", "age"]
             df = df[cols].dropna()
             df["age"] = df["age"].astype(float)
@@ -233,9 +229,7 @@ def run_scenario(name: str, *, model: str = "RandomForest", real: bool = False, 
     stratify = None
     if task == "classification" and pd.Series(y).value_counts().min() >= 2:
         stratify = y
-    X_tr, X_val, y_tr, y_val = train_test_split(
-        X, y, test_size=0.25, random_state=seed, stratify=stratify
-    )
+    X_tr, X_val, y_tr, y_val = train_test_split(X, y, test_size=0.25, random_state=seed, stratify=stratify)
 
     # S6 train + S7 evaluate (실제 파이프라인)
     from pipelines.tabular_ml import TabularMLPipeline

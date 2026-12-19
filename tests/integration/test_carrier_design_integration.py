@@ -44,47 +44,47 @@ class TestCandidatesFor:
 
     def test_exec_summary_top1_big_stats(self):
         """exec_summary 슬라이드의 1순위는 big_stats (has_id 90점)."""
-        sl = SlideSpec(id="exec_summary", layout="kpi_cards_3", role="claim",
-                       title_ko="x", body_outline=["a", "b", "c"])
+        sl = SlideSpec(
+            id="exec_summary", layout="kpi_cards_3", role="claim", title_ko="x", body_outline=["a", "b", "c"]
+        )
         top = REGISTRY.candidates_for(sl, self._ctx(), top_n=5)
         assert top, "후보가 비어있음"
         assert top[0].name == "big_stats", f"기대: big_stats, 실제: {top[0].name}"
 
     def test_roadmap_top1_roadmap_upgrades(self):
         """roadmap 슬라이드의 1순위는 roadmap_upgrades."""
-        sl = SlideSpec(id="roadmap", layout="process_flow", role="action",
-                       title_ko="x", body_outline=["P1", "P2", "P3"])
+        sl = SlideSpec(
+            id="roadmap", layout="process_flow", role="action", title_ko="x", body_outline=["P1", "P2", "P3"]
+        )
         top = REGISTRY.candidates_for(sl, self._ctx(), top_n=5)
         assert top
         assert top[0].name == "roadmap_upgrades", f"기대: roadmap_upgrades, 실제: {top[0].name}"
 
     def test_tech_stack_top1_cube_3d(self):
         """tech_stack 슬라이드의 1순위는 cube_3d."""
-        sl = SlideSpec(id="tech_stack", layout="comparison_table", role="evidence",
-                       title_ko="x", body_outline=["py", "torch"])
+        sl = SlideSpec(
+            id="tech_stack", layout="comparison_table", role="evidence", title_ko="x", body_outline=["py", "torch"]
+        )
         top = REGISTRY.candidates_for(sl, self._ctx(), top_n=5)
         assert top
         assert top[0].name == "cube_3d"
 
     def test_unknown_slide_safe_fallback(self):
         """알 수 없는 slide → 안전 후보 (photo_opener / funnel 같은 *항상 매칭*)."""
-        sl = SlideSpec(id="completely_unknown_xyz", layout="?", role="?",
-                       title_ko="?", body_outline=[])
+        sl = SlideSpec(id="completely_unknown_xyz", layout="?", role="?", title_ko="?", body_outline=[])
         top = REGISTRY.candidates_for(sl, self._ctx(), top_n=5)
         assert isinstance(top, list)  # 항상 list 반환 (빈 리스트 OK)
 
     def test_strict_min_score_filter(self):
         """min_score=70 으로 엄격 필터 시 1개만 (has_id 90점만)."""
-        sl = SlideSpec(id="exec_summary", layout="?", role="?",
-                       title_ko="x", body_outline=[])
+        sl = SlideSpec(id="exec_summary", layout="?", role="?", title_ko="x", body_outline=[])
         strict = REGISTRY.candidates_for(sl, self._ctx(), top_n=20, min_score=70.0)
         # 모두 70점 이상 → 적어도 1개 (big_stats=90점)
         assert len(strict) >= 1
 
     def test_preferred_template_override(self):
         """slide.preferred_template 가 있으면 1순위로 강제."""
-        sl = SlideSpec(id="i1_kpi", layout="kpi_cards_4", role="evidence",
-                       title_ko="x", body_outline=["a", "b"])
+        sl = SlideSpec(id="i1_kpi", layout="kpi_cards_4", role="evidence", title_ko="x", body_outline=["a", "b"])
         sl.preferred_template = "donut"
         top = REGISTRY.candidates_for(sl, self._ctx(), top_n=5)
         assert top
@@ -98,8 +98,7 @@ class TestCandidatesFor:
 
 class TestDesignHintHelpers:
     def _slide(self, sid="x", hint=None):
-        sl = SlideSpec(id=sid, layout="", role="",
-                       title_ko="", body_outline=[])
+        sl = SlideSpec(id=sid, layout="", role="", title_ko="", body_outline=[])
         if hint is not None:
             sl._design_hint = hint
         return sl
@@ -193,8 +192,13 @@ class TestCategorySanity:
     def test_exec_summary_top1_is_big_stats_across_categories(self, category):
         ctx = ReportContext()
         ctx.meta.category = category
-        sl = SlideSpec(id="exec_summary", layout="kpi_cards_3", role="claim",
-                       title_ko="Executive Summary", body_outline=["a", "b", "c"])
+        sl = SlideSpec(
+            id="exec_summary",
+            layout="kpi_cards_3",
+            role="claim",
+            title_ko="Executive Summary",
+            body_outline=["a", "b", "c"],
+        )
         top = REGISTRY.candidates_for(sl, ctx, top_n=5)
         assert top
         # exec_summary 는 카테고리 무관 has_id("exec_summary") 90점 → big_stats

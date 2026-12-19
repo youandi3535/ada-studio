@@ -77,7 +77,6 @@ def _has_leakage_split_marker(state: Any) -> bool:
 
 
 class TrainingExecutorAgent(BaseAgent):
-
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
             # 학습 시작 시각 기록 (TrainingMonitor 의 timeout 기준).
@@ -129,19 +128,13 @@ class TrainingExecutorAgent(BaseAgent):
                     y,
                     test_size=0.2,
                     random_state=reloop_seed(state),
-                    stratify=y
-                    if state.category == "tabular_ml" and len(set(y.tolist())) <= 20
-                    else None,
+                    stratify=y if state.category == "tabular_ml" and len(set(y.tolist())) <= 20 else None,
                 )
 
             # pipeline 은 모델별 학습 함수 안에서 개별 생성한다.
             #   PipelineFactory.create() 인스턴스는 mlflow_run_id 등 호출별 상태를 보유하므로
             #   병렬 학습에서 공유하면 run_id race 가 난다 → 모델당 1개 인스턴스로 격리.
-            task = (
-                "classification"
-                if state.category == "tabular_ml" and len(set(y.tolist())) <= 20
-                else "regression"
-            )
+            task = "classification" if state.category == "tabular_ml" and len(set(y.tolist())) <= 20 else "regression"
 
             trained: list[dict[str, Any]] = []
             _g4_train_insights: list[str] = []

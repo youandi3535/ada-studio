@@ -100,8 +100,12 @@ class TestSmokeRender:
         slide, _ = _blank_slide()
         sl = _slide_spec(
             body_outline=[
-                "원본 · 891행 CSV", "전처리 · 결측 대치", "피처 · 14개 생성", "모델 · CatBoost 학습",
-                "범주형 · 별도 인코딩", "파생 · Title 추출",
+                "원본 · 891행 CSV",
+                "전처리 · 결측 대치",
+                "피처 · 14개 생성",
+                "모델 · CatBoost 학습",
+                "범주형 · 별도 인코딩",
+                "파생 · Title 추출",
             ]
         )
         REGISTRY.get("lineage_2col").draw(slide, sl, self._ctx(), *PALETTE)

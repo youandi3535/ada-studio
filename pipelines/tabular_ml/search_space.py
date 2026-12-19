@@ -1,4 +1,5 @@
 """tabular_ml.search_space — Optuna 탐색 공간 (Day07 §2)."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -21,10 +22,12 @@ def get_search_space(model_name: str, trial: Any) -> dict[str, Any]:
             "min_samples_split": trial.suggest_int("min_samples_split", 2, 10),
             "min_samples_leaf": trial.suggest_int("min_samples_leaf", 1, 5),
             "max_features": trial.suggest_categorical(
-                "max_features", ["sqrt", "log2", None],
+                "max_features",
+                ["sqrt", "log2", None],
             ),
             "class_weight": trial.suggest_categorical(
-                "class_weight", ["balanced", None],
+                "class_weight",
+                ["balanced", None],
             ),
             "n_jobs": -1,
             "random_state": 42,

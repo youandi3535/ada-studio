@@ -43,5 +43,3 @@ _CLASSIFICATION_TREATMENT: dict[str, dict[str, object]] = {
 def classification_treatment(classification: str) -> dict:
     """등급명 → 표시 정책. 알 수 없는 등급은 Internal 폴백."""
     return dict(_CLASSIFICATION_TREATMENT.get(classification, _CLASSIFICATION_TREATMENT["Internal"]))
-
-
