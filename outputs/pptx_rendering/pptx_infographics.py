@@ -3834,7 +3834,7 @@ def draw_insight_synthesis(
         )
 
 
-def draw_exec_summary_v32(slide, findings, boxes, primary, accent, ink, muted, light_bg):
+def draw_exec_summary(slide, findings, boxes, primary, accent, ink, muted, light_bg):
     """Executive Summary v32 — 목표치 덱 S3 실측 이식.
 
     상단: 3 FINDING 카드 (라벨 10B / 빅수치 46B / 이름 14B+밑줄 / 세부 10pt 3줄)

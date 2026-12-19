@@ -361,11 +361,11 @@ async def test_keep_answer_to_agent_question_is_asked_again_for_a_new_target(mon
 
 def test_direction_cards_made_for_an_older_diagnosis_are_not_reused():
     pytest.importorskip("fastapi")
-    from api.routes.pipeline import _g2_dircache_get
+    from api.routes.pipeline import _direction_cache_get
 
     class _Hash:
         def hget(self, key, topic):
             return json.dumps({"status": "done", "topic": topic, "proposals": [1], "mark": "old"})
 
-    assert _g2_dircache_get(_Hash(), JOB, "주제", "old")["proposals"] == [1]
-    assert _g2_dircache_get(_Hash(), JOB, "주제", "new") is None
+    assert _direction_cache_get(_Hash(), JOB, "주제", "old")["proposals"] == [1]
+    assert _direction_cache_get(_Hash(), JOB, "주제", "new") is None

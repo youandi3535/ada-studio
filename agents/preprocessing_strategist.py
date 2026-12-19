@@ -117,11 +117,11 @@ def _plan_to_insights(plan: list, profile: dict | None) -> list[str]:
 # G3 전처리 윤색 선계산 캐시 (G2 eda_insights prefetch 패턴 동일).
 #   gate_methodology(G3 방법론 화면) 대기 중 worker 가 plan+윤색을 미리 만들어 Redis 에 저장.
 #   resume 후 __call__ 이 캐시 히트 시 LLM·윤색을 모두 스킵·즉시 표시 → 품질 보장·0 블록.
-def _g3_pre_cache_key(job_id: str) -> str:
+def _preprocessing_plan_cache_key(job_id: str) -> str:
     return f"ada:g3_pre:{job_id}"
 
 
-def _g3_pre_cache_get(job_id, category, target_column):
+def preprocessing_plan_cache_get(job_id, category, target_column):
     """선계산된 plan+윤색 번들 조회. category/target 일치 시에만 반환(데이터 정합)."""
     if not job_id:
         return None
@@ -133,7 +133,7 @@ def _g3_pre_cache_get(job_id, category, target_column):
         from ada.core.config import settings
 
         r = _redis.Redis.from_url(settings.redis_url)
-        raw = r.get(_g3_pre_cache_key(job_id))
+        raw = r.get(_preprocessing_plan_cache_key(job_id))
         if not raw:
             return None
         d = _json.loads(raw)
@@ -149,7 +149,7 @@ def _g3_pre_cache_get(job_id, category, target_column):
     return None
 
 
-def _g3_pre_cache_set(job_id, category, target_column, *, plan, rationale, leakage_risks, insights) -> None:
+def preprocessing_plan_cache_set(job_id, category, target_column, *, plan, rationale, leakage_risks, insights) -> None:
     if not job_id or not insights:
         return
     try:
@@ -161,7 +161,7 @@ def _g3_pre_cache_set(job_id, category, target_column, *, plan, rationale, leaka
 
         r = _redis.Redis.from_url(settings.redis_url)
         r.set(
-            _g3_pre_cache_key(job_id),
+            _preprocessing_plan_cache_key(job_id),
             _json.dumps(
                 {
                     "status": "done",
@@ -248,7 +248,7 @@ class PreprocessingStrategistAgent(BaseAgent):
             )
 
             # G2 eda_insights prefetch 패턴 이식. gate_methodology(G3 방법론
-            #   화면) 대기 중 worker 가 plan+윤색을 선계산(_g3_pre_prefetch_async)해 Redis 에 저장.
+            #   화면) 대기 중 worker 가 plan+윤색을 선계산(runner._prefetch_preprocessing_plan)해 Redis 에 저장.
             #   캐시 히트면 LLM·윤색(최대 165s)을 모두 스킵하고 완성된 윤색을 즉시 동기 publish →
             #   윤색이 항상 표시(품질 보장)되고 feature_engineer 가 0 블록으로 전진.
             # 재시도(rollback) 시에는 G3 선계산 캐시를 무시하고 반드시 재계산한다.
@@ -256,7 +256,9 @@ class PreprocessingStrategistAgent(BaseAgent):
             #   히트하면 직전 회차와 동일 plan 이 그대로 재사용돼 재시도가 무의미해진다(수치 불변).
             #   회차 0(첫 실행)에서는 기존대로 캐시 사용 → 동작·속도 불변(하위호환).
             _is_reloop = state.re_loop_count > 0
-            cached = None if _is_reloop else _g3_pre_cache_get(state.job_id, state.category, state.target_column)
+            cached = (
+                None if _is_reloop else preprocessing_plan_cache_get(state.job_id, state.category, state.target_column)
+            )
             if cached:
                 plan = cached.get("plan") or []
                 rationale = str(cached.get("rationale") or "")

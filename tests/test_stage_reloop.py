@@ -36,7 +36,7 @@ def test_metrics_router_never_goes_back(pipeline_state_min):
         assert graph.route_after_metrics(pipeline_state_min.with_update(next_agent=nxt)) == "gate_best_model"
 
 
-def test_below_baseline_goes_to_g5_with_flag(pipeline_state_min, no_run_log, monkeypatch):
+def test_below_baseline_goes_to_best_model_gate_with_flag(pipeline_state_min, no_run_log, monkeypatch):
     published = []
     monkeypatch.setattr("agents._progress.safe_publish_stage_partial", lambda *a, **k: published.append(a))
     state = pipeline_state_min.with_update(trained_models=[_model("DummyClassifier", 0.60), _model("RF", 0.50)])

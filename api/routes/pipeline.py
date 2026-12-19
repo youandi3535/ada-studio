@@ -386,9 +386,9 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
 
             _rcp = _rp.Redis.from_url(_sp.redis_url)
             if _rcp.set(f"ada:g3_pre_prefetch_lock:{job_id}", "1", nx=True, ex=600):
-                from orchestrator.runner import g3_pre_prefetch_task
+                from orchestrator.runner import prefetch_preprocessing_plan_task
 
-                g3_pre_prefetch_task.apply_async(args=[job_id], queue="pipeline")
+                prefetch_preprocessing_plan_task.apply_async(args=[job_id], queue="pipeline")
                 log.info("g3_pre_prefetch_dispatched", job_id=job_id)
         except Exception as e:  # noqa: BLE001
             log.warning("g3_pre_prefetch_dispatch_failed", error=str(e))
@@ -468,10 +468,10 @@ async def download_output(job_id: str, output_code: str, db: AsyncSession = Depe
 #   캐시 구조: Redis Hash  ada:g2_dircache:{job_id}
 #     field = 주제 제목 텍스트, value = {"status":"pending"|"done"|"error","proposals":[...]}
 # ---------------------------------------------------------------------------
-_G2_DIRCACHE_TTL = 86400
+_DIRECTION_CACHE_TTL = 86400
 
 
-def _g2_dircache_key(job_id: str) -> str:
+def _direction_cache_key(job_id: str) -> str:
     return f"ada:g2_dircache:{job_id}"
 
 
@@ -481,12 +481,12 @@ def _diagnosis_mark(state) -> str | None:
     return (tabular.get("diagnosis") or {}).get("passed")
 
 
-def _g2_dircache_get(r, job_id: str, topic: str, mark: str | None) -> dict | None:
+def _direction_cache_get(r, job_id: str, topic: str, mark: str | None) -> dict | None:
     """캐시에서 해당 주제 엔트리(dict) 조회. 없거나, 바뀌기 전 진단으로 만든 것이거나, 오류면 None."""
     import json as _json
 
     try:
-        raw = r.hget(_g2_dircache_key(job_id), topic.strip())
+        raw = r.hget(_direction_cache_key(job_id), topic.strip())
         if not raw:
             return None
         entry = _json.loads(raw)
@@ -495,7 +495,7 @@ def _g2_dircache_get(r, job_id: str, topic: str, mark: str | None) -> dict | Non
         return None
 
 
-async def _g2_dircache_wait(r, job_id: str, topic: str, mark: str | None, timeout_s: float = 175.0):
+async def _direction_cache_wait(r, job_id: str, topic: str, mark: str | None, timeout_s: float = 175.0):
     """prefetch 가 생성 중(pending)이면 done 될 때까지 폴링 — 중복 LLM 호출 방지.
 
     완료되면 proposals(list) 반환, error 또는 timeout 이면 None(→ 호출측이 동기 생성 폴백).
@@ -507,7 +507,7 @@ async def _g2_dircache_wait(r, job_id: str, topic: str, mark: str | None, timeou
     while waited < timeout_s:
         await _asyncio.sleep(step)
         waited += step
-        entry = _g2_dircache_get(r, job_id, topic, mark)
+        entry = _direction_cache_get(r, job_id, topic, mark)
         if not entry:
             continue
         st = entry.get("status")
@@ -559,12 +559,12 @@ async def propose_directions_for_topic(job_id: str, req: dict) -> dict:
     #   캐시 미스(직접 입력 등)면 기존대로 그 자리에서 동기 생성.
     new_proposals = None
     mark = _diagnosis_mark(state)
-    _cached = _g2_dircache_get(r, job_id, topic, mark)
+    _cached = _direction_cache_get(r, job_id, topic, mark)
     if _cached and _cached.get("status") == "done" and _cached.get("proposals"):
         new_proposals = _cached["proposals"]
         log.info("g2_directions_cache_hit", topic=topic[:60])
     elif _cached and _cached.get("status") == "pending":
-        new_proposals = await _g2_dircache_wait(r, job_id, topic, mark)
+        new_proposals = await _direction_cache_wait(r, job_id, topic, mark)
         if new_proposals is not None:
             log.info("g2_directions_cache_wait_hit", topic=topic[:60])
     if new_proposals is None:
@@ -620,9 +620,9 @@ async def _prefetch_eda_insights(state) -> None:
     if not state.job_id:
         return
     try:
-        from orchestrator.runner import g2_eda_prefetch_task
+        from orchestrator.runner import prefetch_eda_insights_task
 
-        g2_eda_prefetch_task.apply_async(args=[state.job_id], queue="pipeline")
+        prefetch_eda_insights_task.apply_async(args=[state.job_id], queue="pipeline")
         log.info("g2_eda_prefetch_dispatched", job_id=state.job_id)
     except Exception as e:  # noqa: BLE001
         log.warning("g2_eda_prefetch_dispatch_failed", error=str(e))
@@ -641,8 +641,8 @@ async def _prefetch_methodology(state, ck_key, rec_topic) -> None:
 
     from agents.gates.methodology_proposer import (
         MethodologyProposerAgent,
-        _g2_method_cache_get,
-        _g2_method_cache_set,
+        methodology_cache_get,
+        methodology_cache_set,
     )
 
     if not state.job_id:
@@ -660,7 +660,7 @@ async def _prefetch_methodology(state, ck_key, rec_topic) -> None:
         return
     if not rec_dir:
         return
-    if _g2_method_cache_get(state.job_id, rec_dir, state.category):
+    if methodology_cache_get(state.job_id, rec_dir, state.category):
         return  # 이미 캐시됨
     try:
         llm_opts = await MethodologyProposerAgent()._generate_for_title(state, rec_dir)
@@ -668,7 +668,7 @@ async def _prefetch_methodology(state, ck_key, rec_topic) -> None:
         log.warning("g2_method_prefetch_llm_failed", error=str(e))
         return
     if llm_opts:
-        _g2_method_cache_set(state.job_id, rec_dir, state.category, llm_opts)
+        methodology_cache_set(state.job_id, rec_dir, state.category, llm_opts)
         log.info("g2_method_prefetch_done", n=len(llm_opts), direction=rec_dir[:50])
 
 
@@ -706,7 +706,7 @@ async def prefetch_directions_for_topics(job_id: str, req: dict) -> dict:
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, f"state reconstruction failed: {e}") from e
 
-    ck, mark = _g2_dircache_key(job_id), _diagnosis_mark(state)
+    ck, mark = _direction_cache_key(job_id), _diagnosis_mark(state)
     lock_key = f"{ck}:lock"
     # job 당 1회만 prefetch 기동 (중복 task 방지). 10분 후 자동 해제.
     if not r.set(lock_key, "1", nx=True, ex=600):
@@ -718,7 +718,7 @@ async def prefetch_directions_for_topics(job_id: str, req: dict) -> dict:
         try:
             for idx, topic in enumerate(topics):  # topics[0] = 추천 → 제일 먼저
                 try:
-                    if (_g2_dircache_get(rr, job_id, topic, mark) or {}).get("status") == "done":
+                    if (_direction_cache_get(rr, job_id, topic, mark) or {}).get("status") == "done":
                         continue  # 이미 생성됨 — skip
                     pending = {"status": "pending", "topic": topic, "mark": mark}
                     rr.hset(ck, topic, _json.dumps(pending, ensure_ascii=False))
@@ -751,7 +751,7 @@ async def prefetch_directions_for_topics(job_id: str, req: dict) -> dict:
                     except Exception as e:  # noqa: BLE001
                         log.warning("g2_method_prefetch_failed", error=str(e))
             try:
-                rr.expire(ck, _G2_DIRCACHE_TTL)
+                rr.expire(ck, _DIRECTION_CACHE_TTL)
             except Exception:  # noqa: BLE001
                 pass
         finally:

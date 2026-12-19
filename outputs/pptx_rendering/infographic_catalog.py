@@ -961,7 +961,7 @@ def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
         ("PERFORMANCE", perf_head, _lines(perf_items)),
         ("LIMITATION", limit_head, _lines(limitation_items)),
     ]
-    I.draw_exec_summary_v32(slide, findings, boxes, primary, accent, ink, muted, light_bg)
+    I.draw_exec_summary(slide, findings, boxes, primary, accent, ink, muted, light_bg)
 
 
 def t_method_5step(slide, sl, ctx, primary, accent, ink, muted, light_bg):

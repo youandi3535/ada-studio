@@ -256,9 +256,6 @@ def route_after_gate_best_model(state: PipelineState) -> str:
     return "eval_agent"
 
 
-route_after_g4 = route_after_gate_best_model
-
-
 def route_after_eval(state: PipelineState) -> str:
     state = _coerce_to_pipeline_state(state)
     if state.error:
@@ -269,7 +266,7 @@ def route_after_eval(state: PipelineState) -> str:
     return "explainability"
 
 
-route_after_g5 = _route_unless_error("report_composer", "route_after_g5")
+route_after_gate_outputs = _route_unless_error("report_composer", "route_after_gate_outputs")
 
 
 route_after_report_composer = _route_unless_error("self_learning_dispatch", "route_after_report_composer")
@@ -360,7 +357,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
     )
     g.add_conditional_edges(
         "gate_best_model",
-        route_after_g4,
+        route_after_gate_best_model,
         {
             "fine_tune_executor": "fine_tune_executor",
             "eval_agent": "eval_agent",
@@ -380,7 +377,7 @@ def build_graph(checkpointer: Any | None = None) -> Any:
     )
     g.add_conditional_edges(
         "gate_outputs",
-        route_after_g5,
+        route_after_gate_outputs,
         {
             "report_composer": "report_composer",
             "END": END,
