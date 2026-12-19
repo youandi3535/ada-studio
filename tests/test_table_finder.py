@@ -128,7 +128,7 @@ def _zip(files):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
         for name, df in files.items():
-            z.writestr(name, _csv(df))
+            z.writestr(name, df if isinstance(df, bytes) else _csv(df))
     return out.getvalue()
 
 
