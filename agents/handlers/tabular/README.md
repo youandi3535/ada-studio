@@ -198,22 +198,30 @@ insight 가 톤 조절 (`< 0.5` 인용 생략, `0.5~0.8` 추정 톤, `≥ 0.8` �
 
 ---
 
-## 테스트 카탈로그 (190+ 건)
+## 테스트 카탈로그
 
 ```
 tests/handlers/tabular/
-├── conftest.py
-├── test_handler_registration.py        (2)   — 핸들러 등록 검증
-├── test_e2e.py                         (5)   — Titanic·Iris·Adult E2E
-├── test_profiler.py                    (23)  — 신호 6 종
-├── test_preprocessor.py                (57)  — 15 transforms + 누수 가드
-├── test_selector.py                    (89)  — baselines + CV + diagnostics + EDA + insight
-│
-├── test_decision_quality.py            (13)  — 8 archetype 시나리오 audit
-├── test_shap_explainability.py         (24)  — explainer 자동 선택 + sanity
-├── test_calibration.py                 (23)  — ECE + Platt/Isotonic + honest CV
-├── test_threshold_optimizer.py         (24)  — 4 전략 + cost 비대칭
-└── test_robustness.py                  (12)  — distribution shift / drift / adversarial / extreme
+├── conftest.py                                — 공용 시험 자료
+├── test_handler_registration.py               — 핸들러 등록
+├── test_e2e.py                                — Titanic·Iris·Adult 전체 흐름
+├── test_diagnosis.py                          — 1단계 데이터 진단
+├── test_profiler.py                           — 신호 6 종
+├── test_eda.py                                — 식별자·누수 의심·타깃 관계
+├── test_preprocessor.py                       — 변환 15 종
+├── test_leakage_safe_preprocessing.py         — 학습 자료로만 맞추는 전처리
+├── test_selector.py                           — 모델 추천 점수와 비교 기준
+├── test_pipeline.py                           — 모델 만들기·탐색 공간·평가 지표
+├── test_train_batch.py                        — 여러 모델 동시 학습
+├── test_evaluator.py                          — 비교 기준 대비 향상·교차검증 통계
+├── test_model_charts.py                       — 학습 곡선·잔차·진단 차트
+├── test_insight.py                            — 설명 문장과 LLM 에 넘기는 값
+├── test_shap_explainability.py                — SHAP 설명
+├── test_calibration.py                        — 확률 보정
+├── test_calibration_and_archetype_rules.py    — 보정 적용과 archetype 룰 반영
+├── test_threshold_optimizer.py                — 임계치 전략 4 종
+├── test_decision_quality.py                   — archetype 시나리오 8 종 결정 점검
+└── test_robustness.py                         — 분포 변화·잡음·극단 불균형
 ```
 
 실행:
