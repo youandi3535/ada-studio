@@ -60,7 +60,7 @@ class ReportPlanPresentationGenerator(OutputGenerator):
 
         if not plan_dict:
             # state.report_plan 없음 → 즉시 V1
-            return self._fallback_v1(
+            return self._generate_fallback(
                 insights=insights,
                 best_model=best_model,
                 eda_charts=eda_charts,
@@ -84,7 +84,7 @@ class ReportPlanPresentationGenerator(OutputGenerator):
             return self._upload(local)
         except Exception as e:  # noqa: BLE001
             self.logger_warn("ppt_v2_designer_failed", str(e))
-            return self._fallback_v1(
+            return self._generate_fallback(
                 insights=insights,
                 best_model=best_model,
                 eda_charts=eda_charts,
@@ -95,13 +95,13 @@ class ReportPlanPresentationGenerator(OutputGenerator):
             )
 
     # ------------------------------------------------------------------
-    def _fallback_v1(self, **kwargs: Any) -> str:
-        """V1 FallbackPresentationGenerator 위임. 동일 job_id·output_code 유지.
+    def _generate_fallback(self, **kwargs: Any) -> str:
+        """단순판(FallbackPresentationGenerator)에 맡긴다. 동일 job_id·output_code 유지.
 
-        V1 폴백은 디자인 PPT 가 깨진 신호이므로 항상 경고를 남기고,
+        폴백은 디자인 PPT 가 깨진 신호이므로 항상 경고를 남기고,
         ADA_STRICT_PPT=1 이면 폴백 대신 예외로 드러낸다 (테스트·점검용).
         """
-        self.logger_warn("ppt_v2_fallback_v1", "디자인 PPT 대신 V1 로 생성")
+        self.logger_warn("ppt_v2_fallback_v1", "디자인 PPT 대신 단순판으로 생성")
         if os.environ.get("ADA_STRICT_PPT") == "1":
             raise RuntimeError("ADA_STRICT_PPT=1 — V1 폴백 금지")
         legacy = FallbackPresentationGenerator(self.job_id)

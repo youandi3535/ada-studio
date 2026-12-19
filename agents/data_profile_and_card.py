@@ -32,7 +32,7 @@ def build_profile_and_card(df: Any, state: Any, domain: dict[str, Any]) -> tuple
     try:
         diagnosis = ((state.category_extras or {}).get("tabular") or {}).get("diagnosis") or {}
         pii = {"columns": list(diagnosis.get("pii") or {})}
-        card = _build_data_card_v1(df, state, state.category, target, pii, domain, profile)
+        card = _build_data_card(df, state, state.category, target, pii, domain, profile)
     except Exception as e:  # noqa: BLE001
         log.warning("data_card_build_failed", error=str(e))
     return profile, card
@@ -212,7 +212,7 @@ def sanitize_for_serialization(obj: Any) -> Any:
         return None
 
 
-def _build_data_card_v1(
+def _build_data_card(
     df: Any,
     state: Any,
     category: str,

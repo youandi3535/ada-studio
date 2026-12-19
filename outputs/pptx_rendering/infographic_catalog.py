@@ -485,7 +485,7 @@ def init_registry() -> None:
     )
     # 가설·인사이트·벤토 묶음
     try:
-        register_phase10()
+        register_hypothesis_and_bento_templates()
     except Exception:
         pass
     # Curate to exactly 30 — drop redundant/near-duplicate templates
@@ -506,7 +506,7 @@ def init_registry() -> None:
 
     # 수작업 견본 덱 레이아웃 이식 (카탈로그 보강)
     try:
-        register_phase12()
+        register_sample_deck_templates()
     except Exception:
         pass
 
@@ -682,7 +682,7 @@ def t_bento(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     infographics.draw_bento_grid(slide, items, primary, accent, ink, muted, light_bg)
 
 
-def register_phase10() -> None:
+def register_hypothesis_and_bento_templates() -> None:
     from outputs.pptx_rendering.template_registry import (
         REGISTRY,
         combine,
@@ -845,7 +845,7 @@ def t_lineage_2col(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     infographics.draw_lineage_2col(slide, bars, cards, primary, accent, ink, muted, light_bg)
 
 
-def t_exec_summary_v32(slide, sl, ctx, primary, accent, ink, muted, light_bg):
+def t_exec_summary(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     """목표치 덱 S3 — Executive Summary (3 FINDING + METHOD/PERF/LIMITATION).
 
     재료: sl.visual_spec.spec (skeleton _build_exec_summary_ml 이 적립).
@@ -1380,7 +1380,7 @@ def t_icon_columns(slide, sl, ctx, primary, accent, ink, muted, light_bg):
     infographics.draw_icon_columns(slide, items, primary, accent, ink, muted, light_bg)
 
 
-def register_phase12() -> None:
+def register_sample_deck_templates() -> None:
     from outputs.pptx_rendering.template_registry import (
         REGISTRY,
         combine,
@@ -1480,7 +1480,7 @@ def register_phase12() -> None:
 
     REGISTRY.register(
         "exec_summary_v32",
-        t_exec_summary_v32,
+        t_exec_summary,
         fit=fit_exec_summary,
         min_score=85.0,
         tags=["summary", "executive"],

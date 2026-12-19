@@ -88,12 +88,14 @@ git checkout -b feat/{역할}-{주제}
 - 영역만 검사한다:
   ```bash
   ruff check agents/handlers/tabular/
+  ruff format agents/handlers/tabular/
   pytest tests/handlers/tabular/ -q
   ```
 
 ### 5-3. 끝 (push 전)
 ```bash
 ruff check <바꾼 경로>
+ruff format --check <바꾼 경로>
 pytest tests/ -q
 git push origin feat/{역할}-{주제}
 ```
@@ -120,6 +122,7 @@ git push origin feat/{역할}-{주제}
 
 ### 7-2. 새 파일
 - 새 파일은 자기 영역 안에만 만든다. 위치가 애매하면 사용자에게 묻는다.
+- 이름은 `docs/CONVENTIONS.md` 1절을 따른다 (하는 일이 바로 보이게, 번호 금지, `agent` 는 진짜 에이전트에만).
 
 ### 7-3. 의존성
 - `pip install` 하면서 `requirements/*.txt` 에 자동으로 추가하지 않는다.
@@ -140,6 +143,7 @@ git push origin feat/{역할}-{주제}
 
 - `README.md` — 프로젝트 개요와 로컬 실행
 - `AGENTS.md` — 규칙 목록
+- `docs/CONVENTIONS.md` — 이름·모양 규칙, 바꾸지 않는 이름
 - `.github/CODEOWNERS` — 영역 지정
 - `pyproject.toml` — ruff 설정
 - `.pre-commit-config.yaml` — 커밋 시점 검사

@@ -1,6 +1,7 @@
 # AGENTS.md — ADA 개발 규칙
 
 > 코드와 PR 이 따르는 규칙 목록. 여기 적힌 규칙은 모두 코드에 구현돼 있다.
+> 이름·모양 규칙은 [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 > 규칙을 추가하거나 바꾸면 `ada/db/seeds.py` 의 `RULE_SEED` 목록도 함께 맞춘다.
 
 ## 범위

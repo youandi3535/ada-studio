@@ -88,13 +88,4 @@ quote-style = "double"
 indent-style = "space"
 line-ending = "lf"
 
-# ------------------------------------------------------------
-# pytest (pytest.ini 가 기존에 있으므로 여기서는 최소 설정만)
-# ------------------------------------------------------------
-# pytest 설정은 pytest.ini 가 우선. 본 섹션은 백업용.
-
-[tool.pytest.ini_options]
-minversion = "7.0"
-testpaths = ["tests"]
-python_files = ["test_*.py"]
-asyncio_mode = "auto"
+# pytest 설정은 pytest.ini 에 있다 (pytest 는 설정 파일을 합치지 않고 하나만 읽는다).

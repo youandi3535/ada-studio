@@ -36,7 +36,7 @@ def _slide_spec(**kw):
 
 
 class TestRegistration:
-    def test_phase12_registered(self):
+    def test_sample_deck_templates_registered(self):
         init_registry()
         for name in ("chart_key_insights", "solution_overview", "lineage_2col", "icon_columns"):
             assert REGISTRY.get(name) is not None, f"{name} 미등록"

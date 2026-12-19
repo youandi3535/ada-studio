@@ -71,6 +71,9 @@ jobs:
       - name: Lint (ruff)
         run: ruff check .
 
+      - name: Format (ruff)
+        run: ruff format --check .
+
       - name: Test (pytest)
         env:
           DATABASE_URL: postgresql://ada:ada@localhost:5432/ada_test
