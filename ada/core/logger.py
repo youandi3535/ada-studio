@@ -47,7 +47,7 @@ _PII_RRN = _re.compile(r"\b\d{6}-\d{7}\b")
 _PII_PHONE = _re.compile(r"\b01\d-?\d{3,4}-?\d{4}\b")
 
 
-def _pii_mask(s: str) -> str:
+def mask_pii(s: str) -> str:
     s = _PII_EMAIL.sub("***@***", s)
     s = _PII_RRN.sub("******-*******", s)
     s = _PII_PHONE.sub("***-****-****", s)
@@ -62,7 +62,7 @@ def _pii_redactor(_logger: Any, _name: str, event_dict: dict[str, Any]) -> dict[
     """
     for k, v in list(event_dict.items()):
         if isinstance(v, str) and len(v) < 4096:
-            event_dict[k] = _pii_mask(v)
+            event_dict[k] = mask_pii(v)
     return event_dict
 
 
@@ -89,7 +89,7 @@ def log_agent_run(
     output_tokens: int = 0,
     error: str | None = None,
 ) -> None:
-    """편의 함수 — Day02 agent_runs 테이블과 1:1 매칭되는 구조 출력."""
+    """편의 함수 — agent_runs 테이블과 1:1 매칭되는 구조 출력."""
     log = get_logger("agent_run").bind(
         job_id=job_id,
         agent_name=agent_name,

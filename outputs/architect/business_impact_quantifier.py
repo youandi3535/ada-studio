@@ -1,4 +1,4 @@
-"""outputs.architect.business_impact_quantifier — metric → 비즈니스 단위 환산 (Phase 2).
+"""outputs.architect.business_impact_quantifier — metric → 비즈니스 단위 환산.
 
 ReportContext.evaluation.metrics 와 domain.inferred_use_case 를 보고 ``BusinessKPI`` 추정.
 정확한 ROI 계산은 도메인 입력 필요 — 본 모듈은 *추정 + 가정 명시*.

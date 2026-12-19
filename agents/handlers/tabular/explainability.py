@@ -1,6 +1,6 @@
 """agents.handlers.tabular.explainability — 정형 모델 SHAP 본구현.
 
-Day 11++ — insight payload 의 shap_top 키가 빈값이던 문제 해결.
+insight payload 의 shap_top 키가 빈값이던 문제 해결.
 실제 SHAP 값으로 채워 산출물(insight 텍스트, PPT 슬라이드 14)에
 "왜 이 예측이 나왔는지" 정보 노출.
 
@@ -149,7 +149,7 @@ def _shap_values_to_top(
     # 원-핫 인코딩 컬럼을 베이스 피처로 합산 집계 (Sex_male+Sex_female→Sex,
     # Embarked_C/Q/S→Embarked). '<base>_<value>' 형태이고 같은 base 형제가 2개 이상일 때만
     # 묶어, 단일 언더스코어 피처(charge_per_tenure 등) 오병합을 방지한다.
-    import re as _re
+    import re
 
     # 폴백 합성 이름(feature_0, feature_1 …)은 실제 원-핫이 아니므로 집계 대상에서 제외.
     _bases: dict[str, list[int]] = {}
@@ -157,7 +157,7 @@ def _shap_values_to_top(
         for _i, _fn in enumerate(feature_names):
             # 숫자 접미사(pca_1, sales_2023, important_1 등 연속/인덱스 피처)는 원-핫이
             # 아니므로 제외 — 동일 base 형제로 오인해 잘못 합산되는 것을 방지한다.
-            _m = _re.match(r"^(.+)_(?![0-9]+$)[^_]+$", str(_fn))
+            _m = re.match(r"^(.+)_(?![0-9]+$)[^_]+$", str(_fn))
             if _m:
                 _bases.setdefault(_m.group(1), []).append(_i)
     _agg = {b: idxs for b, idxs in _bases.items() if len(idxs) >= 2}
@@ -213,9 +213,9 @@ def explain(state: Any) -> dict[str, Any]:
         return _skipped_result("shap_import_failed")
 
     # 모델 + val 데이터 재로드 (output_extras 의 _try_reload 재사용)
-    from agents.handlers.tabular.output_extras import _try_reload_model_and_data
+    from agents.handlers.tabular.output_extras import reload_model_and_data
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return _skipped_result("model_reload_failed")
 
@@ -238,13 +238,13 @@ def explain(state: Any) -> dict[str, Any]:
         )
 
         # explainer 생성
-        import shap as _shap
+        import shap
 
         if explainer_type == "tree":
-            explainer = _shap.TreeExplainer(model_obj)
+            explainer = shap.TreeExplainer(model_obj)
             shap_values = explainer.shap_values(X_sample)
         elif explainer_type == "linear":
-            explainer = _shap.LinearExplainer(model_obj, X_sample)
+            explainer = shap.LinearExplainer(model_obj, X_sample)
             shap_values = explainer.shap_values(X_sample)
         else:  # kernel
             # background 작게
@@ -253,7 +253,7 @@ def explain(state: Any) -> dict[str, Any]:
             else:
                 predict_fn = model_obj.predict
             X_bg, _ = _maybe_sample(X_sample, y_sample, _KERNEL_BACKGROUND)
-            explainer = _shap.KernelExplainer(predict_fn, X_bg)
+            explainer = shap.KernelExplainer(predict_fn, X_bg)
             shap_values = explainer.shap_values(X_sample, nsamples=50)
 
         top_features = _shap_values_to_top(shap_values, feature_names, _TOP_K)
@@ -288,9 +288,9 @@ def _build_summary_chart(
     """SHAP beeswarm summary chart → 파일 저장소."""
     try:
         import matplotlib.pyplot as plt
-        import shap as _shap
+        import shap
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         # multi-class 면 class 0 사용 (일관성)
         sv = shap_values[0] if isinstance(shap_values, list) else shap_values
@@ -298,7 +298,7 @@ def _build_summary_chart(
             sv = sv[..., 0]
 
         fig = plt.figure(figsize=(8, max(4, _TOP_K * 0.4)), dpi=100)
-        _shap.summary_plot(sv, X_sample, feature_names=feature_names, show=False, max_display=_TOP_K)
+        shap.summary_plot(sv, X_sample, feature_names=feature_names, show=False, max_display=_TOP_K)
         fig = plt.gcf()
         model_name = (getattr(state, "best_model", None) or {}).get("model_name", "모델")
         fig.suptitle(f"SHAP Summary — {model_name}", fontsize=12)
@@ -321,9 +321,9 @@ def _build_dependence_charts(
     paths: list[str] = []
     try:
         import matplotlib.pyplot as plt
-        import shap as _shap
+        import shap
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         sv = shap_values[0] if isinstance(shap_values, list) else shap_values
         if hasattr(sv, "ndim") and sv.ndim == 3:
@@ -334,7 +334,7 @@ def _build_dependence_charts(
             feat = entry["feature"]
             try:
                 fig = plt.figure(figsize=(6.5, 5), dpi=100)
-                _shap.dependence_plot(
+                shap.dependence_plot(
                     feat,
                     sv,
                     X_sample,

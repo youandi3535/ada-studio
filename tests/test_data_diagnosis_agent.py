@@ -10,7 +10,7 @@ import pytest
 
 from ada.core.state import PipelineState
 from agents.data_diagnosis_agent import DataDiagnosisAgent, saved_diagnosis
-from agents.handlers.common.shared import load_dataframe_from_state
+from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
 JOB = "00000000-0000-0000-0000-0000000000d1"
 
@@ -23,7 +23,7 @@ def _no_redis(monkeypatch):
     def off():
         raise ConnectionError("redis off")
 
-    monkeypatch.setattr(runner, "_get_redis", off)
+    monkeypatch.setattr(runner, "get_redis", off)
 
 
 def _frame(n=900):
@@ -78,8 +78,8 @@ def _agent(monkeypatch, replies=None):
 
 def _reply(state, answers):
     """runner._resume 이 하는 일 — 답을 넣고 처음부터 다시 실행한다."""
-    g1 = {**state.gate_responses.get("G1", {}), "user_choice": {"answers": answers}}
-    return state.with_update(gate_responses={**state.gate_responses, "G1": g1}, current_gate=None)
+    response = {**state.gate_responses.get("G1", {}), "user_choice": {"answers": answers}}
+    return state.with_update(gate_responses={**state.gate_responses, "G1": response}, current_gate=None)
 
 
 FINISH = {
@@ -131,6 +131,89 @@ async def test_without_llm_it_still_judges_and_says_so(monkeypatch, put):
     d = saved_diagnosis(out)
     assert d["agent"]["status"] == "offline" and out.current_gate == "G1"
     assert d["target"]["name"] == "churn"
+
+
+def _answer_all(out):
+    d = saved_diagnosis(out)
+    return {
+        q["id"]: next(o["value"] for o in q["options"] if o["value"] != "unknown")
+        for q in d["questions"]
+        if q["blocking"] and q["answer"] is None
+    }
+
+
+async def test_stage_two_is_closed_until_the_agent_has_looked(monkeypatch, put):
+    """AI 연결이 안 되면 사람이 다 답해도 넘어가지 않고, 연결되면 조사부터 한 뒤 사람에게 보여 준다."""
+    agent, _ = _agent(monkeypatch)
+    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    for _ in range(2):
+        out = await agent(_reply(out, _answer_all(out)))
+        d = saved_diagnosis(out)
+        assert out.current_gate == "G1" and out.data_profile is None
+        assert d["verdict"]["level"] == "hold" and any("AI 진단" in r for r in d["verdict"]["reasons"])
+    agent, prompts = _agent(monkeypatch, [FINISH])
+    out = await agent(_reply(out, {}))
+    assert len(prompts) == 1 and out.current_gate == "G1"  # 처음 조사한 결과는 사람이 본다
+    assert saved_diagnosis(out)["verdict"]["level"] != "hold"
+    out = await agent(_reply(out, {}))
+    assert out.current_gate is None and out.next_agent == "gate_direction" and len(prompts) == 1
+
+
+async def test_a_broken_investigation_does_not_count_as_a_diagnosis(monkeypatch, put):
+    """조사가 중간에 끊기면 진단으로 치지 않는다."""
+    look = {"thought": "타깃부터", "actions": [{"tool": "check_target", "args": {"name": "churn"}}]}
+    agent, _ = _agent(monkeypatch, [look])  # 두 번째 차례부터 답이 없다
+    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    assert saved_diagnosis(out)["agent"]["status"] == "failed"
+    out = await agent(_reply(out, _answer_all(out)))
+    assert out.current_gate == "G1" and saved_diagnosis(out)["verdict"]["level"] == "hold"
+
+
+async def test_new_target_needs_its_own_investigation(monkeypatch, put):
+    """통과한 뒤 예측할 열을 바꿨는데 AI 연결이 끊겼으면, 앞 타깃의 조사로 대신하지 않는다."""
+    _, _, out = await _passed(monkeypatch, put)
+    offline, _ = _agent(monkeypatch)
+    out = await offline(out.with_update(target_column="spend"))
+    d = saved_diagnosis(out)
+    assert out.current_gate == "G1" and d["target"]["name"] == "spend"
+    assert d["verdict"]["level"] == "hold" and "close_code" in d["plan"]["exclude"]
+
+
+async def test_using_every_turn_without_an_answer_does_not_count(monkeypatch, put):
+    """차례를 다 썼어도 무슨 자료인지 답하지 못했으면 진단으로 치지 않는다."""
+    lost = {"thought": "?", "actions": [{"tool": "없는 도구", "args": {}}]}
+    agent, _ = _agent(monkeypatch, [lost] * 20)
+    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    out = await agent(_reply(out, _answer_all(out)))
+    d = saved_diagnosis(out)
+    assert d["agent"]["status"] == "failed" and d["verdict"]["level"] == "hold" and out.current_gate == "G1"
+
+
+@pytest.mark.parametrize("old", [None, "offline", "failed"])
+async def test_a_pass_from_before_this_rule_is_investigated_first(monkeypatch, put, old):
+    """AI 없이 통과해 둔 옛 진단은 조사부터 다시 하고, 그 결과를 사람에게 보여 준다."""
+    _, _, out = await _passed(monkeypatch, put)
+    tabular = out.category_extras["tabular"]
+    d = tabular["diagnosis"]
+    d = {**d, "agent": {**d["agent"], "status": old} if old else None}
+    agent, prompts = _agent(monkeypatch, [FINISH])
+    out = await agent(out.with_update(category_extras={"tabular": {**tabular, "diagnosis": d}}))
+    assert len(prompts) == 1 and out.current_gate == "G1"
+    assert (await agent(_reply(out, {}))).next_agent == "gate_direction"
+
+
+async def test_reason_for_another_target_is_not_passed_on(monkeypatch, put):
+    """사람이 정한 열과 다른 열을 AI 가 권하면, 그 근거를 다음 단계에 넘기지 않는다."""
+    _, _, out = await _passed(monkeypatch, put)
+    assert "해지 여부" in json.dumps(out.data_card, ensure_ascii=False, default=str)
+    offline, _ = _agent(monkeypatch)
+    out = await offline(out.with_update(target_column="spend"))
+    agent, prompts = _agent(monkeypatch, [FINISH])  # spend 로 정했는데도 churn 을 권한다
+    out = await agent(_reply(out, _answer_all(out)))
+    assert "이미 'spend'" in prompts[0]
+    out = await agent(_reply(out, _answer_all(out)))
+    assert out.current_gate is None and out.target_column == "spend", saved_diagnosis(out)["verdict"]
+    assert "해지 여부" not in json.dumps(out.data_card, ensure_ascii=False, default=str)
 
 
 async def _passed(monkeypatch, put):
@@ -279,7 +362,7 @@ async def test_made_up_target_is_put_back(monkeypatch, put):
 
 async def test_stage_one_answer_does_not_undo_a_later_target(monkeypatch, put):
     """1단계에서 고른 타깃이 남아 있다가, 2단계에서 바꾼 타깃을 되돌리지 않는다."""
-    agent, _ = _agent(monkeypatch)
+    agent, _ = _agent(monkeypatch, [FINISH] * 6)
     out = await agent(_state(put(_frame().to_csv(index=False).encode())))
     out = await agent(_reply(out, {"target": "churn", "leak:close_code": "later", "collection": "all"}))
     assert out.current_gate is None, saved_diagnosis(out)["verdict"]
@@ -344,6 +427,7 @@ async def test_late_llm_does_not_change_the_target_the_person_saw(monkeypatch, p
     out = await agent(_reply(out, {"leak:close_code": "later"}))
     d = saved_diagnosis(out)
     assert len(prompts) == 1 and d["agent"]["status"] == "done"
+    assert "정해졌습니다" not in prompts[0]  # 이름으로 짐작했을 뿐, 사람이 고른 것은 아니다
     assert d["plan"]["target"] == "churn"
     assert out.current_gate == "G1"  # 이제야 조사한 내용을 한 번 보여 준다
     out = await agent(_reply(out, {}))
@@ -361,11 +445,11 @@ async def test_keep_answer_to_agent_question_is_asked_again_for_a_new_target(mon
 
 def test_direction_cards_made_for_an_older_diagnosis_are_not_reused():
     pytest.importorskip("fastapi")
-    from api.routes.pipeline import _g2_dircache_get
+    from api.routes.pipeline import _direction_cache_get
 
     class _Hash:
         def hget(self, key, topic):
             return json.dumps({"status": "done", "topic": topic, "proposals": [1], "mark": "old"})
 
-    assert _g2_dircache_get(_Hash(), JOB, "주제", "old")["proposals"] == [1]
-    assert _g2_dircache_get(_Hash(), JOB, "주제", "new") is None
+    assert _direction_cache_get(_Hash(), JOB, "주제", "old")["proposals"] == [1]
+    assert _direction_cache_get(_Hash(), JOB, "주제", "new") is None

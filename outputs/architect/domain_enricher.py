@@ -1,4 +1,4 @@
-"""outputs.architect.domain_enricher — KB·웹 인용 보강 (Phase 2).
+"""outputs.architect.domain_enricher — KB·웹 인용 보강.
 
 ReportContext.domain 의 kb_citations / web_citations / domain_benchmarks 를 보강.
 

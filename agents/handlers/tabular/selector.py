@@ -28,7 +28,7 @@ def _infer_task_type(state: Any) -> str:
 def _baselines_for(state: Any) -> list[str]:
     """task 유형별 베이스라인 모델 목록.
 
-    Day 11 — Dummy + 선형 베이스라인을 항상 비교군에 포함.
+    Dummy + 선형 베이스라인을 항상 비교군에 포함.
     "강모델이 더미보다 얼마나 나은가" 격차가 모델 가치를 정의함.
 
     """
@@ -41,7 +41,7 @@ def _baselines_for(state: Any) -> list[str]:
 def _extract_signals(state: Any) -> dict[str, Any]:
     """data_profile 에서 모델 추천에 쓸 신호 4개 추출.
 
-    Day 11 — 단순 if-else 룰 대신 신호 기반 점수 매트릭스로 전환.
+    단순 if-else 룰 대신 신호 기반 점수 매트릭스로 전환.
 
     신호:
         n_rows : 행 수
@@ -59,15 +59,13 @@ def _extract_signals(state: Any) -> dict[str, Any]:
     feature_dtypes = {k: v for k, v in dtypes.items() if k != target}
     if feature_dtypes:
         numeric_count = sum(
-            1
-            for t in feature_dtypes.values()
-            if any(s in str(t).lower() for s in ("int", "float", "number"))
+            1 for t in feature_dtypes.values() if any(s in str(t).lower() for s in ("int", "float", "number"))
         )
         numeric_ratio = numeric_count / len(feature_dtypes)
     else:
         numeric_ratio = 0.5  # 정보 없으면 중립
 
-    # high-cardinality 개수 — profiler 가 채운 cardinality_levels 활용
+    # high-cardinality 개수 — measure_data_signals 가 채운 cardinality_levels 활용
     card_levels = profile.get("cardinality_levels") or {}
     high_card_count = sum(1 for lvl in card_levels.values() if lvl == "high")
 
@@ -174,7 +172,7 @@ def _apply_archetype_constraints(
     - selector_top1_in 에 있는 기존 모델은 +0.20 * confidence.
     - selector_top1_not_in 모델은 -0.30 * confidence.
 
-    Day 11++ — primary_confidence 를 보정 폭에 곱함. 경계선 매칭(conf≈0.5)이면
+    primary_confidence 를 보정 폭에 곱함. 경계선 매칭(conf≈0.5)이면
     보정이 약화돼 archetype 룰이 점수표를 강제로 뒤집지 않음.
     """
     expected = archetype_info.get("expected") or {}
@@ -232,14 +230,14 @@ def score(state: Any, recipes: list[dict[str, Any]]) -> dict[str, Any]:
         archetype : profile["archetype"] 의 primary/matched/expected 요약 (insight·
                     output_extras 가 동일 ground truth 사용)
 
-    Day 11 — 단순 if-else 룰 → 신호 기반 점수 매트릭스 전환.
+    단순 if-else 룰 → 신호 기반 점수 매트릭스 전환.
 
-    Day 11+ — 신호 4개 → archetype 분류 → 점수 보정 추가.
+    신호 4개 → archetype 분류 → 점수 보정 추가.
         예: target_leakage_suspected → 보수적 모델(RF/LR/Ridge/Dummy) 가산, GBDT 배제.
         예: p_gg_n → 정규화 선형(LR/Ridge/Lasso) 가산, 트리/DL 배제.
         archetype 매칭 안 되면 (clean_balanced) 기존 점수 그대로.
     """
-    # archetype 정보 (profiler 가 이미 채워둠)
+    # archetype 정보 (measure_data_signals 가 이미 채워둠)
     profile = getattr(state, "data_profile", None) or {}
     archetype_info = profile.get("archetype") or {"primary": None, "matched": [], "expected": {}}
 
@@ -257,11 +255,7 @@ def score(state: Any, recipes: list[dict[str, Any]]) -> dict[str, Any]:
     # archetype 매칭 결과를 사용자 가시 rationale 에 1 줄 추가
     primary = archetype_info.get("primary")
     if primary and primary != "clean_balanced" and adjust_notes:
-        rationale = (
-            f"{base_rationale} 데이터 archetype='{primary}' 으로 추가 보정: "
-            + "; ".join(adjust_notes)
-            + "."
-        )
+        rationale = f"{base_rationale} 데이터 archetype='{primary}' 으로 추가 보정: " + "; ".join(adjust_notes) + "."
     else:
         rationale = base_rationale
 

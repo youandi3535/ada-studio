@@ -37,13 +37,13 @@ LangGraph 그래프([orchestrator/graph.py](orchestrator/graph.py))가 에이전
 
 ## PPT 생성
 
-[outputs/ppt_v2.py](outputs/ppt_v2.py) 가 진입점입니다.
+[outputs/report_plan_ppt.py](outputs/report_plan_ppt.py) 가 진입점입니다.
 
 1. `agents/report_architect.py` 가 분석 결과로 보고서 설계(report plan)를 만듭니다.
 2. `outputs/architect/skeletons/ml_pitch.py` 가 슬라이드 뼈대를 채웁니다.
-3. `outputs/carriers/pptx_designer.py` 가 python-pptx 로 슬라이드를 그립니다 (Pretendard 글꼴, Lucide 아이콘).
+3. `outputs/pptx_rendering/pptx_designer.py` 가 python-pptx 로 슬라이드를 그립니다 (Pretendard 글꼴, Lucide 아이콘).
 
-설계 단계가 실패하면 단순 버전(`outputs/ppt.py`)으로 대신 만들고 경고 로그를 남깁니다. `ADA_STRICT_PPT=1` 이면 대신 만들지 않고 오류를 냅니다.
+설계 단계가 실패하면 단순 버전(`outputs/fallback_ppt.py`)으로 대신 만들고 경고 로그를 남깁니다. `ADA_STRICT_PPT=1` 이면 대신 만들지 않고 오류를 냅니다.
 
 ## 하네스
 
@@ -68,7 +68,9 @@ KB 감쇠·정리, 정체 작업 감시, 로컬 백업 같은 주기 작업은 `
 cp .env.example .env
 ```
 
-`.env` 에서 `CHANGE_ME` 값을 아무 문자열로 바꿉니다. `ANTHROPIC_API_KEY` 는 비워 두면 LLM 없이 정적 문구로 진행됩니다.
+`.env` 에서 `CHANGE_ME` 값을 아무 문자열로 바꿉니다.
+
+1단계 데이터 진단은 AI 조사를 꼭 거치므로 AI 연결이 하나는 있어야 합니다. `ANTHROPIC_API_KEY` 를 넣거나, 호스트에 Ollama 가 있으면 `USE_OLLAMA_FOR_ANALYSIS=true` 로 둡니다. 둘 다 없으면 1단계에서 '보류'로 멈춥니다.
 
 ### 2. 로그인 설정 (구글 OAuth)
 
@@ -178,11 +180,11 @@ git push origin feat/{역할}-{주제}   # → PR → CI 통과 후 머지
 ada/            핵심 모듈 — 설정·상태·DB·보안·자기학습 기억(memory)·실패 기록
 agents/         에이전트 (BaseAgent 상속), gates/ 게이트, handlers/tabular/ 정형 ML 핸들러
 orchestrator/   LangGraph 그래프 + Celery 워커
-pipelines/      학습 파이프라인 (tabular_ml)
-outputs/        PPT 생성 (ppt_v2 → architect → carriers)
+pipelines/      학습 파이프라인 (tabular_ml), diagnosis/ 1단계 진단의 계산과 판정 기준
+outputs/        PPT 생성 (report_plan_ppt → architect → pptx_rendering)
 api/            FastAPI 라우트
 frontend/       Streamlit 화면
-tools/          파일 저장소·글꼴·아이콘 도구
+tools/          에이전트가 쓰는 도구, 표 읽기, 파일 저장소, 글꼴·아이콘
 assets/         글꼴(Pretendard), 아이콘(Lucide)
 migrations/     Alembic 마이그레이션
 docker/         Dockerfile, docker-compose

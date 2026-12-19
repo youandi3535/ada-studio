@@ -15,8 +15,8 @@ def _table(n: int = 1200, seed: int = 0) -> pd.DataFrame:
     x = rng.normal(size=(n, 3))
     y = (x[:, 0] + 0.8 * x[:, 1] + rng.normal(0, 1.2, n) > 0).astype(int)
     return pd.DataFrame(
-        {"age": (40 + 10 * x[:, 0]).round(1), "score": (50 + 9 * x[:, 1]).round(2), "visits": (x[:, 2] * 5 + 20).round(),
-         "city": rng.choice(["서울", "부산", "대구"], n), "churn": y}
+        {"age": (40 + 10 * x[:, 0]).round(1), "score": (50 + 9 * x[:, 1]).round(2),
+         "visits": (x[:, 2] * 5 + 20).round(), "city": rng.choice(["서울", "부산", "대구"], n), "churn": y}
     )  # fmt: skip
 
 

@@ -1,8 +1,9 @@
 """Alembic env.py  -  ADA v2 마이그레이션 진입점.
 
 DATABASE_URL 환경변수를 그대로 사용한다 (코드 내 시크릿 하드코딩 금지, R-001).
-Day02 부터 alembic revision --autogenerate 로 실제 테이블 추가.
+새 테이블은 alembic revision --autogenerate 로 추가한다.
 """
+
 from __future__ import annotations
 
 import os
@@ -25,12 +26,12 @@ DATABASE_URL = os.environ.get(
 )
 config.set_main_option("sqlalchemy.url", DATABASE_URL)
 
-# 모델 메타데이터 — Day02 에서 ada.db.models 가 만들어지면 import
+# 모델 메타데이터 (자동 생성이 비교할 기준)
 try:
     from ada.db.models import Base
 
     target_metadata = Base.metadata
-except Exception:  # pragma: no cover - Day01 시점에는 ada.db 가 비어있을 수 있음
+except Exception:  # pragma: no cover
     target_metadata = None
 
 

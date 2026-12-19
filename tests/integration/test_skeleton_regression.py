@@ -87,9 +87,20 @@ def test_rich_ctx_yields_20_slides(category: str, verdict: str) -> None:
 
 
 _REQUIRED_SLIDE_IDS = {
-    "cover", "agenda", "exec_summary", "hypothesis", "p3_alt_limits",
-    "i1_kpi", "eda_findings", "error_analysis", "insights_derived",
-    "as_is_to_be", "i3_roi", "risk_mitigation", "roadmap", "closing",
+    "cover",
+    "agenda",
+    "exec_summary",
+    "hypothesis",
+    "p3_alt_limits",
+    "i1_kpi",
+    "eda_findings",
+    "error_analysis",
+    "insights_derived",
+    "as_is_to_be",
+    "i3_roi",
+    "risk_mitigation",
+    "roadmap",
+    "closing",
 }
 
 # ml_pitch 는 S5+S6 병합으로 p2_pain 슬롯이 insight_synthesis 로 대체됨.
@@ -144,9 +155,7 @@ def test_verdict_changes_exec_summary_so_what(category: str) -> None:
         so_whats[v] = _find_slide(plan, "exec_summary").so_what or ""
     # 모두 비어 있지 않고, 모두 서로 달라야 함
     assert all(so_whats.values()), f"{category}: empty so_what in {so_whats}"
-    assert len(set(so_whats.values())) == 3, (
-        f"{category}: expected 3 distinct so_whats, got {so_whats}"
-    )
+    assert len(set(so_whats.values())) == 3, f"{category}: expected 3 distinct so_whats, got {so_whats}"
 
 
 @pytest.mark.integration

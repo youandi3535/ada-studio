@@ -1,4 +1,4 @@
-"""api.routes.upload — 업로드/프로파일 라우터 (Day06)."""
+"""api.routes.upload — 업로드/프로파일 라우터."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ router = APIRouter()
 
 ALLOWED_EXTENSIONS = {".csv", ".tsv", ".parquet", ".zip", ".xlsx", ".xls", ".json", ".pdf", ".txt", ".html"}
 
-# Magic byte 검증 (Day06 v2.4)
+# Magic byte 검증
 MAGIC_BYTES = {
     b"\x50\x4b\x03\x04": [".zip", ".xlsx"],  # ZIP (xlsx 포함)
     b"PAR1": [".parquet"],
@@ -119,7 +119,7 @@ async def get_profile(file_id: str, db: AsyncSession = Depends(get_db)) -> Profi
 
 
 # ────────────────────────────────────────────────────────────
-# G1 단축 Phase 4 — θ-B + UI 연장 endpoint
+# θ-B + UI 연장 endpoint
 # ────────────────────────────────────────────────────────────
 # 파일 선택 시점 (정식 업로드 전) 에 frontend 가 헤더+sample 만 보냄.
 # 백엔드는 카테고리·자동 의도 LLM 미리 시작 → Redis 캐시.
@@ -181,7 +181,7 @@ async def prefetch_analyze(payload: dict) -> dict:
             import asyncio as _aio2
             import urllib.request as _ur
 
-            _CATEGORY_PROMPT = (
+            category_prompt = (
                 "정형 데이터(분류·회귀) 분석. category 는 항상 tabular_ml.\n"
                 "예측 타겟 컬럼을 식별 (없으면 null).\n"
                 "한자·중국어 금지. reason 한국어 1문장.\n"
@@ -200,10 +200,11 @@ async def prefetch_analyze(payload: dict) -> dict:
                     {
                         "model": model,
                         "messages": [
-                            {"role": "system", "content": _CATEGORY_PROMPT},
+                            {"role": "system", "content": category_prompt},
                             {"role": "user", "content": user_prompt},
                         ],
                         "stream": False,
+                        "think": settings.ollama_think,
                         "format": "json",  # Ollama 구조화 출력 강제
                         "options": {"num_predict": 200, "temperature": 0.0, "top_p": 0.9},
                     },

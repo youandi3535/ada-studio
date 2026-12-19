@@ -1,15 +1,17 @@
 """agents.handlers.tabular.preprocessor — 정형 ML/DL 전처리 카탈로그.
 
-Day 2: transform catalog 15종 (구현 8 + TODO 등록 7).
+transform catalog 15종.
 apply() → (df, state) 튜플 반환 (contract).
 """
 
 from __future__ import annotations
 
 import math
+import re
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # TransformSpec & Registry
@@ -22,14 +24,14 @@ class TransformSpec:
     category: str  # "imputation" | "encoding" | "scaling" | "feature_select" | "feature_gen" | "balancing"
     trigger_fn: Callable[..., bool]  # (profile, hints, category, task_type, target) -> bool
     score_fn: Callable[..., float]  # (profile) -> float
-    plan_fn: Optional[Callable[..., dict]] = None  # (state) -> step_dict
-    apply_fn: Optional[Callable[..., Any]] = None  # (df, step, state) -> (df, artifacts_dict)
+    plan_fn: Callable[..., dict] | None = None  # (state) -> step_dict
+    apply_fn: Callable[..., Any] | None = None  # (df, step, state) -> (df, artifacts_dict)
     prerequisite: list = field(default_factory=list)
     mutex: list = field(default_factory=list)
     fit_scope: str = "train_only"
     idempotent: bool = True
     severity_if_fail: str = "warn"
-    fallback: Optional[dict] = None
+    fallback: dict | None = None
     status: str = "implemented"
     version: str = "1.0"
 
@@ -47,7 +49,7 @@ def resolve_threshold(
     profile: dict[str, Any],
     default: Any,
 ) -> tuple[Any, str]:
-    """임계값 결정 3단 우선순위: hint > adaptive(profiler 추천) > default."""
+    """임계값 결정 3단 우선순위: hint > adaptive(measure_data_signals 추천) > default."""
     if hints.get(key) is not None:
         return hints[key], "hint"
     adaptive = (profile or {}).get("preprocessing_thresholds_suggested", {}).get(key)
@@ -124,11 +126,18 @@ def _class_entropy_ratio(y: Any) -> float:
 # ---------------------------------------------------------------------------
 
 
+def _columns_to_target_encode(profile):
+    """값 종류가 많은 글자 열. 숫자·날짜 열은 값 자체가 정보라 정답 평균으로 바꾸지 않는다."""
+    dtypes = profile.get("dtypes") or {}
+    return [
+        c
+        for c, level in (profile.get("cardinality_levels") or {}).items()
+        if level in ("high", "medium") and not re.search("int|float|bool|date", str(dtypes.get(c, "object")).lower())
+    ]
+
+
 def _te_trigger(profile, hints, category, task_type, target):
-    if not target:
-        return False
-    card = profile.get("cardinality_levels", {})
-    return any(lvl in ("high", "medium") for lvl in card.values())
+    return bool(target) and bool(_columns_to_target_encode(profile))
 
 
 def _te_plan(state):
@@ -138,11 +147,9 @@ def _te_plan(state):
         "target_encoding_min_card", hints, profile, max(20, int(math.sqrt(max(profile.get("n_rows", 100), 1))))
     )
     smoothing = hints.get("target_encoding_smoothing", 10.0)
-    card = profile.get("cardinality_levels", {})
-    te_cols = [c for c, lvl in card.items() if lvl in ("high", "medium")]
     return {
         "name": "target_encoding",
-        "columns": te_cols,
+        "columns": _columns_to_target_encode(profile),
         "params": {"smoothing": smoothing, "n_splits": 5, "min_card": min_card},
         "inputs": [],
         "outputs": ["target_encoder"],
@@ -291,7 +298,8 @@ def _cw_apply(df, step, state):
 
     # Check if SMOTE is in plan (by checking state extras)
     extras = (getattr(state, "category_extras", None) or {}).get("tabular", {})
-    smote_active = extras.get("preprocess_artifacts", {}).get("smote_meta", {}).get("applied", False)
+    # 앞 실행이 SMOTE 를 쓰지 않았으면 smote_meta 가 None 으로 남아 있다
+    smote_active = ((extras.get("preprocess_artifacts") or {}).get("smote_meta") or {}).get("applied", False)
 
     if hints.get("class_weight_force_uniform"):
         weights = {int(c): 1.0 for c in classes}
@@ -320,7 +328,6 @@ def _cw_apply(df, step, state):
         "cap_value": cap,
     }
     extra_artifacts: dict = {"class_weight": artifact}
-
 
     return df, extra_artifacts
 
@@ -549,7 +556,7 @@ def _vif_apply(df, step, state):
         except np.linalg.LinAlgError:
             break
 
-        col_vifs = dict(zip(cols, vifs))
+        col_vifs = dict(zip(cols, vifs, strict=False))
         worst = max(col_vifs, key=lambda c: col_vifs[c])
         worst_vif = col_vifs[worst]
 
@@ -574,7 +581,7 @@ def _vif_apply(df, step, state):
                 corr = np.corrcoef(sub.T)
                 inv_corr = np.linalg.inv(corr)
                 vifs = np.diag(inv_corr)
-                final_vifs = {c: round(float(v), 4) for c, v in zip(sub.columns, vifs)}
+                final_vifs = {c: round(float(v), 4) for c, v in zip(sub.columns, vifs, strict=False)}
         except Exception:
             pass
 
@@ -657,7 +664,7 @@ def _knn_apply(df, step, state):
 
     imputer = KNNImputer(n_neighbors=k, weights=weights, metric="nan_euclidean")
     out = df.copy()
-    # Fix 2: train 컬럼별 median 박제 → _transform_only 의 val 폴백이
+    # Fix 2: train 컬럼별 median 박제 → transform_only 의 val 폴백이
     #   val 자기 median 대신 train median 사용(누수 차단). KNN 자체는 train fit. train 출력 동일.
     train_median = {c: (float(out[c].median()) if out[c].notna().any() else 0.0) for c in cols}
     try:
@@ -1453,7 +1460,7 @@ def _cd_trigger(profile, hints, category, task_type, target):
     numeric_count = profile.get("numeric_count", 0)
     if numeric_count < 4:
         return False
-    # Only trigger if profiler flagged high correlations
+    # Only trigger if measure_data_signals flagged high correlations
     corr_flag = profile.get("high_correlation_pairs")
     if corr_flag:
         return True
@@ -1614,7 +1621,7 @@ def _pca_apply(df, step, state):
     return out, {"pca_info": artifact}
 
 
-# Register 7 newly implemented transforms (replacing planned stubs)
+# 변환 7종 추가 등록
 register_transform(
     TransformSpec(
         name="missing_indicator",
@@ -1756,7 +1763,7 @@ def _apply_impute_numeric(df, step, state):
     out = df.copy()
     fitted: dict = {}
     for c in num_cols:
-        # Fix 2: train 채움값(통계)을 박제해 _transform_only 가 val/test 에
+        # Fix 2: train 채움값(통계)을 박제해 transform_only 가 val/test 에
         #   동일 train 값으로 fillna 한다(기존엔 strategy 문자열만 저장 → val 자기 median 사용 누수).
         #   NaN 유무와 무관하게 모든 수치열의 train 통계를 저장(val 에만 NaN 인 경우 대비).
         #   train 출력 df 는 기존과 동일(같은 median 으로 fillna) — 무회귀.
@@ -1778,7 +1785,7 @@ def _apply_impute_categorical(df, step, state):
     out = df.copy()
     fitted_cat: dict = {}
     for c in cat_cols:
-        # Fix 2: train mode 를 박제(_transform_only 가 val 에 train mode 사용).
+        # Fix 2: train mode 를 박제(transform_only 가 val 에 train mode 사용).
         #   train 출력은 기존과 동일(같은 mode fillna) — 무회귀.
         m = out[c].mode(dropna=True)
         fill_val = m.iloc[0] if not m.empty else "missing"
@@ -1804,7 +1811,7 @@ def _apply_encode_categorical(df, step, state):
         if nun <= threshold:
             dummies = pd.get_dummies(out[c], prefix=str(c), drop_first=True, dtype=float)
             # Fix 2: train one-hot 출력 컬럼 스키마를 박제.
-            #   _transform_only 가 val 을 동일 컬럼으로 reindex(없으면 0, 초과 drop)해
+            #   transform_only 가 val 을 동일 컬럼으로 reindex(없으면 0, 초과 drop)해
             #   train/val 컬럼 불일치(미관측 카테고리)와 스키마 누수를 차단. train 출력 동일 — 무회귀.
             encoders[c] = {"method": "onehot", "columns": [str(x) for x in dummies.columns]}
             out = pd.concat([out.drop(columns=[c]), dummies], axis=1)
@@ -1842,10 +1849,10 @@ def _apply_scale_numeric(df, step, state):
     scaler = RobustScaler() if method == "robust" else StandardScaler()
     out[num_cols] = scaler.fit_transform(out[num_cols])
     # fitted 통계를 artifacts(fitted_scalers)로 반환해야
-    #   _transform_only 가 val/test 에 train 과 동일한 스케일을 재적용한다.
+    #   transform_only 가 val/test 에 train 과 동일한 스케일을 재적용한다.
     #   누락(기존 `return out, {}`) 시 val/test 가 raw 로 남아 train(스케일)·val(raw)
     #   스케일 불일치 → 트리는 전부 다수클래스, 선형은 계수 폭발 → 전 모델 무작위
-    #   성능(타이타닉 AUC 0.5, 더미만도 못함) 버그. _transform_only schema 와 동일:
+    #   성능(타이타닉 AUC 0.5, 더미만도 못함) 버그. transform_only schema 와 동일:
     #   robust→{median,iqr}, standard→{mean,scale}.
     fitted_scalers = {}
     if method == "robust":
@@ -1872,13 +1879,13 @@ def _apply_scale_numeric(df, step, state):
 def _apply_id_like_drop(df, step, state):
     """식별자(id-like) 컬럼 제거 — PK·유사식별자가 학습 피처로 누수되는 것 차단.
 
-    profiler 는 id_like_columns(unique_ratio≥0.99)를 감지하고
+    measure_data_signals 는 id_like_columns(unique_ratio≥0.99)를 감지하고
     archetype 는 preprocessing_must=['id_like_drop'] 를 요구했으나, 실제 실행
     핸들러가 없어(_BASIC_DISPATCH 미등록) apply() 가 unknown_step 으로 스킵 →
     PassengerId 같은 PK 가 모델·SHAP(전역 중요도)에 그대로 남던 결함(S13 누수) 수정.
 
     step.columns(또는 scope)에 명시된 컬럼만 제거하며 target 은 절대 제거하지 않는다.
-    순수 컬럼 드롭이라 train/val/test 전부 동일 적용(_transform_only 도 처리).
+    순수 컬럼 드롭이라 train/val/test 전부 동일 적용(transform_only 도 처리).
     """
     target = getattr(state, "target_column", None)
     cols = step.get("columns") or step.get("scope") or []
@@ -1918,7 +1925,7 @@ def plan(state: Any) -> list[dict[str, Any]]:
     steps: list[dict] = []
     log: list[dict] = []
 
-    # Phase 1+2: Evaluate catalog triggers
+    # 1+2) Evaluate catalog triggers
     candidates: list[tuple[TransformSpec, float]] = []
     for spec in TRANSFORM_REGISTRY.values():
         triggered = spec.trigger_fn(profile, hints, category, task_type, target)
@@ -1929,7 +1936,7 @@ def plan(state: Any) -> list[dict[str, Any]]:
             continue
         candidates.append((spec, spec.score_fn(profile)))
 
-    # Phase 3: Mutex resolution (step-level and algo-level)
+    # 3) Mutex resolution (step-level and algo-level)
     selected_names: set[str] = set()
     selected: list[tuple[TransformSpec, float]] = []
     for spec, score in sorted(candidates, key=lambda x: -x[1]):
@@ -1943,7 +1950,7 @@ def plan(state: Any) -> list[dict[str, Any]]:
             selected.append((spec, score))
             selected_names.add(spec.name)
 
-    # Phase 4+5: Build step dicts
+    # 4+5) Build step dicts
     catalog_steps = []
     for spec, score in selected:
         try:
@@ -1975,15 +1982,15 @@ def plan(state: Any) -> list[dict[str, Any]]:
             }
         )
 
-    # Encoding (OHE for ML, label for DL)
-    if "target_encoding" not in selected_names:
-        steps.append(
-            {
-                "name": "encode_categorical",
-                "params": {"high_card_threshold": 50},
-                "needs_review": True,
-            }
-        )
+    # 값 종류가 적은 글자 열은 one-hot. target_encoding 이 맡은 열은 건너뛴다
+    te_cols = _columns_to_target_encode(profile) if "target_encoding" in selected_names else []
+    steps.append(
+        {
+            "name": "encode_categorical",
+            "params": {"high_card_threshold": 50, "te_cols": te_cols},
+            "needs_review": True,
+        }
+    )
 
     # Scale
     if "scale_robust" not in selected_names:
@@ -1998,14 +2005,14 @@ def plan(state: Any) -> list[dict[str, Any]]:
 
     steps.extend(catalog_steps)
 
-    # ── honest gap closure (Day 11++) — archetype 룰 반영 ────────────────────
-    # archetype.EXPECTED_DECISIONS 의 preprocessing_must / preprocessing_should_not
+    # ── archetype 룰 반영 ────────────────────
+    # classify_data_archetype.EXPECTED_DECISIONS 의 preprocessing_must / preprocessing_should_not
     # 가 그동안 룰만 있고 실제 plan 에 영향 없었음. 여기서 후처리 적용:
     #   - preprocessing_should_not: plan 에서 해당 transform 제거
     #   - preprocessing_must: plan 에 없으면 추가 (catalog 미적용된 강제 룰)
     steps = _apply_archetype_rules_to_plan(steps, profile)
 
-    # id-like(PK) 컬럼 학습 누수 차단 (S13). profiler 가 감지한
+    # id-like(PK) 컬럼 학습 누수 차단 (S13). measure_data_signals 가 감지한
     # id_like_columns(unique_ratio≥0.99)를 항상 최우선 드롭한다. id_overload
     # archetype(컬럼의 30%↑)에만 의존하면 PassengerId 같은 단일 PK 가 누락돼
     # 모델·SHAP 까지 누수되므로, 감지되면 무조건 첫 스텝으로 끼운다.
@@ -2027,7 +2034,7 @@ def _apply_archetype_rules_to_plan(
     steps: list[dict[str, Any]],
     profile: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """archetype.EXPECTED_DECISIONS 룰을 plan 에 반영.
+    """classify_data_archetype.EXPECTED_DECISIONS 룰을 plan 에 반영.
 
     동작:
       1. profile["archetype"]["expected"] 의 preprocessing_should_not 목록에 있는
@@ -2204,16 +2211,16 @@ def apply(
 
 
 # ===========================================================================
-# Day 11 — leakage-safe 진입점 (apply_split)
+# leakage-safe 진입점 (apply_split)
 # ---------------------------------------------------------------------------
 # 기존 apply() 는 전체 df 에 fit_transform → val 통계가 train scaler/imputer 등
 # 에 새 들어감 (data leakage). apply_split() 은 split 을 먼저 한 뒤 train 만으로
 # fit → val 엔 transform 만 적용해 평가 점수의 신뢰성을 보장한다.
 #
 # 진입점은 feature_engineer 가 우선 시도 (없으면 기존 apply 폴백).
-# 1단계 (Day 11) — 핵심 변환(impute / scale / encode / label / vif drop 등)
+# 1단계 — 핵심 변환(impute / scale / encode / label / vif drop 등)
 #   은 정확한 transform-only 처리. 일부 복잡 변환(SMOTE / KNN-impute) 은
-#   train 에만 적용되며 val 엔 안전한 fallback (의도된 동작, _transform_only
+#   train 에만 적용되며 val 엔 안전한 fallback (의도된 동작, transform_only
 #   docstring 참조). 향후 단계에서 변환별 정밀 transform 경로 보강.
 # ===========================================================================
 
@@ -2229,7 +2236,7 @@ def apply_split(
 ) -> tuple[Any, Any, Any, Any]:
     """누수 방지 전처리 — train/val/test 3분할 후 train 으로만 fit, val·test 는 transform.
 
-    Day 12 — 2분할(train/val) → 3분할(train/val/test) 격리로 강화.
+    2분할(train/val) → 3분할(train/val/test) 격리로 강화.
     test 는 평가 전용 holdout 으로 완전히 봉인되어 fit·튜닝·재시도 어디에도
     관여하지 않는다 (evaluator 가 마지막 1회만 측정). 누수 경로를 train 한 곳으로
     좁혀, val 점수뿐 아니라 test 점수까지 신뢰 가능하게 만든다.
@@ -2238,7 +2245,7 @@ def apply_split(
     ---------
     1) 1차 split : df → train vs holdout (holdout 비율 = ``test_size``)
     2) 2차 split : holdout → val vs test (50:50 → 각각 전체의 ``test_size``/2)
-    3) train 으로만 apply() 호출(fit) → val·test 둘 다 _transform_only.
+    3) train 으로만 apply() 호출(fit) → val·test 둘 다 transform_only.
 
     Parameters
     ----------
@@ -2254,13 +2261,13 @@ def apply_split(
     stratify : array-like or None
         명시 안 하면 target 컬럼이 분류 타입(고유값 ≤ 50)일 때 자동 stratify.
 
-    Returns
+    Returns:
     -------
     (df_train_proc, df_val_proc, df_test_proc, new_state)
         - df_train_proc / df_val_proc / df_test_proc : 전처리된 train·val·test DataFrame
         - new_state : preprocess_artifacts + leakage_safe_split 메타가 적립된 state
 
-    Notes
+    Notes:
     -----
     하위호환(폴백): holdout 표본이 2분할 불가능할 만큼 작거나(<2행) 1차 split
     자체가 실패하면 test 를 빈 DataFrame 으로 두고 사실상 train/val 2분할로
@@ -2334,9 +2341,9 @@ def apply_split(
     artifacts = extras.get("preprocess_artifacts", {}) or {}
 
     # 5) val·test 에 transform-only 적용 (둘 다 fit 안 함 — test 봉인)
-    df_val_proc = _transform_only(df_val, plan_steps, artifacts, state_after_train)
+    df_val_proc = transform_only(df_val, plan_steps, artifacts, state_after_train)
     if len(df_test) > 0:
-        df_test_proc = _transform_only(df_test, plan_steps, artifacts, state_after_train)
+        df_test_proc = transform_only(df_test, plan_steps, artifacts, state_after_train)
     else:
         # 빈 test 폴백: 컬럼 정합을 위해 val 의 0행 슬라이스를 사용.
         df_test_proc = df_val_proc.iloc[0:0].copy()
@@ -2360,7 +2367,7 @@ def apply_split(
     return df_train_proc, df_val_proc, df_test_proc, new_state
 
 
-def _transform_only(
+def transform_only(
     df: Any,
     plan_steps: list[dict[str, Any]],
     artifacts: dict[str, Any],
@@ -2636,17 +2643,17 @@ def fit_transform_train_val(
     """raw train/val 을 받아 train 으로만 fit(apply) → val 은 transform-only.
 
     evaluator 의 누수 없는 CV(폴드마다 raw 에서 재전처리)가 재사용한다. apply() 와
-    _transform_only() 를 그대로 묶은 thin wrapper 라 동작은 apply_split 의 train/val
+    transform_only() 를 그대로 묶은 thin wrapper 라 동작은 apply_split 의 train/val
     단계와 동일(누수 없음). 컬럼 스키마는 train 기준으로 정합화한다.
 
-    Returns
+    Returns:
     -------
     (df_train_proc, df_val_proc)
     """
     df_train_proc, state_after = apply(df_train_raw, plan_steps, state)
     extras = (getattr(state_after, "category_extras", None) or {}).get("tabular", {}) or {}
     artifacts = extras.get("preprocess_artifacts", {}) or {}
-    df_val_proc = _transform_only(df_val_raw, plan_steps, artifacts, state_after)
+    df_val_proc = transform_only(df_val_raw, plan_steps, artifacts, state_after)
     if list(df_val_proc.columns) != list(df_train_proc.columns):
         df_val_proc = df_val_proc.reindex(columns=list(df_train_proc.columns), fill_value=0)
     return df_train_proc, df_val_proc

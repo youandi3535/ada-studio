@@ -1,13 +1,13 @@
-"""agents.report_architect — ReportArchitectAgent (Phase 2 통합 노드).
+"""agents.report_architect — ReportArchitectAgent.
 
 G6 진입 전 호출돼 `state.report_plan` 을 채운다.
 
 흐름:
     1. outputs/context/builder.build_report_context(state) → ReportContext (dataclass)
-    2. Skeleton 선정 — outputs.architect.architect.pick_skeleton(ctx) 호출
+    2. Skeleton 선정 — outputs.architect.plan_builder.pick_skeleton(ctx) 호출
        — 카테고리별 라우팅 (현재 ML Pitch 만, 추가 시 pick_skeleton 분기 확장)
        — ALLOWED_SKELETONS 2개 이상일 때만 LLM 으로 override 시도
-    3. outputs/architect.architect.build_plan(ctx, skeleton_override=...) → ReportPlan
+    3. outputs/architect.plan_builder.build_plan(ctx, skeleton_override=...) → ReportPlan
     4. state.report_plan = plan.to_dict() 저장
     5. next_agent="gate_outputs"
 
@@ -73,8 +73,8 @@ class ReportArchitectAgent(BaseAgent):
 
             # 2) Skeleton 선정 — 휴리스틱 (단일 Skeleton 이면 LLM 스킵)
             try:
-                from outputs.architect.architect import pick_skeleton
                 from outputs.architect.audience_adapter import audience_profile
+                from outputs.architect.plan_builder import pick_skeleton
 
                 profile = audience_profile(ctx.meta.audience or "analyst")
                 heuristic = pick_skeleton(ctx, profile)
@@ -96,7 +96,7 @@ class ReportArchitectAgent(BaseAgent):
 
             # 3) ReportPlan 빌드
             try:
-                from outputs.architect.architect import build_plan
+                from outputs.architect.plan_builder import build_plan
 
                 plan = build_plan(
                     ctx,

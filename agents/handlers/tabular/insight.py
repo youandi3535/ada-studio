@@ -1,11 +1,7 @@
 """agents.handlers.tabular.insight — 정형 인사이트.
 
-Day 11 — SYSTEM_PROMPT 풀 보강:
-    오늘 추가한 모든 메타데이터(model_scores, optimal_threshold, per-class F1,
-    id-like/leakage 경고, mutual_info, 잔차, 다중 지표)를 LLM 이 산출물에
-    인용할 수 있도록 prompt_payload 와 SYSTEM_PROMPT 를 보강.
-
-    "코드는 만들었는데 사용자 보고서엔 안 나타나는" 갭을 닫는 작업.
+LLM 이 보고서에 인용할 값(모델 점수, 권장 임계값, 클래스별 F1, 식별자·누수 경고,
+상호정보량, 잔차, 다중 지표)을 prompt_payload 로 모으고, 인용 규칙은 SYSTEM_PROMPT 에 둔다.
 """
 
 from __future__ import annotations
@@ -63,7 +59,7 @@ def _safe_get(obj: Any, *keys: str, default: Any = None) -> Any:
 def prompt_payload(state: Any) -> dict[str, Any]:
     """LLM 이 인용할 모든 메타데이터를 한 dict 에 노출.
 
-    Day 11 — 오늘 작업으로 추가된 메타데이터:
+    payload 에 넣는 메타데이터:
       - cv_stats / baseline_cv_stats          (CV 통계)
       - improvement_over_baseline + lift_significant + baseline_used  (베이스라인 격차)
       - model_scores                          (selector 신호 점수 매트릭스)
@@ -84,7 +80,7 @@ def prompt_payload(state: Any) -> dict[str, Any]:
     best_model = state.best_model or {}
     best_metrics = best_model.get("metrics") or {}
 
-    # Day 11++ — SHAP top features. state.explanations (dispatcher 가 채워야 정식)
+    # SHAP top features. state.explanations (dispatcher 가 채워야 정식)
     # 가 비어있으면 category_extras["tabular"]["shap"] 캐시 fallback (output_extras
     # 가 SHAP 계산해 저장한 결과). 미연결 환경에서도 insight 가 실제 SHAP 인용.
     shap_top = _safe_get(state.explanations, "shap_top_features")
@@ -97,48 +93,37 @@ def prompt_payload(state: Any) -> dict[str, Any]:
         "user_intent": state.user_intent,
         "best_model": best_model,
         "shap_top": shap_top,
-
         # 평가 결과 + 다중 지표
         "eval_result": eval_result,
         "metrics_full": best_metrics,  # MCC/PR AUC/Brier/log_loss/per-class F1 등 다 포함
-
         # 베이스라인 격차 + 유의성
         "improvement_over_baseline": eval_result.get("improvement_over_baseline") or {},
         "baseline_used": eval_result.get("baseline_used") or {},
-
         # CV 통계
         "cv_stats": eval_result.get("cv_stats") or {},
         "baseline_cv_stats": eval_result.get("baseline_cv_stats") or {},
-
         # selector 신호 점수
         "model_scores": cat_extras.get("g4_visible_top3") or [],  # G4 UI 에 노출된 top3
-
         # EDA 보강 메타데이터
         "id_like_columns": data_profile.get("id_like_columns") or [],
         "target_leakage_suspects": data_profile.get("target_leakage_suspects") or [],
         "mutual_info_top": data_profile.get("mutual_info_top") or {},
-
         # 임계값 자동 탐색
         "optimal_threshold": best_metrics.get("val_optimal_threshold"),
         "f1_at_optimal_threshold": best_metrics.get("val_f1_at_optimal_threshold"),
-
         # 데이터 특성
         "class_imbalance_ratio": data_profile.get("class_imbalance_ratio"),
         "n_rows": data_profile.get("rows"),
-
         # 누수 가드 사용 여부
         "leakage_safe_split_used": bool(cat_extras.get("leakage_safe_split")),
-
-        # Day 11+ — archetype 인용
-        # selector·proposer 와 동일한 ground truth 를 insight 도 인용 → 일관성 보장.
+        # archetype 인용
+        # selector 와 동일한 ground truth 를 insight 도 인용 → 일관성 보장.
         "archetype": data_profile.get("archetype") or {},
-
-        # Day 11++ — 확률 캘리브레이션 결과 (ECE before/after, method).
+        # 확률 캘리브레이션 결과 (ECE before/after, method).
         # output_extras.calibrate() 가 category_extras 에 저장. LLM 이 인용해
         # "확률 80% 가 진짜 80% 의미인가" 에 답할 수 있게 함.
         "calibration": cat_extras.get("calibration") or {},
-
-        # Day 11++ — Cost-sensitive 임계치 4 전략 결과.
+        # Cost-sensitive 임계치 4 전략 결과.
         # cost_matrix 입력 시 expected_cost 정식 계산. 권고 전략 + 비교표.
         "threshold_strategies": cat_extras.get("threshold_strategies") or {},
     }
@@ -151,7 +136,7 @@ def _archetype_insight_line(archetype: dict[str, Any]) -> str | None:
     confidence 0.5~0.8 → 추정 톤 ("가능성", "의심")
     confidence ≥ 0.8  → 단정 톤
 
-    Day 11++ — 정적 메시지 cliff 제거 + 실제 signals 인용으로 투명성 확보.
+    정적 메시지 cliff 제거 + 실제 signals 인용으로 투명성 확보.
     """
     primary = archetype.get("primary")
     if not primary or primary == "clean_balanced":
@@ -166,10 +151,7 @@ def _archetype_insight_line(archetype: dict[str, Any]) -> str | None:
         cols = signals.get("leakage_columns") or []
         col_str = ", ".join(f"'{c}'" for c in cols[:2]) if cols else "일부 컬럼"
         verb = "보일 가능성이 있어" if weak else "보여"
-        return (
-            f"{col_str} 가 타겟과 매우 강한 상관을 {verb} 누수 의심으로 "
-            f"보수적 모델을 우선 추천했습니다."
-        )
+        return f"{col_str} 가 타겟과 매우 강한 상관을 {verb} 누수 의심으로 보수적 모델을 우선 추천했습니다."
 
     if primary == "extreme_imbalance":
         ratio = signals.get("imbalance_ratio")
@@ -184,66 +166,42 @@ def _archetype_insight_line(archetype: dict[str, Any]) -> str | None:
         r = signals.get("feature_to_row_ratio")
         r_str = f"{r:.2f}" if r is not None else "≥0.5"
         verb = "근접해" if weak else "넘어"
-        return (
-            f"피처/행 비율 {r_str} 로 p≫n 영역에 {verb} "
-            f"정규화 선형 모델 위주로 추천했습니다."
-        )
+        return f"피처/행 비율 {r_str} 로 p≫n 영역에 {verb} 정규화 선형 모델 위주로 추천했습니다."
 
     if primary == "high_cardinality_heavy":
         n = signals.get("high_cardinality_count")
         n_str = f"{int(n)}개" if n is not None else "다수"
-        return (
-            f"고차원 범주형 컬럼 {n_str} 감지 — CatBoost·LightGBM 의 native "
-            f"범주 처리를 우선했습니다."
-        )
+        return f"고차원 범주형 컬럼 {n_str} 감지 — CatBoost·LightGBM 의 native 범주 처리를 우선했습니다."
 
     if primary == "multicollinear_heavy":
         clusters = signals.get("corr_clusters")
         cond = signals.get("corr_condition_number")
         if clusters:
-            return (
-                f"수치형 피처 간 강한 상관 클러스터 {int(clusters)}개 감지 — "
-                f"VIF drop 적용을 권합니다."
-            )
+            return f"수치형 피처 간 강한 상관 클러스터 {int(clusters)}개 감지 — VIF drop 적용을 권합니다."
         if cond:
-            return (
-                f"상관 행렬 condition number {float(cond):.0f} — "
-                f"다중공선성 강해 VIF drop 적용을 권합니다."
-            )
+            return f"상관 행렬 condition number {float(cond):.0f} — 다중공선성 강해 VIF drop 적용을 권합니다."
         return "수치형 피처 간 강한 다중공선성이 있어 VIF 기반 컬럼 제거가 적용되었습니다."
 
     if primary == "id_overload":
         r = signals.get("id_like_ratio")
         r_str = f"{float(r):.0%}" if r is not None else "30% 이상"
-        return (
-            f"전체 컬럼의 {r_str} 가 식별자 추정 — "
-            f"학습 피처 구성 재검토를 권합니다."
-        )
+        return f"전체 컬럼의 {r_str} 가 식별자 추정 — 학습 피처 구성 재검토를 권합니다."
 
     if primary == "imbalanced_moderate":
         ratio = signals.get("imbalance_ratio")
         if ratio:
-            return (
-                f"클래스 비율 1:{int(ratio):,} — class weight 와 "
-                f"cost-sensitive 임계치 적용을 권합니다."
-            )
+            return f"클래스 비율 1:{int(ratio):,} — class weight 와 cost-sensitive 임계치 적용을 권합니다."
         return "클래스 불균형이 중간 수준이라 class weight 와 cost-sensitive 임계치 적용을 권합니다."
 
     if primary == "low_signal":
         mi = signals.get("max_mutual_info")
         mi_str = f"{float(mi):.3f}" if mi is not None else "< 0.05"
-        return (
-            f"피처-타겟 mutual information 최댓값 {mi_str} — "
-            f"추가 피처 엔지니어링 또는 비지도 접근이 효과적입니다."
-        )
+        return f"피처-타겟 mutual information 최댓값 {mi_str} — 추가 피처 엔지니어링 또는 비지도 접근이 효과적입니다."
 
     if primary == "regression_heteroscedastic":
         cv = signals.get("max_coefficient_of_variation")
         cv_str = f"(변동계수 {float(cv):.1f})" if cv is not None else ""
-        return (
-            f"수치형 변동성이 큼 {cv_str} — log 또는 yeo-johnson "
-            f"분포 변환을 권합니다."
-        ).replace("  ", " ").strip()
+        return (f"수치형 변동성이 큼 {cv_str} — log 또는 yeo-johnson 분포 변환을 권합니다.").replace("  ", " ").strip()
 
     return None
 
@@ -251,7 +209,7 @@ def _archetype_insight_line(archetype: dict[str, Any]) -> str | None:
 def fallback(state: Any) -> str:
     """LLM 실패 시 결정적 인사이트 텍스트 생성.
 
-    Day 11 — 신규 메타데이터 조건부 인용:
+    신규 메타데이터 조건부 인용:
       - cv_stats : "F1 0.83 ± 0.04" 형식
       - improvement_over_baseline + lift_significant : "Dummy 대비 +0.32 (유의)"
       - target_leakage_suspects : 경고 1문장
@@ -264,26 +222,20 @@ def fallback(state: Any) -> str:
     eval_result = state.eval_result or {}
     data_profile = state.data_profile or {}
 
-    parts: list[str] = [
-        f"본 분석은 {bm.get('model_name', '미정')} 모델이 가장 우수한 성능을 보였습니다."
-    ]
+    parts: list[str] = [f"본 분석은 {bm.get('model_name', '미정')} 모델이 가장 우수한 성능을 보였습니다."]
 
     # 0) archetype 1 문장 (clean_balanced 면 생략, confidence < 0.5 면 생략)
-    #    Day 11++ — 정적 메시지 대신 실제 signals 값을 인용 + confidence 톤 조절.
+    #    정적 메시지 대신 실제 signals 값을 인용 + confidence 톤 조절.
     archetype_line = _archetype_insight_line(data_profile.get("archetype") or {})
     if archetype_line:
         parts.append(archetype_line)
 
     # 0-2) 캘리브레이션 결과 인용 (적용됐고 의미있는 개선이면 1문장)
-    #    Day 11++ — predict_proba 가 진짜 확률에 가까운지 사용자에게 알림.
+    #    predict_proba 가 진짜 확률에 가까운지 사용자에게 알림.
     cat_key = "tabular" if str(getattr(state, "category", "")).startswith("tabular") else getattr(state, "category", "")
     cat_extras_local = (getattr(state, "category_extras", None) or {}).get(cat_key, {})
     cal = cat_extras_local.get("calibration") or {}
-    if (
-        cal.get("method")
-        and cal.get("ece_before") is not None
-        and cal.get("ece_after") is not None
-    ):
+    if cal.get("method") and cal.get("ece_before") is not None and cal.get("ece_after") is not None:
         eb = float(cal["ece_before"])
         ea = float(cal["ece_after"])
         if eb > 0.02:  # 보정 필요 영역
@@ -295,7 +247,7 @@ def fallback(state: Any) -> str:
             )
 
     # 0-3) Cost-sensitive 임계치 권고 (cost_matrix 있을 때만)
-    #    Day 11++ — FN/FP 비용 비대칭 시 expected_cost 최소화 임계치 안내.
+    #    FN/FP 비용 비대칭 시 expected_cost 최소화 임계치 안내.
     ts = cat_extras_local.get("threshold_strategies") or {}
     strategies = ts.get("strategies") or {}
     recommended_key = ts.get("recommended")
@@ -307,8 +259,10 @@ def fallback(state: Any) -> str:
         f1_max = strategies.get("f1_max") or {}
         f1_cost = f1_max.get("expected_cost")
         if (
-            rec_thr is not None and rec_cost is not None
-            and f1_cost is not None and f1_cost > 0
+            rec_thr is not None
+            and rec_cost is not None
+            and f1_cost is not None
+            and f1_cost > 0
             and recommended_key == "cost_min"
         ):
             savings_pct = (1 - rec_cost / f1_cost) * 100
@@ -324,10 +278,7 @@ def fallback(state: Any) -> str:
     cv_std = cv_stats.get("primary_std")
     cv_metric = cv_stats.get("primary_metric")
     if cv_mean is not None and cv_std is not None and cv_metric:
-        parts.append(
-            f"5-fold 교차검증 {cv_metric} 점수는 "
-            f"{float(cv_mean):.2f} ± {float(cv_std):.2f} 입니다."
-        )
+        parts.append(f"5-fold 교차검증 {cv_metric} 점수는 {float(cv_mean):.2f} ± {float(cv_std):.2f} 입니다.")
     else:
         f1 = metrics.get("val_f1")
         if f1 is not None:
@@ -354,7 +305,7 @@ def fallback(state: Any) -> str:
             f"{sign}{float(primary_lift):.2f} 향상되었습니다{sig_suffix}."
         )
 
-    # 3) Day 11 신규 — target leakage 경고 (가장 중요)
+    # 3) target leakage 경고 (가장 중요)
     leak = data_profile.get("target_leakage_suspects") or []
     if leak:
         first = leak[0]
@@ -363,22 +314,18 @@ def fallback(state: Any) -> str:
             f"{float(first.get('correlation', 0)):.2f} 로 데이터 누수가 의심되니 학습 제외를 검토하세요."
         )
 
-    # 4) Day 11 신규 — id-like 경고
+    # 4) id-like 경고
     id_like = data_profile.get("id_like_columns") or []
     if id_like:
-        parts.append(
-            f"식별자로 추정되는 컬럼({', '.join(id_like[:3])})은 학습에서 제외하는 것이 안전합니다."
-        )
+        parts.append(f"식별자로 추정되는 컬럼({', '.join(id_like[:3])})은 학습에서 제외하는 것이 안전합니다.")
 
-    # 5) Day 11 신규 — 분류 임계값 권장
+    # 5) 분류 임계값 권장
     opt_thr = metrics.get("val_optimal_threshold")
     opt_f1 = metrics.get("val_f1_at_optimal_threshold")
     if opt_thr is not None and opt_f1 is not None:
-        parts.append(
-            f"기본 임계값 0.5 대신 {float(opt_thr):.2f} 적용 시 F1이 {float(opt_f1):.2f} 까지 향상됩니다."
-        )
+        parts.append(f"기본 임계값 0.5 대신 {float(opt_thr):.2f} 적용 시 F1이 {float(opt_f1):.2f} 까지 향상됩니다.")
 
-    # 6) Day 11 신규 — multiclass per-class F1 약점
+    # 6) multiclass per-class F1 약점
     per_class = metrics.get("val_f1_per_class")
     if isinstance(per_class, dict) and len(per_class) > 2:
         weak_class, weak_f1 = min(per_class.items(), key=lambda kv: kv[1])
@@ -387,12 +334,10 @@ def fallback(state: Any) -> str:
                 f"단 클래스 '{weak_class}' F1이 {float(weak_f1):.2f} 로 약하니 추가 데이터/리샘플링을 고려하세요."
             )
 
-    # 7) Day 11 신규 — 회귀 잔차 편향
+    # 7) 회귀 잔차 편향
     resid_mean = metrics.get("val_residual_mean")
     if resid_mean is not None and abs(float(resid_mean)) > 0.1:
-        parts.append(
-            f"잔차 평균이 {float(resid_mean):.2f} 로 예측에 체계적 편향이 의심됩니다."
-        )
+        parts.append(f"잔차 평균이 {float(resid_mean):.2f} 로 예측에 체계적 편향이 의심됩니다.")
 
     parts.append("실무에서는 본 모델 예측 결과를 의사결정 보조 자료로 활용 권장합니다.")
     return " ".join(parts)

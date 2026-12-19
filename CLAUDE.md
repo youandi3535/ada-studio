@@ -20,7 +20,7 @@
 - 분석: 정형 머신러닝(`tabular_ml`) 하나.
 - 산출물: PPT(`OUT-01`) 하나.
 - 뼈대: LangGraph 파이프라인(`orchestrator/`) + 이를 감싸는 하네스(자기학습 기억 `ada/memory/`, 실패 기록 `ada/failures/`, 주기 관리 `worker-guardian`).
-- 실행: 두 사람 모두 localhost 에서 Docker 로 실행 (README '로컬 실행').
+- 실행은 HJ 컴퓨터에서 도커로, NY는 도커 없이 코드 수정과 시험만 (README '로컬 실행').
 
 ## 2. 역할별 수정 허용 영역
 
@@ -88,12 +88,14 @@ git checkout -b feat/{역할}-{주제}
 - 영역만 검사한다:
   ```bash
   ruff check agents/handlers/tabular/
+  ruff format agents/handlers/tabular/
   pytest tests/handlers/tabular/ -q
   ```
 
 ### 5-3. 끝 (push 전)
 ```bash
 ruff check <바꾼 경로>
+ruff format --check <바꾼 경로>
 pytest tests/ -q
 git push origin feat/{역할}-{주제}
 ```
@@ -120,6 +122,7 @@ git push origin feat/{역할}-{주제}
 
 ### 7-2. 새 파일
 - 새 파일은 자기 영역 안에만 만든다. 위치가 애매하면 사용자에게 묻는다.
+- 이름은 `docs/CONVENTIONS.md` 1절을 따른다 (하는 일이 바로 보이게, 번호 금지, `agent` 는 진짜 에이전트에만).
 
 ### 7-3. 의존성
 - `pip install` 하면서 `requirements/*.txt` 에 자동으로 추가하지 않는다.
@@ -140,6 +143,7 @@ git push origin feat/{역할}-{주제}
 
 - `README.md` — 프로젝트 개요와 로컬 실행
 - `AGENTS.md` — 규칙 목록
+- `docs/CONVENTIONS.md` — 이름·모양 규칙, 바꾸지 않는 이름
 - `.github/CODEOWNERS` — 영역 지정
 - `pyproject.toml` — ruff 설정
 - `.pre-commit-config.yaml` — 커밋 시점 검사

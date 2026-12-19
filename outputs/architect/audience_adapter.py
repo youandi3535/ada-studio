@@ -1,4 +1,4 @@
-"""outputs.architect.audience_adapter — 청중 자동 추정 (Phase 2).
+"""outputs.architect.audience_adapter — 청중 자동 추정.
 
 청중 4 등급 자동 추정:
     c_level / manager / analyst / external_client

@@ -1,4 +1,4 @@
-"""agents.explainability — ExplainabilityAgent (Day11).
+"""agents.explainability — ExplainabilityAgent.
 
 SHAP 기반 설명가능성.
 SHAP 층화 샘플링(R-501) — 큰 데이터에서 stratified sample 1000 row.
@@ -42,18 +42,18 @@ class ExplainabilityAgent(BaseAgent):
             # G5 SHAP 상위 피처 자연어 인사이트 publish.
             # G2 의 eda_insights 패턴 — "SHAP 상위 피처: 'Age' (importance 0.32)" 형식.
             try:
-                _g5_shap_insights: list[str] = []
+                shap_insights: list[str] = []
                 top = artifacts.get("shap_top_features") or []
                 # self-healing 서사: 1차 실패 → 자동 진단·복구 결과를 함께 보고.
                 _rec = artifacts.get("shap_recovery") or {}
                 if isinstance(top, list) and top:
                     if _rec.get("recovered"):
-                        _g5_shap_insights.append(
+                        shap_insights.append(
                             f"SHAP 1차 실패 → 모델 아티팩트 자동 복구 후 재계산 성공 "
                             f"(근본원인: {_rec.get('root_cause', '경로 불일치')})"
                         )
                     elif _rec.get("surrogate"):
-                        _g5_shap_insights.append(
+                        shap_insights.append(
                             f"SHAP 1차 실패 → 원본 아티팩트 누락으로 동일 설정"
                             f"({_rec.get('surrogate_model', '모델')}) 재학습 surrogate 로 SHAP 산출 성공"
                         )
@@ -61,19 +61,19 @@ class ExplainabilityAgent(BaseAgent):
                         fn = str(ent.get("feature", "?"))
                         imp = ent.get("importance", 0)
                         try:
-                            _g5_shap_insights.append(f"SHAP 상위 피처: '{fn}' (importance {float(imp):.3f})")
+                            shap_insights.append(f"SHAP 상위 피처: '{fn}' (importance {float(imp):.3f})")
                         except (TypeError, ValueError):
-                            _g5_shap_insights.append(f"SHAP 상위 피처: '{fn}' (importance {imp})")
+                            shap_insights.append(f"SHAP 상위 피처: '{fn}' (importance {imp})")
                 elif artifacts.get("shap_error"):
-                    _g5_shap_insights.append(
+                    shap_insights.append(
                         f"SHAP 계산 실패(1차 실패 후 자동 재조사·복구 시도 완료): {str(artifacts['shap_error'])[:150]}"
                     )
                     if _rec.get("root_cause"):
-                        _g5_shap_insights.append(f"근본원인 진단: {_rec.get('root_cause')}")
+                        shap_insights.append(f"근본원인 진단: {_rec.get('root_cause')}")
                 # 윤색은 단순 작업이라 Ollama+백그라운드로 (토큰 절약 + critical path 제거).
                 #   SHAP 계산 자체는 코드(_shap)가 수행, 윤색은 상위 피처에 해석 한 문장 붙이는 보조라 품질 무영향.
                 self._spawn_insight_polish(
-                    list(_g5_shap_insights),
+                    list(shap_insights),
                     backend="ollama",
                     context="G5 설명가능성(SHAP)",
                     job_id=state.job_id,
@@ -84,7 +84,7 @@ class ExplainabilityAgent(BaseAgent):
                     {
                         "g5_phase": "explainability_done",
                         "g5_status": "설명가능성 분석 완료 — 인사이트 생성 단계로 이동",
-                        "g5_shap_insights": _g5_shap_insights,
+                        "g5_shap_insights": shap_insights,
                     },
                 )
             except Exception as e:  # noqa: BLE001
@@ -189,7 +189,7 @@ class ExplainabilityAgent(BaseAgent):
         # ── 2) 데이터 로드 — 학습과 동일한 전처리 데이터 우선(피처공간 일치의 핵심) ──
         df = None
         try:
-            from agents.handlers.common.shared import load_dataframe_from_state
+            from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
             df = load_dataframe_from_state(state)
         except Exception as e:  # noqa: BLE001

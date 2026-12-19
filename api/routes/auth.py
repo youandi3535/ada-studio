@@ -1,4 +1,4 @@
-"""api.routes.auth — 로그인 / 토큰 발급 + 현재 사용자 조회 (Day17 + Day18)."""
+"""api.routes.auth — 로그인 / 토큰 발급 + 현재 사용자 조회."""
 
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ async def register(req: LoginRequest, db: AsyncSession = Depends(get_db)) -> Log
     )
 
 
-# ----- 현재 사용자 (Day 18 — 사이드바 표시용) -----
+# ----- 현재 사용자 -----
 class MeResponse(BaseModel):
     user_id: str
     email: str
@@ -128,7 +128,6 @@ async def me(
     3) User 테이블 조회 → 비활성/삭제 사용자는 401
     4) 응답 직렬화 (password_hash 등 민감정보 제외)
     """
-
     token = _extract_bearer(authorization)
     try:
         payload = decode_token(token)
@@ -158,7 +157,7 @@ async def me(
 
 
 # =============================================================================
-# 구글 OAuth 로그인 (v1) — STEP 5
+# 구글 OAuth 로그인
 #
 # 흐름 (OIDC Authorization Code):
 #   GET /auth/google           → state 발급 + 구글 동의화면으로 리다이렉트
@@ -196,8 +195,13 @@ async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
     except OAuthError as e:  # state 불일치·교환 실패 등
         _log.warning("google_oauth_error", error=str(e))
         await log_event(
-            db, event_type="login", action="google_oauth", result="failure",
-            ip_address=ip, user_agent=ua, details={"reason": "oauth_error"},
+            db,
+            event_type="login",
+            action="google_oauth",
+            result="failure",
+            ip_address=ip,
+            user_agent=ua,
+            details={"reason": "oauth_error"},
         )
         return _front_redirect(auth_error="google_oauth_failed")
 
@@ -250,9 +254,14 @@ async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
     # 5) 비활성 계정 차단
     if user is None or not user.is_active:
         await log_event(
-            db, event_type="login", action="google_oauth", result="blocked",
+            db,
+            event_type="login",
+            action="google_oauth",
+            result="blocked",
             actor_user_id=str(user.id) if user else None,
-            ip_address=ip, user_agent=ua, details={"reason": "inactive"},
+            ip_address=ip,
+            user_agent=ua,
+            details={"reason": "inactive"},
         )
         return _front_redirect(auth_error="account_inactive")
 
@@ -260,9 +269,15 @@ async def google_callback(request: Request, db: AsyncSession = Depends(get_db)):
     user.last_login_at = datetime.utcnow()
     role = user.role or "analyst"
     await log_event(
-        db, event_type="login", action="google_oauth", result="success",
-        actor_user_id=str(user.id), actor_role=role,
-        ip_address=ip, user_agent=ua, details={"provider": "google"},
+        db,
+        event_type="login",
+        action="google_oauth",
+        result="success",
+        actor_user_id=str(user.id),
+        actor_role=role,
+        ip_address=ip,
+        user_agent=ua,
+        details={"provider": "google"},
     )
     access = create_access_token(sub=str(user.id), role=role)
     return _front_redirect(token=access, role=role, email=user.email)

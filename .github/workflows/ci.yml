@@ -63,13 +63,16 @@ jobs:
           # 해당 테스트는 importorskip / require_* fixture 로 자동 skip 된다.
           # smoke test 용 최소 데이터 라이브러리 (worker.txt 전체는 torch 때문에 무거움)
           pip install pandas==2.2.2 numpy==1.26.4 scikit-learn==1.5.0
-          # prometheus_client: api.txt 에 포함되나 명시적 핀 (Day01 metrics 테스트)
+          # prometheus_client: api.txt 에 포함되나 명시적 핀 (metrics 테스트)
           pip install prometheus-client==0.20.0
           # ruff 는 pyproject [tool.ruff] required-version (>=0.15.0) 과 핀 일치
           pip install ruff==0.15.15 pytest pytest-asyncio pytest-cov
 
       - name: Lint (ruff)
         run: ruff check .
+
+      - name: Format (ruff)
+        run: ruff format --check .
 
       - name: Test (pytest)
         env:

@@ -1,4 +1,4 @@
-"""agents.preprocessing_choice — PreprocessingChoiceAgent (Day10 미니 게이트).
+"""agents.preprocessing_choice — PreprocessingChoiceAgent.
 
 자동 결정 신뢰도 낮을 때만 활성. needs_review 단계가 1개 이상이면 게이트로.
 """

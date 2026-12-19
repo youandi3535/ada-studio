@@ -1,4 +1,4 @@
-"""ada.db.models — SQLAlchemy ORM 모델 (Day02 v2 — 24 테이블).
+"""ada.db.models — SQLAlchemy ORM 모델.
 
 v1 10 + v2 14 = 24 테이블 매핑.
 - pgvector 컬럼은 ``pgvector.sqlalchemy.Vector(768)`` 사용.
@@ -31,10 +31,10 @@ from sqlalchemy.orm import relationship
 try:  # pgvector — 시작 시점에 없을 수 있음
     from pgvector.sqlalchemy import Vector
 except Exception:  # pragma: no cover
-    from sqlalchemy import LargeBinary as _LB
+    from sqlalchemy import LargeBinary as _LargeBinary
 
-    def Vector(dim: int):  # type: ignore[override]
-        return _LB()
+    def Vector(dim: int):  # type: ignore[override]  # noqa: N802 — pgvector 클래스와 같은 이름
+        return _LargeBinary()
 
 
 from ada.db.session import Base
@@ -63,16 +63,14 @@ class User(Base):
 
 
 class OAuthAccount(Base):
-    """소셜 로그인 연동 (1 user : N provider). v1=google. (migration 0005)
+    """소셜 로그인 연동 (1 user : N provider). v1=google, migration 0005.
 
     인증은 구글에 위임하고 우리는 구글 sub(provider_account_id)만 보관한다.
     비밀번호는 저장하지 않는다 — 구글 전용 사용자는 users.password_hash 가 NULL.
     """
 
     __tablename__ = "oauth_accounts"
-    __table_args__ = (
-        UniqueConstraint("provider", "provider_account_id", name="uq_oauth_provider_account"),
-    )
+    __table_args__ = (UniqueConstraint("provider", "provider_account_id", name="uq_oauth_provider_account"),)
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(
@@ -171,7 +169,7 @@ class Model(Base):
     minio_path = Column(String(1024))
     mlflow_run_id = Column(String(64))
     is_best = Column(Boolean, default=False)
-    # 보안: SHA256 모델 무결성 (Day08 R-704)
+    # 보안: SHA256 모델 무결성 (R-704)
     model_sha256 = Column(String(64))
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
 
@@ -215,7 +213,7 @@ class FailureLog(Base):
     error_kb_id = Column(UUID(as_uuid=True), ForeignKey("error_kb.id"))
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
 
-    # ADR-006 Phase 2-F (migration 0004):
+    # migration 0004 에서 추가:
     # PII 보호 + 디버깅용 — 원본 에러는 AES-GCM 으로 raw_error_encrypted 에 저장,
     # 평문 컬럼 (error_message / stack_trace) 에는 redactor 통과한 것만 들어감.
     raw_error_encrypted = Column(LargeBinary)  # AES-GCM 암호화 원본 (KMS 키 분리)
@@ -431,7 +429,7 @@ class PendingPatch(Base):
     patch_diff = Column(Text)
     test_plan = Column(Text)
     confidence = Column(Float)
-    # Day25 정비 — 신규 값 2종 추가 문서화 (CheckConstraint 는 미설정, String(16) 한도 내).
+    # 신규 값 2종 (CheckConstraint 는 미설정, String(16) 한도 내).
     # pending       — 사람 검토 대기 (Tier 1 SelfLearningKB 비신뢰 소스 재사용 등)
     # approved      — 사람 검토 완료, apply-worker 적용 대기 (Tier 1 신뢰 소스 재사용 포함)
     # rejected      — 사람 검토 거부
@@ -506,7 +504,7 @@ class ModelArtifactCatalog(Base):
 
 
 # =============================================================================
-# ADR-006 Phase 2-F (migration 0004) — Auto Error Resolution audit
+# migration 0004 — Auto Error Resolution audit
 # =============================================================================
 
 
@@ -569,7 +567,7 @@ __all__ = [
     "GateDecisionMetric",
     "BackupCatalog",
     "ModelArtifactCatalog",
-    # ADR-006 Phase 2-F
+    # 오류 해결 기록 관계
     "PatchApplication",
     "CircuitBreakerEvent",
 ]

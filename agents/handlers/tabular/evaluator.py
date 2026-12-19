@@ -1,19 +1,17 @@
 """agents.handlers.tabular.evaluator — 정형 평가.
 
-기본 임계: tabular_ml val_f1>=0.65, val_accuracy>=0.70.
-
-Day 11 — 다음 3가지 보강:
+기본 임계는 아래 THRESHOLDS_BY_CAT. 함께 계산하는 것:
   1. 베이스라인 격차 (improvement_over_baseline) — "강모델이 더미보다 얼마나 나은가"
   2. CV 통계 (cv_stats) — best_model 의 fold 평균·표준편차 노출 (신뢰구간)
   3. 격차의 통계적 유의성 (lift_significant) — lift > 2 * baseline_cv_std 면 의미있음
 
-Day 12 — 봉인된 test holdout 으로 최종 판정 (누수 완전 차단):
+봉인된 test holdout 으로 최종 판정 (누수 완전 차단):
   - 기존: best_model.metrics(=val 점수)로 passed 판정 → 재시도(튜닝) 과정에서
     val 을 거듭 들여다보며 사실상 val 에 과적합될 수 있었음.
   - 변경: val 통과했거나 마지막 재시도일 때만, best_model 을 train+val 에 재적합한
     뒤 봉인된 test 로 1회 평가해 passed 를 판정. 재시도 중(미통과·여유 있음)에는
     test 를 보지 않고 val 로만 판정해 test 불가침을 보장.
-  - test 경계는 agents.training_executor._leakage_split_bounds 가 반환하는
+  - test 경계는 agents.training_executor.leakage_split_bounds 가 반환하는
     (n_tr, n_val) 로 읽는다. parquet 행 순서는 [train | val | test].
     (해당 심볼이 아직 없거나 메타가 없으면 None → val 기반 2분할 폴백.)
 
@@ -27,18 +25,18 @@ from __future__ import annotations
 
 from typing import Any
 
-# Day 11 — val_r2 임계 추가 (C4 해소). 회귀 task 에서 evaluator 게이트가
-# 공허 통과하던 문제를 해결. Day10 test_e2e.py 가 직접 assert 하던 보호 장치를
+# val_r2 임계 추가 (C4 해소). 회귀 task 에서 evaluator 게이트가
+# 공허 통과하던 문제를 해결. test_e2e.py 가 직접 assert 하던 보호 장치를
 # evaluator 본체로 흡수.
 THRESHOLDS_BY_CAT = {
     "tabular_ml": {"val_f1": 0.55, "val_r2": 0.30},
 }
 
-# Day 11 — improvement_over_baseline 계산에 사용할 metric 우선순위.
+# improvement_over_baseline 계산에 사용할 metric 우선순위.
 # 분류는 val_f1 우선, 회귀는 val_r2 우선.
 _BASELINE_COMPARE_METRICS = ("val_f1", "val_accuracy", "val_r2")
 
-# Day 11 — CV 평가 가드. 큰 데이터는 hold-out 으로 충분, CV 비용 폭주 방지.
+# CV 평가 가드. 큰 데이터는 hold-out 으로 충분, CV 비용 폭주 방지.
 _CV_MAX_ROWS = 50_000
 _CV_N_SPLITS = 5
 # 격차가 baseline_std 의 몇 배 이상이면 통계적으로 유의로 표시 (rule-of-thumb)
@@ -123,15 +121,15 @@ def _read_leakage_bounds(state: Any) -> tuple[int, int] | None:
       - train+val 슬라이스 : [: n_tr + n_val]
       - test 슬라이스       : [n_tr + n_val :]
 
-    _leakage_split_bounds 심볼이 아직 없거나(ImportError) 메타가 없으면 None →
+    leakage_split_bounds 심볼이 아직 없거나(ImportError) 메타가 없으면 None →
     호출측은 test 격리를 건너뛰고 기존 val 기반 동작으로 폴백한다 (하위호환).
     """
     try:
-        from agents.training_executor import _leakage_split_bounds  # type: ignore
+        from agents.training_executor import leakage_split_bounds  # type: ignore
     except Exception:
         return None
     try:
-        bounds = _leakage_split_bounds(state)
+        bounds = leakage_split_bounds(state)
     except Exception:
         return None
     if not bounds:
@@ -148,7 +146,7 @@ def _read_leakage_bounds(state: Any) -> tuple[int, int] | None:
 def _should_run_cv(state: Any) -> bool:
     """CV 가드 — 데이터 크면/DL/지원 안되면 skip.
 
-    Day 11 추가: state.trained_models 비어있으면 운영 흐름이 아닌
+    state.trained_models 비어있으면 운영 흐름이 아닌
     단위/단발 테스트 시나리오로 간주 → skip (CV 비용 0). 운영에선
     training_executor 가 항상 trained_models 채우므로 영향 없음.
     """
@@ -186,9 +184,9 @@ def _compute_cv_stats_leakage_safe(state: Any, model_name: str, params: dict) ->
         import numpy as np  # noqa: WPS433
         from sklearn.model_selection import KFold, StratifiedKFold
 
-        from agents.handlers.common.shared import load_dataframe_from_state
+        from agents.handlers.table_and_chart_io import load_dataframe_from_state
         from agents.handlers.tabular.preprocessor import fit_transform_train_val
-        from agents.training_executor import _split_xy
+        from agents.training_executor import split_xy
         from pipelines.factory import PipelineFactory
 
         target = getattr(state, "target_column", None)
@@ -218,8 +216,8 @@ def _compute_cv_stats_leakage_safe(state: Any, model_name: str, params: dict) ->
             df_tr = df_raw.iloc[tr_idx].reset_index(drop=True)
             df_va = df_raw.iloc[val_idx].reset_index(drop=True)
             df_tr_proc, df_va_proc = fit_transform_train_val(df_tr, df_va, plan, state)
-            x_tr, y_tr = _split_xy(df_tr_proc, target)
-            x_va, y_va = _split_xy(df_va_proc, target)
+            x_tr, y_tr = split_xy(df_tr_proc, target)
+            x_va, y_va = split_xy(df_va_proc, target)
             if x_tr is None or x_va is None or len(x_tr) == 0 or len(x_va) == 0:
                 return {}  # 비정상 → 폴백
             model = pipeline.train(x_tr, y_tr, model_name=model_name, params=params or {})
@@ -254,7 +252,7 @@ def _compute_cv_stats_leakage_safe(state: Any, model_name: str, params: dict) ->
 def _compute_cv_stats(state: Any, model_name: str, params: dict) -> dict[str, Any]:
     """주어진 모델을 CV 로 재평가 → fold 통계 반환.
 
-    Day 12: CV 데이터를 train+val(=[:n_tr+n_val]) 로 제한해 봉인된 test 가
+    CV 데이터를 train+val(=[:n_tr+n_val]) 로 제한해 봉인된 test 가
     CV 에도 새지 않도록 한다. 경계 메타가 없으면(폴백) 기존처럼 전체 사용.
 
     Fix 5 (2026-06-15): 누수 없는 폴드별 재전처리 CV 를 우선 시도하고, 실패/미지원 시
@@ -268,8 +266,8 @@ def _compute_cv_stats(state: Any, model_name: str, params: dict) -> dict[str, An
     if _ls:
         return _ls
     try:
-        from agents.handlers.common.shared import load_dataframe_from_state
-        from agents.training_executor import _split_xy
+        from agents.handlers.table_and_chart_io import load_dataframe_from_state
+        from agents.training_executor import split_xy
         from pipelines.factory import PipelineFactory
 
         df = load_dataframe_from_state(state)
@@ -282,7 +280,7 @@ def _compute_cv_stats(state: Any, model_name: str, params: dict) -> dict[str, An
             if 0 < n_trval <= len(df):
                 df = df.iloc[:n_trval]
 
-        X, y = _split_xy(df, state.target_column)
+        X, y = split_xy(df, state.target_column)
         if X is None or y is None or len(X) == 0:
             return {}
 
@@ -321,8 +319,8 @@ def _compute_test_metrics(state: Any, model_name: str, params: dict) -> dict[str
     if bounds is None:
         return {}
     try:
-        from agents.handlers.common.shared import load_dataframe_from_state
-        from agents.training_executor import _split_xy
+        from agents.handlers.table_and_chart_io import load_dataframe_from_state
+        from agents.training_executor import split_xy
         from pipelines.factory import PipelineFactory
 
         n_tr, n_val = bounds
@@ -339,8 +337,8 @@ def _compute_test_metrics(state: Any, model_name: str, params: dict) -> dict[str
         if len(df_test) == 0:
             return {}
 
-        X_fit, y_fit = _split_xy(df_fit, state.target_column)
-        X_test, y_test = _split_xy(df_test, state.target_column)
+        X_fit, y_fit = split_xy(df_fit, state.target_column)
+        X_test, y_test = split_xy(df_test, state.target_column)
         if X_fit is None or y_fit is None or len(X_fit) == 0:
             return {}
         if X_test is None or y_test is None or len(X_test) == 0:
@@ -505,12 +503,12 @@ def evaluate(state: Any) -> dict[str, Any]:
     # 적응형 임계 근거를 rationale 에 노출 (사용자에게 "왜 이 기준" 설명).
     rationale = f"{rationale} · 기준: {thr_desc}"
 
-    # Day 11 — baseline 대비 격차 계산. baseline 미학습/누락 시 빈 dict.
+    # baseline 대비 격차 계산. baseline 미학습/누락 시 빈 dict.
     # (격차는 학습 시 산출된 val 점수 기준으로 일관되게 계산 — baseline 도 val.)
     baseline = _find_baseline_metrics(state)
     improvement = _compute_improvement(metrics, baseline.get("metrics") or {})
 
-    # Day 11 — CV 통계 + 통계적 유의성.
+    # CV 통계 + 통계적 유의성.
     # best_model 과 baseline 둘 다 CV 재평가 (가드 통과 시). CV 는 train+val 한정.
     cv_stats: dict[str, Any] = {}
     baseline_cv_stats: dict[str, Any] = {}
@@ -547,7 +545,7 @@ def evaluate(state: Any) -> dict[str, Any]:
         #   resolve_thresholds() 가 데이터 종류(회귀/분류)·클래스 수·불균형비 등에 따라 동적으로 산출 →
         #   고정값이 아니라 데이터·카테고리 적응형. {"val_f1": 0.55} / {"val_roc_auc": 0.55} / {"val_r2": 0.30} 등.
         "thresholds": thr,
-        # Day 12 — 평가 근거·test 봉인 상태 노출.
+        # 평가 근거·test 봉인 상태 노출.
         "eval_basis": eval_basis,  # "test" | "val"
         "threshold_basis": thr_desc,  # 적응형 임계 근거(한국어)
         "test_held_out": test_held_out,  # True 면 이번 평가에서 test 미사용(봉인)

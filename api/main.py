@@ -1,6 +1,6 @@
-"""api/main.py — FastAPI 진입점 (Day06 본격 라우터 통합).
+"""api/main.py — FastAPI 진입점.
 
-Day13/Day17 에서 인증·rate-limit·SSE 추가.
+인증·rate-limit·SSE 포함.
 """
 
 from __future__ import annotations

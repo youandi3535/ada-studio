@@ -1,4 +1,4 @@
-"""agents.hyperparameter_tuner — HyperparameterTunerAgent (Day 6 본구현).
+"""agents.hyperparameter_tuner — HyperparameterTunerAgent.
 
 Optuna trial 별 실제 학습 + CV 호출 → best_params 산출.
 각 카테고리 selector 의 search space 를 그대로 사용. 결과는
@@ -30,7 +30,7 @@ def _resolve_task(category: str, y: Any) -> str:
 
 
 class HyperparameterTunerAgent(BaseAgent):
-    """trial 별 실제 학습 + CV — Day 6 본구현."""
+    """trial 별 실제 학습 + CV."""
 
     # KB warm-start map 을 HPO 초기값에 반영. rag_reader → env ADA_RAG_ENRICH=on 일 때만 활성.
     uses_db_session = True
@@ -82,7 +82,7 @@ class HyperparameterTunerAgent(BaseAgent):
                     "hpo_trials_per_model": self.n_trials,
                 },
             )
-            _g4_hpo_insights: list[str] = []
+            hpo_insights: list[str] = []
 
             # 모델별 튜닝 병렬 + 실시간 publish.
             #   각 Optuna study 는 독립(study_name 에 model_name 포함, TPESampler(seed=회차별))이라
@@ -128,17 +128,17 @@ class HyperparameterTunerAgent(BaseAgent):
                 try:
                     if best:
                         _p_pairs = [f"{k}={v}" for k, v in list(best.items())[:4]]
-                        _g4_hpo_insights.append(f"튜닝 결과: {model_name} → {', '.join(_p_pairs)}")
+                        hpo_insights.append(f"튜닝 결과: {model_name} → {', '.join(_p_pairs)}")
                     else:
-                        _g4_hpo_insights.append(f"튜닝 결과: {model_name} → 기본 파라미터 사용")
-                    _done = len(_g4_hpo_insights)
+                        hpo_insights.append(f"튜닝 결과: {model_name} → 기본 파라미터 사용")
+                    _done = len(hpo_insights)
                     _safe_publish_stage_partial(
                         state.job_id,
                         {
                             "g4_phase": "hpo_progress",
                             "g4_status": f"튜닝 완료 ({_done}/{n_models}) — {model_name}",
                             "hpo_done_count": _done,
-                            "g4_hpo_insights": list(_g4_hpo_insights),
+                            "g4_hpo_insights": list(hpo_insights),
                         },
                     )
                 except Exception:  # noqa: BLE001
@@ -153,7 +153,7 @@ class HyperparameterTunerAgent(BaseAgent):
             #   윤색 결과는 _dynamic_insights 가 job_id+key 로 직접 모달에 publish(교체)하며,
             #   미완분은 게이트 도달 직전 runner.drain_background_insights() 가 회수한다.
             self._spawn_insight_polish(
-                list(_g4_hpo_insights),
+                list(hpo_insights),
                 backend="ollama",
                 context="G4 하이퍼파라미터 튜닝",
                 job_id=state.job_id,
@@ -177,16 +177,16 @@ class HyperparameterTunerAgent(BaseAgent):
     async def _load_xy(self, state: PipelineState):
         """train+val 까지만 CV 사용 (test 격리). 메타 없으면 전체 폴백."""
         try:
-            from agents.handlers.common.shared import load_dataframe_from_state
+            from agents.handlers.table_and_chart_io import load_dataframe_from_state
             from agents.training_executor import (
-                _leakage_split_bounds,
-                _split_xy,
+                leakage_split_bounds,
+                split_xy,
             )
 
             df = load_dataframe_from_state(state)
             target_col = state.target_column
-            X, y = _split_xy(df, target_col)
-            bounds = _leakage_split_bounds(state)
+            X, y = split_xy(df, target_col)
+            bounds = leakage_split_bounds(state)
             if bounds is not None:
                 cut = bounds[0] + bounds[1]
                 if 0 < cut <= len(X):

@@ -1,4 +1,5 @@
 """페르소나 23종 자가 검증."""
+
 from __future__ import annotations
 
 

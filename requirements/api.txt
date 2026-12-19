@@ -12,15 +12,15 @@ uvicorn[standard]==0.29.0
 uvloop==0.19.0; sys_platform != "win32"   # Windows 미지원 — Linux/Mac 전용
 python-multipart==0.0.9
 aiofiles==23.2.1
-sse-starlette==2.1.0     # SSE (Day18 진행률)
-websockets==12.0         # WebSocket (Day18 대시보드)
+sse-starlette==2.1.0     # SSE (진행률)
+websockets==12.0         # WebSocket (대시보드)
 
 # DB
 sqlalchemy==2.0.30
 asyncpg==0.29.0
 psycopg2-binary==2.9.9   # alembic 동기 드라이버 (engine_from_config 필요)
 alembic==1.13.1
-pgvector==0.2.5          # pgvector Python 클라이언트 (Day19 RAG)
+pgvector==0.2.5          # pgvector Python 클라이언트 (RAG)
 
 # KB 벡터 검색 — torch(CPU) 는 requirements/torch-cpu.txt 로 분리하여
 # Dockerfile.api 가 먼저 설치한다. 여기에는 순수 PyPI 패키지만 남긴다.
@@ -29,14 +29,14 @@ sentence-transformers==2.7.0  # paraphrase-multilingual-mpnet-base-v2 (768dim) �
 
 # LLM
 anthropic==0.28.0        # Claude API
-langgraph==0.3.34        # 그래프 resume (Day04) — CompatMemorySaver 브릿지 사용
+langgraph==0.3.34        # 그래프 resume — CompatMemorySaver 브릿지 사용
 langgraph-checkpoint-postgres==2.0.21   # HITL 체크포인터 (CompatMemorySaver 로 우회)
 psycopg[binary]>=3.1                     # PostgresSaver(psycopg3) 드라이버
 langchain==0.2.3
 langchain-anthropic==0.1.13
 langsmith==0.1.147        # 트레이싱
 
-# 보안 (Day17)
+# 보안
 python-jose[cryptography]==3.3.0   # JWT
 passlib[bcrypt]==1.7.4              # 패스워드 해시
 itsdangerous==2.2.0                 # 서명된 쿠키

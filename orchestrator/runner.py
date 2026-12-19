@@ -146,6 +146,7 @@ GATE_WAIT_PROGRESS: dict[str, int] = {
 
 def agent_phase_progress(agent_key: str, phase: str) -> int:
     """phase 별 진행률 계산. phase ∈ {start, llm_start, llm_end, end}.
+
     LLM 호출이 없는 agent 도 start/end 만 publish 하면 자연스러운 두 시점 보고.
     """
     rng = AGENT_PHASE_MAP.get(agent_key)
@@ -162,7 +163,7 @@ def agent_phase_progress(agent_key: str, phase: str) -> int:
     return hi  # "end" 또는 알 수 없는 phase
 
 
-def _get_redis() -> Any:
+def get_redis() -> Any:
     import redis
 
     return redis.Redis.from_url(settings.redis_url)
@@ -207,7 +208,7 @@ async def _stage_avg_duration_sec(stage: str) -> int | None:
     그렇지 않으면 None — 호출자(``_stage_eta_now``)가 ``estimate_stage_eta`` 폴백을 사용.
     캐시: ``ada:stage_avg:{stage}`` (TTL 5분, Redis).
     """
-    r = _get_redis()
+    r = get_redis()
     cache_key = f"ada:stage_avg:{stage}"
     try:
         cached = r.get(cache_key)
@@ -341,7 +342,7 @@ def publish_stage_partial(job_id: str, partial: dict[str, Any]) -> None:
     if not job_id or not isinstance(partial, dict) or not partial:
         return
     try:
-        r = _get_redis()
+        r = get_redis()
         existing: dict[str, Any] = {}
         try:
             raw = r.get(f"ada:stage_partial:{job_id}")
@@ -383,7 +384,7 @@ def publish_progress(
         publish — 프론트는 이 값을 (현재시각 - eta_base_ts) 만큼 감소시켜 표시한다.
         None 이면 ETA 필드를 갱신하지 않는다(보간 publish).
     """
-    r = _get_redis()
+    r = get_redis()
     pct = progress if progress is not None else AGENT_PROGRESS_MAP.get(current_agent, 0)
     pct = max(0, min(100, int(pct)))
     payload: dict[str, Any] = {
@@ -405,9 +406,9 @@ def publish_progress(
     if error:
         # R-103 — PII 마스킹 후 영속화
         try:
-            from ada.core.logger import _pii_mask
+            from ada.core.logger import mask_pii
 
-            payload["error"] = _pii_mask(str(error))[:1000]
+            payload["error"] = mask_pii(str(error))[:1000]
         except Exception:  # noqa: BLE001
             payload["error"] = str(error)[:1000]
     body = json.dumps(payload)
@@ -442,7 +443,7 @@ async def _set_job_terminal(job_id: str, status: str, error: str | None = None) 
 
         from sqlalchemy import select
 
-        from ada.core.logger import _pii_mask
+        from ada.core.logger import mask_pii
         from ada.db.models import Job
         from ada.db.session import AsyncSessionLocal
 
@@ -452,7 +453,7 @@ async def _set_job_terminal(job_id: str, status: str, error: str | None = None) 
                 return
             job.status = status
             if error is not None:
-                job.error_message = _pii_mask(str(error))[:2000]
+                job.error_message = mask_pii(str(error))[:2000]
             await session.commit()
     except Exception as e:  # noqa: BLE001
         log.warning("set_job_terminal_failed", job_id=job_id, error=str(e))
@@ -595,7 +596,7 @@ def _get_file_meta(file_id: str | None) -> tuple[int | None, str | None]:
     """
     if not file_id:
         return None, None
-    r = _get_redis()
+    r = get_redis()
     ck = f"ada:file_meta:{file_id}"
     try:
         cached = r.get(ck)
@@ -708,12 +709,12 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
     async def _start() -> dict:
         # G1 baseline — DB 실측 평균 우선, 부족하면 file_size + 확장자 기반 baseline.
         # _invoke 와 동일 이벤트 루프에서 계산해야 DB 커넥션 풀이 루프 간에 어긋나지 않는다.
-        g1_eta = None
+        diagnosis_eta = None
         try:
-            g1_eta = await _stage_eta_now("G0", file_size_bytes=file_size)
+            diagnosis_eta = await _stage_eta_now("G0", file_size_bytes=file_size)
         except Exception as e:  # noqa: BLE001
             log.warning("g1_baseline_failed", error=str(e))
-        publish_progress(job_id, "data_diagnosis", "파이프라인 시작", progress=0, eta_sec=g1_eta)
+        publish_progress(job_id, "data_diagnosis", "파이프라인 시작", progress=0, eta_sec=diagnosis_eta)
         return await _invoke(job_id=job_id, state=state, resume=False)
 
     # 멈춤(hang) 안전망: soft time limit 초과 시 파이썬 예외(SoftTimeLimitExceeded)가
@@ -743,7 +744,7 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
 def resume_pipeline_task(self: Any, job_id: str, gate_response: dict) -> dict:
     """게이트 응답 후 재개. 동일 job 의 concurrent resume 를 Redis 락으로 차단."""
     lock_key = f"ada:resume_lock:{job_id}"
-    r = _get_redis()
+    r = get_redis()
     # NX=True: 락이 없을 때만 SET, ex=300: 5분 후 자동 해제
     acquired = r.set(lock_key, "1", nx=True, ex=300)
     if not acquired:
@@ -766,33 +767,33 @@ def ping() -> str:
 #   2단계 주제 선택 중 백그라운드 실행 → resume 시 eda_agent 노드가 캐시 재사용해
 #   _dynamic_insights(120~160초)를 스킵. 무거운 import 는 전부 함수 안(지연) — runner 모듈은 api 도 import 함.
 @celery_app.task(name="ada.g2.eda_prefetch")
-def g2_eda_prefetch_task(job_id: str) -> dict:
+def prefetch_eda_insights_task(job_id: str) -> dict:
     try:
-        return asyncio.run(_g2_eda_prefetch_async(job_id))
+        return asyncio.run(_prefetch_eda_insights(job_id))
     except Exception as e:  # noqa: BLE001
         log.warning("g2_eda_prefetch_task_failed", job_id=job_id, error=str(e))
         return {"status": "error"}
 
 
-async def _g2_eda_prefetch_async(job_id: str) -> dict:
+async def _prefetch_eda_insights(job_id: str) -> dict:
     import json as _json
 
     from ada.core.state import PipelineState
     from agents.eda_agent import (
         EDAAgent,
-        _eda_insights_cache_get,
-        _eda_insights_cache_set,
         compute_eda_rule_insights,
+        eda_insights_cache_get,
+        eda_insights_cache_set,
     )
-    from agents.handlers.common.shared import load_dataframe_from_state
+    from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
-    r = _get_redis()
+    r = get_redis()
     raw = r.get(f"ada:full_state:{job_id}")
     if not raw:
         return {"status": "no_state"}
     state = PipelineState(**_json.loads(raw))
     # 이미 캐시돼 있으면 skip
-    if _eda_insights_cache_get(state.job_id, state.category, state.target_column):
+    if eda_insights_cache_get(state.job_id, state.category, state.target_column):
         return {"status": "already_cached"}
     df = load_dataframe_from_state(state)
     insights = compute_eda_rule_insights(df, state.target_column)
@@ -801,7 +802,7 @@ async def _g2_eda_prefetch_async(job_id: str) -> dict:
     upgraded = await EDAAgent()._dynamic_insights(
         insights, backend="ollama", context=f"G2 EDA·{state.category}", job_id=None, key=None
     )
-    _eda_insights_cache_set(state.job_id, state.category, state.target_column, upgraded)
+    eda_insights_cache_set(state.job_id, state.category, state.target_column, upgraded)
     log.info("g2_eda_prefetch_done", job_id=job_id, n=len(upgraded))
     return {"status": "done", "n": len(upgraded)}
 
@@ -811,42 +812,42 @@ async def _g2_eda_prefetch_async(job_id: str) -> dict:
 #   가 캐시 히트 시 LLM·윤색(최대 165초)을 모두 스킵·즉시 표시(품질 보장·0 블록). G2 eda_prefetch 와
 #   동일 구조. 무거운 import 는 함수 안(지연) — runner 모듈은 api 도 import 함.
 @celery_app.task(name="ada.g3.pre_prefetch")
-def g3_pre_prefetch_task(job_id: str) -> dict:
+def prefetch_preprocessing_plan_task(job_id: str) -> dict:
     try:
-        return asyncio.run(_g3_pre_prefetch_async(job_id))
+        return asyncio.run(_prefetch_preprocessing_plan(job_id))
     except Exception as e:  # noqa: BLE001
         log.warning("g3_pre_prefetch_task_failed", job_id=job_id, error=str(e))
         return {"status": "error"}
 
 
-async def _g3_pre_prefetch_async(job_id: str) -> dict:
+async def _prefetch_preprocessing_plan(job_id: str) -> dict:
     import json as _json
 
     from ada.core.state import PipelineState
     from agents.preprocessing_strategist import (
         PreprocessingStrategistAgent,
-        _g3_pre_cache_get,
-        _g3_pre_cache_set,
-        _plan_to_insights,
+        plan_to_insights,
+        preprocessing_plan_cache_get,
+        preprocessing_plan_cache_set,
     )
 
-    r = _get_redis()
+    r = get_redis()
     raw = r.get(f"ada:full_state:{job_id}")
     if not raw:
         return {"status": "no_state"}
     state = PipelineState(**_json.loads(raw))
     # 이미 캐시돼 있으면 skip (중복 디스패치 방어)
-    if _g3_pre_cache_get(state.job_id, state.category, state.target_column):
+    if preprocessing_plan_cache_get(state.job_id, state.category, state.target_column):
         return {"status": "already_cached"}
     agent = PreprocessingStrategistAgent()
     plan, rationale, leakage_risks = await agent._generate_plan(state)
-    insights = _plan_to_insights(plan, state.data_profile or {})
+    insights = plan_to_insights(plan, state.data_profile or {})
     if not insights:
         return {"status": "no_insights"}
     upgraded = await agent._dynamic_insights(
         insights, backend="ollama", context="G3 전처리 전략", job_id=None, key=None
     )
-    _g3_pre_cache_set(
+    preprocessing_plan_cache_set(
         state.job_id,
         state.category,
         state.target_column,
@@ -880,7 +881,7 @@ def _save_gate_data(job_id: str, final_dict: dict) -> None:
     gr = final_dict.get("gate_responses") or {}
     gate_entry = gr.get(gate) or {}
     try:
-        r = _get_redis()
+        r = get_redis()
         # 1단계가 통과할 때 미리 저장한 g2_pending 보존.
         # 백그라운드 prefetch task 가 patch 한 값을 _save_gate_data 가 덮어쓰지 않도록 기존 값 읽음.
         _prev: dict = {}
@@ -1001,7 +1002,7 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
             _save_gate_data(job_id, final_dict)
             # 재개(resume)는 이 full_state 만 읽어 새로 실행한다 — 게이트 응답·후보(proposals)의 유일한 출처
             try:
-                _get_redis().set(
+                get_redis().set(
                     f"ada:full_state:{job_id}",
                     json.dumps(final_dict, ensure_ascii=False, default=str),
                     ex=86400,
@@ -1045,7 +1046,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         #   전에 비우면, 프론트가 running 을 보고 stale 가드를 풀 때 이미 진행률이 없어(=시간기반 0부터)
         #   래치되지 않는다. 아래 publish_progress 가 곧 현재 단계의 신선한 값으로 다시 채운다.
         try:
-            _r0 = _get_redis()
+            _r0 = get_redis()
             _r0.delete(f"ada:stage_partial:{job_id}")
             _r0.delete(f"ada:progress:{job_id}")
         except Exception:  # noqa: BLE001
@@ -1066,7 +1067,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         next_eta = None
         if next_stage:
             try:
-                _fs_raw = _get_redis().get(f"ada:full_state:{job_id}")
+                _fs_raw = get_redis().get(f"ada:full_state:{job_id}")
                 _fs = json.loads(_fs_raw) if _fs_raw else {}
                 _prof = (_fs.get("profile") or {}) if isinstance(_fs, dict) else {}
                 _shape = (_prof.get("shape") or {}) if isinstance(_prof, dict) else {}
@@ -1098,7 +1099,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
 
         # 재개 시 이전 실행의 stale progress·agent 를 덮어씀.
         # (예: G3 응답 후 재개 시 이전 97%·하이퍼파라미터 튜닝이 G4 로딩 화면에 잔존하는 버그 방지)
-        _NEXT_AGENT_AFTER_GATE: dict[str, str] = {
+        next_agent_after_gate: dict[str, str] = {
             "G1": "data_diagnosis",
             "G2": "eda_agent",
             "G3": "preprocessing_strategist",
@@ -1106,7 +1107,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             "G5": "eval_agent",
             "G6": "report_composer",
         }
-        _next_agent = _NEXT_AGENT_AFTER_GATE.get(gate_code, "data_diagnosis")
+        _next_agent = next_agent_after_gate.get(gate_code, "data_diagnosis")
         publish_progress(
             job_id,
             _next_agent,
@@ -1118,7 +1119,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         # full_state 를 Redis 에서 로드 — 재개 상태의 유일한 출처
         full_state_dict: dict = {}
         try:
-            _raw_fs = _get_redis().get(f"ada:full_state:{job_id}")
+            _raw_fs = get_redis().get(f"ada:full_state:{job_id}")
             if _raw_fs:
                 full_state_dict = json.loads(_raw_fs)
         except Exception:  # noqa: BLE001
@@ -1173,7 +1174,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
                 "next_agent": None,
             }
             try:
-                _rc = _get_redis()
+                _rc = get_redis()
                 _rc.delete(f"ada:gate_data:{job_id}")
                 # 재진행 시 제출 게이트 이후 단계가 쓰는 prefetch 캐시도 무효화한다.
                 #   캐시 키가 job_id 만이라(ada:g2_eda_ins / ada:g3_pre) 사용자 선택(방향·방법론) 변경을
@@ -1193,11 +1194,11 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         # _apply_choice 를 미리 적용 (fresh invocation 의 게이트 통과 시 중복 적용되지만 멱등)
         if _gate_cls:
             try:
-                from ada.core.state import PipelineState as _PS
+                from ada.core.state import PipelineState as _PipelineState
 
                 _base = {**full_state_dict, "gate_responses": new_responses}
-                _ps_fields = getattr(_PS, "model_fields", None) or _PS.__fields__
-                _temp = _PS(**{k: _base[k] for k in _ps_fields if k in _base})
+                _ps_fields = getattr(_PipelineState, "model_fields", None) or _PipelineState.__fields__
+                _temp = _PipelineState(**{k: _base[k] for k in _ps_fields if k in _base})
                 _applied = _gate_cls()._apply_choice(
                     _temp,
                     gate_response.get("choice", {}),
@@ -1273,7 +1274,6 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             final_dict = _final_to_dict(final)
             _passes -= 1
 
-
         # 백그라운드 인사이트 윤색(create_task) 회수. G4 등에서 각 agent 가
         # 윤색을 백그라운드로 던지고 전진했으므로, 게이트(G5) 도달 직전에 미완 윤색을
         # 모달에 마저 반영한다. pending 없으면 즉시 반환(no-op).
@@ -1314,7 +1314,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             await _set_job_terminal(job_id, "completed")
             # 완료 시 gate_data 갱신: gate 제거 + requested_outputs / best_model 보존
             try:
-                _r = _get_redis()
+                _r = get_redis()
                 _gd_raw = _r.get(f"ada:gate_data:{job_id}")
                 _gd: dict = json.loads(_gd_raw) if _gd_raw else {}
                 _gd.pop("gate", None)
@@ -1349,7 +1349,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             _save_gate_data(job_id, final_dict)
             # 다음 resume 를 위해 최신 full_state 저장 (stale 상태 덮어쓰기 방지)
             try:
-                _get_redis().set(
+                get_redis().set(
                     f"ada:full_state:{job_id}",
                     json.dumps(final_dict, ensure_ascii=False, default=str),
                     ex=86400,

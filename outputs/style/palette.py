@@ -1,4 +1,4 @@
-"""outputs.style.palette — 카테고리·의미 컬러 (Phase 4, Part 8-3).
+"""outputs.style.palette — 카테고리·의미 컬러.
 
 카테고리·의미 컬러의 단일 진실원.
 """

@@ -1,4 +1,4 @@
-"""agents.base — BaseAgent 추상 클래스 (Day03 §4).
+"""agents.base — BaseAgent 추상 클래스.
 
 R-003 모든 에이전트는 이 클래스를 상속한다.
 R-004 LLM 호출은 ``_call_llm()`` 헬퍼만 사용.
@@ -20,7 +20,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ada.core.breaker import get_breaker
+from ada.core.circuit_breaker import get_breaker
 from ada.core.config import settings
 from ada.core.logger import bind_context, get_logger, log_agent_run
 from ada.core.state import REPORT_CONTEXT_STAGES, PipelineState
@@ -50,20 +50,21 @@ def _mark_analysis_active(ttl: int = 300) -> None:
     (G2 분석방향 endpoint·G3 prefetch 등)이 플래그를 못 켜 guardian 워커가 양보하지 않고 경합 → 모델 swap →
     타임아웃 나던 갭이 생긴다. 모든 Ollama 진입점(_call_llm_ollama*)에서 set 하므로 worker·api 어느
     컨테이너가 모델을 쓰든 일관 적용된다. ttl 은 호출 간격보다 길게 둬(연속 호출이 갱신) 분석 중 만료를
-    막고, 분석 종료 후엔 ttl 경과 시 자동 해제(guardian 주기 작업 재개). 실패는 무시(분석 영향 0)."""
+    막고, 분석 종료 후엔 ttl 경과 시 자동 해제(guardian 주기 작업 재개). 실패는 무시(분석 영향 0).
+    """
     try:
-        from orchestrator.runner import _get_redis
+        from orchestrator.runner import get_redis
 
-        _get_redis().set("ada:analysis_active", "1", ex=ttl)
+        get_redis().set("ada:analysis_active", "1", ex=ttl)
     except Exception:  # noqa: BLE001
         pass
 
 
 # G1 단축 T — module-level stop 토큰 (Ollama 호출 공통).
 # γ streaming 호출에서도 동일 사용.
+# "```" 는 넣지 않는다 — gemma4 는 답을 "```json" 으로 시작할 때가 많아 첫 글자에서 멈추고 빈 답이 온다.
+#   펜스는 응답을 받은 뒤 _strip_md_fence 가 떼어 낸다.
 _OLLAMA_STOP_TOKENS: list[str] = [
-    "```",  # markdown fence
-    "\n```",
     "\n\n참고:",
     "\n\n설명:",
     "\n\nNote:",
@@ -157,7 +158,7 @@ class BaseAgent(abc.ABC):
         """진입점."""
 
     # ==============================================================
-    # Phase 1.2 — ReportContext 적립 표준 진입점
+    # ReportContext 적립 표준 진입점
     # --------------------------------------------------------------
     # 모든 에이전트는 자기 stage 에 contribute_to_context() 로 적립.
     # 13묶음 stage 키는 ada.core.state.REPORT_CONTEXT_STAGES 가 진실원.
@@ -228,7 +229,7 @@ class BaseAgent(abc.ABC):
 
         bind_context(job_id=state.job_id, agent_name=self.__class__.__name__)
         self._current_job_id = state.job_id
-        # Day 11 — per-agent KB 인용 카운터 리셋 (KP9 측정용)
+        # per-agent KB 인용 카운터 리셋
         reset_kb_citation_counter()
         self._run_payload_extra = {}  # 에이전트가 자기 run payload 에 보존할 키(예: best_params)
 
@@ -313,7 +314,7 @@ class BaseAgent(abc.ABC):
                 record_agent_run(self.__class__.__name__, duration_ms / 1000.0, err_type)
             except Exception:
                 pass
-            # Day 11 — per-agent KB 인용 횟수 (KP9 정확도)
+            # per-agent KB 인용 횟수
             kb_count = get_kb_citation_count()
             if self.session is not None:
                 # 주입 세션의 audit UPDATE 도 best-effort(분석 성공 우선).
@@ -370,7 +371,7 @@ class BaseAgent(abc.ABC):
         DB 미연결 환경(테스트·오프라인·일시 장애)에서 매 에이전트가 느린 연결을 반복하지 않도록
         1회 타임아웃 + 실패 시 쿨다운 회로차단기를 둔다(운영 워커는 항상 ms 내 성공 → 차단 안 됨).
         """
-        global _agent_run_audit_skip_until
+        global _agent_run_audit_skip_until  # noqa: PLW0603 — 프로세스 공용 쿨다운 시각
         if time.monotonic() < _agent_run_audit_skip_until:
             return  # 쿨다운 중 — 연결 불가 환경에서 반복 지연 방지
         try:
@@ -706,6 +707,7 @@ class BaseAgent(abc.ABC):
                 {"role": "user", "content": user_prompt},
             ],
             "stream": False,
+            "think": settings.ollama_think,
             # 모델을 30분 메모리 상주시켜 G1→G2→G3 간 재로드(콜드스타트) 방지.
             #   콜드스타트가 G2 재작성 타임아웃의 주원인 → 워밍 유지로 후속 호출 대폭 단축.
             "keep_alive": "30m",
@@ -837,6 +839,7 @@ class BaseAgent(abc.ABC):
                     {"role": "user", "content": user_prompt},
                 ],
                 "stream": True,
+                "think": settings.ollama_think,
                 # non-streaming 과 동일하게 모델 30분 상주(콜드스타트 방지).
                 #   _dynamic_insights 가 streaming 으로 전환되며 단계 간 재로드가 생기지 않게 유지.
                 "keep_alive": "30m",
@@ -993,8 +996,10 @@ class BaseAgent(abc.ABC):
         return self._parse_first_balanced_object(text)
 
     def _parse_json_object(self, text: str) -> dict[str, Any] | None:
-        """객체({...}) 응답만 받는 호출용. _parse_json 이 객체가 아닌 값(예: 안쪽 배열)을 내면
-        괄호 짝이 맞는 첫 {...} 블록을 다시 찾는다."""
+        """객체({...}) 응답만 받는 호출용.
+
+        _parse_json 이 객체가 아닌 값(예: 안쪽 배열)을 내면 괄호 짝이 맞는 첫 {...} 블록을 다시 찾는다.
+        """
         parsed = self._parse_json(text)
         if isinstance(parsed, dict):
             return parsed
@@ -1079,9 +1084,9 @@ class BaseAgent(abc.ABC):
             if status is not None and status_key:
                 payload[status_key] = status
             try:
-                from orchestrator.runner import publish_stage_partial as _psp
+                from orchestrator.runner import publish_stage_partial
 
-                _psp(job_id, payload)
+                publish_stage_partial(job_id, payload)
             except Exception:  # noqa: BLE001
                 pass
 

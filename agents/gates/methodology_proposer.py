@@ -89,11 +89,11 @@ _FALLBACK_DEFAULTS: dict[str, list[dict[str, Any]]] = {
 
 # C′-2: 방법론 후보 선계산 캐시 (prefetch ↔ 노드 공유).
 #   Redis Hash ada:g2_method:{job_id}, field = G2 선택 방향 제목, value = {status, category, proposals}.
-def _g2_method_cache_key(job_id: str) -> str:
+def _methodology_cache_key(job_id: str) -> str:
     return f"ada:g2_method:{job_id}"
 
 
-def _g2_method_cache_get(job_id, title, category):
+def methodology_cache_get(job_id, title, category):
     """선계산된 방법론 후보 조회. 방향 제목 + category 일치 시에만 반환(데이터 정합)."""
     if not job_id or not title:
         return None
@@ -105,7 +105,7 @@ def _g2_method_cache_get(job_id, title, category):
         from ada.core.config import settings
 
         r = _redis.Redis.from_url(settings.redis_url)
-        raw = r.hget(_g2_method_cache_key(job_id), title)
+        raw = r.hget(_methodology_cache_key(job_id), title)
         if not raw:
             return None
         d = _json.loads(raw)
@@ -116,7 +116,7 @@ def _g2_method_cache_get(job_id, title, category):
     return None
 
 
-def _g2_method_cache_set(job_id, title, category, proposals) -> None:
+def methodology_cache_set(job_id, title, category, proposals) -> None:
     if not job_id or not title or not proposals:
         return
     try:
@@ -128,13 +128,13 @@ def _g2_method_cache_set(job_id, title, category, proposals) -> None:
 
         r = _redis.Redis.from_url(settings.redis_url)
         r.hset(
-            _g2_method_cache_key(job_id),
+            _methodology_cache_key(job_id),
             title,
             _json.dumps(
                 {"status": "done", "category": category, "proposals": proposals}, ensure_ascii=False, default=str
             ),
         )
-        r.expire(_g2_method_cache_key(job_id), 86400)
+        r.expire(_methodology_cache_key(job_id), 86400)
     except Exception:  # noqa: BLE001
         pass
 
@@ -150,29 +150,29 @@ class MethodologyProposerAgent(BaseGate):
         # stage_partial publish (단계 2 long-phase 라이브 피드백)
         def _emit(partial: dict) -> None:
             try:
-                from orchestrator.runner import publish_stage_partial as _psp
+                from orchestrator.runner import publish_stage_partial
 
-                _psp(state.job_id, partial)
+                publish_stage_partial(state.job_id, partial)
             except Exception:  # noqa: BLE001
                 pass
 
         # G2 선택 제목을 추출 — adopted_rank 숫자 대신 실제 방향 텍스트를 LLM 에 전달
-        g1_resp = (state.gate_responses or {}).get("G2", {})
-        g1_uc = g1_resp.get("user_choice") or {}
-        g1_rank = g1_uc.get("adopted_rank") if isinstance(g1_uc, dict) else None
-        g1_props = g1_resp.get("proposals") or []
-        g1_chosen = next(
-            (p for p in g1_props if isinstance(p, dict) and p.get("id") == g1_rank),
+        direction_resp = (state.gate_responses or {}).get("G2", {})
+        direction_user_choice = direction_resp.get("user_choice") or {}
+        direction_rank = direction_user_choice.get("adopted_rank") if isinstance(direction_user_choice, dict) else None
+        direction_proposals = direction_resp.get("proposals") or []
+        chosen_direction = next(
+            (p for p in direction_proposals if isinstance(p, dict) and p.get("id") == direction_rank),
             None,
         )
         _emit(
             {
-                "methodology_status": f"G2 선택 분석: {(g1_chosen or {}).get('title', '미정')[:80]}",
+                "methodology_status": f"G2 선택 분석: {(chosen_direction or {}).get('title', '미정')[:80]}",
                 "methodology_phase": "context",
                 "methodology_locked_category": state.category,
             }
         )
-        g2_title = g1_chosen.get("title") if g1_chosen else ""
+        direction_title = chosen_direction.get("title") if chosen_direction else ""
         _emit(
             {
                 "methodology_status": f"카테고리 '{state.category}' 에 적합한 방법론 후보를 분석하고 있습니다…",
@@ -188,7 +188,7 @@ class MethodologyProposerAgent(BaseGate):
         import time as _time
 
         _t0 = _time.perf_counter()
-        llm_opts = _g2_method_cache_get(state.job_id, g2_title, state.category)
+        llm_opts = methodology_cache_get(state.job_id, direction_title, state.category)
         _cache_ms = round((_time.perf_counter() - _t0) * 1000, 1)
         if llm_opts:
             self.logger.info(
@@ -200,7 +200,7 @@ class MethodologyProposerAgent(BaseGate):
             )
         else:
             _t1 = _time.perf_counter()
-            llm_opts = await self._generate_for_title(state, g2_title)
+            llm_opts = await self._generate_for_title(state, direction_title)
             _llm_ms = round((_time.perf_counter() - _t1) * 1000, 1)
             self.logger.info(
                 "g3_timing",
@@ -211,7 +211,7 @@ class MethodologyProposerAgent(BaseGate):
                 generated=bool(llm_opts),
             )
             if llm_opts:
-                _g2_method_cache_set(state.job_id, g2_title, state.category, llm_opts)
+                methodology_cache_set(state.job_id, direction_title, state.category, llm_opts)
 
         if llm_opts:
             # 후보를 stage_partial 에도 노출 — 프론트 모달이 곧바로 표시
@@ -253,7 +253,7 @@ class MethodologyProposerAgent(BaseGate):
         )
         return list(base) + [_CUSTOM_OPTION]
 
-    async def _generate_for_title(self, state: PipelineState, g2_title: str) -> list[dict[str, Any]] | None:
+    async def _generate_for_title(self, state: PipelineState, direction_title: str) -> list[dict[str, Any]] | None:
         """방법론 후보 LLM 생성 (g2_title 입력). 성공 시 llm_opts(list), 실패/한자 고착 시 None.
 
         _emit(status publish) 없음 → 노드(_propose)와 prefetch 선계산이 공유. C′-2.
@@ -265,7 +265,7 @@ class MethodologyProposerAgent(BaseGate):
         domain = dp.get("domain_analysis") or {}
         payload = {
             "locked_category": state.category,
-            "g2_title": g2_title or "",
+            "g2_title": direction_title or "",
             "user_intent": (state.user_intent or "")[:500],
             "rows": dp.get("rows"),
             "cols": dp.get("cols"),
@@ -346,7 +346,7 @@ class MethodologyProposerAgent(BaseGate):
 
         # 2) custom_intent — 사용자가 직접 입력
         custom = uc.get("custom_intent")
-        _DEFAULT_META = {"variate": None, "forecast_kind": None, "task_kind": None, "horizon_hint": None}
+        default_meta = {"variate": None, "forecast_kind": None, "task_kind": None, "horizon_hint": None}
         if isinstance(custom, str) and custom.strip():
             # 멱등 부착 (resume 누적 오염 수정)
             from ada.core.intent_tags import append_intent_tag
@@ -357,7 +357,7 @@ class MethodologyProposerAgent(BaseGate):
                 "title": custom.strip(),
                 "methodology": custom.strip(),
                 "is_custom": True,
-                "meta": dict(_DEFAULT_META),
+                "meta": dict(default_meta),
             }
             self.logger.info("g3_custom_intent_applied", intent=custom.strip()[:120])
         else:
@@ -384,7 +384,7 @@ class MethodologyProposerAgent(BaseGate):
                     "title": method,
                     "methodology": method,
                     "is_custom": False,
-                    "meta": dict(chosen_meta) if isinstance(chosen_meta, dict) else dict(_DEFAULT_META),
+                    "meta": dict(chosen_meta) if isinstance(chosen_meta, dict) else dict(default_meta),
                 }
                 self.logger.info(
                     "g3_proposal_adopted",

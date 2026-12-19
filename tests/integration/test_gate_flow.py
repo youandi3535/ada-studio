@@ -116,7 +116,7 @@ def test_all_gates_have_apply_choice():
 
 
 @pytest.mark.integration
-def test_g4_apply_choice_seeds_model_candidates():
+def test_model_strategy_choice_seeds_model_candidates():
     """G4 사용자가 'Gradient Boosting 앙상블' 고르면 model_candidates 가 미리 채워진다."""
     from ada.core.state import PipelineState
     from agents.gates.model_strategy_proposer import ModelStrategyProposerAgent
@@ -239,7 +239,7 @@ def test_gate_detail_returns_full_fields():
 
 @pytest.mark.integration
 def test_23_agents_registered():
-    from agents.stubs import AGENT_NAME_TO_CLASS, ALL_AGENT_CLASSES
+    from agents.pipeline_node_registry import AGENT_NAME_TO_CLASS, ALL_AGENT_CLASSES
 
     assert len(ALL_AGENT_CLASSES) == 23
     assert len(AGENT_NAME_TO_CLASS) == 23

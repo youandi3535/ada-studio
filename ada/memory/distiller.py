@@ -1,4 +1,4 @@
-"""ada.memory.distiller — SelfLearningMemory (Day09).
+"""ada.memory.distiller — SelfLearningMemory.
 
 성공/실패 job 을 self_learning_kb 5종(KB type) 로 증류.
 R-501 인용 강제 · R-502 confidence cap 0.95 · R-503 record_outcome

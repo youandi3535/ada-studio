@@ -10,8 +10,8 @@
     Shared regex: ada.security._pii_patterns (L3.2).
 
 Core functions:
-    PIIAnonymizer                  - Day 4: anonymize->replace->re-attach pipeline
-    insight_must_cite(text, ...)  - Day 8: insight numeric citation enforcement
+    PIIAnonymizer                  - anonymize->replace->re-attach pipeline
+    insight_must_cite(text, ...)  - insight numeric citation enforcement
 """
 
 from __future__ import annotations
@@ -131,7 +131,7 @@ class PIIAnonymizer:
 # ==============================================================
 HANGUL_RE = re.compile(r"[\uac00-\ud7a3]")
 NUM_RE = re.compile(r"-?\d+(?:[.,]\d+)?\s*%?")
-# P2 (Day 8 V3): 숫자 사이의 . 는 split 대상 제외 — "0.83" 이 문장 구분자로 오인되지 않도록.
+# P2: 숫자 사이의 . 는 split 대상 제외 — "0.83" 이 문장 구분자로 오인되지 않도록.
 _SENT_SPLIT_RE = re.compile(r"(?<!\d)[.!?](?!\d)\s*")
 
 
@@ -144,12 +144,17 @@ def insight_must_cite(
     max_sentences: int = 5,
     require_metric_keyword: bool = False,
 ) -> dict[str, Any]:
-    """Day 8 guard — (a) numeric, (b) top feature, (c) 3-5 sentences, (d) Korean.
+    """인사이트 검사 — (a) numeric, (b) top feature, (c) 3-5 sentences, (d) Korean.
 
-    Contract (Day 8): keyword-only default 인자만 추가 허용. 위치 인자 / 반환 키
-    변경 금지 (카테고리 핸들러 핸들러 호환성 보호).
+    Contract: keyword-only default 인자만 추가 허용. 위치 인자 / 반환 키
+    변경 금지 (카테고리 핸들러 호환성 보호).
 
     Args:
+        text: 검사할 인사이트 문장.
+        metric_names: 문장에 나와야 하는 지표 이름 후보.
+        top_features: 문장에 하나는 나와야 하는 주요 피처 이름.
+        min_sentences: 최소 문장 수.
+        max_sentences: 최대 문장 수.
         require_metric_keyword: True 면 "수치는 있으나 metric_names 와 무관한 숫자"
             도 거부 (P1 보강 옵트인). 기본 False — 기존 호출자 호환.
     """

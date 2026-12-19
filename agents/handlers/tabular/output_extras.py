@@ -1,8 +1,8 @@
 """agents.handlers.tabular.output_extras — 정형 산출물 추가.
 
-Day 9: ROC Curve, Calibration Curve, Confusion Matrix 3종 차트 구현.
-Day 11: Learning Curve · Residual + diagnostics (Permutation/PDP/QQ).
-Day 11+: archetype 기반 운영 권고 표 4 종 (tables 키).
+ROC Curve, Calibration Curve, Confusion Matrix 3종 차트 구현.
+Learning Curve · Residual + diagnostics (Permutation/PDP/QQ).
+archetype 기반 운영 권고 표 4 종 (tables 키).
 
 진입함수 (dispatcher 자동 등록, "assets" capability):
   - assets(state, ctx=None) -> dict  {charts, tables, text_blocks}
@@ -98,17 +98,19 @@ def _get_class_labels(state: Any) -> list[str] | None:
     return None
 
 
-def _try_reload_model_and_data(state: Any):
+def reload_model_and_data(state: Any):
     """best_model minio_path 에서 모델 재로드 + data 재구성.
 
     반환: (model_obj, X_val, y_val) 또는 None (실패 시).
     B-1: 예외는 모두 catch → None 반환.
     """
     try:
+        import io
+
         import joblib
 
-        from agents.handlers.common.shared import load_dataframe_from_state
-        from agents.training_executor import _split_xy
+        from agents.handlers.table_and_chart_io import load_dataframe_from_state
+        from agents.training_executor import split_xy
         from tools.file_store import get_store
 
         bm = getattr(state, "best_model", None) or {}
@@ -118,17 +120,10 @@ def _try_reload_model_and_data(state: Any):
 
         store = get_store()
         key = store.object_key(minio_path)  # 버킷명 무관 s3:// 접두 제거 (단일 진입점)
-        import tempfile
-
-        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".joblib")
-        tmp.close()
-        body = store.download_bytes(key)
-        with open(tmp.name, "wb") as f:
-            f.write(body)
-        model_obj = joblib.load(tmp.name)
+        model_obj = joblib.load(io.BytesIO(store.download_bytes(key)))
 
         df = load_dataframe_from_state(state)
-        X, y = _split_xy(df, state.target_column)
+        X, y = split_xy(df, state.target_column)
 
         from sklearn.model_selection import train_test_split
 
@@ -167,13 +162,13 @@ def _build_roc_chart(state: Any) -> str | None:
     try:
         import matplotlib.pyplot as plt
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         job_id = getattr(state, "job_id", "")
         model_name = bm.get("model_name", "모델")
 
         # Try real ROC curve via model reload
-        reload = _try_reload_model_and_data(state)
+        reload = reload_model_and_data(state)
         if reload is not None:
             model_obj, X_val, y_val = reload
             try:
@@ -219,7 +214,7 @@ def _build_roc_chart(state: Any) -> str | None:
         for spine in ["top", "right"]:
             ax.spines[spine].set_visible(False)
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         path = save_chart(fig, kind="tabular/roc_auc_summary", job_id=job_id)
         return path
@@ -243,7 +238,7 @@ def _build_calibration_chart(state: Any) -> str | None:
     if "val_roc_auc" not in metrics and "val_f1" not in metrics:
         return None
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return None
 
@@ -255,7 +250,7 @@ def _build_calibration_chart(state: Any) -> str | None:
         import matplotlib.pyplot as plt
         from sklearn.calibration import calibration_curve
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         job_id = getattr(state, "job_id", "")
         model_name = bm.get("model_name") or "모델"
@@ -292,7 +287,7 @@ def _build_calibration_chart(state: Any) -> str | None:
 def _build_residual_chart(state: Any) -> str | None:
     """Residual 분포 차트 (회귀 task 만) → 저장소 키.
 
-    Day 11 — 잔차 진단:
+    잔차 진단:
       - 잔차 분포가 0 중심 정규분포면 모델 양호
       - 한쪽으로 치우치면 편향, 두꺼운 꼬리면 이상치
       - 잔차 vs 예측값 scatter 로 패턴(이분산성) 확인 보조
@@ -314,7 +309,7 @@ def _build_residual_chart(state: Any) -> str | None:
     if not model_name or is_baseline_model(model_name):
         return None
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return None
 
@@ -322,7 +317,7 @@ def _build_residual_chart(state: Any) -> str | None:
         import matplotlib.pyplot as plt
         import numpy as np
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         model_obj, X_val, y_val = reload
         y_pred = model_obj.predict(X_val)
@@ -365,7 +360,7 @@ def _build_residual_chart(state: Any) -> str | None:
 def _build_learning_curve_chart(state: Any) -> str | None:
     """Learning Curve 차트 → 저장소 키.
 
-    Day 11 — overfit/underfit 진단:
+    overfit/underfit 진단:
       - train_score 와 val_score 가 모두 낮으면 underfit (모델/피처 부족)
       - 격차가 크면 overfit (regularization 부족, 데이터 적음)
       - 둘 다 높고 가까우면 sweet spot
@@ -393,7 +388,7 @@ def _build_learning_curve_chart(state: Any) -> str | None:
     if n_rows and n_rows > 5000:
         return None
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return None
 
@@ -402,11 +397,11 @@ def _build_learning_curve_chart(state: Any) -> str | None:
         import numpy as np
         from sklearn.model_selection import learning_curve
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         model_obj, X_val, y_val = reload
         # 재학습용 모델은 같은 hyperparameter 로 새로 instantiate → fit 비용 정직.
-        # _try_reload_model_and_data 는 X_val/y_val 만 반환하므로, learning_curve 에
+        # reload_model_and_data 는 X_val/y_val 만 반환하므로, learning_curve 에
         # 같은 데이터를 X, y 로 넘긴다 (학습-평가 동일 데이터는 적절치 않지만,
         # 데모/검증용 — 운영에선 X_train+X_val 합쳐 넘기는 게 이상적이나
         # 본 헬퍼 시그니처 변경 비용 큼. 향후 보강).
@@ -495,7 +490,7 @@ def _build_confusion_matrix_chart(state: Any) -> str | None:
         import matplotlib.pyplot as plt
         import numpy as np
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         job_id = getattr(state, "job_id", "")
         model_name = bm.get("model_name", "모델")
@@ -505,7 +500,7 @@ def _build_confusion_matrix_chart(state: Any) -> str | None:
         cm = None
 
         # Attempt real confusion matrix via model reload
-        reload = _try_reload_model_and_data(state)
+        reload = reload_model_and_data(state)
         if reload is not None:
             model_obj, X_val, y_val = reload
             try:
@@ -610,7 +605,7 @@ def _build_deployment_checklist(state: Any) -> dict[str, Any] | None:
         "imbalanced_moderate": "10%",
     }.get(archetype, "20% (표준)")
 
-    # Day 11++ — 캘리브레이션 실측치 인용 (calibrate() 가 채웠으면)
+    # 캘리브레이션 실측치 인용 (calibrate() 가 채웠으면)
     cat_extras_local = _tab_extras(state)
     cal = cat_extras_local.get("calibration") or {}
     if cal.get("method") and cal.get("ece_before") is not None and cal.get("ece_after") is not None:
@@ -629,7 +624,7 @@ def _build_deployment_checklist(state: Any) -> dict[str, Any] | None:
         ["데이터 누수 가드", "leakage_safe_split=True 확인 (preprocessor)"],
     ]
 
-    # Day 11++ — archetype 매칭 근거를 표에 명시 (투명성).
+    # archetype 매칭 근거를 표에 명시 (투명성).
     # confidence < 0.5 면 노출 생략, ≥ 0.5 면 신호값 + confidence 표시.
     if archetype and archetype != "clean_balanced" and archetype_conf >= 0.5:
         signal_summary = _format_archetype_signals(archetype, archetype_signals)
@@ -702,7 +697,7 @@ def _build_monitoring_kpi_table(state: Any) -> dict[str, Any] | None:
     drift_cadence = "주 1회" if archetype == "extreme_imbalance" else "월 1회"
     perf_cadence = "일 1회" if archetype in ("extreme_imbalance", "target_leakage_suspected") else "주 1회"
 
-    # Day 11++ — 캘리브레이션 초기값을 실측치로 채움 (calibrate() 결과)
+    # 캘리브레이션 초기값을 실측치로 채움 (calibrate() 결과)
     cal = _tab_extras(state).get("calibration") or {}
     ece_after = cal.get("ece_after")
     ece_init_str = f"{float(ece_after):.3f} ({cal.get('method')})" if ece_after is not None else "최초 측정 필요"
@@ -723,7 +718,7 @@ def _build_monitoring_kpi_table(state: Any) -> dict[str, Any] | None:
 def _build_threshold_strategy_table(state: Any) -> dict[str, Any] | None:
     """임계치 전략 비교 표 — F1-max / cost-min / Youden J / recall-min.
 
-    Day 11++ — 기존 simple 추정 자리를 threshold_optimizer 실측치로 교체.
+    기존 simple 추정 자리를 threshold_optimizer 실측치로 교체.
     category_extras["tabular"]["threshold_strategies"] 가 있으면 사용, 없으면
     재계산 시도 (보정된 확률 위에서 honest expected_cost).
     """
@@ -738,9 +733,9 @@ def _build_threshold_strategy_table(state: Any) -> dict[str, Any] | None:
     # 캐시 미존재 시 직접 호출 (graceful)
     if not strategies:
         try:
-            from agents.handlers.tabular import threshold_optimizer as _ts_mod
+            from agents.handlers.tabular import threshold_optimizer
 
-            ts = _ts_mod.optimize_thresholds(state)
+            ts = threshold_optimizer.optimize_thresholds(state)
             strategies = ts.get("strategies") or {}
         except Exception as exc:
             logger.warning("threshold_table_compute_failed: %s", exc)
@@ -893,22 +888,26 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     if cm_path:
         charts.append(cm_path)
 
-    # Day 11 — Learning Curve (overfit/underfit 진단)
+    # Learning Curve (overfit/underfit 진단)
     lc_path = _build_learning_curve_chart(state)
     if lc_path:
         charts.append(lc_path)
 
-    # Day 11 — 회귀 task 잔차 진단 차트 (5번째)
+    # 회귀 task 잔차 진단 차트 (5번째)
     res_path = _build_residual_chart(state)
     if res_path:
         charts.append(res_path)
 
-    # Day 11 — 해석성·진단 차트 3종 (diagnostics 모듈로 분리).
+    # 해석성·진단 차트 3종 (model_diagnostic_charts 모듈로 분리).
     # 가드는 각 함수가 자체 처리 (baseline/DL/대용량/재로드 실패 → None).
     try:
-        from agents.handlers.tabular import diagnostics as _diag
+        from agents.handlers.tabular import model_diagnostic_charts
 
-        for fn in (_diag.permutation_importance_chart, _diag.pdp_chart, _diag.qq_plot_chart):
+        for fn in (
+            model_diagnostic_charts.permutation_importance_chart,
+            model_diagnostic_charts.pdp_chart,
+            model_diagnostic_charts.qq_plot_chart,
+        ):
             try:
                 p = fn(state)
                 if p:
@@ -918,18 +917,18 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("diagnostics_module_import_failed: %s", exc)
 
-    # Day 11++ — 분석 모듈 3종 fan-out 병렬 실행.
+    # 분석 모듈 3종 fan-out 병렬 실행.
     # 이전: SHAP → Calibration → Threshold sequential (≈ 50s)
     # 이후: SHAP + Calibration 병렬, Threshold 는 Calibration 직후 (≈ 28s)
     # threshold 가 calibration calibrator 를 활용하므로 의존성 보존.
     from concurrent.futures import ThreadPoolExecutor
 
     try:
-        from agents.handlers.tabular import calibration as _cal_mod, explainability as _shap_mod
+        from agents.handlers.tabular import calibration, explainability
 
         with ThreadPoolExecutor(max_workers=2) as executor:
-            future_shap = executor.submit(_shap_mod.explain, state)
-            future_cal = executor.submit(_cal_mod.calibrate, state)
+            future_shap = executor.submit(explainability.explain, state)
+            future_cal = executor.submit(calibration.calibrate, state)
 
             # SHAP 결과 회수
             try:
@@ -955,9 +954,9 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
 
     # Threshold 는 calibration calibrator 활용 — sequential 로 cal 직후 실행.
     try:
-        from agents.handlers.tabular import threshold_optimizer as _ts_mod
+        from agents.handlers.tabular import threshold_optimizer
 
-        ts_result = _ts_mod.optimize_thresholds(state)
+        ts_result = threshold_optimizer.optimize_thresholds(state)
         if ts_result.get("chart_path"):
             charts.append(ts_result["chart_path"])
         _cache_in_state(state, "threshold_strategies", ts_result)
@@ -967,7 +966,7 @@ def assets(state: Any, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
     color = "#2563eb" if getattr(state, "category", "") == "tabular_ml" else "#0891b2"
     label = "정형 ML" if getattr(state, "category", "") == "tabular_ml" else "정형 DL"
 
-    # Day 11+ — 운영 권고 표 4 종.
+    # 운영 권고 표 4 종.
     # 차트만 있던 것에서 carrier 가 표 슬롯(PPT slide 19 모니터링 KPI 등) 을 채울 수 있게 함.
     tables = _build_operational_tables(state)
 
@@ -1002,14 +1001,14 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if not _is_classification(state):
         return out
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return out
     model_obj, X_val, y_val = reload
 
     import numpy as np
 
-    # _split_xy 가 .values(numpy) 를 반환해 X_val.columns 가
+    # split_xy 가 .values(numpy) 를 반환해 X_val.columns 가
     # 항상 없었음 → per_segment·사례별 SHAP 피처명이 통째로 스킵되던 결함.
     # 동일 seed/stratify 로 원본 df 의 val 행을 복원해 컬럼 정보를 되살린다.
     raw_val = None
@@ -1017,7 +1016,7 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
     try:
         from sklearn.model_selection import train_test_split
 
-        from agents.handlers.common.shared import load_dataframe_from_state
+        from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
         df_raw = load_dataframe_from_state(state)
         tgt = state.target_column
@@ -1172,7 +1171,7 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
             shap_vals = None
 
         # X_val 은 numpy 라 columns 없음. 학습 피처 순서는
-        # _split_xy 의 select_dtypes(number·bool) 와 동일 — 전처리본 기준 feat_cols 사용.
+        # split_xy 의 select_dtypes(number·bool) 와 동일 — 전처리본 기준 feat_cols 사용.
         if hasattr(X_val, "columns"):
             feat_names = list(X_val.columns)
         elif feat_cols:

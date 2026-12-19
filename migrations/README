@@ -1,7 +1,6 @@
 ADA v2 Alembic migrations directory.
 
-생성: Day01 v2.2 §3 (베이스라인)
-실제 revision: Day02 부터 (ada/db/models.py 가 갖춰지면 `alembic revision --autogenerate -m "init"` 실행).
+새 revision: ada/db/models.py 를 고친 뒤 `alembic revision --autogenerate -m "<바꾼 것>"`.
 
 Usage
 -----

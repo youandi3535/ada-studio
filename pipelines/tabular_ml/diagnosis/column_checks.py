@@ -47,7 +47,7 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
             return None, None
         uniq = pd.Series(values.unique())
         parsed = pd.to_datetime(uniq.astype("int64").astype(str), format="%Y%m%d", errors="coerce")
-        return (s.map(dict(zip(uniq, parsed))), None) if parsed.notna().mean() >= 0.99 else (None, None)
+        return (s.map(dict(zip(uniq, parsed, strict=False))), None) if parsed.notna().mean() >= 0.99 else (None, None)
     uniq = pd.Series(values.unique(), dtype=object).astype(str).str.strip()
     head = uniq.head(2000)
     issue, day_first = None, False
@@ -72,7 +72,7 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
         parsed = parsed.dt.tz_localize(None)
     if parsed.notna().mean() < 0.95:
         return None, None
-    lookup = dict(zip(values.unique(), parsed))
+    lookup = dict(zip(values.unique(), parsed, strict=False))
     return pd.to_datetime(s.map(lookup), errors="coerce"), issue
 
 
@@ -92,7 +92,9 @@ def _is_identifier(s: pd.Series, name: str) -> bool:
     return bool(text.str.len().std() < 3 and text.str.contains(" ").mean() <= 0.3)
 
 
-def describe_columns(df: pd.DataFrame, info: dict[str, Any], date_order: dict[str, str]) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+def describe_columns(
+    df: pd.DataFrame, info: dict[str, Any], date_order: dict[str, str]
+) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
     """(날짜를 해석한 작업용 표, 열별 사실)."""
     n = max(len(df), 1)
     notes = info.get("columns") or {}
@@ -121,7 +123,9 @@ def describe_columns(df: pd.DataFrame, info: dict[str, Any], date_order: dict[st
                 col["kind"] = "number"
             else:
                 text = values.astype(str)
-                long_text = uniq > 0.5 * len(values) and text.str.len().mean() > 20 and text.str.contains(" ").mean() > 0.3
+                long_text = (
+                    uniq > 0.5 * len(values) and text.str.len().mean() > 20 and text.str.contains(" ").mean() > 0.3
+                )
                 col["kind"] = "text" if long_text else "category"
             col["role"] = "constant" if uniq == 1 else "id" if _is_identifier(s, str(name)) else "input"
         _quality(col, s, values, n)
@@ -150,7 +154,10 @@ def _quality(col: dict[str, Any], s: pd.Series, values: pd.Series, n: int) -> No
         bad = read["bad_numbers"]
         add("mixed_values", f"숫자 열에 글자가 {bad['count']}건 섞여 빈 값으로 읽었습니다.")
     if read.get("mixed_types"):
-        add("mixed_types", f"숫자 {read['mixed_types']['number']}건과 글자 {read['mixed_types']['text']}건이 섞여 있습니다.")
+        add(
+            "mixed_types",
+            f"숫자 {read['mixed_types']['number']}건과 글자 {read['mixed_types']['text']}건이 섞여 있습니다.",
+        )
     if col["kind"] == "number":
         num = values.astype(float)
         finite = num[np.isfinite(num)]
@@ -178,7 +185,9 @@ def _quality(col: dict[str, Any], s: pd.Series, values: pd.Series, n: int) -> No
             dup = squashed[squashed.duplicated(keep=False)]
             if len(dup):
                 sample = [str(v) for v in counts.index[(squashed == dup.iloc[0]).to_numpy()]][:3]
-                add("label_variants", f"같은 뜻으로 보이는 표기가 나뉘어 있습니다: {', '.join(repr(v) for v in sample)}")
+                add(
+                    "label_variants", f"같은 뜻으로 보이는 표기가 나뉘어 있습니다: {', '.join(repr(v) for v in sample)}"
+                )
             if col["n_unique"] > 50:
                 add("high_cardinality", f"값 종류가 {col['n_unique']:,}가지로 많습니다.")
     if col["role"] == "input" and len(values):

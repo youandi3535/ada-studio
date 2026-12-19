@@ -1,4 +1,5 @@
 """LangGraph 22 노드 그래프 build 검증."""
+
 from __future__ import annotations
 
 import pytest

@@ -172,8 +172,7 @@ class TestCVEvaluation:
         best = min(ece_after_platt, ece_after_iso)
         # 보정 후가 보정 전보다 더 나쁘면 안 됨 (margin 0.05 — CV noise 허용)
         assert best <= ece_before + 0.05, (
-            f"보정 후 ECE 가 보정 전보다 0.05 이상 나빠짐: "
-            f"before={ece_before:.4f}, after_best={best:.4f}"
+            f"보정 후 ECE 가 보정 전보다 0.05 이상 나빠짐: before={ece_before:.4f}, after_best={best:.4f}"
         )
 
 
@@ -193,25 +192,19 @@ class TestCalibrateGuards:
         assert result["ece_before"] is None
 
     def test_baseline_model_skip(self):
-        state = _SimpleState(
-            best_model={"model_name": "Dummy", "metrics": {"val_f1": 0.5}}
-        )
+        state = _SimpleState(best_model={"model_name": "Dummy", "metrics": {"val_f1": 0.5}})
         result = cal_mod.calibrate(state)
         assert result["skipped_reason"] == "baseline_skip"
 
     def test_logistic_regression_baseline_skip(self):
-        state = _SimpleState(
-            best_model={"model_name": "LogisticRegression", "metrics": {"val_f1": 0.7}}
-        )
+        state = _SimpleState(best_model={"model_name": "LogisticRegression", "metrics": {"val_f1": 0.7}})
         result = cal_mod.calibrate(state)
         # baseline_skip 또는 model_reload_failed (테스트 환경 무모델) 둘 다 정상
         assert result["skipped_reason"] in ("baseline_skip", "model_reload_failed")
 
     def test_regression_not_supported(self):
         # val_r2 만 있고 val_f1 없으면 회귀 → skip
-        state = _SimpleState(
-            best_model={"model_name": "RandomForest", "metrics": {"val_r2": 0.7}}
-        )
+        state = _SimpleState(best_model={"model_name": "RandomForest", "metrics": {"val_r2": 0.7}})
         result = cal_mod.calibrate(state)
         assert result["skipped_reason"] == "regression_not_supported"
 
@@ -227,9 +220,14 @@ class TestSkippedResultShape:
     def test_skipped_has_all_keys(self):
         result = cal_mod._skipped_result("test_reason")
         required = {
-            "ece_before", "ece_after", "method", "methods_tried",
-            "improvement_ratio", "reliability_chart_path",
-            "n_samples_used", "skipped_reason",
+            "ece_before",
+            "ece_after",
+            "method",
+            "methods_tried",
+            "improvement_ratio",
+            "reliability_chart_path",
+            "n_samples_used",
+            "skipped_reason",
         }
         assert required.issubset(result.keys())
 
@@ -271,31 +269,7 @@ class TestReliabilityDiagramData:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# 7. 캐시 재사용
-# ──────────────────────────────────────────────────────────────────────────────
-
-
-class TestCacheReuse:
-    """category_extras 캐시 있으면 재계산 안 함."""
-
-    def test_reliability_chart_uses_cache(self):
-        state = _SimpleState(
-            best_model={"model_name": "RandomForest", "metrics": {"val_f1": 0.8}},
-            category_extras={
-                "tabular": {
-                    "calibration": {
-                        "reliability_chart_path": "s3://cached/cal.png",
-                        "method": "platt",
-                    }
-                }
-            },
-        )
-        path = cal_mod.reliability_diagram_chart(state)
-        assert path == "s3://cached/cal.png"
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 8. is_nan helper
+# 7. is_nan helper
 # ──────────────────────────────────────────────────────────────────────────────
 
 

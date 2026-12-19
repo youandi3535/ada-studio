@@ -40,6 +40,14 @@ def test_phase_map_has_no_key_without_node(monkeypatch):
 def test_previously_silent_nodes_now_publish(monkeypatch):
     """예전에 클래스 이름 추측으로 키가 어긋나던 노드들."""
     agents = _registered_agents(monkeypatch)
-    for node in ("gate_direction", "eda_agent", "gate_methodology", "gate_model_strategy",
-                 "gate_best_model", "eval_agent", "gate_outputs", "self_learning_dispatch"):
+    for node in (
+        "gate_direction",
+        "eda_agent",
+        "gate_methodology",
+        "gate_model_strategy",
+        "gate_best_model",
+        "eval_agent",
+        "gate_outputs",
+        "self_learning_dispatch",
+    ):
         assert agents[node].progress_key in AGENT_PHASE_MAP

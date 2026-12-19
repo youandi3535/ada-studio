@@ -1,4 +1,4 @@
-"""tests.integration.test_copywriter — Phase 3 카피라이터 회귀 (LLM 비호출 부분).
+"""tests.integration.test_copywriter — 카피라이터 회귀 (LLM 비호출 부분).
 
 2026-06-11 사고 교훈 반영: 인스턴스화 테스트 필수.
 """
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 
-from outputs.carriers.llm_copywriter import _SKIP_LAYOUTS, LLMCopywriter
+from outputs.pptx_rendering.llm_copywriter import _SKIP_LAYOUTS, LLMCopywriter
 
 
 class TestInstantiable:
@@ -100,8 +100,12 @@ class TestValidate:
         """2026-06-12 — 기각 시 구식 초안 제목 잔존 (제목↔소제목 불일치) → 절단 수용."""
         w = LLMCopywriter()
         out = w._validate(
-            {"s1": {"title_ko": "성별이 최대 생존 결정 변수 — 여성과 남성의 격차가 55%p 에 달해 모델의 1순위 판별 "
-                                "신호가 된다"}},
+            {
+                "s1": {
+                    "title_ko": "성별이 최대 생존 결정 변수 — 여성과 남성의 격차가 55%p 에 달해 모델의 1순위 판별 "
+                    "신호가 된다"
+                }
+            },
             self._payload(),
             self._targets(),
         )

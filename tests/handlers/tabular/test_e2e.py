@@ -2,15 +2,13 @@
 
 DoD: 3 데이터 모두 val_f1 / val_r2 임계 통과.
 
-설계 요지 (작업설계/Day10_jh_tabular_E2E_detailed_design.md):
+설계 요지:
   - 오프라인·결정적: vendored CSV(tests/handlers/tabular/data/) 있으면 사용, 없으면 합성 fallback.
     Iris 는 sklearn 내장.
-  - 모델은 RandomForest 고정(sklearn-only → CI 이식성). 데모(tabular_demo.py)는 다른 모델도 시연.
+  - 모델은 RandomForest 고정(sklearn-only → CI 이식성).
   - 회귀는 evaluator 에 val_r2 임계가 없어(공허 통과) 본 테스트가 직접 assert 한다.
 
-주의(P0): 본 테스트는 run_scenario 안에서 ``import agents.handlers.tabular`` 로 핸들러를 로드한다.
-  해당 패키지가 import 가능해야 하며(현재 작업 사본의 preprocessor truncation / NUL 패딩 복구 후),
-  불가 시 collection 또는 실행 단계에서 실패한다.
+핸들러는 run_scenario 안에서 ``import agents.handlers.tabular`` 로 등록한다.
 """
 
 from __future__ import annotations
@@ -80,12 +78,10 @@ def _synth_adult(n: int = 500, seed: int = _SEED) -> pd.DataFrame:
     workclass = rng.choice(["Private", "Self-emp", "Gov", "Federal", "Local"], size=n)
     sex = rng.choice(["male", "female"], size=n)
     age = (
-        18
-        + 1.5 * education_num
-        + 0.25 * hours
-        + 6.0 * (sex == "male")
-        + rng.normal(0, 4, size=n)
-    ).clip(17, 90).round(1)
+        (18 + 1.5 * education_num + 0.25 * hours + 6.0 * (sex == "male") + rng.normal(0, 4, size=n))
+        .clip(17, 90)
+        .round(1)
+    )
     return pd.DataFrame(
         {
             "education_num": education_num,
@@ -121,9 +117,7 @@ def _fetch_real(name: str) -> pd.DataFrame | None:
             from sklearn.datasets import fetch_openml
 
             d = fetch_openml("adult", version=2, as_frame=True)
-            df = d.frame.rename(
-                columns={"education-num": "education_num", "hours-per-week": "hours_per_week"}
-            )
+            df = d.frame.rename(columns={"education-num": "education_num", "hours-per-week": "hours_per_week"})
             cols = ["education_num", "hours_per_week", "workclass", "sex", "age"]
             df = df[cols].dropna()
             df["age"] = df["age"].astype(float)
@@ -177,7 +171,7 @@ def _params(model: str, task: str, seed: int = _SEED) -> dict:
     return {"random_state": seed}
 
 
-def _encode_Xy(df: pd.DataFrame, target: str):
+def _encode_features_and_target(df: pd.DataFrame, target: str):
     """범주형 one-hot + 수치 ndarray 반환."""
     y = df[target].to_numpy()
     X = pd.get_dummies(df.drop(columns=[target]), drop_first=True)
@@ -229,13 +223,11 @@ def run_scenario(name: str, *, model: str = "RandomForest", real: bool = False, 
             pass
 
     # S5 encode + split
-    X, y = _encode_Xy(df, target)
+    X, y = _encode_features_and_target(df, target)
     stratify = None
     if task == "classification" and pd.Series(y).value_counts().min() >= 2:
         stratify = y
-    X_tr, X_val, y_tr, y_val = train_test_split(
-        X, y, test_size=0.25, random_state=seed, stratify=stratify
-    )
+    X_tr, X_val, y_tr, y_val = train_test_split(X, y, test_size=0.25, random_state=seed, stratify=stratify)
 
     # S6 train + S7 evaluate (실제 파이프라인)
     from pipelines.tabular_ml import TabularMLPipeline
@@ -286,7 +278,7 @@ def test_e2e_handlers_registered():
     import agents.handlers.tabular  # noqa: F401
     from agents.handlers import HANDLER_REGISTRY
 
-    caps = {"profile", "plan", "apply", "charts", "score", "evaluate", "g1", "g2"}
+    caps = {"profile", "plan", "apply", "charts", "score", "evaluate"}
     missing = caps - set(HANDLER_REGISTRY.get("tabular_ml", {}))
     assert not missing, f"미등록 capability: {missing}"
 

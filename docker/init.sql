@@ -14,8 +14,8 @@ GRANT ALL PRIVILEGES ON DATABASE mlflow TO autoai;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pg_trgm";
 CREATE EXTENSION IF NOT EXISTS "btree_gin";
-CREATE EXTENSION IF NOT EXISTS vector;        -- pgvector (Day02 v2)
-CREATE EXTENSION IF NOT EXISTS pgcrypto;      -- 컬럼 암호화 (Day17)
+CREATE EXTENSION IF NOT EXISTS vector;        -- pgvector
+CREATE EXTENSION IF NOT EXISTS pgcrypto;      -- 컬럼 암호화
 
 -- 3) mlflow DB 확장
 \c mlflow

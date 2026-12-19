@@ -1,4 +1,4 @@
-"""agents.model_selection — Day 0 dispatcher 패턴.
+"""agents.model_selection — 공통 흐름은 여기, 카테고리별 계산은 handlers 에 맡긴다.
 
 LLM top3 선정 → 실패 시 ``handlers/{cat}/selector.score(state, recipes)`` fallback.
 """
@@ -28,7 +28,7 @@ _MODEL_FAMILY_MAP: dict[str, str] = {
 
 
 def _infer_family(model_name: Any) -> str:
-    """모델명 → family 매핑 (Phase 1.4 기여 보조)."""
+    """모델명 → family 매핑."""
     name = str(model_name or "")
     return _MODEL_FAMILY_MAP.get(name, "Other")
 
@@ -129,8 +129,8 @@ class ModelSelectionAgent(BaseAgent):
             #   후보·학습한다. 기존엔 큐레이터가 top3-of-4 로 1개를 누락해 "넣어둔 모델(예: XGBoost)이
             #   조용히 빠지는" 문제가 있었다. LLM 의 top3 는 '추천 순위'로 앞에 두고, 풀의 나머지를 뒤에
             #   합쳐 전 종을 추천순으로 정렬 → UI 표시·학습 모두 4종 보장.
-            _FULL_POOL = {"tabular_ml": ["RandomForest", "XGBoost", "LightGBM", "CatBoost"]}
-            _pool = _FULL_POOL.get(state.category)
+            full_pool = {"tabular_ml": ["RandomForest", "XGBoost", "LightGBM", "CatBoost"]}
+            _pool = full_pool.get(state.category)
             if _pool:
                 _pool_set = set(_pool)
                 _ranked = [m for m in top3 if m in _pool_set]
@@ -139,17 +139,17 @@ class ModelSelectionAgent(BaseAgent):
             # G4 모달 라이브 피드: top3 모델 + LLM rationale 자연어 인사이트 publish.
             # G2 의 methodology_candidates 와 동일 패턴 — 사용자가 어떤 모델이 왜 선정됐는지 즉시 확인.
             try:
-                _g4_model_insights: list[str] = []
+                model_insights: list[str] = []
                 for i, m in enumerate(top3, start=1):
                     fam = _infer_family(str(m))
-                    _g4_model_insights.append(f"모델 후보 {i}: {m} (계열: {fam})")
+                    model_insights.append(f"모델 후보 {i}: {m} (계열: {fam})")
                 if rationale:
-                    _g4_model_insights.append(f"선정 근거: {str(rationale)[:200]}")
+                    model_insights.append(f"선정 근거: {str(rationale)[:200]}")
                 if baselines:
-                    _g4_model_insights.append(f"베이스라인: {', '.join(str(b) for b in baselines[:3])} (비교군)")
+                    model_insights.append(f"베이스라인: {', '.join(str(b) for b in baselines[:3])} (비교군)")
                 # Claude 윤색은 백그라운드로(critical path 제거) → 튜닝 즉시 전진.
                 self._spawn_insight_polish(
-                    list(_g4_model_insights),
+                    list(model_insights),
                     backend="ollama",
                     context="G4 모델 선택",
                     job_id=state.job_id,
@@ -160,14 +160,14 @@ class ModelSelectionAgent(BaseAgent):
                     {
                         "g4_phase": "model_selection_done",
                         "g4_status": f"모델 후보 {len(top3)}개 선정 완료 — 하이퍼파라미터 튜닝 단계로 이동",
-                        "g4_model_insights": list(_g4_model_insights),
+                        "g4_model_insights": list(model_insights),
                         "g4_top3": [str(m) for m in top3[:5]],
                     },
                 )
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("g4_model_insights_publish_failed", error=str(e))
 
-            # Day 11 — KB 인용 시 per-agent 카운터 증가 (KP9 측정 정확도)
+            # KB 인용 시 per-agent 카운터 증가
             if citations:
                 try:
                     from ada.observability.metrics import record_kb_citation
@@ -199,7 +199,7 @@ class ModelSelectionAgent(BaseAgent):
                 next_agent="hyperparameter_tuner",
             )
 
-            # Phase 1.4 — ReportContext ⑥ model_selection 적립.
+            # ReportContext ⑥ model_selection 적립.
             try:
                 candidates_payload = [
                     {"name": str(m), "family": _infer_family(m), "why_tried": rationale or "후보 풀에서 선정"}

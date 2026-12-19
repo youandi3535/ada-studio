@@ -1,4 +1,4 @@
-"""agents.eval_agent — Day 0 dispatcher 패턴.
+"""agents.eval_agent — 공통 흐름은 여기, 카테고리별 계산은 handlers 에 맡긴다.
 
 카테고리별 임계치는 ``handlers/{cat}/evaluator.evaluate(state)`` 가 담당.
 """
@@ -109,10 +109,10 @@ class EvalAgent(BaseAgent):
             # G5 모달 라이브 피드: 평가 결과 자연어 인사이트 publish.
             # G2 의 eda_insights 패턴 — passed/메트릭/rationale/violations 자연어로.
             try:
-                _g5_eval_insights: list[str] = []
+                eval_insights: list[str] = []
                 bm_name = (state.best_model or {}).get("model_name", "?")
                 passed_txt = "✓ 통과" if eval_result.get("passed") else "✗ 미달"
-                _g5_eval_insights.append(f"평가 결과: {bm_name} → {passed_txt}")
+                eval_insights.append(f"평가 결과: {bm_name} → {passed_txt}")
                 metrics = eval_result.get("metrics") or {}
                 if metrics:
                     _m_pairs = []
@@ -122,7 +122,7 @@ class EvalAgent(BaseAgent):
                             _m_pairs.append(f"{k}={float(v):.3f}")
                         except (TypeError, ValueError):
                             _m_pairs.append(f"{k}={v}")
-                    _g5_eval_insights.append(f"평가 메트릭: {', '.join(_m_pairs)}")
+                    eval_insights.append(f"평가 메트릭: {', '.join(_m_pairs)}")
                 # 사용자 지시: 임계치는 고정값이 아니라 데이터·카테고리 적응형.
                 #   적응형 임계값과 지표 충족 여부(✓/✗)·산출 근거를 모달에 함께 표시해 비교 가능하게 한다.
                 _thr = eval_result.get("thresholds") or {}
@@ -135,22 +135,22 @@ class EvalAgent(BaseAgent):
                             _t_pairs.append(f"{_tk}≥{float(_tv):.3f} {_ok}")
                         except (TypeError, ValueError):
                             _t_pairs.append(f"{_tk}≥{_tv}")
-                    _g5_eval_insights.append(f"적응형 임계: {', '.join(_t_pairs)}")
+                    eval_insights.append(f"적응형 임계: {', '.join(_t_pairs)}")
                 _thr_basis = str(eval_result.get("threshold_basis") or "").strip()
                 if _thr_basis:
-                    _g5_eval_insights.append(f"임계 기준: {_thr_basis[:160]}")
+                    eval_insights.append(f"임계 기준: {_thr_basis[:160]}")
                 rt = str(eval_result.get("rationale") or "").strip()
                 if rt:
-                    _g5_eval_insights.append(f"평가 요약: {rt[:200]}")
+                    eval_insights.append(f"평가 요약: {rt[:200]}")
                 violations = eval_result.get("threshold_violations") or []
                 if violations:
                     _vs = [str(v)[:100] for v in violations[:3]]
-                    _g5_eval_insights.append(f"임계치 미달: {' / '.join(_vs)}")
+                    eval_insights.append(f"임계치 미달: {' / '.join(_vs)}")
                 # 윤색(규칙 기반 사실에 해석 한 문장)은 단순 작업이라 Ollama 로 전환
                 #   (Claude 토큰 절약) + 백그라운드로(critical path 제거). 핵심 평가 판정·rationale 은
                 #   EvalAgent 본 LLM(Claude)이 이미 생성했고, 윤색은 publish 전용(state 무관)이라 품질 무영향.
                 self._spawn_insight_polish(
-                    list(_g5_eval_insights),
+                    list(eval_insights),
                     backend="ollama",
                     context="G5 평가",
                     job_id=state.job_id,
@@ -161,7 +161,7 @@ class EvalAgent(BaseAgent):
                     {
                         "g5_phase": "eval_done",
                         "g5_status": f"평가 완료 — {bm_name} {passed_txt}",
-                        "g5_eval_insights": _g5_eval_insights,
+                        "g5_eval_insights": eval_insights,
                     },
                 )
             except Exception as e:  # noqa: BLE001
@@ -170,7 +170,7 @@ class EvalAgent(BaseAgent):
             # 3) 분기 — 계층적 3단계 무인 자동 재시도.
             #   1차 HP재튜닝 / 2차 피처재구성 / 3차 전처리재검토. 경로상 게이트는
             #   BaseGate 가 re_loop_count>0 동안 current_gate=None 으로 자동통과.
-            _RELOOP_ENTRY = {
+            reloop_entry_nodes = {
                 1: "hyperparameter_tuner",
                 2: "feature_engineer",
                 3: "preprocessing_strategist",
@@ -178,7 +178,7 @@ class EvalAgent(BaseAgent):
             # 기준선(Dummy) 판정은 metrics_aggregator 가 첫 통과에서만 한다(G5 팝업). 5단계는 임계점(passed)만 본다.
             # 롤백(무인 자동 재시도) 진행 상태를 모달에 발행. 사용자가 "왜 오래
             #   걸리는지" 인지하도록 1·2·3차 롤백 단계·사유를 알린다. 통과/종료 시 active=False.
-            _TIER_DESC = {
+            tier_descriptions = {
                 1: "1차 롤백 · 하이퍼파라미터 재튜닝",
                 2: "2차 롤백 · 피처 재구성",
                 3: "3차 롤백 · 전처리 재검토",
@@ -216,7 +216,7 @@ class EvalAgent(BaseAgent):
                 _publish_rollback(False)
             else:
                 new_re_loop = state.re_loop_count + 1
-                entry = _RELOOP_ENTRY.get(new_re_loop)
+                entry = reloop_entry_nodes.get(new_re_loop)
                 if new_re_loop <= state.max_re_loop and entry is not None:
                     # 재시도: passed 미달 → 1차 HP재튜닝 / 2차 피처재구성 / 3차 전처리재검토.
                     #   누수 안전: feature_engineer 재실행도 leakage_safe_split(train fit→val transform) 경로 유지.
@@ -228,7 +228,9 @@ class EvalAgent(BaseAgent):
                         re_loop_count=new_re_loop,
                         next_agent=entry,
                     )
-                    _publish_rollback(True, new_re_loop, _TIER_DESC.get(new_re_loop, f"{new_re_loop}차 롤백"), entry)
+                    _publish_rollback(
+                        True, new_re_loop, tier_descriptions.get(new_re_loop, f"{new_re_loop}차 롤백"), entry
+                    )
                 else:
                     # 한도 도달 — 마지막 best 로 진행 (re_loop_count 리셋 → G6 정상 인터럽트, 자동통과 방지).
                     # ③ explainability 진행 → 선계산 결과 재사용.
@@ -243,7 +245,7 @@ class EvalAgent(BaseAgent):
                     new_state = state.with_update(**_u2)
                     _publish_rollback(False)
 
-            # Phase 1.4 — ReportContext ⑧ evaluation + ⑩ limitations 적립.
+            # ReportContext ⑧ evaluation + ⑩ limitations 적립.
             try:
                 new_state = _contribute_evaluation_and_limitations(self, new_state, eval_result)
             except Exception as e:  # noqa: BLE001
@@ -252,7 +254,7 @@ class EvalAgent(BaseAgent):
 
 
 # ==============================================================
-# Phase 1.4 — ReportContext 적립 헬퍼 (module-level)
+# ReportContext 적립 헬퍼 (module-level)
 # ==============================================================
 
 
@@ -260,7 +262,7 @@ def _contribute_evaluation_and_limitations(agent: Any, state: Any, eval_result: 
     """eval_result + best_model.metrics → evaluation + limitations 적립.
 
     primary_metric 은 best_model.metrics 의 첫 항목 또는 카테고리 기본 후보로 추정.
-    BusinessImpactQuantifier (Phase 2) 가 business_kpi 를 나중에 보강.
+    BusinessImpactQuantifier 가 business_kpi 를 나중에 보강.
     """
     bm = getattr(state, "best_model", None) or {}
     metrics_raw = bm.get("metrics") or {}

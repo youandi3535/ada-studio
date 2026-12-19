@@ -1,4 +1,4 @@
-"""자기학습 기억(KB) 단위 테스트 (Day09/Day20)."""
+"""자기학습 기억(KB) 단위 테스트."""
 
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
-"""ada.core.langfuse_client — Langfuse 옵저버빌리티 클라이언트 (R-1001 + Day 3 강화).
+"""ada.core.langfuse_client — Langfuse 옵저버빌리티 클라이언트 (R-1001).
 
 운영 환경에서 LANGFUSE_* 환경변수가 비어 있으면 자동 no-op.
-Day 3:
+하는 일:
     - 헬스체크 (verify_connection)
     - LLM 호출 컨텍스트 매니저 (track_llm) — agents.base 에서 사용 가능
     - flush() 노출 — graceful shutdown 시 호출
@@ -23,7 +23,7 @@ _client: Any | None = None
 
 def get_langfuse_client() -> Any | None:
     """싱글턴 Langfuse 클라이언트 — 키 없으면 None."""
-    global _client
+    global _client  # noqa: PLW0603 — 프로세스 공용 싱글턴
     if _client is not None:
         return _client
     if not (settings.langfuse_public_key and settings.langfuse_secret_key):
@@ -44,7 +44,7 @@ def get_langfuse_client() -> Any | None:
 
 
 def verify_connection() -> dict[str, Any]:
-    """Day 3 — Langfuse 서버 도달성 검증. 헬스 endpoint 또는 keys 핑.
+    """Langfuse 서버 도달성 검증. 헬스 endpoint 또는 keys 핑.
 
     반환: {"connected": bool, "host": str, "reason": str}
     """

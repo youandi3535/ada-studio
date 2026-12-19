@@ -21,15 +21,15 @@ log = get_logger("failures")
 
 
 def fingerprint(error_message: str, stack: str = "") -> dict[str, str]:
-    """오류 시그니처 생성. 동일 패턴은 동일 hash.
+    r"""오류 시그니처 생성. 동일 패턴은 동일 hash.
 
-    ADR-006 Phase 1.5 — 정규화 정밀화:
+    정규화 정밀화:
       - 메모리 주소 (0x...) → <ADDR>
       - UUID → <UUID>
       - ISO 타임스탬프 → <TS>
       - traceback line 번호 ("line 42") → "line <N>"  (코드 위치만)
       - venv 경로 (site-packages) → <sp>
-      - ❌ 기존 `\\d+` 전체 치환 제거 — Python 3.10 vs 3.11, HTTP 200 vs 500
+      - ❌ 기존 `\d+` 전체 치환 제거 — Python 3.10 vs 3.11, HTTP 200 vs 500
         같이 의미 있는 숫자까지 동일화되던 버그.
 
     Stack 의 상위 6 줄 (= 3 traceback 프레임, 프레임당 2 줄) 만 hash 에 반영해
@@ -52,7 +52,7 @@ def fingerprint(error_message: str, stack: str = "") -> dict[str, str]:
     )
     # IPv4 주소 (의미있는 숫자 - 호스트 식별자라 정규화)
     clean = re.sub(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", "<IP>", clean)
-    # ADR-006 Phase 2-A: redactor 가 partial mask (`192.x.x.x`) 로 남긴 형태도 통합
+    # redactor 가 partial mask (`192.x.x.x`) 로 남긴 형태도 통합
     clean = re.sub(r"\b\d{1,3}\.x\.x\.x\b", "<IP>", clean)
     # 포트 번호 (콜론 뒤 숫자)
     clean = re.sub(r":(?:\d{2,5})\b", ":<PORT>", clean)

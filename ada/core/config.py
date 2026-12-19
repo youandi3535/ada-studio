@@ -36,9 +36,7 @@ class Settings(BaseSettings):
     #   컨테이너로 보고 예외를 낸다 — 기본값을 두지 않는 것이 의도.
 
     # ----- MLflow -----
-    mlflow_tracking_uri: str = Field(
-        default="file:///app/models_cache/mlruns", validation_alias="MLFLOW_TRACKING_URI"
-    )
+    mlflow_tracking_uri: str = Field(default="file:///app/models_cache/mlruns", validation_alias="MLFLOW_TRACKING_URI")
 
     # ----- Security -----
     secret_key: str = Field(default="dev-secret", validation_alias="SECRET_KEY")
@@ -75,7 +73,7 @@ class Settings(BaseSettings):
     environment: str = Field(default="development", validation_alias="ENVIRONMENT")
     max_daily_llm_usd: float = Field(default=20.0, validation_alias="MAX_DAILY_LLM_USD")
 
-    # ----- Langfuse (Day03 §1.1 v2.4) -----
+    # ----- Langfuse -----
     langfuse_host: str = Field(default="", validation_alias="LANGFUSE_HOST")
     langfuse_public_key: str = Field(default="", validation_alias="LANGFUSE_PUBLIC_KEY")
     langfuse_secret_key: str = Field(default="", validation_alias="LANGFUSE_SECRET_KEY")
@@ -109,6 +107,9 @@ class Settings(BaseSettings):
     #   걸려 중단)를 막는다. 진행 중이던 정상 추론은 더 기다려 완료시키고, 정말 멈춘 경우만
     #   Celery soft_time_limit(pipeline_timeout_min) 가 최종 안전망. .env OLLAMA_TIMEOUT_SEC 로 조정.
     ollama_timeout_sec: int = Field(default=300, validation_alias="OLLAMA_TIMEOUT_SEC")
+    # 답하기 전에 '속으로 생각하는 글'을 쓰는 모델(gemma4 등)의 생각 기능. 기본은 끈다.
+    #   켜면 생각이 답 길이 한도(num_predict)를 다 써서 빈 답이 올 수 있다.
+    ollama_think: bool = Field(default=False, validation_alias="OLLAMA_THINK")
 
 
 @lru_cache(maxsize=1)

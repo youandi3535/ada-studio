@@ -11,9 +11,9 @@ ROUTERS = [
     ("data_diagnosis", graph.route_after_data_diagnosis),
     ("feature_engineer", graph.route_after_feature_engineer),
     ("metrics_aggregator", graph.route_after_metrics),
-    ("gate_best_model", graph.route_after_g4),
+    ("gate_best_model", graph.route_after_gate_best_model),
     ("eval_agent", graph.route_after_eval),
-    ("gate_outputs", graph.route_after_g5),
+    ("gate_outputs", graph.route_after_gate_outputs),
     ("report_composer", graph.route_after_report_composer),
     ("self_learning_dispatch", graph.route_after_self_learning),
 ]

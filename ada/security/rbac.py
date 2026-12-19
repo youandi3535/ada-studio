@@ -1,4 +1,4 @@
-"""ada.security.rbac — Role-based Access Control (Day17)."""
+"""ada.security.rbac — Role-based Access Control."""
 
 from __future__ import annotations
 

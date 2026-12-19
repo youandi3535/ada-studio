@@ -51,7 +51,7 @@ from outputs.architect.plan import (
     SlideSpec,
     VisualSpec,
 )
-from outputs.architect.skeleton_helpers import (
+from outputs.architect.slide_builders import (
     auto_label as _auto_label,
     build_derived_features_slide as _build_derived_features_slide,
     build_eda_placeholder as _build_eda_placeholder,
@@ -166,6 +166,7 @@ def build(
 
     사용자 디자인 20장을 *고정 구조* 로 생성. length_adjuster 가 후속
     호출되지만 ML 피치 deck 은 모든 슬라이드가 핵심 → 트리밍 비권장.
+
     Args:
         ctx: 정규화된 ReportContext.
         audience_profile: AudienceAdapter 결과.
@@ -300,10 +301,10 @@ def build(
         sections=sections,
         narrative_thread=NarrativeThread(
             setup=f"{ctx.domain.inferred_industry or ctx.meta.category} 산업의 "
-                  f"{ctx.domain.inferred_use_case or ctx.meta.user_intent or '대상 과제'} 가 본 분석 출발점",
+            f"{ctx.domain.inferred_use_case or ctx.meta.user_intent or '대상 과제'} 가 본 분석 출발점",
             conflict="기존 룰·휴리스틱 방식의 한계로 정확도·운영 효율 모두 미흡",
             resolution=f"{(ctx.model_selection.chosen or {}).get('name', 'ML 모델')} 도입으로 "
-                       f"baseline 대비 우수한 결과 + ROI 확보",
+            f"baseline 대비 우수한 결과 + ROI 확보",
         ),
         message_tree=messages,
         meta={"skeleton_variant": "ml_pitch_v1"},
@@ -316,6 +317,7 @@ def build(
 # 슬라이드 빌더 — 각 슬라이드 1개 함수
 # ==============================================================
 
+
 def _build_top_findings_from_ctx(ctx: ReportContext) -> list[dict[str, Any]]:
     """S2 상단 3 KEY FINDINGS — interpretation.global_importance Top 3 기반.
 
@@ -327,23 +329,27 @@ def _build_top_findings_from_ctx(ctx: ReportContext) -> list[dict[str, Any]]:
     importance_list = list(ctx.interpretation.global_importance or [])[:3]
     findings: list[dict[str, Any]] = []
     for i, item in enumerate(importance_list):
-        feature = getattr(item, "feature", "") or getattr(item, "name", "") or f"Feature {i+1}"
+        feature = getattr(item, "feature", "") or getattr(item, "name", "") or f"Feature {i + 1}"
         value = getattr(item, "value", None) or getattr(item, "importance", None) or 0.0
         story = ctx.interpretation.per_feature_story.get(feature, "")
-        findings.append({
-            "label": f"FINDING {i+1:02d}",
-            "feature": feature,
-            "big": format_metric(float(value), "shap", as_percent=False, decimals=2),
-            "sub": _auto_label(story, ctx) if story else feature,
-        })
+        findings.append(
+            {
+                "label": f"FINDING {i + 1:02d}",
+                "feature": feature,
+                "big": format_metric(float(value), "shap", as_percent=False, decimals=2),
+                "sub": _auto_label(story, ctx) if story else feature,
+            }
+        )
     # ctx 가 비어있으면 placeholder 3개 (carrier 가 자연스럽게 빈 카드로 렌더)
     while len(findings) < 3:
-        findings.append({
-            "label": f"FINDING {len(findings)+1:02d}",
-            "feature": "",
-            "big": "-",
-            "sub": "분석 결과 적립 후 채워짐",
-        })
+        findings.append(
+            {
+                "label": f"FINDING {len(findings) + 1:02d}",
+                "feature": "",
+                "big": "-",
+                "sub": "분석 결과 적립 후 채워짐",
+            }
+        )
     return findings
 
 
@@ -351,9 +357,7 @@ def _build_method_subitems(ctx: ReportContext) -> list[tuple[str, str]]:
     """S2 하단 METHOD 박스의 2단 (소제목, 설명) 쌍 3개."""
     chosen = (ctx.model_selection.chosen or {}).get("name", "선정 모델")
     n_candidates = len(ctx.model_selection.candidates or [])
-    n_features = ctx.features.final_feature_count or len(
-        ctx.features.created or []
-    )
+    n_features = ctx.features.final_feature_count or len(ctx.features.created or [])
     split = "80/20 hold-out + Baseline 비교"
     if ctx.training.runs:
         first = ctx.training.runs[0]
@@ -627,7 +631,7 @@ def _build_alt_limits(ctx: ReportContext) -> SlideSpec:
     whys = _build_method_whys(ctx)
 
     # body_outline — legacy carrier 호환 (5 단계 라벨)
-    body = [f"단계 {i+1} · {s['label']}" for i, s in enumerate(steps)]
+    body = [f"단계 {i + 1} · {s['label']}" for i, s in enumerate(steps)]
 
     # S6 에서 이관된 데이터·도구 한 줄 (사용자 지시: 방법 장에 흡수)
     rows = ctx.dataset.shape.get("rows", 0)
@@ -644,9 +648,7 @@ def _build_alt_limits(ctx: ReportContext) -> SlideSpec:
         section_id="limits",
         layout="method_flow_with_why",
         role="evidence",
-        so_what=(
-            "전처리부터 평가까지 5단계 — 각 단계의 선택 이유와 정량 결과를 함께 추적"
-        ),
+        so_what=("전처리부터 평가까지 5단계 — 각 단계의 선택 이유와 정량 결과를 함께 추적"),
         title_ko="분석 방법 — 5단계와 데이터·도구",
         body_outline=body[:5],
         parent_message_id="problem_root",
@@ -664,6 +666,8 @@ def _build_alt_limits(ctx: ReportContext) -> SlideSpec:
             "WHY 는 ctx 의 rationale·justification 필드에서 자동 추출 — 빈 필드면 폴백 문구."
         ),
     )
+
+
 def _build_solution_overview(ctx: ReportContext) -> SlideSpec:
     """슬라이드 8 — EDA · 주요 변수 1 (ctx.eda.charts Top 1).
 
@@ -686,6 +690,8 @@ def _build_tech_architecture_with_lineage(ctx: ReportContext) -> SlideSpec:
     if len(charts) >= 2:
         return _build_eda_slide_from_chart(charts[1], "tech_architecture", 2, ctx, "eda_main_2")
     return _build_eda_placeholder("tech_architecture", 2, ctx, "eda_main_2")
+
+
 def _build_differentiation(ctx: ReportContext) -> SlideSpec:
     """슬라이드 11 — EDA Extra (파생 피처 우선 / 4번째 chart / 결측 분포).
 
@@ -706,14 +712,14 @@ def _build_differentiation(ctx: ReportContext) -> SlideSpec:
     # ③ 폴백 — 결측 분포
     category = ctx.meta.category or "tabular_ml"
     variant = resolve_slide("eda_extra", category)
-    title_ko = (variant.title_ko if variant else "EDA · 변수 간 상관 / 품질")
+    title_ko = variant.title_ko if variant else "EDA · 변수 간 상관 / 품질"
 
     missing = ctx.dataset.missing_rate or {}
     top_missing = sorted(missing.items(), key=lambda kv: -kv[1])[:5]
     body: list[str] = []
     if top_missing:
         for col, rate in top_missing:
-            body.append(f"{col} 결측 {rate*100:.1f}%" if rate <= 1 else f"{col} 결측 {rate:.1f}%")
+            body.append(f"{col} 결측 {rate * 100:.1f}%" if rate <= 1 else f"{col} 결측 {rate:.1f}%")
     else:
         body = ["결측 없음 — 추가 EDA 차트 적립 시 변경됨"]
 
@@ -731,9 +737,7 @@ def _build_differentiation(ctx: ReportContext) -> SlideSpec:
             title=title_ko,
             spec={"missing": dict(top_missing)},
         ),
-        speaker_notes_hint=(
-            "EDA Extra 우선순위 — 파생 피처 풍부도 ≥ 5 / 4번째 EDA chart / 결측률 Top 5."
-        ),
+        speaker_notes_hint=("EDA Extra 우선순위 — 파생 피처 풍부도 ≥ 5 / 4번째 EDA chart / 결측률 Top 5."),
     )
 
 
@@ -770,12 +774,14 @@ def _build_kpi_with_baseline(ctx: ReportContext) -> SlideSpec:
         v = b.get("score")
         if v is not None:
             bars.append({"label": b.get("name", "이전 최고"), "value": v, "color": "muted"})
-    bars.append({
-        "label": f"{chosen} (선정)",
-        "value": pm.get("value"),
-        "color": "primary",
-        "highlight": True,
-    })
+    bars.append(
+        {
+            "label": f"{chosen} (선정)",
+            "value": pm.get("value"),
+            "color": "primary",
+            "highlight": True,
+        }
+    )
 
     # 4-metric 균형 (Top 4 metric 평균)
     metric_lines: list[str] = []
@@ -799,10 +805,7 @@ def _build_kpi_with_baseline(ctx: ReportContext) -> SlideSpec:
 
     # so_what (verdict 어조 적용)
     tone = _get_verdict_tone(ctx)
-    so_what = (
-        f"{chosen} 성능: {pm_name} {pm_value_str} "
-        f"({tone.accent})"
-    )
+    so_what = f"{chosen} 성능: {pm_name} {pm_value_str} ({tone.accent})"
 
     # "점수 4개 다 69%" percentage_grid 결함:
     # v28_model_perf 는 렌더러 미지원이라 디자이너가 정수 반올림 그리드를 고름.
@@ -859,30 +862,30 @@ def _build_eda_findings(ctx: ReportContext) -> SlideSpec:
     """
     category = ctx.meta.category or "tabular_ml"
     variant = resolve_slide("shap_global", category)
-    title_ko = (variant.title_ko if variant else "SHAP Global Importance · Top 5")
+    title_ko = variant.title_ko if variant else "SHAP Global Importance · Top 5"
 
     imps = list(ctx.interpretation.global_importance or [])[:5]
     # 파생 피처 이름 집합 — (파생)/(원본) 라벨 부착에 사용
-    derived_names = {
-        getattr(f, "name", "") for f in (ctx.features.created or []) if getattr(f, "name", "")
-    }
+    derived_names = {getattr(f, "name", "") for f in (ctx.features.created or []) if getattr(f, "name", "")}
     items: list[dict[str, Any]] = []
     refs: list[str] = []
     for it in imps:
         feat = getattr(it, "feature", "")
         is_derived = feat in derived_names
-        items.append({
-            "feature": feat,
-            "importance": getattr(it, "importance", 0.0),
-            "method": getattr(it, "method", "shap"),
-            "kind": "derived" if is_derived else "original",
-        })
+        items.append(
+            {
+                "feature": feat,
+                "importance": getattr(it, "importance", 0.0),
+                "method": getattr(it, "method", "shap"),
+                "kind": "derived" if is_derived else "original",
+            }
+        )
         rid = getattr(it, "ref_id", None)
         if rid:
             refs.append(rid)
 
     body = [
-        f"{i+1}순위 · {it['feature']} ({'파생' if it['kind'] == 'derived' else '원본'}) · "
+        f"{i + 1}순위 · {it['feature']} ({'파생' if it['kind'] == 'derived' else '원본'}) · "
         f"{format_metric(float(it['importance']), 'shap', as_percent=False, decimals=2)}"
         for i, it in enumerate(items)
     ]
@@ -896,10 +899,7 @@ def _build_eda_findings(ctx: ReportContext) -> SlideSpec:
         top3 = sum(float(it["importance"]) for it in items[:3])
         if total > 0:
             ratio = top3 / total * 100
-            so_what = (
-                f"상위 3 피처가 전체 영향력의 {ratio:.0f}% — "
-                f"모델이 핵심 {items[0]['feature']} 등에 강하게 의존"
-            )
+            so_what = f"상위 3 피처가 전체 영향력의 {ratio:.0f}% — 모델이 핵심 {items[0]['feature']} 등에 강하게 의존"
 
     return SlideSpec(
         id="eda_findings",
@@ -932,7 +932,7 @@ def _build_error_analysis(ctx: ReportContext) -> SlideSpec:
     """
     category = ctx.meta.category or "tabular_ml"
     variant = resolve_slide("shap_cases", category)
-    title_ko = (variant.title_ko if variant else "개별 예측 사례 · 3건")
+    title_ko = variant.title_ko if variant else "개별 예측 사례 · 3건"
 
     locals_ = list(ctx.interpretation.local_examples or [])[:3]
     cases: list[dict[str, Any]] = []
@@ -947,15 +947,17 @@ def _build_error_analysis(ctx: ReportContext) -> SlideSpec:
             f"{c.get('feature', '')}({c.get('value', '')})"
             for c in (contributions[:3] if isinstance(contributions, list) else [])
         )
-        cases.append({
-            "index": i + 1,
-            "prediction": pred,
-            "true": true,
-            "top_contributions": contributions[:3] if isinstance(contributions, list) else [],
-        })
-        body.append(f"사례 {i+1} · 예측 {pred} / 실제 {true} · {top_feats}")
+        cases.append(
+            {
+                "index": i + 1,
+                "prediction": pred,
+                "true": true,
+                "top_contributions": contributions[:3] if isinstance(contributions, list) else [],
+            }
+        )
+        body.append(f"사례 {i + 1} · 예측 {pred} / 실제 {true} · {top_feats}")
     while len(body) < 3:
-        body.append(f"사례 {len(body)+1} · ctx 적립 후 채워짐")
+        body.append(f"사례 {len(body) + 1} · ctx 적립 후 채워짐")
 
     return SlideSpec(
         id="error_analysis",
@@ -985,7 +987,7 @@ def _build_insights_derived(ctx: ReportContext) -> SlideSpec:
     """
     category = ctx.meta.category or "tabular_ml"
     variant = resolve_slide("error_cm", category)
-    title_ko = (variant.title_ko if variant else "Confusion Matrix · 오류 분석")
+    title_ko = variant.title_ko if variant else "Confusion Matrix · 오류 분석"
 
     cm = ctx.evaluation.confusion_matrix or {}
     body: list[str] = []
@@ -996,10 +998,12 @@ def _build_insights_derived(ctx: ReportContext) -> SlideSpec:
         fn = cm.get("fn") or cm.get("false_negative") or 0
         tp = cm.get("tp") or cm.get("true_positive") or 0
         total = max(1, tn + fp + fn + tp)
-        body.extend([
-            f"TN {tn} ({tn/total*100:.0f}%) · TP {tp} ({tp/total*100:.0f}%)",
-            f"FP {fp} ({fp/total*100:.0f}%) · FN {fn} ({fn/total*100:.0f}%)",
-        ])
+        body.extend(
+            [
+                f"TN {tn} ({tn / total * 100:.0f}%) · TP {tp} ({tp / total * 100:.0f}%)",
+                f"FP {fp} ({fp / total * 100:.0f}%) · FN {fn} ({fn / total * 100:.0f}%)",
+            ]
+        )
         if fn > fp:
             body.append("미탐지(FN) > 오탐지(FP) — 임계값 낮춰 recall 우선 고려")
         elif fp > fn:
@@ -1062,17 +1066,12 @@ def _build_insight_synthesis(ctx: ReportContext) -> SlideSpec:
     # body_outline — 카피라이터(규칙 12-3) 입력 골격. *현실 함의* 로 변환됨.
     # 발견 수치를 재료로 담되, head 는 도메인 의미 방향으로.
     body = [
-        (
-            f"{use_case} 의 결과를 가른 본질적 요인 — {top_feats} 의 격차가 "
-            f"현실에서 의미하는 바를 해석"
-        ),
+        (f"{use_case} 의 결과를 가른 본질적 요인 — {top_feats} 의 격차가 현실에서 의미하는 바를 해석"),
         (
             f"데이터가 입증한 구조·현상 — {seg_line.lstrip(', ') or '집단 간 뚜렷한 차이'} 가 "
             "드러내는 정책·사회·행동 차원의 증거"
         ),
-        (
-            "이 분석의 활용 가치 — 의사결정 근거·사회 구조 해석·유사 과제 확장"
-        ),
+        ("이 분석의 활용 가치 — 의사결정 근거·사회 구조 해석·유사 과제 확장"),
     ]
 
     # 제목은 예시 문구가 아니라 *실제 종합 결론* (사용자 지적).
@@ -1124,8 +1123,7 @@ def _build_insight_synthesis(ctx: ReportContext) -> SlideSpec:
             },
         ),
         speaker_notes_hint=(
-            "덱 전체의 '그래서?' — 인사이트(좌 크게)와 접목 범위(우)가 주인공, "
-            "데이터·패턴은 하단 근거 한 줄로 격하."
+            "덱 전체의 '그래서?' — 인사이트(좌 크게)와 접목 범위(우)가 주인공, 데이터·패턴은 하단 근거 한 줄로 격하."
         ),
     )
     return sp
@@ -1138,7 +1136,7 @@ def _build_as_is_to_be(ctx: ReportContext) -> SlideSpec:
     """
     category = ctx.meta.category or "tabular_ml"
     variant = resolve_slide("segment", category)
-    title_ko = (variant.title_ko if variant else "세그먼트별 성능 비교")
+    title_ko = variant.title_ko if variant else "세그먼트별 성능 비교"
 
     segs = list(ctx.evaluation.per_segment or [])[:6]
     body: list[str] = []
@@ -1164,9 +1162,7 @@ def _build_as_is_to_be(ctx: ReportContext) -> SlideSpec:
         vals = [float(s["value"]) for s in seg_items]
         gap = max(vals) - min(vals)
         if gap > 0.1:
-            so_what = (
-                f"세그먼트 격차 {gap:.2f} 발생 — 일부 세그먼트는 보완·재학습 필요"
-            )
+            so_what = f"세그먼트 격차 {gap:.2f} 발생 — 일부 세그먼트는 보완·재학습 필요"
 
     # 세그먼트 데이터가 있으면 가로 막대 차트로 시각화
     # (segment_perf_table 은 렌더러 미지원 → generic 폴백으로 차트가 안 그려지던 결함.
@@ -1196,9 +1192,7 @@ def _build_as_is_to_be(ctx: ReportContext) -> SlideSpec:
         body_outline=body[:6],
         parent_message_id="impact_root",
         visual_spec=_vs,
-        speaker_notes_hint=(
-            "세그먼트별 성능 비교 (per_segment). 격차 0.1 이상이면 보완 시사."
-        ),
+        speaker_notes_hint=("세그먼트별 성능 비교 (per_segment). 격차 0.1 이상이면 보완 시사."),
     )
 
 
@@ -1262,8 +1256,11 @@ def _build_roi(ctx: ReportContext) -> SlideSpec:
             ),
             (
                 "취약 지점 집중 대응",
-                (f"예측이 불안정한 {_worst} 구간을 현업에서 우선 점검하고 보완한다. " if _worst
-                 else "모델이 약한 구간을 현업에서 우선 점검·보완한다. ")
+                (
+                    f"예측이 불안정한 {_worst} 구간을 현업에서 우선 점검하고 보완한다. "
+                    if _worst
+                    else "모델이 약한 구간을 현업에서 우선 점검·보완한다. "
+                )
                 + (f"놓치면 손실이 큰 사례(미탐 {_fn}건)에 대응 절차를 마련한다." if _fn else ""),
             ),
             (
@@ -1294,8 +1291,10 @@ def _build_roi(ctx: ReportContext) -> SlideSpec:
     body = [f"{k} · {v}" for k, v in policy_items]
     biz_kpi = ctx.evaluation.business_kpi[0] if ctx.evaluation.business_kpi else None
     if biz_kpi:
-        body.append(f"비즈니스 KPI · {getattr(biz_kpi, 'name', '')} {getattr(biz_kpi, 'estimated_value', '')} "
-                    f"{getattr(biz_kpi, 'unit', '')}")
+        body.append(
+            f"비즈니스 KPI · {getattr(biz_kpi, 'name', '')} {getattr(biz_kpi, 'estimated_value', '')} "
+            f"{getattr(biz_kpi, 'unit', '')}"
+        )
 
     so_what = f"{use_case} 분석 결과를 현실의 의사결정·정책으로 — 판정: {ctx.evaluation.verdict or '미정'}"
     if (ctx.evaluation.verdict or "").lower() == "adopt":
@@ -1322,7 +1321,9 @@ def _build_roi(ctx: ReportContext) -> SlideSpec:
                         "name": getattr(biz_kpi, "name", ""),
                         "value": getattr(biz_kpi, "estimated_value", ""),
                         "unit": getattr(biz_kpi, "unit", ""),
-                    } if biz_kpi else None
+                    }
+                    if biz_kpi
+                    else None
                 ),
             },
         ),
@@ -1372,12 +1373,15 @@ def _build_risk_mitigation(ctx: ReportContext) -> SlideSpec:
     if segs:
         weak = min(
             (s for s in segs if isinstance(s, dict) and isinstance(s.get("value"), (int, float))),
-            key=lambda s: s["value"], default=None,
+            key=lambda s: s["value"],
+            default=None,
         )
         if weak and weak.get("value") is not None:
             name = weak.get("segment") or weak.get("name") or "?"
-            weaknesses.append(f"세그먼트 {name} 성능 낮음 · {weak.get('metric', '')} "
-                              f"{format_metric(float(weak['value']), str(weak.get('metric', '')))}")
+            weaknesses.append(
+                f"세그먼트 {name} 성능 낮음 · {weak.get('metric', '')} "
+                f"{format_metric(float(weak['value']), str(weak.get('metric', '')))}"
+            )
     if not weaknesses:
         weaknesses.append("약점 식별 안 됨")
 
@@ -1529,21 +1533,51 @@ def _build_roadmap(ctx: ReportContext) -> SlideSpec:
         ]
     elif verdict == "iterate":
         phases = [
-            {"period": "0~30일", "title": "데이터 보강", "action": "결측·표본 확대 수집",
-             "gate": "결측률 목표 이하 달성", "output": "보강 데이터셋"},
-            {"period": "30~60일", "title": "재학습", "action": "신규 피처로 재학습",
-             "gate": f"{_pm_name} +5%p 이상 향상", "output": "개선 모델"},
-            {"period": "60일~", "title": "재평가", "action": "본 모델 대비 비교 검증",
-             "gate": "도입 기준 충족 시 adopt 전환", "output": "도입 재판정 리포트"},
+            {
+                "period": "0~30일",
+                "title": "데이터 보강",
+                "action": "결측·표본 확대 수집",
+                "gate": "결측률 목표 이하 달성",
+                "output": "보강 데이터셋",
+            },
+            {
+                "period": "30~60일",
+                "title": "재학습",
+                "action": "신규 피처로 재학습",
+                "gate": f"{_pm_name} +5%p 이상 향상",
+                "output": "개선 모델",
+            },
+            {
+                "period": "60일~",
+                "title": "재평가",
+                "action": "본 모델 대비 비교 검증",
+                "gate": "도입 기준 충족 시 adopt 전환",
+                "output": "도입 재판정 리포트",
+            },
         ]
     else:  # reject
         phases = [
-            {"period": "0~30일", "title": "문제 재정의", "action": "타깃·범위 재설정",
-             "gate": "분석 가능성 재확인", "output": "재정의 문서"},
-            {"period": "30~90일", "title": "대안 탐색", "action": "대안 모델·접근 탐색",
-             "gate": "후보 성능 임계 통과", "output": "대안 후보군"},
-            {"period": "90일~", "title": "검증", "action": "신규 접근 검증",
-             "gate": "도입 기준 충족", "output": "검증 결과"},
+            {
+                "period": "0~30일",
+                "title": "문제 재정의",
+                "action": "타깃·범위 재설정",
+                "gate": "분석 가능성 재확인",
+                "output": "재정의 문서",
+            },
+            {
+                "period": "30~90일",
+                "title": "대안 탐색",
+                "action": "대안 모델·접근 탐색",
+                "gate": "후보 성능 임계 통과",
+                "output": "대안 후보군",
+            },
+            {
+                "period": "90일~",
+                "title": "검증",
+                "action": "신규 접근 검증",
+                "gate": "도입 기준 충족",
+                "output": "검증 결과",
+            },
         ]
 
     # S3 처럼 카피라이터가 도메인 변환할 수 있게 body_outline =
@@ -1618,10 +1652,7 @@ def _build_closing_qna(ctx: ReportContext) -> SlideSpec:
                 "tone_accent": tone.accent,
             },
         ),
-        speaker_notes_hint=(
-            "새 정보 금지 — Executive Summary 재인용. Q&A 유도. "
-            "verdict 에 따라 결론 어조 분기."
-        ),
+        speaker_notes_hint=("새 정보 금지 — Executive Summary 재인용. Q&A 유도. verdict 에 따라 결론 어조 분기."),
     )
 
 
@@ -1644,10 +1675,7 @@ def _build_message_tree(ctx: ReportContext) -> list[MessageNode]:
         conclusion = "현 모델 도입 불가"
     else:
         conclusion = "운영 도입 권장"
-    root_msg = (
-        f"{chosen} 모델로 {pm.get('name', 'primary')} {pm.get('value', '-')} "
-        f"달성 — {conclusion}"
-    )
+    root_msg = f"{chosen} 모델로 {pm.get('name', 'primary')} {pm.get('value', '-')} 달성 — {conclusion}"
     return [
         MessageNode(
             id="root",

@@ -1,6 +1,6 @@
 """테스트 — 전처리본(preprocessed_data_id) 우선 로드 + chosen_recipe 채움.
 
-[전처리본 로드] agents.handlers.common.shared.load_dataframe_from_state 가
+[전처리본 로드] agents.handlers.table_and_chart_io.load_dataframe_from_state 가
       state.preprocessed_data_id 가 있으면 그 parquet 을 우선 로드.
       prefer_processed=False 시 항상 원본 uploads/.
 
@@ -20,7 +20,7 @@ class TestPreprocessedDataIdLoad:
     def test_signature_has_prefer_processed_kw(self):
         import inspect
 
-        from agents.handlers.common.shared import load_dataframe_from_state
+        from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
         sig = inspect.signature(load_dataframe_from_state)
         assert "prefer_processed" in sig.parameters
@@ -28,10 +28,7 @@ class TestPreprocessedDataIdLoad:
 
     def test_processed_loaded_when_id_set(self, monkeypatch):
         """state.preprocessed_data_id 가 있으면 그것 로드."""
-        import sys
-        import types
-
-        from agents.handlers.common import shared
+        from agents.handlers import table_and_chart_io
 
         calls: list[tuple[str, str]] = []
 
@@ -47,25 +44,20 @@ class TestPreprocessedDataIdLoad:
             def list_objects(self, prefix):
                 return []
 
-        fake_mod = types.ModuleType("tools.file_store")
-        fake_mod.get_store = lambda: FakeClient()  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "tools.file_store", fake_mod)
+        monkeypatch.setattr("tools.file_store.get_store", FakeClient)
 
         class FakeState:
             file_id = "raw_id_xyz"
             preprocessed_data_id = "processed/jobX/data.parquet"
 
-        df = shared.load_dataframe_from_state(FakeState())
+        df = table_and_chart_io.load_dataframe_from_state(FakeState())
         assert len(df) == 3
         assert calls[0][0] == "processed/jobX/data.parquet"
         assert calls[0][1] == "parquet"
 
     def test_uploads_fallback_when_no_processed(self, monkeypatch):
         """preprocessed_data_id 미설정 → uploads/ 로드."""
-        import sys
-        import types
-
-        from agents.handlers.common import shared
+        from agents.handlers import table_and_chart_io
 
         calls: list[tuple[str, str]] = []
 
@@ -81,24 +73,19 @@ class TestPreprocessedDataIdLoad:
             def list_objects(self, prefix):
                 return [prefix + "data.csv"]
 
-        fake_mod = types.ModuleType("tools.file_store")
-        fake_mod.get_store = lambda: FakeClient()  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "tools.file_store", fake_mod)
+        monkeypatch.setattr("tools.file_store.get_store", FakeClient)
 
         class FakeState:
             file_id = "abc"
             preprocessed_data_id = None
 
-        df = shared.load_dataframe_from_state(FakeState())
+        df = table_and_chart_io.load_dataframe_from_state(FakeState())
         assert len(df) == 2
         assert calls[0][0].startswith("uploads/")
 
     def test_prefer_processed_false_forces_uploads(self, monkeypatch):
         """prefer_processed=False → preprocessed_data_id 있어도 uploads/ 로드."""
-        import sys
-        import types
-
-        from agents.handlers.common import shared
+        from agents.handlers import table_and_chart_io
 
         calls: list[tuple[str, str]] = []
 
@@ -114,15 +101,13 @@ class TestPreprocessedDataIdLoad:
             def list_objects(self, prefix):
                 return [prefix + "raw.csv"]
 
-        fake_mod = types.ModuleType("tools.file_store")
-        fake_mod.get_store = lambda: FakeClient()  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "tools.file_store", fake_mod)
+        monkeypatch.setattr("tools.file_store.get_store", FakeClient)
 
         class FakeState:
             file_id = "fid"
             preprocessed_data_id = "processed/jobX/data.parquet"
 
-        df = shared.load_dataframe_from_state(FakeState(), prefer_processed=False)
+        df = table_and_chart_io.load_dataframe_from_state(FakeState(), prefer_processed=False)
         assert len(df) == 1
         # processed 경로 호출 X — uploads 경로만
         assert all("processed/" not in c[0] for c in calls)

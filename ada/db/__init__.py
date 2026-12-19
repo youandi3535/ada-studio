@@ -1,4 +1,4 @@
-"""ada.db — DB 세션 + ORM 모델 (Day02).
+"""ada.db — DB 세션 + ORM 모델.
 
 서브 모듈:
     ada.db.session    SQLAlchemy 비동기 엔진/세션

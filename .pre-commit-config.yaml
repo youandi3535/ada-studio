@@ -23,7 +23,7 @@ repos:
   # 1) Ruff — lint + format 자동 수정 (단일 바이너리, SAC 영향 없음)
   # ─────────────────────────────────────────────────────────
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.14
+    rev: v0.15.15
     hooks:
       - id: ruff
         args: [--fix, --exit-non-zero-on-fix]

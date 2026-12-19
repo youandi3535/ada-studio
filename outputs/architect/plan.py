@@ -1,4 +1,4 @@
-"""outputs.architect.plan — ReportPlan / SlideSpec dataclass (Phase 2 기초).
+"""outputs.architect.plan — ReportPlan / SlideSpec dataclass.
 
 Architect 가 만들고, SlideContentGenerator·VisualGenerator·Carrier 가 소비하는
 *동적 목차*. 보고서마다 다른 구조를 가질 수 있도록 dict 가 아닌 dataclass 로 정의.
@@ -92,7 +92,7 @@ class MessageNode:
 
 @dataclass
 class VisualSpec:
-    """비주얼 1개의 추상 명세 — VisualGenerator (Phase 3) 가 구체화.
+    """비주얼 1개의 추상 명세 — VisualGenerator 가 구체화.
 
     type 후보 (Part 9 카탈로그):
         diagram_*    : architecture_layered / process_linear / hub_spoke / agent_map / tree_diagram / funnel /

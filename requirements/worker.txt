@@ -35,13 +35,13 @@ shap==0.45.1                 # 설명가능성 — 모든 카테고리 공통
 # Dockerfile.worker 가 먼저 설치한다. 여기에는 순수 PyPI 패키지만 남긴다.
 # (--extra-index-url 를 전역에 두면 모든 패키지가 느린 pytorch 인덱스를 조회 → 빌드 지연)
 transformers==4.41.0
-sentence-transformers==2.7.0 # 임베딩 (Day19 RAG)
+sentence-transformers==2.7.0 # 임베딩 (RAG)
 tokenizers==0.19.1
 
 # MLflow / 실험 추적 (R-201)
 mlflow==2.13.0
 
-# 데이터 처리 (Day05)
+# 데이터 처리
 pandas==2.2.2
 numpy==1.26.4
 scipy==1.13.0
@@ -54,15 +54,15 @@ lxml==5.2.2                  # python-pptx 의존
 # 원본 오류 암호화 (ada/security/raw_error_crypto.py, R-103)
 cryptography==48.0.0
 
-# 차트/EDA (Day10) — 시각화·통계 분석
+# 차트/EDA — 시각화·통계 분석
 matplotlib>=3.7.0,<4         # EDA·평가 차트 (outputs/visuals/render.py)
 
-# 산출물 carrier (outputs/*.py) — Day12 산출물 생성용 핵심 패키지
+# 산출물 carrier (outputs/*.py) — 산출물 생성용 핵심 패키지
 # 도커 외부에서 호스트 venv 에 따로 설치하면 worker 컨테이너에서 또 실패하므로
 # 반드시 본 파일에 핀하여 모든 팀원·운영 환경에 동일 적용.
-python-pptx==0.6.23          # OUT-01  PPT 발표자료     (outputs/ppt.py)
+python-pptx==0.6.23          # OUT-01  PPT 발표자료     (outputs/fallback_ppt.py)
 cairosvg==2.7.1              # Lucide SVG 아이콘 → PNG (tools/visual/svg_tool.py)
 # Stock image API 는 stdlib (urllib) 만 사용 — 추가 의존성 0
 
-# 시스템 자원 측정 (agents/handlers/tabular/profiler.py, agents/training_monitor.py)
+# 시스템 자원 측정 (pipelines/tabular_ml/diagnosis/measure_data_signals.py, agents/training_monitor.py)
 psutil==7.2.2

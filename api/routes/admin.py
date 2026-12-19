@@ -470,8 +470,8 @@ async def storage_overview(
             }
         )
 
-    _PER = 12  # 테이블당 최신 N (내용 보강 — 더 풍부한 피드)
-    _OL = {
+    rows_per_table = 12  # 테이블당 최신 N (내용 보강 — 더 풍부한 피드)
+    output_labels = {
         "OUT-01": "PPT",
     }
     # '실시간 활동 로그' 비어 보임 수정 + '무엇이 어디에 어떻게 저장되는지' 전면 노출.
@@ -482,26 +482,27 @@ async def storage_overview(
     #     전체 피드를 비우지 않게 한다(기존 단일 try 는 한 곳만 어긋나도 통째로 빈 배열이 됐다).
     try:
         from ada.db.models import (
-            AgentRun as _AR,
-            Artifact as _ART,
-            BackupCatalog as _BC,
-            Experiment as _EXP,
-            FailureLog as _FL,
-            Job as _J,
-            Model as _M,
-            Output as _OUT,
-            SecurityAuditLog as _SA,
-            SelfLearningKB as _KB,
+            AgentRun as _AgentRun,
+            Artifact as _Artifact,
+            BackupCatalog as _BackupCatalog,
+            Experiment as _Experiment,
+            FailureLog as _FailureLog,
+            Job as _Job,
+            Model as _Model,
+            Output as _Output,
+            SecurityAuditLog as _SecurityAuditLog,
+            SelfLearningKB as _SelfLearningKB,
         )
     except Exception:  # noqa: BLE001
-        _AR = _ART = _BC = _EXP = _FL = _J = _M = _OUT = _SA = _KB = None
+        _AgentRun = _Artifact = _BackupCatalog = _Experiment = _FailureLog = None  # noqa: N806 — 모델 클래스 자리
+        _Job = _Model = _Output = _SecurityAuditLog = _SelfLearningKB = None  # noqa: N806 — 모델 클래스 자리
 
     def _tail(s: Any, n: int = 56) -> str:
         t = "" if s is None else str(s)
         return ("…" + t[-(n - 1) :]) if len(t) > n else t
 
     # ── KB 학습: kb_type 한글 라벨 + payload 에서 '실제 학습 내용' 한 줄 추출 ──
-    _KB_LABEL = {
+    kb_type_labels = {
         "success_pattern": "성공 패턴",
         "recipe": "재사용 레시피",
         "hpo_warm_start": "HPO 시드",
@@ -533,7 +534,7 @@ async def storage_overview(
         return _clip(", ".join(f"{k}={v}" for k, v in list(p.items())[:4]), 120) if p else "-"
 
     def _build_kb(r: Any) -> tuple:
-        label = _KB_LABEL.get(r.kb_type, r.kb_type or "?")
+        label = kb_type_labels.get(r.kb_type, r.kb_type or "?")
         cat = f" · {r.category}" if r.category else ""
         conf = f" · 신뢰도 {r.confidence:.2f}" if r.confidence is not None else ""
         reuse = f" · 재사용 {r.success_count}회" if (r.success_count or 0) > 1 else ""
@@ -546,7 +547,7 @@ async def storage_overview(
             _kb_detail(r.kb_type, r.payload),
         )
 
-    _BK_WHAT = {
+    backup_descriptions = {
         "db": "PostgreSQL 전체 DB 덤프(pg_dump · 모든 테이블)",
         "files": "파일 저장소 압축본(업로드·차트·모델·PPT)",
     }
@@ -558,12 +559,12 @@ async def storage_overview(
             "💾",
             "백업",
             "로컬 · " + _tail(r.minio_path, 48),
-            f"{_BK_WHAT.get(bt, bt)} · {r.status or 'ok'}",
+            f"{backup_descriptions.get(bt, bt)} · {r.status or 'ok'}",
             f"{_fmt_bytes(r.size_bytes)} · {r.note or ''}",
         )
 
     # ── 나머지 항목도 '실제 내용'을 채우는 빌더 (한글 라벨 + 가용 컬럼 최대 노출) ──
-    _SEC_EVENT = {
+    security_event_labels = {
         "login": "로그인",
         "logout": "로그아웃",
         "api": "API 호출",
@@ -573,7 +574,7 @@ async def storage_overview(
         "security": "보안",
         "pii_anonymized": "PII 마스킹",
     }
-    _ART_LABEL = {
+    artifact_labels = {
         "chart": "차트",
         "shap": "SHAP",
         "confusion_matrix": "혼동행렬",
@@ -582,7 +583,7 @@ async def storage_overview(
         "report_context": "리포트 컨텍스트",
         "plotly": "Plotly 차트",
     }
-    _GATE_STAGE = {
+    gate_stage_labels = {
         "G1": "1.데이터파악",
         "G2": "2.분석방향",
         "G3": "3.전처리·피처",
@@ -608,7 +609,7 @@ async def storage_overview(
         )
 
     def _build_agent(r: Any) -> tuple:
-        stg = _GATE_STAGE.get(r.gate or "", r.gate or "-")
+        stg = gate_stage_labels.get(r.gate or "", r.gate or "-")
         det = f"{stg} · {r.duration_ms or 0}ms · 토큰 in{r.input_tokens or 0}/out{r.output_tokens or 0}" + (
             f" · 오류 {_clip(r.error, 50)}" if r.error else ""
         )
@@ -632,12 +633,12 @@ async def storage_overview(
             "🗂️",
             "아티팩트 저장",
             "파일 · " + _tail(r.minio_path),
-            _ART_LABEL.get(r.artifact_type, r.artifact_type) or "아티팩트",
+            artifact_labels.get(r.artifact_type, r.artifact_type) or "아티팩트",
             nm or _tail(r.minio_path, 80),
         )
 
     def _build_sec(r: Any) -> tuple:
-        ev = _SEC_EVENT.get(r.event_type or "", r.event_type or "?")
+        ev = security_event_labels.get(r.event_type or "", r.event_type or "?")
         res = f" · {_clip(r.resource, 30)}" if r.resource else ""
         ip = f" · IP {r.ip_address}" if r.ip_address else ""
         return (
@@ -654,7 +655,7 @@ async def storage_overview(
         if model is None:
             return
         try:
-            rows = list((await db.scalars(select(model).order_by(desc(order_col)).limit(_PER))).all())
+            rows = list((await db.scalars(select(model).order_by(desc(order_col)).limit(rows_per_table))).all())
         except Exception:  # noqa: BLE001
             return
         for r in rows:
@@ -666,27 +667,27 @@ async def storage_overview(
                 continue
 
     # ── 분석 활동 (가장 빈번): 작업 진행 + 에이전트 실행 ─────────────────────
-    await _src(_J, _J.updated_at if _J is not None else None, _build_job)
-    await _src(_AR, _AR.created_at if _AR is not None else None, _build_agent)
+    await _src(_Job, _Job.updated_at if _Job is not None else None, _build_job)
+    await _src(_AgentRun, _AgentRun.created_at if _AgentRun is not None else None, _build_agent)
     # ── 오류 / KB (이벤트성) ─────────────────────────────────────
-    await _src(_FL, _FL.created_at if _FL is not None else None, _build_fail)
-    await _src(_KB, _KB.created_at if _KB is not None else None, _build_kb)
+    await _src(_FailureLog, _FailureLog.created_at if _FailureLog is not None else None, _build_fail)
+    await _src(_SelfLearningKB, _SelfLearningKB.created_at if _SelfLearningKB is not None else None, _build_kb)
     # ── 파일/모델 실제 저장 위치 (저장소 경로 노출) ─────────────────────────
     await _src(
-        _OUT,
-        _OUT.created_at if _OUT is not None else None,
+        _Output,
+        _Output.created_at if _Output is not None else None,
         lambda r: (
             r.created_at,
             "📦",
             "산출물 저장",
             "파일 · " + _tail(r.minio_path),
-            f"{_OL.get(r.output_code, r.output_code)} · {r.status or 'completed'}",
+            f"{output_labels.get(r.output_code, r.output_code)} · {r.status or 'completed'}",
             f"{_fmt_bytes(r.file_size_bytes)} · {r.generation_ms or 0}ms",
         ),
     )
     await _src(
-        _M,
-        _M.created_at if _M is not None else None,
+        _Model,
+        _Model.created_at if _Model is not None else None,
         lambda r: (
             r.created_at,
             "🤖",
@@ -696,10 +697,10 @@ async def storage_overview(
             f"mlflow {(r.mlflow_run_id or '-')[:8]} · sha {(r.model_sha256 or '-')[:8]}",
         ),
     )
-    await _src(_ART, _ART.created_at if _ART is not None else None, _build_art)
+    await _src(_Artifact, _Artifact.created_at if _Artifact is not None else None, _build_art)
     await _src(
-        _EXP,
-        _EXP.created_at if _EXP is not None else None,
+        _Experiment,
+        _Experiment.created_at if _Experiment is not None else None,
         lambda r: (
             r.created_at,
             "🧪",
@@ -709,8 +710,8 @@ async def storage_overview(
             f"mlflow_exp {r.mlflow_experiment_id or '-'}",
         ),
     )
-    await _src(_BC, _BC.created_at if _BC is not None else None, _build_bk)
-    await _src(_SA, _SA.created_at if _SA is not None else None, _build_sec)
+    await _src(_BackupCatalog, _BackupCatalog.created_at if _BackupCatalog is not None else None, _build_bk)
+    await _src(_SecurityAuditLog, _SecurityAuditLog.created_at if _SecurityAuditLog is not None else None, _build_sec)
 
     # 최신순 정렬 후 상위 40개 (프론트는 10줄 표시 + 자체 스크롤로 나머지 열람)
     recent_activity.sort(key=lambda x: x["ts"], reverse=True)
@@ -722,14 +723,14 @@ async def storage_overview(
     try:
         _aware = lambda t: t.replace(tzinfo=timezone.utc) if t is not None and t.tzinfo is None else t  # noqa: E731
         _wn = datetime.now(timezone.utc)
-        _WIN = [("all", None), ("year", 365), ("half", 180), ("month", 30), ("week", 7)]
+        trend_windows = [("all", None), ("year", 365), ("half", 180), ("month", 30), ("week", 7)]
 
         def _cutoff(days: int | None) -> datetime | None:
             return None if days is None else _wn - timedelta(days=days)
 
         def _avg_by_window(rows: list[tuple]) -> dict[str, float | None]:
             """rows=[(ts,val)] → 윈도별 평균(비율 metric 은 val 을 0/1 로 넣으면 비율)."""
-            acc: dict[str, list[float]] = {k: [] for k, _ in _WIN}
+            acc: dict[str, list[float]] = {k: [] for k, _ in trend_windows}
             t0 = None
             for ts, val in rows:
                 ts = _aware(ts)
@@ -737,12 +738,12 @@ async def storage_overview(
                     continue
                 if t0 is None or ts < t0:
                     t0 = ts
-                for k, days in _WIN:
+                for k, days in trend_windows:
                     c = _cutoff(days)
                     if c is None or ts >= c:
                         acc[k].append(float(val))
             res: dict[str, float | None] = {}
-            for k, _ in _WIN:
+            for k, _ in trend_windows:
                 res[k] = (sum(acc[k]) / len(acc[k])) if acc[k] else None
             # 최초 30일 평균(first) — Δ% 기준선
             first_vals = [
@@ -766,12 +767,12 @@ async def storage_overview(
 
         # (1) 모델 평균 성능 — best 모델 primary metric
         try:
-            from ada.db.models import Model as _MM
+            from ada.db.models import Model as _Model
 
             mrows = list(
                 (
                     await db.scalars(
-                        select(_MM).where(_MM.is_best.is_(True)).order_by(desc(_MM.created_at)).limit(3000)
+                        select(_Model).where(_Model.is_best.is_(True)).order_by(desc(_Model.created_at)).limit(3000)
                     )
                 ).all()
             )
@@ -782,7 +783,7 @@ async def storage_overview(
                     "icon": "🤖",
                     "fmt": "ratio",
                     "better": "up",
-                    "vals": {k: mv[k] for k, _ in _WIN},
+                    "vals": {k: mv[k] for k, _ in trend_windows},
                     "delta": _delta(mv["week"] or mv["month"], mv["_first"]),
                 }
             )
@@ -798,13 +799,13 @@ async def storage_overview(
 
     # ── 8) API 운영 비용 (분석 단계별 LLM 추정비용 + 인프라 고정비) ───────────
     #   ⚠️ LLM 비용 = agent_runs 토큰 × 단가(추정). Ollama(1~3단계)=로컬·무료. 4~6단계=Claude(유료).
-    #   ⚠️ 인프라 고정비(서버 등)는 데이터로 알 수 없어 '설정값' — 아래 _INFRA_MONTHLY_USD 에 실제 금액 입력.
+    #   ⚠️ 인프라 고정비(서버 등)는 데이터로 알 수 없어 '설정값' — 아래 infra_monthly_usd 에 실제 금액 입력.
     cost_overview: dict[str, Any] = {}
     try:
         from sqlalchemy import text as _sqltext
 
         # 분석 단계(1~7) ↔ 에이전트 매핑 + 백엔드(1~3 Ollama 무료 / 4~6 Claude 유료)
-        _STAGE = [
+        analysis_stages = [
             (1, "데이터 진단", "Claude", ["data_diagnosis"]),
             (2, "분석 목표 설정", "Ollama", ["eda_agent"]),
             (3, "전처리·피처", "Ollama", ["preprocessing_strategist", "feature_engineer"]),
@@ -824,12 +825,12 @@ async def storage_overview(
             (6, "리포트·산출물", "Claude", ["report_composer"]),
             (7, "학습·저장", "Ollama", ["self_learning", "security_guard"]),
         ]
-        _agent_stage = {a: (sn, lbl, be) for sn, lbl, be, agents in _STAGE for a in agents}
+        _agent_stage = {a: (sn, lbl, be) for sn, lbl, be, agents in analysis_stages for a in agents}
         # Claude 분석 단가(설정값) — 4~6단계 추정. 기본 sonnet 급(1K 토큰당 USD). 실제 모델에 맞게 조정 가능.
-        _CLAUDE_RATE = {"input": 0.003, "output": 0.015}
+        claude_rate_per_1k = {"input": 0.003, "output": 0.015}
 
         # 인프라 고정비(월, USD) — ⚠️ 실제 금액으로 수정(기본 0 = 미입력, 허수 표시 안 함)
-        _INFRA_MONTHLY_USD = [
+        infra_monthly_usd = [
             {"name": "서버", "usd": 0.0},
             {"name": "도메인", "usd": 0.0},
             {"name": "스토리지·백업·기타", "usd": 0.0},
@@ -853,7 +854,7 @@ async def storage_overview(
             """토큰맵 → 단계별 비용/토큰 + LLM 합계 USD."""
             per = {
                 sn: {"stage": sn, "label": lbl, "backend": be, "in": 0, "out": 0, "usd": 0.0}
-                for sn, lbl, be, _ in _STAGE
+                for sn, lbl, be, _ in analysis_stages
             }
             total = 0.0
             for agent, (ti, to) in tok.items():
@@ -864,7 +865,7 @@ async def storage_overview(
                 per[sn]["in"] += ti
                 per[sn]["out"] += to
                 usd = (
-                    ((ti / 1000.0) * _CLAUDE_RATE["input"] + (to / 1000.0) * _CLAUDE_RATE["output"])
+                    ((ti / 1000.0) * claude_rate_per_1k["input"] + (to / 1000.0) * claude_rate_per_1k["output"])
                     if be == "Claude"
                     else 0.0
                 )
@@ -872,10 +873,10 @@ async def storage_overview(
                 total += usd
             return list(per.values()), round(total, 4)
 
-        _WINS_COST = {"day": 1, "week": 7, "month": 30, "total": None}
+        cost_windows = {"day": 1, "week": 7, "month": 30, "total": None}
         llm_by_win: dict[str, float] = {}
         stages_total: list = []
-        for wk, wd in _WINS_COST.items():
+        for wk, wd in cost_windows.items():
             tok = await _tokens_since(wd)
             stages, llm_usd = _stage_costs(tok)
             llm_by_win[wk] = llm_usd
@@ -883,7 +884,7 @@ async def storage_overview(
                 stages_total = stages
 
         # 인프라 비용: 월 합 → 일/주 환산, 총액 = 월합 × (서비스 가동개월). 가동개월은 최초 job 기준.
-        infra_month = round(sum(x["usd"] for x in _INFRA_MONTHLY_USD), 2)
+        infra_month = round(sum(x["usd"] for x in infra_monthly_usd), 2)
         try:
             _first_job = await db.scalar(_sqltext("SELECT MIN(created_at) FROM jobs"))
             _elapsed_days = (
@@ -902,10 +903,10 @@ async def storage_overview(
         cost_overview = {
             "stages": stages_total,
             "llm": llm_by_win,
-            "infra_items": _INFRA_MONTHLY_USD,
+            "infra_items": infra_monthly_usd,
             "infra": infra_by_win,
             "elapsed_days": round(_elapsed_days, 1),
-            "totals": {wk: round(llm_by_win.get(wk, 0.0) + infra_by_win.get(wk, 0.0), 2) for wk in _WINS_COST},
+            "totals": {wk: round(llm_by_win.get(wk, 0.0) + infra_by_win.get(wk, 0.0), 2) for wk in cost_windows},
             "note": (
                 "LLM 비용은 agent_runs 토큰×단가 추정입니다. 1~3·7단계는 Ollama(로컬·무료), 4~6단계는 Claude(유료). "
                 "인프라 고정비(서버 등)는 데이터로 알 수 없어 '설정값'이며, 현재 0(미입력)입니다 — 실제 금액 입력 시 "

@@ -18,7 +18,7 @@ def charts(df: Any, state: Any) -> tuple[list[str], list[dict]]:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt  # noqa: WPS433
 
-    from agents.handlers.common.shared import save_chart
+    from agents.handlers.table_and_chart_io import save_chart
 
     paths: list[str] = []
     meta: list[dict] = []
@@ -90,7 +90,7 @@ def charts(df: Any, state: Any) -> tuple[list[str], list[dict]]:
         except Exception:
             pass
 
-    # 4) Day 11 — target ↔ feature 관계 차트
+    # 4) target ↔ feature 관계 차트
     target = getattr(state, "target_column", None)
     if target and target in df.columns and len(num_cols):
         try:
@@ -248,7 +248,7 @@ def _build_target_feature_chart(df: Any, target: str, num_cols: Any, state: Any)
     import matplotlib.pyplot as plt
     import numpy as np
 
-    from agents.handlers.common.shared import save_chart
+    from agents.handlers.table_and_chart_io import save_chart
 
     # target 이 num_cols 에 들어가있을 수 있음 → 제외
     feature_cols = [c for c in num_cols if c != target][:6]
@@ -345,7 +345,7 @@ def _build_outlier_chart(df: Any, state: Any) -> str | None:
     import matplotlib.pyplot as plt  # noqa: WPS433
     import pandas as pd  # noqa: WPS433
 
-    from agents.handlers.common.shared import save_chart
+    from agents.handlers.table_and_chart_io import save_chart
 
     ratios = _outlier_ratios(df)
     if not ratios:

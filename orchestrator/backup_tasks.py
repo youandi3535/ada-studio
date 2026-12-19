@@ -117,9 +117,7 @@ async def _record(rows: list[dict[str, Any]], pruned: list[str]) -> None:
         for r in rows:
             s.add(BackupCatalog(**r))
         if pruned:
-            await s.execute(
-                update(BackupCatalog).where(BackupCatalog.minio_path.in_(pruned)).values(status="pruned")
-            )
+            await s.execute(update(BackupCatalog).where(BackupCatalog.minio_path.in_(pruned)).values(status="pruned"))
         await s.commit()
 
 
@@ -190,8 +188,9 @@ def run_backup_now() -> dict[str, Any]:
         tool_major = _tool_major("pg_dump")
         server_major = asyncio.run(_db_server_major())
         if tool_major != server_major:
-            raise RuntimeError(f"pg_dump {tool_major} 과 DB 서버 {server_major} 판이 다름 — Dockerfile.worker PG_IMAGE "
-                               f"확인")
+            raise RuntimeError(
+                f"pg_dump {tool_major} 과 DB 서버 {server_major} 판이 다름 — Dockerfile.worker PG_IMAGE 확인"
+            )
 
         stamp = datetime.utcnow().strftime("%Y%m%d-%H%M%S")
         for kind, make in (("db", _dump_db), ("files", _tar_store)):

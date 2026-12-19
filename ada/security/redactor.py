@@ -1,4 +1,4 @@
-"""ada.security.redactor — PII / secret 마스킹 (ADR-006 Phase 2-A).
+"""ada.security.redactor — PII / secret 마스킹.
 
 R-103 (PII 로그 출력 금지) 완전 준수의 핵심.
 

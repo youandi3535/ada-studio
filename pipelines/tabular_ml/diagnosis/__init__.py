@@ -5,6 +5,9 @@
 - target_checks : 타깃 후보 점검 (건수·누수·신호)
 - diagnose_table : 표 하나를 8단계로 검사하고, 사람의 답을 모아 통과·주의·보류·거절을 정한다
 - apply_confirmed_plan : 확정된 해석을 표에 적용한다 (모든 분석 단계가 같은 표를 쓰게 한다)
+- measure_data_signals : 자료의 신호(불균형·상관·식별자 의심·타깃 관련도)를 잰다
+- classify_data_archetype : 잰 신호로 자료 유형을 나누고 유형별 권장 결정을 담는다
+- data_profile_and_card : 통과한 표의 요약(data_profile)과 데이터 카드(data_card)를 만든다
 
 조사는 ``agents.data_diagnosis_agent`` 의 에이전트가 이 함수들을 도구로 써서 하고, 판정 기준은 여기 코드에 고정한다.
 """

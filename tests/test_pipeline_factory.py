@@ -1,4 +1,5 @@
 """PipelineFactory — tabular_ml 지원."""
+
 from __future__ import annotations
 
 import pytest

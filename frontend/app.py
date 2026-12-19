@@ -361,7 +361,7 @@ _FLOW_HTML = """
     cursor:pointer;box-shadow:0 20px 48px rgba(31,62,92,.4);align-items:center;justify-content:center;gap:16px;transition:transform .15s,box-shadow .2s">
     🔍 분석 모달 다시 열기
   </button>
-<!-- G1 단축 Phase 4 — client-side 파일 파싱 (PapaParse: CSV, SheetJS: XLSX) -->
+<!-- client-side 파일 파싱 (PapaParse: CSV, SheetJS: XLSX) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
@@ -475,7 +475,7 @@ let navUnlocked=false;
 let diagAnswers={}, diagOpen={}, _diagSentRound=0;  // 1단계 — 고른 답, 펼친 칸, 답을 보낸 진단의 회차
 let _suppressG1Advance=false; // 사용자가 뒤로가기로 G1 으로 이동했을 때 자동 G1→G2 전환 억제
 let jobId=null, fileId=null, selectedFile=null, intentText='', status={}, errMsg='';
-// G1 단축 Phase 4 — θ-B prefetch state.
+// θ-B prefetch state.
 // 파일 선택 시점에 client-side 파싱 → 백엔드 /upload/prefetch → 카테고리 LLM 미리 시작.
 // G1 시작 전에 사용자가 의도 입력하는 ~10s 동안 카테고리 LLM (~15s) 흡수.
 let prefetchSig=null;                  // 현재 파일의 signature
@@ -1104,11 +1104,13 @@ function shownDiagnosis(){
   return waitingDiagnosis() || (_suppressG1Advance ? (gateData.diagnosis||(gateCache.G1||{}).diagnosis||null) : null);
 }
 function diagChanged(){ return Object.keys(diagAnswers).length>0; }
+function diagNoAi(d){ return /^(offline|failed)$/.test(((d||{}).agent||{}).status||''); }   // AI 진단을 마치지 못했다
 function diagUnanswered(d){
   return (d.questions||[]).filter(function(q){ return q.blocking && q.answer==null && diagAnswers[q.id]==null; });
 }
 function diagReady(d){
   const lv=(d.verdict||{}).level;
+  if(diagNoAi(d) && lv!=='reject' && !!waitingDiagnosis()) return true;   // 질문에 답하기 전에도 다시 진단할 수 있다
   if(diagUnanswered(d).length) return false;
   return diagChanged() || ((lv==='pass'||lv==='caution') && !!waitingDiagnosis());
 }
@@ -1156,15 +1158,16 @@ function diagQuestion(q, i, d){
 }
 const DIAG_LOOK={pass:['✅','#1f7a52','#eefbf4','분석할 수 있는 자료입니다.'],caution:['⚠️','#9a6200','#fff8e8','분석할 수 있지만 조심해서 읽어야 합니다.'],
   hold:['✋','#1f4e8c','#eef4fd','아래 질문에 답해 주시면 이어서 판정합니다.'],reject:['⛔','#b3261e','#fdf0ef','이 자료로는 분석할 수 없습니다.']};
-const DIAG_AI={offline:'AI 에게 연결하지 못해 계산으로만 진단했습니다. 열의 뜻은 직접 확인해 주세요.',
-  failed:'AI 조사가 중간에 끊겨 계산 결과와 그때까지 확인한 것만 보여 드립니다.',
+const DIAG_AI={offline:'AI 에게 연결하지 못했습니다. AI 연결을 확인한 뒤 아래 「다시 진단」을 눌러 주세요. 지금 보이는 것은 계산으로 확인한 결과입니다.',
+  failed:'AI 가 조사를 끝내지 못했습니다. 아래 「다시 진단」을 눌러 주세요. 지금 보이는 것은 계산 결과와 그때까지 확인한 것입니다.',
   out_of_steps:'AI 가 정해진 횟수 안에 조사를 끝내지 못했습니다. 확인한 것만 보여 드립니다.'};
 function diagnosisScreen(d){
   const v=d.verdict||{}, look=DIAG_LOOK[v.level]||DIAG_LOOK.hold, ag=d.agent||{}, rep=ag.report||{}, t=d.table||{}, tg=d.target||{};
   let h='<div class="ahdr"><h2>데이터 진단 결과</h2><div class="en">G1 — Data Diagnosis</div></div>';
-  h+='<div class="dgverdict" style="border-color:'+look[1]+';background:'+look[2]+'"><div class="dgvt" style="color:'+look[1]+'">'+look[0]+' '+esc(v.label||'')+' <span>'+look[3]+'</span></div>'
+  h+='<div class="dgverdict" style="border-color:'+look[1]+';background:'+look[2]+'"><div class="dgvt" style="color:'+look[1]+'">'+look[0]+' '+esc(v.label||'')+' <span>'+(v.level==='hold'&&diagNoAi(d)?'AI 진단을 마쳐야 다음 단계로 갈 수 있습니다.':look[3])+'</span></div>'
     +((v.reasons||[]).length?'<ul>'+v.reasons.map(function(r){return '<li>'+esc(r)+'</li>';}).join('')+'</ul>':'')+'</div>';
-  if(DIAG_AI[ag.status]) h+='<div class="dgnote">'+DIAG_AI[ag.status]+'</div>';
+  const aiNote=v.level==='reject'&&diagNoAi(d)?'AI 조사를 마치지 못해, 계산으로 확인한 결과만 보여 드립니다.':DIAG_AI[ag.status];
+  if(aiNote) h+='<div class="dgnote">'+aiNote+'</div>';
   const facts=[];
   if(rep.summary) facts.push(['무슨 자료', rep.summary]);
   if(rep.row_meaning) facts.push(['한 행의 뜻', rep.row_meaning]);
@@ -1230,7 +1233,7 @@ async function api(path, opts){
   if(!r.ok) throw new Error('HTTP '+r.status+' '+txt.slice(0,180));
   return txt ? JSON.parse(txt) : {};
 }
-// G1 단축 Phase 4 — client-side 파일 헤더+sample 파싱 + prefetch.
+// client-side 파일 헤더+sample 파싱 + prefetch.
 // 파일 선택 시 즉시 실행 (fire-and-forget). 실패해도 정식 업로드는 정상 동작.
 async function startPrefetch(file){
   if(!file) return;
@@ -1356,7 +1359,7 @@ async function doUpload(){
     fileId=up.file_id;
     const stt=await api('/pipeline/start',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({file_id:fileId,user_intent:intentText||null,requested_outputs:[]})});
-    // Phase 1 — G1 데이터 파악 단계 유지. cur=0 으로 두고 follow=false 로 자동 전환 방지.
+    // G1 데이터 파악 단계 유지. cur=0 으로 두고 follow=false 로 자동 전환 방지.
     // G2 proposals 도착 시점에 poll() 안에서 명시적으로 cur=1 전환 + follow=true 부여.
     // G1 단축 fix — busy=false 직후 render() 로 G1 진행 화면 즉시 표시.
     // render() 없으면 첫 poll() 완료(~2.5s)까지 업로드 화면이 그대로 남는다.
@@ -2806,7 +2809,7 @@ function contentResult(){
 }
 function content(i){
   if(i===0){
-    // Phase 1 — G1 단계가 두 가지 상태를 가진다.
+    // G1 단계가 두 가지 상태를 가진다.
     //   (a) jobId 없음 → 파일 선택·의도 입력 화면(기존)
     //   (b) jobId 있음 + 분석 중 → 데이터 파악 진행 화면(15단계 백엔드 작업).
     //       이 화면을 끝까지 보여주다 G2 proposals 도착 시 poll() 이 cur=1 로 전환.
@@ -2829,7 +2832,7 @@ function content(i){
     }
     const has=!!selectedFile;
     const t=has?('선택됨: '+esc(selectedFile.name)):'파일을 끌어다 놓거나 선택';
-    // G1 단축 Phase 4 — 사전 분석 UI (사용자 자연 연장).
+    // 사전 분석 UI (사용자 자연 연장).
     let prefetchUi='';
     if(has && prefetchPreview){
       let pvHtml='';
@@ -2874,6 +2877,7 @@ function primaryLabel(){
   if(cur===0 && jobId){
     const _dg=shownDiagnosis();
     if(!_dg) return '진단 중';
+    if(diagNoAi(_dg) && (_dg.verdict||{}).level!=='reject') return '다시 진단 ▸';
     return !diagChanged() && !!waitingDiagnosis() && /^(pass|caution)$/.test((_dg.verdict||{}).level) ? '진행 ▸' : '다시 판정 ▸';
   }
   if(cur===0) return '⬆ 업로드';
@@ -2979,7 +2983,7 @@ function render(){
           br=document.getElementById('browseBtn'), it=document.getElementById('intentInput');
     if(br&&fi) br.onclick=function(e){ e.stopPropagation(); fi.click(); };
     if(dz&&fi) dz.onclick=function(){ fi.click(); };
-    // G1 단축 Phase 4 — 파일 선택 즉시 client 파싱 + prefetch.
+    // 파일 선택 즉시 client 파싱 + prefetch.
     if(fi) fi.onchange=function(){ if(fi.files[0]){ selectedFile=fi.files[0]; render(); startPrefetch(fi.files[0]); } };
     if(dz){ dz.ondragover=function(e){ e.preventDefault(); }; dz.ondrop=function(e){ e.preventDefault(); if(e.dataTransfer.files[0]){ selectedFile=e.dataTransfer.files[0]; render(); startPrefetch(e.dataTransfer.files[0]); } }; }
     if(it){
@@ -3500,7 +3504,7 @@ def _profile_widget() -> str:
 
 
 # ===========================================================================
-# 인증 — 구글 OAuth 로그인 팝업 (STEP 6)
+# 인증 — 구글 OAuth 로그인 팝업
 # ===========================================================================
 @st.experimental_dialog("ADA 시작하기")
 def _login_dialog() -> None:
@@ -3740,12 +3744,12 @@ if not st.session_state.get("studio_started"):
         )
     # ── '분석 시작하기' + '운영 콘솔' 을 같은 flex 행에 배치 → 두 버튼 세로 중앙을 일직선 정렬 (align-y) ──
     _logged_in = bool(st.session_state.get("auth_token"))
-    _bL, _bR = st.columns([1.05, 0.95], gap="large")
-    with _bL:
+    _start_col, _console_col = st.columns([1.05, 0.95], gap="large")
+    with _start_col:
         if st.button(
             "분석 시작하기" if _logged_in else "지금 시작하기 / 로그인", type="primary", use_container_width=True
         ):
-            # STEP 6 — 로그인 안 했으면 먼저 로그인 팝업, 했으면 분석 스튜디오로.
+            # 로그인 안 했으면 먼저 로그인 팝업, 했으면 분석 스튜디오로.
             if _logged_in:
                 st.session_state["studio_started"] = True
                 st.session_state["_fresh_start"] = True
@@ -3759,7 +3763,7 @@ if not st.session_state.get("studio_started"):
             f"<div style='text-align:center;color:#9aa6b5;font-size:.82rem;margin-top:-6px;'>({_hint})</div>",
             unsafe_allow_html=True,
         )
-    with _bR:
+    with _console_col:
         if st.session_state.get("auth_token") and st.session_state.get("auth_role") == "admin":
             # 운영 콘솔 버튼을 '분석 시작하기' 버튼과 같은 수평선에 정렬.
             #   stHorizontalBlock 의 align-items:center 는 두 컬럼의 '세로 중앙'을 맞춘다.
@@ -3781,7 +3785,7 @@ if not st.session_state.get("studio_started"):
                 unsafe_allow_html=True,
             )
 
-    # ── 로그인 실패 알림 + 팝업 트리거 (STEP 6) ──
+    # ── 로그인 실패 알림 + 팝업 트리거 ──
     if st.session_state.get("_auth_error"):
         _err = st.session_state.get("_auth_error")
         _msg = {
@@ -3794,7 +3798,7 @@ if not st.session_state.get("studio_started"):
     if st.session_state.get("_show_login"):
         _login_dialog()
 else:
-    # ── 로그인 사용자 표시 + 로그아웃 (사이드바, STEP 6) ──
+    # ── 로그인 사용자 표시 + 로그아웃 (사이드바) ──
     if st.session_state.get("auth_token"):
         with st.sidebar:
             _who = _html_escape(st.session_state.get("auth_email") or "로그인됨")
@@ -3813,4 +3817,4 @@ else:
                 st.query_params.clear()
                 st.rerun()
     _flow_screen()
-# ── STEP 6 (구글 OAuth 로그인 팝업·게이트) 끝 ──
+# ── 구글 OAuth 로그인 팝업·게이트 끝 ──

@@ -1,4 +1,4 @@
-"""outputs.context.completeness — ReportContext 완전성 게이트 (Phase 1.7).
+"""outputs.context.completeness — ReportContext 완전성 게이트.
 
 ReportArchitect 가 보고서 목차를 짜기 전·후에 호출. ``ReportContext`` 가 보고서를
 만들 만큼 충분한지 점검하고, 결과를 **차단 사유 / 경고 / 통과** 3 단계로 분류.
@@ -20,7 +20,7 @@ ReportArchitect 가 보고서 목차를 짜기 전·후에 호출. ``ReportConte
 
 설계:
     - 결과는 ``CompletenessReport`` dataclass 로 통일 — QA / Architect 모두 같은 API.
-    - 완전성 규칙은 카테고리·청중·skeleton 별 차등 가능 (Phase 2 확장 hook).
+    - 완전성 규칙은 카테고리·청중·skeleton 별 차등 가능.
 """
 
 from __future__ import annotations
@@ -160,7 +160,7 @@ def check_completeness(
                     severity="block",
                     code="CITATION_UNRESOLVED",
                     message=f"미해결 인용 {len(cit.unresolved)}건 — 인용 색인에 없는 ref_id 가 슬라이드에서 "
-                            f"사용되었습니다.",
+                    f"사용되었습니다.",
                     stage="citations",
                     remediation="CitationManager.apply_ref_ids 재실행 또는 슬라이드 인용 정리.",
                 )
@@ -173,9 +173,9 @@ def check_completeness(
                 severity="warn",
                 code="BUSINESS_KPI_EMPTY",
                 message="비즈니스 임팩트(business_kpi) 가 비어있습니다. Executive Summary KPI 카드를 메트릭으로 "
-                        "폴백합니다.",
+                "폴백합니다.",
                 stage="evaluation",
-                remediation="BusinessImpactQuantifier 미실행 — Phase 2 이후 보강.",
+                remediation="BusinessImpactQuantifier 실행 여부 확인.",
             )
         )
 
@@ -185,7 +185,7 @@ def check_completeness(
                 severity="warn",
                 code="INTERPRETATION_EMPTY",
                 message="해석(Interpretation) 데이터가 없습니다. 해석 슬라이드 또는 SHAP 인사이트 슬라이드가 "
-                        "스킵됩니다.",
+                "스킵됩니다.",
                 stage="interpretation",
                 remediation="Explainability agent 결과 확인.",
             )
@@ -198,7 +198,7 @@ def check_completeness(
                 code="DOMAIN_CITATIONS_EMPTY",
                 message="도메인 인용·벤치마크가 없습니다. 도메인 벤치마크 슬라이드가 스킵됩니다.",
                 stage="domain",
-                remediation="DomainEnricher 미실행 — Phase 2 이후 보강.",
+                remediation="DomainEnricher 실행 여부 확인.",
             )
         )
 
@@ -231,7 +231,7 @@ def check_completeness(
                 code="CODE_ARTIFACTS_EMPTY",
                 message="코드 산출물(Companion zip 용) 이 비어있습니다. HTML 사이드카 zip 이 축소됩니다.",
                 stage="code",
-                remediation="CodeArtifactExtractor (Phase 1.9) 실행 여부 확인.",
+                remediation="CodeArtifactExtractor 실행 여부 확인.",
             )
         )
 

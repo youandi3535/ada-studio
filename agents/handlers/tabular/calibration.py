@@ -39,7 +39,8 @@ state.category_extras["tabular"]["calibration"] = {
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import matplotlib  # noqa: WPS433
 
@@ -274,7 +275,7 @@ def _skipped_result(reason: str) -> dict[str, Any]:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Honest gap closure — calibrator 직렬화 + 적용 (Day 11++ 후속)
+# calibrator 직렬화 + 적용
 # ──────────────────────────────────────────────────────────────────────────────
 
 
@@ -353,11 +354,11 @@ def apply_calibration(state: Any, raw_proba: Any) -> Any:
         except Exception as exc:
             logger.debug("calibrator_download_failed: %s → fallback 재학습 시도", exc)
 
-    # 경로 2: val 데이터로 재학습 (output_extras._try_reload_model_and_data 활용)
+    # 경로 2: val 데이터로 재학습 (output_extras.reload_model_and_data 활용)
     try:
-        from agents.handlers.tabular.output_extras import _try_reload_model_and_data
+        from agents.handlers.tabular.output_extras import reload_model_and_data
 
-        reload = _try_reload_model_and_data(state)
+        reload = reload_model_and_data(state)
         if reload is None:
             return raw
         model_obj, X_val, y_val = reload
@@ -406,9 +407,9 @@ def calibrate(state: Any) -> dict[str, Any]:
         return _skipped_result("baseline_skip")
 
     # 가드 4: 모델 + 데이터 재로드
-    from agents.handlers.tabular.output_extras import _try_reload_model_and_data
+    from agents.handlers.tabular.output_extras import reload_model_and_data
 
-    reload = _try_reload_model_and_data(state)
+    reload = reload_model_and_data(state)
     if reload is None:
         return _skipped_result("model_reload_failed")
 
@@ -464,7 +465,7 @@ def calibrate(state: Any) -> dict[str, Any]:
         # reliability diagram 차트
         chart_path = _build_reliability_chart(y_true, y_proba, methods_tried, best_method, ece_before, state)
 
-        # honest gap closure — best method 로 전체 val 에 fit 한 calibrator 직렬화
+        # best method 로 전체 val 에 fit 한 calibrator 직렬화
         # → 파일 저장소 업로드. apply_calibration() 이 이걸 읽어 serving 시점에 적용.
         if best_method == "platt":
             best_calibrator = fit_platt(y_true, y_proba)
@@ -515,7 +516,7 @@ def _build_reliability_chart(
         import matplotlib.pyplot as plt
         import numpy as np
 
-        from agents.handlers.common.shared import save_chart
+        from agents.handlers.table_and_chart_io import save_chart
 
         model_name = (getattr(state, "best_model", None) or {}).get("model_name", "모델")
 
@@ -537,13 +538,13 @@ def _build_reliability_chart(
         ax.plot([0, 1], [0, 1], "k--", lw=1, alpha=0.6, label="완벽 보정")
 
         # raw
-        raw_x = [x for x, c in zip(raw_data["bin_centers"], raw_data["bin_count"]) if c > 0]
-        raw_y = [y for y, c in zip(raw_data["bin_actual"], raw_data["bin_count"]) if c > 0]
+        raw_x = [x for x, c in zip(raw_data["bin_centers"], raw_data["bin_count"], strict=False) if c > 0]
+        raw_y = [y for y, c in zip(raw_data["bin_actual"], raw_data["bin_count"], strict=False) if c > 0]
         ax.plot(raw_x, raw_y, "o-", color="#dc2626", lw=2, label=f"보정 전 (ECE={ece_before:.3f})")
 
         # calibrated
-        cal_x = [x for x, c in zip(cal_data["bin_centers"], cal_data["bin_count"]) if c > 0]
-        cal_y = [y for y, c in zip(cal_data["bin_actual"], cal_data["bin_count"]) if c > 0]
+        cal_x = [x for x, c in zip(cal_data["bin_centers"], cal_data["bin_count"], strict=False) if c > 0]
+        cal_y = [y for y, c in zip(cal_data["bin_actual"], cal_data["bin_count"], strict=False) if c > 0]
         ax.plot(
             cal_x,
             cal_y,
@@ -577,20 +578,3 @@ def _build_reliability_chart(
     except Exception as exc:
         logger.warning("reliability_chart_failed: %s", exc)
         return None
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# 편의 함수 — caller (output_extras) 가 호출
-# ──────────────────────────────────────────────────────────────────────────────
-
-
-def reliability_diagram_chart(state: Any) -> str | None:
-    """output_extras 가 charts 리스트에 추가하기 위해 호출.
-
-    category_extras 캐시 우선. 없으면 calibrate() 한 번 실행.
-    """
-    cached = (getattr(state, "category_extras", None) or {}).get("tabular", {}).get("calibration")
-    if isinstance(cached, dict) and cached.get("reliability_chart_path"):
-        return cached["reliability_chart_path"]
-    result = calibrate(state)
-    return result.get("reliability_chart_path")

@@ -1,4 +1,4 @@
-"""outputs.context.citation_manager — ref_id 발급·색인·검증 (Phase 1.6).
+"""outputs.context.citation_manager — ref_id 발급·색인·검증.
 
 모든 보고서의 수치·인용은 ``ref_id`` 를 통해서만 ``ReportContext`` 의 출처로 역추적된다.
 이는 컨설팅 보고서의 신뢰성 핵심: "출처 없는 수치 0건" 강제.
@@ -9,7 +9,7 @@
     2. **색인** — ref_id → {source_path, source_kind, value_snapshot, ...} 단일 색인 구축.
        SlideContentGenerator·QA·CarrierFooter 가 모두 이 색인만 참조.
     3. **검증** — 슬라이드/콘텐츠에 등장한 ref_id 가 색인에 존재하는지 확인.
-       미해결 ref_id 가 있으면 carrier 호출 차단 (Phase 1.7 completeness 와 연동).
+       미해결 ref_id 가 있으면 carrier 호출 차단.
 
 ref_id 형식:
     ``{kind}::{slug}#{hash8}``  (예: ``metric::auc#a1b2c3d4``)

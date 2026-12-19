@@ -1,4 +1,4 @@
-"""ada.security.redactor — PII·비밀 가림 시험 (ADR-006 Phase 2-A).
+"""ada.security.redactor — PII·비밀 가림 시험.
 
 각 패턴 카테고리별 양성/음성 케이스 검증 + integration 흐름.
 외부 의존성 0.

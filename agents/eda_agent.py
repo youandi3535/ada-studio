@@ -1,4 +1,4 @@
-"""agents.eda_agent — Day 0 dispatcher 패턴.
+"""agents.eda_agent — 공통 흐름은 여기, 카테고리별 계산은 handlers 에 맡긴다.
 
 카테고리별 차트 생성은 ``handlers/{cat}/eda.charts(df, state)`` 가 담당.
 """
@@ -10,7 +10,7 @@ from ada.core.state import PipelineState
 from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent
 from agents.handlers import get_handler
-from agents.handlers.common.shared import load_dataframe_from_state
+from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
 
 # C′-1: EDA 규칙 인사이트 계산을 모듈 함수로 추출(노드 + prefetch 선계산 공유).
@@ -122,7 +122,7 @@ def _eda_insights_cache_key(job_id: str) -> str:
     return f"ada:g2_eda_ins:{job_id}"
 
 
-def _eda_insights_cache_get(job_id, category, target_column):
+def eda_insights_cache_get(job_id, category, target_column):
     """C′-1: 선계산된 EDA 윤색 인사이트 캐시 조회. category/target 일치 시에만 반환(데이터 정합)."""
     if not job_id:
         return None
@@ -150,7 +150,7 @@ def _eda_insights_cache_get(job_id, category, target_column):
     return None
 
 
-def _eda_insights_cache_set(job_id, category, target_column, insights) -> None:
+def eda_insights_cache_set(job_id, category, target_column, insights) -> None:
     if not job_id or not insights:
         return
     try:
@@ -267,7 +267,7 @@ class EDAAgent(BaseAgent):
                 # C′-1: prefetch 가 주제 선택 중 미리 만든 EDA 윤색 인사이트가 있으면 LLM 스킵.
                 #   EDA 인사이트는 방향/주제와 무관(df+category+target만 의존) → resume 전 선계산 → 120~160초 절감.
                 #   캐시 miss(미완·카테고리 변경)면 기존대로 그 자리에서 LLM 윤색(폴백).
-                cached = _eda_insights_cache_get(state.job_id, state.category, state.target_column)
+                cached = eda_insights_cache_get(state.job_id, state.category, state.target_column)
                 if cached:
                     insights = cached
                     self.logger.info("eda_insights_cache_hit", n=len(cached))
@@ -279,7 +279,7 @@ class EDAAgent(BaseAgent):
                         job_id=state.job_id,
                         key="eda_insights",
                     )
-                    _eda_insights_cache_set(state.job_id, state.category, state.target_column, insights)
+                    eda_insights_cache_set(state.job_id, state.category, state.target_column, insights)
                 _safe_publish_stage_partial(
                     state.job_id,
                     {"eda_insights": insights, "eda_phase": "insights_done"},
@@ -301,7 +301,7 @@ class EDAAgent(BaseAgent):
                 next_agent="gate_methodology",
             )
 
-            # Phase 1.4 — ReportContext ⑤ eda 적립.
+            # ReportContext ⑤ eda 적립.
             # 핸들러가 meta 를 주면 그대로 사용 (path 기준 매칭),
             # 없으면 기존처럼 빈 메타. (구주석의 ChartAnnotator 는 미구현 — meta 채널로 대체)
             try:

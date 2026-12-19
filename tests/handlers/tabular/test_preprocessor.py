@@ -1,4 +1,4 @@
-"""tests.handlers.tabular.test_preprocessor — Day 2 변환 카탈로그 단위+통합 테스트."""
+"""tests.handlers.tabular.test_preprocessor — 변환 카탈로그 단위+통합 테스트."""
 
 from __future__ import annotations
 
@@ -130,6 +130,15 @@ class TestClassWeight:
         cw = _artifacts(state_out)["class_weight"]
         assert cw["strategy"] == "disabled_due_to_smote"
 
+    def test_class_weight_computed_again_on_rerun(self, tab_df, tab_state):
+        """재시도로 전처리를 다시 돌려도 앞 실행이 남긴 빈 SMOTE 기록(None) 때문에 멈추지 않는다."""
+        step = {"name": "class_weight_compute", "params": {"cap_value": 100}, "severity_if_fail": "abort"}
+        _, after_first = _apply_step(tab_df, step, tab_state)
+        assert _artifacts(after_first)["smote_meta"] is None
+        _, after_second = _apply_step(tab_df, step, after_first)
+        assert _artifacts(after_second)["class_weight"]["strategy"] == "balanced"
+
+
 # ---------------------------------------------------------------------------
 # SMOTE: #11~#17 — SMOTE Resample
 # ---------------------------------------------------------------------------
@@ -139,9 +148,9 @@ class TestSmoteResample:
     def test_smote_applied_on_imbalanced(self, tab_state):
         """불균형 데이터(minority=10, majority=90) + gate 통과 → 행 수 증가."""
         try:
-            from imblearn.over_sampling import SMOTE as _SMOTE
+            from imblearn.over_sampling import SMOTE
 
-            _SMOTE(random_state=0).fit_resample([[0], [1]], [0, 1])
+            SMOTE(random_state=0).fit_resample([[0], [1]], [0, 1])
         except Exception:
             pytest.skip("imblearn version incompatible with installed sklearn")
 
@@ -634,9 +643,30 @@ class TestIntegration:
         result = plan(tab_state)
         assert isinstance(result, list)
 
+    def test_plan_encodes_by_column_type(self, tab_state):
+        """숫자 열은 그대로 두고, 글자 열은 값 종류가 많으면 target encoding, 적으면 one-hot."""
+        from agents.handlers.tabular.preprocessor import apply, plan
+        from pipelines.tabular_ml.diagnosis.measure_data_signals import profile
+
+        n = 120
+        df = pd.DataFrame(
+            {
+                "Fare": np.linspace(5, 80, n),
+                "Cabin": [f"C{i % 30}" for i in range(n)],
+                "Sex": ["male", "female"] * (n // 2),
+                "Survived": [0, 1, 1] * (n // 3),
+            }
+        )
+        dtypes = {c: str(t) for c, t in df.dtypes.items()}
+        state = tab_state.with_update(data_profile={**profile(df, tab_state), "dtypes": dtypes, "n_rows": n})
+        steps = {step["name"]: step for step in plan(state)}
+        assert steps["target_encoding"]["columns"] == ["Cabin"]
+        out, _ = apply(df, list(steps.values()), state)
+        assert {"Fare", "Cabin__te", "Sex_male"} <= set(out.columns)
+
 
 # ---------------------------------------------------------------------------
-# Day 11 — apply_split: leakage-safe entry tests
+# apply_split: leakage-safe entry tests
 # ---------------------------------------------------------------------------
 
 
@@ -688,9 +718,9 @@ class TestApplySplitLeakageGuard:
     def test_id_like_drop_removes_pk_from_all_splits(self):
         """★ S13 누수 가드 — id_like_drop 스텝이 train/val/test 모두에서 PK 제거.
 
-        profiler 가 id_like 를 감지해도 실행 핸들러가 없어
+        measure_data_signals 가 id_like 를 감지해도 실행 핸들러가 없어
         PassengerId 류 PK 가 모델·SHAP 에 남던 결함의 회귀 방지. 핸들러가
-        apply()(train)·_transform_only(val/test) 양쪽에서 동일 컬럼을 제거해야 한다.
+        apply()(train)·transform_only(val/test) 양쪽에서 동일 컬럼을 제거해야 한다.
         """
         from agents.handlers.tabular.preprocessor import apply_split
 

@@ -1,9 +1,9 @@
-"""agents.security_guard — SecurityGuardAgent (Day05 v2 + Day 4 PII 풀 통합).
+"""agents.security_guard — SecurityGuardAgent.
 
 R-708 indirect prompt injection 가드 + LLM Guard PII anonymize→re-attach.
 LLM Guard 미설치 환경에서는 정규표현식 기반 자체 가드 fallback.
 
-Day 4 변경:
+PII 처리:
     - scan_text() 외에 anonymize_for_llm() / reattach_for_user() 헬퍼 노출
     - __call__ 에서 state.user_intent / user_question 의 PII 를 자동 마스킹
     - 마스킹 매핑은 state.category_extras['_pii']['mapping'] 에 저장
@@ -56,7 +56,7 @@ class SecurityGuardAgent(BaseAgent):
                     next_agent="error_recovery",
                 )
 
-            # Day 4 — PII anonymize: 텍스트의 PII 를 토큰으로 치환하고 매핑 저장
+            # PII anonymize: 텍스트의 PII 를 토큰으로 치환하고 매핑 저장
             from ada.security.guardrails import PIIAnonymizer
 
             # PII anonymizer 의 토큰 할당이 anonymize_text 호출마다 독립이라
