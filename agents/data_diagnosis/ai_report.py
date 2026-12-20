@@ -7,7 +7,9 @@ from typing import Any
 
 from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import OTHER_ANALYSIS
+from pipelines.tabular_ml.diagnosis.data_description import said_wrong
 
+GUESSED = " (추측)"
 NO_END = 1e300  # 범위의 끝이 없다는 뜻. 무한대는 JSON 으로 저장할 수 없다
 
 
@@ -31,17 +33,6 @@ def read_late_columns(value: Any) -> dict[str, str]:
         column = item.get("column") if isinstance(item, dict) else item
         if isinstance(column, str):
             out[column] = str(item.get("why") or "")[:240] if isinstance(item, dict) else ""
-    return out
-
-
-def read_when_known(value: Any) -> dict[str, str]:
-    """언제 적히는 값인지 답한 것 가운데 '일이 끝나야 적힌다(after)'고 한 열과 이유."""
-    out = {}
-    for column, said in value.items() if isinstance(value, dict) else ():
-        text = str(said)
-        last = max(("before", "after"), key=text.lower().rfind)  # 이유를 먼저 쓰고 끝에 고른다
-        if last in text.lower() and last == "after":
-            out[str(column)] = re.sub(r"\s*(?:→|->|=>)?\s*after\b.*$", "", text, flags=re.I | re.S).strip()[:240]
     return out
 
 
@@ -70,35 +61,28 @@ def _end(value: Any) -> float | None:
 def build_agent_part(
     status: str, steps: list[dict[str, Any]], answer: dict[str, Any], kit: DiagnosisTools, report: dict[str, Any]
 ) -> dict[str, Any]:
-    """에이전트의 마지막 답을 정해진 모양으로 옮긴다. 자료에 없는 열과 모양이 다른 값은 버린다."""
-    meanings = answer.get("column_meanings")
-    meanings = meanings if isinstance(meanings, dict) else {}
+    """에이전트의 마지막 답을 정해진 모양으로 옮긴다. 자료에 없는 열과 모양이 다른 값은 버린다.
+
+    무슨 자료인지와 열의 뜻은 조사 전에 따로 파악했으므로 ``with_understanding`` 이 채운다.
+    """
     target = answer.get("target")
-    if status == "out_of_steps" and not answer.get("summary"):
-        status = "failed"  # 차례를 다 쓰고도 무슨 자료인지 답하지 못했다 — 진단으로 치지 않는다
+    if status == "out_of_steps" and not answer:
+        status = "failed"  # 차례를 다 쓰고도 결론을 내지 못했다 — 진단으로 치지 않는다
     if status in ("done", "out_of_steps") and not kit.looked:
         status = "failed"  # 자료를 한 번도 들여다보지 않은 답이다
     asked = {q["column"] for q in kit.questions if q["doubt"] == "late"}
     late = [
         {"column": c, "doubt": "late", "why": why}
-        for c, why in {
-            **read_when_known(answer.get("when_known")),
-            **read_late_columns(answer.get("late_columns")),
-        }.items()
+        for c, why in read_late_columns(answer.get("late_columns")).items()
         if c in kit.facts and c not in asked
     ]
     return {
         "status": status,
         "steps": steps,
         "report": {
-            "domain": str(answer.get("domain") or "")[:80],
-            "summary": str(answer.get("summary") or "")[:400],
-            "row_meaning": str(answer.get("row_meaning") or "")[:200],
             "analysis": _analysis(answer.get("analysis")),
             "target": target if isinstance(target, str) and target in report["target_options"] else None,
             "target_reason": str(answer.get("target_reason") or "")[:300],
-            "column_meanings": {str(k): str(v)[:120] for k, v in meanings.items() if str(k) in kit.facts},
-            "unsure_columns": [c for c in _texts(answer.get("unsure_columns")) if c in kit.facts],
         },
         "questions": [
             *(q for q in kit.questions if q["column"] not in {x["column"] for x in late}),
@@ -122,22 +106,48 @@ def join_agent_parts(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[st
         return new
     asked = {(q["column"], q["doubt"] == "range") for q in new["questions"]}
     noted = {c["text"] for c in new["cautions"]}
-    before, after = old.get("report") or {}, new["report"]
     return {
         **new,
+        "steps": [*(s for s in old.get("steps") or [] if s not in new["steps"]), *new["steps"]],
         "questions": [q for q in old.get("questions") or [] if (q["column"], q["doubt"] == "range") not in asked]
         + new["questions"],
         "cautions": [c for c in old.get("cautions") or [] if c["text"] not in noted] + new["cautions"],
         "past_cases": list(dict.fromkeys([*(old.get("past_cases") or []), *new["past_cases"]])),
-        "report": {
-            **{k: after[k] or before.get(k) for k in ("domain", "summary", "row_meaning")},
-            "analysis": after["analysis"],
-            "target": after["target"],
-            "target_reason": after["target_reason"],
-            "column_meanings": {**(before.get("column_meanings") or {}), **after["column_meanings"]},
-            "unsure_columns": list(dict.fromkeys([*(before.get("unsure_columns") or []), *after["unsure_columns"]])),
-        },
     }
+
+
+def no_investigation(status: str) -> dict[str, Any]:
+    """조사를 시작하지도 못했다 — 열의 뜻을 파악하다 연결이 끊겼다."""
+    return {"status": status, "steps": [], "report": {}, "questions": [], "cautions": [], "past_cases": []}
+
+
+def meanings_of(known: dict[str, Any] | None) -> dict[str, str]:
+    """{열: 뜻}. 모르는 열은 들어가지 않는다."""
+    return {
+        c: f"{v['meaning']} ({v['unit']})" if v.get("unit") and v["unit"] not in v["meaning"] else v["meaning"]
+        for c, v in ((known or {}).get("columns") or {}).items()
+        if v["meaning"]
+    }
+
+
+def unknown_columns(known: dict[str, Any] | None) -> list[str]:
+    return [c for c, v in ((known or {}).get("columns") or {}).items() if v["state"] == "unknown"]
+
+
+def with_understanding(agent: dict[str, Any] | None, understood: dict[str, Any] | None) -> dict[str, Any] | None:
+    """파악한 자료의 뜻을 조사 결과에 싣는다. 판정과 뒤 단계는 여기서 읽는다."""
+    if not agent:
+        return agent
+    about = (understood or {}).get("about") or {}
+    what = about.get("what") or ""
+    said = {
+        "domain": about.get("domain") or "",
+        "summary": what + ("." if what and not what.endswith((".", "다", "요")) else ""),
+        "row_meaning": about.get("row") or "",
+        "column_meanings": meanings_of(understood),
+        "unsure_columns": unknown_columns(understood),
+    }
+    return {**agent, "report": {**(agent.get("report") or {}), **said}}
 
 
 def understanding_text(agent_report: dict[str, Any]) -> str:
@@ -147,7 +157,20 @@ def understanding_text(agent_report: dict[str, Any]) -> str:
 
 
 def trusted_report(report: dict[str, Any]) -> dict[str, Any]:
-    """뒤 단계에 넘길 AI 의 설명. 사람이 틀렸다고 하면 넘기지 않는다."""
-    if report["answers"].get("understanding") == "wrong":
-        return {}
-    return (report.get("agent") or {}).get("report") or {}
+    """뒤 단계에 넘길 AI 의 설명. 사람이 틀렸다고 한 것은 '무슨 자료인지'이므로 그 설명만 빼고, 열의 뜻은 남긴다."""
+    said = (report.get("agent") or {}).get("report") or {}
+    if said_wrong(report):
+        said = {**said, "domain": "", "summary": "", "row_meaning": ""}
+    return {**said, "column_meanings": _with_doubt(said.get("column_meanings") or {}, report)}
+
+
+def _with_doubt(meanings: dict[str, str], report: dict[str, Any]) -> dict[str, str]:
+    """짐작한 뜻에는 짐작이라고 적는다 — 뒤 단계가 확인된 사실로 읽지 않게."""
+    known = (report.get("understood") or {}).get("columns") or {}
+    wrong = said_wrong(report)
+
+    def sure(column: str) -> bool:
+        k = known.get(column) or {}
+        return k.get("state") == "sure" and (not wrong or k.get("basis") != "name")
+
+    return {c: m if sure(c) or m.endswith(GUESSED) else m + GUESSED for c, m in meanings.items()}

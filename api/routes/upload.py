@@ -30,6 +30,10 @@ MAGIC_BYTES = {
 }
 
 
+_LOCKED_EXCEL = "암호가 걸린 엑셀 파일이라 열 수 없습니다. 엑셀에서 암호를 푼 뒤 다시 저장해 올려 주세요."
+_OLD_EXCEL = "옛 엑셀 형식(.xls)의 파일입니다. 엑셀에서 .xlsx 로 다시 저장하거나 이름의 끝을 .xls 로 바꿔 주세요."
+
+
 def _check_magic(content: bytes, ext: str) -> bool:
     head = content[:8]
     for magic, exts in MAGIC_BYTES.items():
@@ -60,8 +64,12 @@ async def upload_file(
             ),
         )
 
+    if content.startswith(b"\xd0\xcf\x11\xe0") and ext != ".xls":
+        # 암호를 건 엑셀은 옛 엑셀과 같은 상자에 담기고, 그 안에 이 이름표가 있다
+        locked = "EncryptedPackage".encode("utf-16-le") in content
+        raise HTTPException(422, detail=_LOCKED_EXCEL if locked else _OLD_EXCEL)
     if not _check_magic(content, ext):
-        raise HTTPException(422, detail="확장자와 매직바이트 불일치")
+        raise HTTPException(422, detail="파일 내용이 확장자와 다릅니다. 원래 프로그램에서 다시 저장해 올려 주세요.")
 
     sha = hashlib.sha256(content).hexdigest()
 

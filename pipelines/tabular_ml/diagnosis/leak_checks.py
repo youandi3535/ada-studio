@@ -73,6 +73,8 @@ def giveaway(x: pd.Series, y: pd.Series) -> str | None:
     key, common = value_groups(x)
     if key.nunique() > 1000:
         return None
+    if common is None and (is_number(x) or is_date(x)) and x.notna().all():
+        return None  # 빈칸도 유난히 잦은 값도 없는 숫자 — 나눌 묶음이 하나뿐이다
     table = pd.crosstab(key, y)
     rows, sizes = table.sum(axis=1), table.sum(axis=0)
     sparse = common is not None or (is_number(x) or is_date(x)) and x.isna().mean() >= 0.3

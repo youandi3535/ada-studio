@@ -30,6 +30,7 @@ from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import (
     drop_copies,
     fill_down,
     read_numbers,
+    read_points,
 )
 from pipelines.tabular_ml.diagnosis.column_names import using_meanings
 from pipelines.tabular_ml.diagnosis.column_questions import (
@@ -260,8 +261,9 @@ def _settle_rows(
     t.plan["date_order"] = date_orders(r)
     t.read()
     ask_columns(r, [c for c in t.columns if c["name"] not in pii], t.plan, wanted)
+    t.apply(read_points)
     t.apply(read_numbers)
-    t.read(only=t.plan["as_number"])
+    t.read(only=[*t.plan["point_thousands"], *t.plan["as_number"]])
     ask_number_dates(r, t, pii)
     inputs = [c["name"] for c in t.columns if c["role"] == "input" and c["name"] not in pii]
     changed = ask_values(r, t, _likely_target(t, inputs, wanted), wanted, pii, doubts)

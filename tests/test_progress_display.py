@@ -9,7 +9,7 @@ import pytest
 from ada.core.state import PipelineState
 from ada.security.pii_masking import Masker
 from agents.data_diagnosis.diagnosis_tools import TOOL_LABEL, DiagnosisTools
-from agents.data_diagnosis.progress_display import announce_next_screen, publish_steps, step_for_decisions
+from agents.data_diagnosis.progress_display import LiveScreen, announce_next_screen, step_for_decisions
 
 JOB = "00000000-0000-0000-0000-0000000000d2"
 
@@ -30,11 +30,11 @@ def screen(monkeypatch):
     return sent
 
 
-def test_steps_and_progress_reach_the_screen(screen):
-    steps = [{"step": 1}, {"step": 2}]
-    publish_steps(JOB, steps[:1], 10)
-    publish_steps(JOB, steps, 10)
-    assert screen["parts"][-1] == {"diagnosis_steps": steps}
+def test_scenes_and_progress_reach_the_screen(screen):
+    live = LiveScreen(JOB)
+    for n, share in ((1, 0.1), (2, 0.6)):
+        live.show(lambda n=n: {"id": f"look-{n}", "at": 4, "doing": "보는 중"}, share)
+    assert [s["id"] for s in screen["parts"][-1]["diagnosis_scenes"]] == ["look-1", "look-2"]
     assert len(screen["progress"]) == 2 and screen["progress"][0] < screen["progress"][1]
 
 

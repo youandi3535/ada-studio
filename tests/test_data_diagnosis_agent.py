@@ -11,10 +11,12 @@ import pytest
 
 from ada.core.state import PipelineState
 from agents.data_diagnosis.ai_report import NO_END, read_ranges
+from agents.data_diagnosis.column_meanings import ABOUT_TASK, COLUMNS_TASK, REVISE_TASK, SHORT_TASK
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
 from agents.data_diagnosis.investigation_prompt import RANGE_RULES
 from agents.data_diagnosis.own_decisions import HOW, JUDGE_RULES, TARGET_TASK, WHEN_TASK
 from agents.data_diagnosis.saved_diagnosis import saved_diagnosis
+from agents.data_diagnosis.topic_choice import READ_TASK, SUGGEST_TASK
 from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
 JOB = "00000000-0000-0000-0000-0000000000d1"
@@ -71,15 +73,51 @@ def _say_when(text, late=()):
     return {i: {"written": "해지 뒤에 적는다", "when": "after" if c in late else "start"} for i, c in asked}
 
 
-def _agent(monkeypatch, replies=None, ranges=None, *, target="churn", late=(), picks=None):
+ABOUT = {"domain": "통신", "what": "고객별 해지 기록", "row": "고객 한 명", "who": None, "purpose": None}
+MEANINGS = {"tenure": "가입 기간", "fee": "요금", "churn": "떠난 고객인지"}
+
+
+def _say_meanings(text, known):
+    """열의 뜻을 묻는 질문의 답. 적어 두지 않은 열은 모른다고 한다."""
+    asked = re.findall(r"^(\d+)\) '(.+?)'", text.split("\n[열]\n")[-1], re.M)
+    return {i: {"meaning": known.get(c), "unit": None, "type": "amount", "from": "name"} for i, c in asked}
+
+
+class _PicksFirstTopic(DataDiagnosisAgent):
+    """주제를 묻는 곳에서 늘 첫째를 고르는 사람까지 흉내 낸다 — 주제가 아닌 것을 시험할 때 쓴다."""
+
+    async def __call__(self, state):
+        out = await super().__call__(state)
+        if not saved_diagnosis(out).get("waiting_topic"):
+            return out
+        return await super().__call__(_reply(out, {}, topic={"pick": 1}))
+
+
+_PicksFirstTopic.__name__ = "DataDiagnosisAgent"
+
+
+def _agent(
+    monkeypatch, replies=None, ranges=None, *, target="churn", late=(), picks=None,
+    about=None, meanings=None, revised=None, topics=None, read=None, pick_topic=True,
+):  # fmt: skip
     """replies=None 이면 LLM 이 연결되지 않은 상태. replies 는 조사하는 차례의 답만 적는다.
 
     ranges: 조사 끝에 따로 묻는 '있을 수 있는 범위' 의 답.
     target: 스스로 고르는 예측할 열. 목록이면 물을 때마다 차례로 답한다.
     late: 결과가 나온 뒤에 적힌다고 답할 열. picks: {질문 제목의 일부: 고를 보기의 일부, 목록이면 차례로}.
     적지 않은 질문에는 답하지 못한다 — 스스로 정하지 못해 사람에게 넘어간다.
+    about·meanings·revised·topics·read: 자료 파악, 열의 뜻, 글을 읽고 고친 뜻, 권하는 주제, 직접 적은 주제의 답.
+        함수면 물은 글을 넣어 부른다. pick_topic=False 면 주제를 묻는 곳에서 멈춘다.
     """
-    agent = DataDiagnosisAgent()
+    agent = _PicksFirstTopic() if pick_topic else DataDiagnosisAgent()
+    agent.understanding = []  # 자료를 파악하고 주제를 정하며 물은 글
+    others = {
+        ABOUT_TASK: about or ABOUT, REVISE_TASK: revised or {}, SUGGEST_TASK: {"topics": topics or []},
+        READ_TASK: read or {"target": None, "why": "그 답이 든 열이 없습니다"},
+        COLUMNS_TASK: lambda text: _say_meanings(text, MEANINGS if meanings is None else meanings),
+        SHORT_TASK: lambda text: {i: "뜻" for i in re.findall(r"^(\d+)\) '", text.split("\n[열]\n")[-1], re.M)},
+        **({COLUMNS_TASK: meanings} if callable(meanings) else {}),
+    }  # fmt: skip
     prompts: list[str] = []
     queue = list(replies or [])
     agent.decisions = []
@@ -106,9 +144,15 @@ def _agent(monkeypatch, replies=None, ranges=None, *, target="churn", late=(), p
         if rules == RANGE_RULES:
             agent.range_question = text
             return json.dumps(ranges or {}, ensure_ascii=False)
-        if rules != JUDGE_RULES:
-            prompts.append(rules + text)
+        talk = [part for turn in kw.get("earlier", ()) for part in turn]
+        if "[목표]" in "".join([*talk, text]):  # 조사 — 앞에서 주고받은 말까지 모델이 본 글 전체
+            prompts.append("\n".join([rules, *talk, text]))
             return json.dumps(queue.pop(0), ensure_ascii=False)
+        task = next((t for t in others if t in text), None)
+        if task:
+            agent.understanding.append(text)
+            said = others[task](text) if callable(others[task]) else others[task]
+            return said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
         agent.decisions.append(text)
         if TARGET_TASK in text:
             said = {"why": "해지가 결과다", "target": in_turn("target", target)}
@@ -122,9 +166,10 @@ def _agent(monkeypatch, replies=None, ranges=None, *, target="churn", late=(), p
     return agent, prompts
 
 
-def _reply(state, answers):
+def _reply(state, answers, topic=None):
     """runner._resume 이 하는 일 — 답을 넣고 처음부터 다시 실행한다."""
-    response = {**state.gate_responses.get("G1", {}), "user_choice": {"answers": answers}}
+    choice = {"answers": answers, **({"topic": topic} if topic else {})}
+    response = {**state.gate_responses.get("G1", {}), "user_choice": choice}
     return state.with_update(gate_responses={**state.gate_responses, "G1": response}, current_gate=None)
 
 
@@ -143,14 +188,10 @@ def _look(*names):
 FINISH = {
     "thought": "확인 끝",
     "finish": {
-        "domain": "통신",
-        "summary": "고객별 해지 기록",
-        "row_meaning": "고객 한 명",
         "target": "churn",
         "target_reason": "해지 여부",
         "late_columns": [],
-        "column_meanings": {"tenure": "가입 기간", "fee": "요금"},
-        "unsure_columns": [],
+        "fixed_meanings": {},
         "past_cases": ["없는 번호"],
     },
 }
@@ -180,7 +221,7 @@ async def test_run_stops_only_for_what_the_ai_cannot_settle(monkeypatch, put):
     json.dumps(out.model_dump(), default=str)
     # 개인정보는 LLM 에도, 저장되는 진단 결과에도 나오지 않는다
     for name in df["customer_name"].unique():
-        assert not any(name in p for p in [*prompts, *agent.decisions])
+        assert not any(name in p for p in [*prompts, *agent.decisions, *agent.understanding])
         assert name not in json.dumps(d, ensure_ascii=False)
 
 
@@ -394,10 +435,8 @@ async def test_oddly_shaped_final_answer_does_not_fail_the_job(monkeypatch, put)
     odd = {
         "thought": "끝",
         "finish": {
-            "summary": "고객 기록",
             "target": ["churn"],
-            "column_meanings": ["tenure"],
-            "unsure_columns": [{"name": "fee", "reason": "모름"}],
+            "fixed_meanings": ["tenure"],
             "past_cases": {"a": 1},
         },
     }
@@ -405,7 +444,9 @@ async def test_oddly_shaped_final_answer_does_not_fail_the_job(monkeypatch, put)
     out = await agent(_state(put(_frame().to_csv(index=False).encode())))
     d = saved_diagnosis(out)
     assert out.error is None and out.current_gate == "G1"
-    assert d["agent"]["report"]["summary"] == "고객 기록" and d["agent"]["report"]["unsure_columns"] == []
+    said = d["agent"]["report"]
+    assert said["summary"] == "고객별 해지 기록." and said["target"] is None
+    assert said["column_meanings"]["tenure"] == "가입 기간"
 
 
 async def test_numeric_personal_numbers_never_reach_the_llm(monkeypatch, put):
@@ -586,19 +627,6 @@ async def test_late_column_the_agent_found_reaches_the_person(monkeypatch, put):
     assert out.current_gate is None and "fee" not in load_dataframe_from_state(out).columns
 
 
-async def test_agent_is_made_to_say_when_strong_columns_are_written(monkeypatch, put):
-    """답을 잘 맞히는 열은 언제 적히는 값인지 하나씩 답하게 하고, 일이 끝나야 적히는 열은 사람에게 묻는다."""
-    when = {"tenure": "가입하면 바로 세는 값 → before", "fee": "해지 뒤 정산한 금액 → after(일이 끝나야 적힘)"}
-    agent, prompts = _agent(monkeypatch, [LOOK, {**FINISH, "finish": {**FINISH["finish"], "when_known": when}}])
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
-    assert "when_known" in prompts[0]
-    questions = {q["id"]: q for q in saved_diagnosis(out)["questions"]}
-    assert "해지 뒤 정산한 금액" in questions["future_cols"]["why"]
-    assert "after" not in questions["future_cols"]["why"]
-    marked = [o["value"] for o in questions["future_cols"]["options"] if "의심됨" in o["label"]]
-    assert marked == ["fee"]
-
-
 async def test_agent_cannot_finish_without_looking(monkeypatch, put):
     agent, prompts = _agent(monkeypatch, [FINISH, LOOK, FINISH])
     out = await agent(_state(put(_frame().to_csv(index=False).encode())))
@@ -623,6 +651,31 @@ async def test_description_the_person_rejects_is_not_passed_on(monkeypatch, put)
     out = await agent(_reply(out, {"understanding": "wrong", "leak:close_code": "later"}))
     assert out.current_gate is None
     assert "고객별 해지" not in json.dumps([out.data_card, out.data_profile], ensure_ascii=False, default=str)
+    record = out.category_extras["tabular"]["stage_records"]["1"]["description"]
+    assert not record["what"] and any(c["meaning"] for c in record["columns"])
+    # 틀린 것은 자료의 설명이다. 열의 뜻은 남기되, 그 설명을 보고 짐작한 것이라고 적는다
+    meanings = out.data_profile["domain_analysis"]["column_meanings"]
+    assert meanings and all(m.endswith("(추측)") for m in meanings.values())
+
+
+async def test_next_stage_reads_the_meanings_and_the_notes(monkeypatch, put):
+    from agents.gates.analysis_proposer import AnalysisProposerAgent
+
+    asked = []
+
+    async def llm(self, **kw):
+        asked.append(kw["user_prompt"])
+        return "[]"
+
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH])
+    out = await agent(_state(put(_frame().to_csv(index=False).encode()), user_question="떠날 고객을 미리 알고 싶다"))
+    out = await agent(_reply(out, {"understanding": "right", "leak:close_code": "later"}))
+    assert out.current_gate is None
+    monkeypatch.setattr(AnalysisProposerAgent, "_call_llm", llm)
+    await AnalysisProposerAgent().propose_directions_with_topic(out, "떠날 고객 찾기")
+    known = json.loads(asked[0][asked[0].index("{") :])
+    assert "떠날 고객을 미리" in known["person_notes"]
+    assert next(iter(known["column_meanings"])) == "churn"  # 맞힐 열부터
 
 
 async def test_what_the_person_wrote_is_not_overruled_by_the_ai(monkeypatch, put):
@@ -652,11 +705,12 @@ async def test_what_the_ai_settles_is_shown_as_it_happens(monkeypatch, put):
     agent, _ = _agent(monkeypatch, [LOOK, FINISH], picks={"close_code": "나중에"})
     out = await agent(_state(put(_frame().to_csv(index=False).encode())))
     assert out.current_gate is None
-    live = [[s["thought"] for s in part["diagnosis_steps"]] for part in shown if "diagnosis_steps" in part]
-    assert len(live[0]) == 1 and "무엇을 예측할까요? → churn" in live[0][0]
-    assert [len(x) for x in live] == sorted(len(x) for x in live) and "나중에 적습니다" in live[-1][-2]
     kept = [s["thought"] for s in saved_diagnosis(out)["agent"]["steps"]]
-    assert kept == live[-1]
+    assert "무엇을 예측할까요? → churn" in kept[0] and any("나중에 적습니다" in x for x in kept)
+    seen = [s["id"] for s in shown[-1]["diagnosis_scenes"]]
+    assert seen[:5] == ["open", "size", "missing", "odd", "meaning"] and {"target", "decide", "verdict"} <= set(seen)
+    doing = [part.get("diagnosis_doing") for part in shown]
+    assert "애매한 것을 정하는 중 (1개 중 0개)" in doing
 
 
 async def test_columns_removed_for_the_old_target_are_shown_again(monkeypatch, put):

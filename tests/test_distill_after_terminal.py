@@ -16,7 +16,12 @@ class _TerminalGraph:
     """ainvoke 가 곧바로 완료 상태(게이트·오류 없음)를 돌려주는 가짜 그래프."""
 
     async def ainvoke(self, state, config=None):
-        return {"job_id": JOB_ID, "current_gate": None, "trained_models": [{"model_name": "LR"}]}
+        return {
+            "job_id": JOB_ID,
+            "current_gate": None,
+            "output_paths": {"OUT-01": "a.pptx"},
+            "trained_models": [{"model_name": "LR"}],
+        }
 
 
 @pytest.fixture()

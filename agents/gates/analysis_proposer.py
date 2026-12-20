@@ -16,6 +16,7 @@ import re
 from typing import Any
 
 from ada.core.lang_guard import has_non_korean_options
+from ada.core.stage_records import records_before
 from ada.core.state import CATEGORIES, PipelineState
 from agents.gates._base_gate import BaseGate
 
@@ -329,6 +330,36 @@ _GENERIC_FALLBACK: list[dict[str, Any]] = [
 ]
 
 
+def _topic_from_diagnosis(state: PipelineState) -> str:
+    """1단계에서 사람이 정한 주제. 없으면 빈 글."""
+    diagnosis = ((state.category_extras or {}).get("tabular") or {}).get("diagnosis") or {}
+    return str((diagnosis.get("topic") or {}).get("title") or "").strip()
+
+
+def _keep_to_topic(state: PipelineState, options: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """맞힐 열은 주제와 함께 1단계에서 정했다 — 다른 열을 맞히는 방향을 고르면 보고서의 제목과 내용이 갈라진다."""
+    return [{**o, "target_column": state.target_column} for o in options]
+
+
+def _learned_in_stage_one(state: PipelineState) -> dict[str, Any]:
+    """1단계가 알아낸 것 — 사람이 적어 준 글, 무슨 자료인지, 열의 뜻. 짐작한 뜻에는 짐작이라고 적혀 있다."""
+    record = dict(records_before(state, 2)).get(1) or {}
+    about, notes = record.get("description") or {}, record.get("person_notes") or {}
+    told = [str(notes.get(k) or "") for k in ("about", "goal")]
+    meanings = ((state.data_profile or {}).get("domain_analysis") or {}).get("column_meanings") or {}
+    order = {"target": 0, "input": 1}
+    columns = sorted(about.get("columns") or [], key=lambda c: order.get(c["use"], 2))
+    names = [c["name"] for c in columns if c["name"] in meanings] or list(meanings)
+    said = {
+        "person_notes": (" / ".join(t for t in told if t) or state.user_question or "")[:600],
+        "one_row_is": about.get("row"),
+        "data_purpose": about.get("purpose"),
+        "column_meanings": {n: str(meanings[n])[:60] for n in names[:25]},
+        "look_closer": (about.get("explore") or [])[:5],
+    }
+    return {k: v for k, v in said.items() if v}
+
+
 class AnalysisProposerAgent(BaseGate):
     """G2 -- LLM 2 proposals + fixed custom option 3."""
 
@@ -351,6 +382,20 @@ class AnalysisProposerAgent(BaseGate):
                     existing.get("proposals") or [],
                 )
                 return updated.with_update(current_gate=None)
+
+            # 주제는 1단계 끝에서 사람이 정했다 — 다시 묻지 않고 그 주제의 분석 방향부터 낸다
+            decided = _topic_from_diagnosis(state)
+            if decided:
+                options = _keep_to_topic(state, await self.propose_directions_with_topic(state, decided))
+                gate_responses = dict(state.gate_responses or {})
+                gate_responses[self.gate_code] = {
+                    **(gate_responses.get(self.gate_code) or {}),
+                    "proposals": options,
+                    "topic": decided,
+                    "awaiting_decision": True,
+                    "auto_resolved": False,
+                }
+                return state.with_update(gate_responses=gate_responses, current_gate=self.gate_code)
 
             # 첫 진입: 주제 5개 생성 (도메인 지식 + 각도 다양성)
             try:
@@ -604,9 +649,10 @@ class AnalysisProposerAgent(BaseGate):
         except Exception:
             _past = []
         payload: dict[str, Any] = {
-            "past_success_patterns": _past,
             "selected_topic": topic,
-            "user_intent": (state.user_intent or state.user_question or "")[:500],
+            **_learned_in_stage_one(state),  # 길면 뒤가 잘리므로 맨 앞에 둔다
+            "past_success_patterns": _past,
+            "user_intent": (state.user_intent or "")[:500],
             "category": state.category,
             "target_column": state.target_column,
             "rows": dp.get("rows"),
@@ -623,7 +669,7 @@ class AnalysisProposerAgent(BaseGate):
         user_payload = (
             f"[발표 주제: {topic}]\n"
             f"위 주제의 도메인 관점에 맞춰 서로 다른 분석 방향 2개를 제안.\n\n"
-            + json.dumps(payload, ensure_ascii=False)[:4000]
+            + json.dumps(payload, ensure_ascii=False)[:5000]
         )
         try:
             raw = await self._call_llm(
@@ -695,6 +741,11 @@ class AnalysisProposerAgent(BaseGate):
         chosen = None
         if isinstance(custom, str) and custom.strip():
             updates["user_intent"] = custom.strip()
+            decided = _topic_from_diagnosis(state)
+            if decided:  # 보고서의 제목은 1단계에서 정한 주제다. 직접 적은 것은 분석 방향으로 덧붙인다
+                from ada.core.intent_tags import append_intent_tag
+
+                updates["user_intent"] = append_intent_tag(decided, "분석 방향", custom)
             self.logger.info("g2_custom_intent_applied", intent=custom.strip()[:120])
         else:
             # adopted_rank 로 선택한 LLM 제안 반영

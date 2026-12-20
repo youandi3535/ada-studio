@@ -188,3 +188,19 @@ def test_counts_that_never_reach_zero():
     y = 1 + np.random.default_rng(4).poisson(np.exp(1.2 + 0.4 * Z))
     _, _, r = _run(y)
     assert "count" in {f["code"] for f in r["findings"]}
+
+
+def test_a_cleaned_column_is_measured_again():
+    """무응답 표시를 빈칸으로 바꾼 뒤에는, 바꾸기 전에 잰 점수와 새는 열을 다시 쓰지 않는다."""
+    rng = np.random.default_rng(0)
+    price = rng.normal(100, 20, 1000).round(2)
+    copied = np.where(rng.random(1000) < 0.1, -999.0, price * 2)
+    df = pd.DataFrame({"size": rng.normal(50, 9, 1000).round(1), "fee": copied, "price": price})
+    memo: dict = {}
+    before = diagnose(df, {}, target="price", memo=memo)
+    answers = {q["id"]: "missing" for q in before["questions"] if q["id"].startswith("code:fee")}
+    assert answers
+    after = diagnose(df, {}, target="price", answers=answers, memo=memo)
+    fresh = diagnose(df, {}, target="price", answers=answers)
+    assert after["target"] == fresh["target"] and after["questions"] == fresh["questions"]
+    assert after["target"]["scores"]["fee"] > before["target"]["scores"]["fee"]

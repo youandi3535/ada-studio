@@ -138,7 +138,7 @@ RULE_SEED: list[dict[str, Any]] = [
 
 # R-007: SYSTEM_PROMPT 변경 시 이 dict 에 버전을 bump. seeds 재실행 시 DB 에 반영됨.
 _PERSONA_VERSION_BUMPS: dict[str, str] = {
-    "DataDiagnosisAgent": "v3.1",  # 애매한 것을 스스로 정하고, 가릴 수 없는 것만 사람에게 묻는다
+    "DataDiagnosisAgent": "v3.2",  # 모든 열의 뜻부터 파악하고, 주제 셋을 권한다
     "AnalysisProposerAgent": "v2.1",  # G2: proposal 에 category/approach/target_column 필드 추가
     "MethodologyProposerAgent": "v2.1",  # 정형 머신러닝 전용으로 축소
     "ExplainabilityAgent": "v2.1",  # SHAP 전용으로 축소

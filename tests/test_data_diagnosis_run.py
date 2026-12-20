@@ -9,7 +9,8 @@ import pandas as pd
 import pytest
 
 from ada.core.state import PipelineState
-from tests.test_data_diagnosis_agent import _say_when
+from agents.data_diagnosis.column_meanings import ABOUT_TASK, COLUMNS_TASK
+from tests.test_data_diagnosis_agent import ABOUT, MEANINGS, _say_meanings, _say_when
 
 JOB = "00000000-0000-0000-0000-0000000000e1"
 
@@ -64,11 +65,15 @@ def redis(monkeypatch):
             return json.dumps({"target": "churn" if "churn" in names else None})
         if WHEN_TASK in kw["user_prompt"]:
             return json.dumps(_say_when(kw["user_prompt"]), ensure_ascii=False)
-        if kw["system_prompt"] == JUDGE_RULES:
+        if ABOUT_TASK in kw["user_prompt"]:
+            return json.dumps(ABOUT, ensure_ascii=False)
+        if COLUMNS_TASK in kw["user_prompt"]:
+            return json.dumps(_say_meanings(kw["user_prompt"], MEANINGS), ensure_ascii=False)
+        if "[목표]" not in kw["user_prompt"] and not kw.get("earlier"):
             return "{}"  # 스스로 정하지 못한다
-        if "번째 차례 — 당신]" not in kw["user_prompt"]:
+        if not kw.get("earlier"):
             return json.dumps({"thought": "행부터 본다", "actions": [{"tool": "show_rows", "args": {"start": 0}}]})
-        finish = {"summary": "고객 기록", "target": None, "late_columns": [], "column_meanings": {}}
+        finish = {"target": None, "late_columns": [], "fixed_meanings": {}}
         return json.dumps({"thought": "확인 끝", "finish": finish}, ensure_ascii=False)
 
     monkeypatch.setattr(DataDiagnosisAgent, "_call_llm", looked)
@@ -105,7 +110,19 @@ async def _start(redis, fid, target=None):
 
     state = PipelineState(job_id=JOB, file_id=fid, category="pending", target_column=target)
     await _invoke(job_id=JOB, state=state, resume=False)
-    return json.loads(redis.get(f"ada:gate_data:{JOB}")), json.loads(redis.get(f"ada:progress:{JOB}"))
+    return await _choose_topic(redis), json.loads(redis.get(f"ada:progress:{JOB}"))
+
+
+async def _choose_topic(redis, topic=None):
+    """1단계가 끝나 주제를 물으면 고른다(적지 않으면 첫째). 지금 화면의 내용을 돌려준다."""
+    from orchestrator.runner import _resume
+
+    gate = json.loads(redis.get(f"ada:gate_data:{JOB}"))
+    if (gate.get("diagnosis") or {}).get("waiting_topic"):
+        assert gate["gate"] == "G1" and len(gate["diagnosis"]["topics"]) == 3
+        await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"topic": topic or {"pick": 1}}})
+        gate = json.loads(redis.get(f"ada:gate_data:{JOB}"))
+    return gate
 
 
 async def test_upload_stops_at_stage_one_then_answer_reaches_stage_two(redis):
@@ -122,7 +139,7 @@ async def test_upload_stops_at_stage_one_then_answer_reaches_stage_two(redis):
 
     answers = {"leak:closed": "later"}
     await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"answers": answers}})
-    gate = json.loads(redis.get(f"ada:gate_data:{JOB}"))
+    gate = await _choose_topic(redis)
     progress = json.loads(redis.get(f"ada:progress:{JOB}"))
     assert gate["gate"] == "G2", gate.get("diagnosis", {}).get("verdict")
     assert progress["status"] == "awaiting_user"
@@ -145,7 +162,7 @@ async def test_stage_two_never_opens_without_the_agent(redis, monkeypatch):
 
     async def press(answers):
         await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"answers": answers}})
-        return json.loads(redis.get(f"ada:gate_data:{JOB}"))
+        return await _choose_topic(redis)
 
     with monkeypatch.context() as offline:
         offline.setattr(DataDiagnosisAgent, "_call_llm", no_llm)
@@ -181,7 +198,7 @@ async def test_stage_two_card_with_another_target_goes_back_to_stage_one_then_on
 
     async def answer(gate, choice):
         await _resume(job_id=JOB, gate_response={"gate": gate, "choice": choice})
-        return json.loads(redis.get(f"ada:gate_data:{JOB}")), json.loads(redis.get(f"ada:full_state:{JOB}"))
+        return await _choose_topic(redis), json.loads(redis.get(f"ada:full_state:{JOB}"))
 
     assert gate["gate"] == "G2", gate["diagnosis"]["verdict"]
     full = json.loads(redis.get(f"ada:full_state:{JOB}"))

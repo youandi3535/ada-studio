@@ -12,25 +12,30 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from ada.core.config import settings
 from agents.base import BaseAgent
+from tools.saved_ai_answers import answer_key, forget_answers, load_answer, save_answer
 from tools.tool_definition import Tool
 
-_MAX_RESULT_CHARS = 3500  # 도구 결과 하나를 LLM 에 돌려줄 때의 길이
-_MAX_OLD_RESULT_CHARS = 700  # 세 차례보다 오래된 결과는 앞부분만 남긴다
+_MAX_RESULT_CHARS = 1500  # 도구 결과 하나를 LLM 에 돌려줄 때의 길이
+_MAX_TURN_CHARS = 3600  # 한 차례에 돌려주는 결과를 모두 합친 길이
+_MAX_TALK_CHARS = 24_000  # 주고받은 말이 이보다 길어지면 새 결과를 짧게 돌려준다
+_SHORT_TURN_CHARS = 1500
 _MAX_ACTIONS = 4  # 한 차례에 함께 쓸 수 있는 도구 수
 _MAX_FAILURES = 3  # 알아들을 수 없는 답이 이만큼 이어지면 멈춘다
 
 _RULES = """당신은 도구를 써서 스스로 조사하는 에이전트입니다.
 
 매 차례 JSON 객체 하나만 답합니다. 앞뒤에 다른 글을 쓰지 않습니다.
-도구를 쓸 때:  {{"thought": "무엇을 왜 확인하려는지", "actions": [{{"tool": "도구 이름", "args": {{...}}}}]}}
-조사를 끝낼 때: {{"thought": "이렇게 결론 낸 근거", "finish": {finish}}}
+도구를 쓸 때:  {{"thought": "무엇을 왜 확인하는지 한 문장", "actions": [{{"tool": "도구 이름", "args": {{...}}}}]}}
+조사를 끝낼 때: {{"thought": "이렇게 결론 낸 근거 한 문장", "finish": {finish}}}
 
 규칙
 - 짐작하지 말고 도구로 확인합니다. 도구 결과와 어긋나는 말은 하지 않습니다.
@@ -86,6 +91,10 @@ class ToolUsingAgent(BaseAgent):
 
     max_steps: int = 10
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._asked_keys: list[str] = []  # 이번 조사에서 물은 것의 지문
+
     async def investigate(
         self,
         *,
@@ -97,6 +106,9 @@ class ToolUsingAgent(BaseAgent):
         on_step: Callable[[dict[str, Any]], None] | None = None,
         max_steps: int | None = None,
         clean: Callable[[str], str] = str,
+        news: Callable[[], str] | None = None,
+        shared: tuple[str, str] | None = None,
+        hurry: Callable[[], bool] = lambda: False,
     ) -> Investigation:
         """goal 을 이룰 때까지 도구를 골라 쓴다.
 
@@ -104,9 +116,15 @@ class ToolUsingAgent(BaseAgent):
         check : 마지막 답을 검사해 틀린 점 목록을 돌려준다. 틀리면 에이전트가 고쳐서 다시 낸다.
         clean: LLM 에 보내는 글(처음 자료·도구 결과)이 빠짐없이 거치는 가리개.
         on_step: 한 차례가 끝날 때마다 불린다(진행 화면용).
+        news: 조사하는 동안 사람이 새로 알려 준 것. 차례마다 묻고, 빈 글이면 새 소식이 없는 것이다.
+        shared: (지시, 자료) — 다른 질문과 똑같은 글로 시작해, 모델이 이미 읽은 자료를 다시 읽지 않게 한다.
+
+        hurry: 참이면 다음 차례를 마지막으로 삼는다(시간이 다 됐다). 도구를 한 번은 쓴 뒤에만 따른다.
+
+        한 번 주고받은 말은 고치지 않고 뒤에 잇기만 한다. 그래야 차례마다 새로 온 것만 읽는다.
         """
         by_name = {t.name: t for t in tools}
-        system = _RULES.format(
+        rules = _RULES.format(
             finish=json.dumps(finish, ensure_ascii=False),
             max_actions=_MAX_ACTIONS,
             tools="\n".join(
@@ -116,25 +134,33 @@ class ToolUsingAgent(BaseAgent):
             ),
         )
         out = Investigation()
-        turns: list[tuple[str, str]] = []  # (에이전트의 말, 돌아온 결과)
+        self._asked_keys = []
+        system, opening = shared or (rules, "")
+        message = f"[목표]\n{goal}\n\n[처음 받은 자료]\n{briefing}"
+        if shared:
+            message = f"{opening}{rules}\n\n{message}"
+        talk: list[tuple[str, str]] = []  # (보낸 말, 에이전트의 답)
         done: set[str] = set()
         steps, failures = max_steps or self.max_steps, 0
         tokens_in = tokens_out = 0
-        retried = False
+        retried = told_last = False
 
         async def ask(prompt: str) -> str:
-            return await self._call_llm(
-                system_prompt=system,
-                user_prompt=clean(prompt),
-                max_tokens=2000,
-                temperature=0.0,
-                json_mode=True,
-                track_progress=False,
-            )
+            return await self._ask_once(system, prompt, max_tokens=2000, earlier=talk)
 
-        for step in range(1, steps + 1):
-            last = step == steps
-            prompt = self._transcript(goal, briefing, turns, steps - step + 1, last)
+        for step in range(1, steps + 2):  # 마지막 차례라고 했는데도 도구를 썼으면 결론만 한 번 더 듣는다
+            last = step >= steps or bool(done) and hurry()
+            heard = news() if news else ""
+            if heard:
+                message = f"{message}\n[새 소식] {heard}"
+            left = (
+                "도구는 더 쓸 수 없습니다. 지금까지 확인한 것만으로 finish 만 답하세요."
+                if told_last
+                else "이번이 마지막 차례입니다. 지금까지 확인한 것만으로 finish 를 답하세요."
+                if last
+                else f"남은 차례: {steps - step + 1}번"
+            )
+            prompt = clean(f"{message}\n\n{left}")
             try:
                 try:
                     text = await ask(prompt)
@@ -193,24 +219,43 @@ class ToolUsingAgent(BaseAgent):
             out.trace.append(record)
             if on_step:
                 on_step(record)
-            turns.append((_short(move if move is not None else text, 1500), result))
+            if told_last:
+                break
+            told_last = last
+            talk.append((prompt, text or "(빈 답)"))
+            long = sum(len(a) + len(b) for a, b in talk) > _MAX_TALK_CHARS
+            message = f"[결과]\n{_short(result, _SHORT_TURN_CHARS if long else _MAX_TURN_CHARS)}"
             if failures >= _MAX_FAILURES:
                 out.status = "failed"
                 break
 
+        if not out.result:
+            await asyncio.to_thread(forget_answers, self._asked_keys)
         self._last_input_tokens, self._last_output_tokens = tokens_in, tokens_out
         return out
 
-    @staticmethod
-    def _transcript(goal: str, briefing: str, turns: list[tuple[str, str]], left: int, last: bool) -> str:
-        parts = [f"[목표]\n{goal}", f"[처음 받은 자료]\n{briefing}"]
-        for i, (said, got) in enumerate(turns):
-            limit = _MAX_RESULT_CHARS * _MAX_ACTIONS if i >= len(turns) - 3 else _MAX_OLD_RESULT_CHARS
-            parts.append(f"[{i + 1}번째 차례 — 당신]\n{said}\n[결과]\n{_short(got, limit)}")
-        parts.append(
-            "이번이 마지막 차례입니다. 지금까지 확인한 것만으로 finish 를 답하세요." if last else f"남은 차례: {left}번"
+    async def _ask_once(
+        self, system: str, prompt: str, *, max_tokens: int, earlier: Sequence[tuple[str, str]] = ()
+    ) -> str:
+        """모델에 묻는다. 글자 그대로 같은 것을 물은 적이 있으면 저장해 둔 답을 쓴다."""
+        model = settings.ollama_model_analysis if settings.use_ollama_for_analysis else self.model_name
+        key = answer_key(model, self.persona, system, list(earlier), prompt, max_tokens)
+        self._asked_keys.append(key)
+        saved = await asyncio.to_thread(load_answer, key)
+        if saved:
+            self._last_input_tokens = self._last_output_tokens = 0
+            return saved
+        text = await self._call_llm(
+            system_prompt=system,
+            user_prompt=prompt,
+            max_tokens=max_tokens,
+            temperature=0.0,
+            json_mode=True,
+            track_progress=False,
+            **({"earlier": tuple(earlier)} if earlier else {}),
         )
-        return "\n\n".join(parts)
+        await asyncio.to_thread(save_answer, key, text)
+        return text
 
     async def _use(self, action: Any, tools: dict[str, Tool], done: set[str], record: dict[str, Any]) -> str:
         """도구 하나를 실행한다. 잘못 부르면 오류를 돌려줘 에이전트가 스스로 고치게 한다."""

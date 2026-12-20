@@ -15,6 +15,14 @@ _NOTES: tuple[tuple[str, str, str, _Text, str], ...] = (
     ("repeated_headers", "repeated_header", "info",
      lambda v: f"자료 중간에 다시 나온 제목 줄 {v}개를 뺐습니다.", ""),
 )  # fmt: skip
+_NAME_NOTES: tuple[tuple[str, str, str, _Text, str], ...] = (
+    ("row_names", "row_names", "info",
+     lambda v: "열 이름이 자료보다 한 칸 적어, 번호가 적힌 첫 칸을 '줄 이름'으로 읽었습니다.", ""),
+    ("row_names_maybe", "row_names", "caution",
+     lambda v: "열 이름이 자료보다 한 칸 적어, 첫 칸을 '줄 이름'으로 읽었습니다.", ""),
+    ("last_name_missing", "last_name_missing", "caution",
+     lambda v: "열 이름이 자료보다 한 칸 적어, 마지막 칸을 '이름 없는 열'로 읽었습니다.", ""),
+)  # fmt: skip
 _SHAPE_NOTES: tuple[tuple[str, str, str, _Text, str], ...] = (
     ("side_by_side", "side_by_side", "caution",
      lambda v: "빈 열을 사이에 둔 양쪽을 한 표로 읽었습니다. 같은 줄이 서로 다른 대상이면 결과가 틀립니다.",
@@ -27,6 +35,9 @@ _LOSS_NOTES: tuple[tuple[str, str, str, _Text, str], ...] = (
     ("truncated", "truncated", "strong", lambda v: v, "원본에서 다시 내려받거나 CSV 로 저장해 올려 주세요."),
     ("skipped_members", "members", "caution",
      lambda v: f"압축 파일 안에서 표로 읽지 못했거나 너무 커서 건너뛴 파일: {names_of(v, 3)}", ""),
+    ("maybe_totals", "maybe_totals", "caution",
+     lambda v: f"합계처럼 이름 붙은 행이 있지만 숫자로 확인되지 않아 그대로 두었습니다: {names_of(v, 3)}",
+     "합계 행이라면 지우고 다시 올려 주세요."),
     ("ragged_rows", "ragged", "caution",
      lambda v: f"칸 수가 맞지 않는 줄 {v:,}개를 빈칸으로 채우거나 잘라 맞췄습니다.", ""),
 )  # fmt: skip
@@ -51,6 +62,10 @@ _COLUMN_NOTES = (
     ("thousands", "info", "쉼표가 든 숫자(1,234)를 숫자로 읽었습니다"),
     ("unit", "info", "같은 단위가 붙은 값에서 단위를 떼고 숫자로 읽었습니다"),
     ("decimal_comma", "caution", "쉼표를 소수점으로 읽었습니다(3,14 → 3.14)"),
+    ("point_thousands", "caution", "점을 천 단위 표시로 읽었습니다(1.234 → 1234)"),
+    ("euro_amount", "caution", "점은 천 단위, 쉼표는 소수점으로 읽었습니다(1.234,56 → 1234.56)"),
+    ("shortened", "info", "K·M·B 로 줄여 적은 숫자를 원래 크기로 읽었습니다(1.2K → 1200)"),
+    ("sign_last", "info", "뒤에 붙은 빼기 표시를 음수로 읽었습니다(100- → -100)"),
     ("leading_zero", "info", "0으로 시작하는 값은 번호로 보고 글자로 두었습니다"),
     ("paren_negative", "caution", "괄호 친 숫자를 음수로 읽었습니다((1,000) → -1000)"),
     ("code_like", "info", "'10E0' 같은 값은 번호로 보고 글자로 두었습니다"),
@@ -67,6 +82,7 @@ def note_reading(r: DiagnosisReport, info: dict[str, Any]) -> None:
     _note_each(r, info, 1, _LOSS_NOTES)
     _note_text(r, info)
     _note_header(r, info)
+    _note_each(r, info, 1, _NAME_NOTES)
     _note_each(r, info, 1, _CELL_NOTES)
     _note_blanks(r, info)
     _note_columns(r, info)

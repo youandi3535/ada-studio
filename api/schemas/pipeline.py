@@ -30,9 +30,17 @@ class PipelineStartResponse(BaseModel):
     estimated_duration_min: int | None = None
 
 
+class PersonNotesRequest(BaseModel):
+    """분석하는 동안 적어 준 글. 둘 다 비어 있으면 '적을 것이 없다'는 답이다."""
+
+    about: str = Field(default="", max_length=4000)  # 어떤 데이터인지
+    goal: str = Field(default="", max_length=4000)  # 무엇을 알고 싶은지
+
+
 class PipelineResumeRequest(BaseModel):
     gate: GateCode
     choice: dict[str, Any]
+    turn: str | None = Field(default=None, max_length=64)  # 답한 화면의 번호 — 같은 화면의 답은 한 번만 쓴다
 
 
 class PipelineStatusResponse(BaseModel):

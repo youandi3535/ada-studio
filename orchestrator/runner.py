@@ -11,6 +11,7 @@ import asyncio
 import json
 import time
 import traceback
+from datetime import datetime, timezone
 from typing import Any
 
 from celery import Celery
@@ -19,6 +20,20 @@ from celery.exceptions import SoftTimeLimitExceeded
 from ada.core.config import settings
 from ada.core.logger import get_logger
 from ada.core.state import PipelineState
+from orchestrator.run_control import (
+    CANCELLED,
+    DIED_TWICE,
+    KEEP_SEC,
+    enter,
+    forget_turns,
+    is_cancelled,
+    is_outdated,
+    leave,
+    new_turn,
+    run_unless_cancelled,
+    started_too_often,
+    stay,
+)
 
 log = get_logger("runner")
 
@@ -45,6 +60,9 @@ celery_app.conf.update(
     worker_max_memory_per_child=2_000_000,
     task_time_limit=settings.pipeline_timeout_min * 60,
     task_soft_time_limit=settings.pipeline_timeout_min * 60 - 60,
+    # 끝났다는 확인을 이보다 오래 못 받으면 브로커가 같은 일을 또 나눠 준다. 기본값(1시간)은 한 번의 실행
+    #   한도와 같아, 오래 걸린 일이 끝나자마자 처음부터 다시 돌 수 있다.
+    broker_transport_options={"visibility_timeout": settings.pipeline_timeout_min * 60 + 1800},
     # 워커가 시작될 때 추가 모듈을 import 해 task 데코레이터가 등록되도록 한다.
     # 본 파일에 모든 task 가 있지 않으므로 (guardian_tasks, backup_tasks 분리)
     # 명시적으로 include 하지 않으면 worker-guardian 이 task 미등록 상태로 idle 이 된다.
@@ -331,7 +349,7 @@ def publish_stage_partial(job_id: str, partial: dict[str, Any]) -> None:
     """단계 2~6 의 long-phase agent 가 인크리멘털 결과를 publish 하는 헬퍼.
 
     1단계 G1 의 ``ada:domain_partial:{job_id}`` 와 동일한 구조 — 단, 모든 후행 단계가 공용 사용.
-    Redis 키: ``ada:stage_partial:{job_id}`` (TTL 600s).
+    Redis 키: ``ada:stage_partial:{job_id}`` (하루 — 오래 걸리는 차례에도 화면이 비지 않게).
     저장 형식: 누적 dict — 호출 시 기존 값과 머지.
 
     예) eda_agent: ``{"eda_status": "차트 생성 중", "eda_progress": 1}``
@@ -353,7 +371,7 @@ def publish_stage_partial(job_id: str, partial: dict[str, Any]) -> None:
         existing.update(partial)
         r.setex(
             f"ada:stage_partial:{job_id}",
-            600,
+            86400,
             json.dumps(existing, ensure_ascii=False, default=str),
         )
     except Exception:  # noqa: BLE001
@@ -432,7 +450,7 @@ def publish_progress(
         pass
 
 
-async def _set_job_terminal(job_id: str, status: str, error: str | None = None) -> None:
+async def _set_job_terminal(job_id: str, status: str, error: str | None = None, gate: str | None = None) -> None:
     """워커 종료 시 DB Job.status 갱신 (running/completed/failed).
 
     이 함수가 없으면 `_invoke` 가 예외로 종료해도 DB 의 status 가 그대로
@@ -451,9 +469,15 @@ async def _set_job_terminal(job_id: str, status: str, error: str | None = None) 
             job = await session.scalar(select(Job).where(Job.id == _uuid.UUID(job_id)))
             if job is None:
                 return
+            if job.status == "cancelled":
+                return  # 그만둔 작업을 늦게 끝난 일이 되살리지 않는다
             job.status = status
+            job.current_gate = gate[:8] if gate else None
+            job.updated_at = datetime.now(timezone.utc)  # 같은 상태를 다시 적어도 '지금 살아 있다'를 남긴다
             if error is not None:
                 job.error_message = mask_pii(str(error))[:2000]
+            elif status == "running":
+                job.error_message = None
             await session.commit()
     except Exception as e:  # noqa: BLE001
         log.warning("set_job_terminal_failed", job_id=job_id, error=str(e))
@@ -468,6 +492,10 @@ async def _finalize_failed(job_id: str, error: str, traceback_text: str, source:
     from ada.failures.record import record_failure
 
     await _set_job_terminal(job_id, "failed", error=error)
+    try:
+        forget_turns(get_redis(), job_id)
+    except Exception:  # noqa: BLE001
+        pass
     return await record_failure(error_message=error, stack_trace=traceback_text, job_id=job_id, source=source)
 
 
@@ -679,6 +707,55 @@ async def _stage_eta_now(
     )
 
 
+def _cancel_asked(job_id: str) -> bool:
+    try:
+        return is_cancelled(get_redis(), job_id)
+    except Exception:  # noqa: BLE001 — 잠깐 확인하지 못해도 분석은 계속한다
+        return False
+
+
+async def _until_cancelled(job_id: str, work: Any, task_id: str = "") -> dict:
+    """분석을 하다가 사람이 그만두면 그 자리에서 끊는다. 살피는 김에 실행 잠금도 늘린다."""
+
+    def asked() -> bool:
+        try:
+            stay(get_redis(), job_id, task_id)
+        except Exception:  # noqa: BLE001
+            pass
+        return _cancel_asked(job_id)
+
+    done = await run_unless_cancelled(work, asked)
+    return _say_cancelled(job_id) if done is None else done
+
+
+def _say_cancelled(job_id: str) -> dict:
+    """상태는 취소를 받은 API 가 이미 적었다. 여기서는 기다리는 화면과 guardian 에만 알린다."""
+    log.info("pipeline_cancelled", job_id=job_id)
+    publish_progress(job_id, "error_recovery", CANCELLED, pipeline_status="failed", error=CANCELLED)
+    return {"status": "cancelled"}
+
+
+def _not_to_start(job_id: str, task_id: str) -> dict | None:
+    """시작하면 안 되는 일이면 그 결과를 돌려준다 — 이미 그만뒀거나, 하다가 프로그램이 거듭 죽은 일."""
+    if _cancel_asked(job_id):
+        return _say_cancelled(job_id)
+    try:
+        if is_outdated(get_redis(), job_id, task_id):
+            log.warning("pipeline_outdated_task_skipped", job_id=job_id)
+            return {"status": "skipped", "reason": "a newer answer was sent"}
+        often = started_too_often(get_redis(), task_id)
+    except Exception:  # noqa: BLE001
+        often = False
+    if not often:
+        return None
+    log.error("pipeline_worker_died_repeatedly", job_id=job_id)
+    fid = asyncio.run(_finalize_failed(job_id, DIED_TWICE, "", "runner_restarts"))
+    publish_progress(
+        job_id, "error_recovery", _failed_message(DIED_TWICE, fid), pipeline_status="failed", error=DIED_TWICE
+    )
+    return {"status": "failed", "error": DIED_TWICE}
+
+
 @celery_app.task(bind=True, name="ada.pipeline.run", max_retries=3)
 def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
     """파이프라인 시작 — 첫 인터럽트(G1, 데이터 진단 확인)까지 진행 후 대기 상태로 반환.
@@ -687,6 +764,9 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
     file_size + 확장자 기반 baseline 으로 폴백 — 첫 publish 에 사용.
     """
     log.info("pipeline_start", job_id=job_id)
+    stopped = _not_to_start(job_id, str(self.request.id or job_id))
+    if stopped:
+        return stopped
     file_id = initial_state.get("file_id") if isinstance(initial_state, dict) else None
     file_size, _ext = _get_file_meta(file_id)
 
@@ -721,7 +801,7 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
     #   여기로 올라온다. 이걸 잡아 failure_logs 기록 + 잡 failed 로 종료한다 → 멈춤도 '오류'로 남고,
     #   잡이 running 좀비로 남지 않는다. (하드 kill·진짜 고아는 watchdog 가 보완.)
     try:
-        return asyncio.run(_start())
+        return asyncio.run(_until_cancelled(job_id, _start()))
     except SoftTimeLimitExceeded:
         import traceback as _tb2
 
@@ -743,18 +823,22 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
 @celery_app.task(bind=True, name="ada.pipeline.resume", max_retries=3)
 def resume_pipeline_task(self: Any, job_id: str, gate_response: dict) -> dict:
     """게이트 응답 후 재개. 동일 job 의 concurrent resume 를 Redis 락으로 차단."""
-    lock_key = f"ada:resume_lock:{job_id}"
     r = get_redis()
-    # NX=True: 락이 없을 때만 SET, ex=300: 5분 후 자동 해제
-    acquired = r.set(lock_key, "1", nx=True, ex=300)
-    if not acquired:
-        log.warning("resume_skipped_concurrent", job_id=job_id, gate=gate_response.get("gate"))
+    task_id = str(self.request.id or job_id)
+    if not enter(r, job_id, task_id):
+        log.warning("resume_waits_for_other_run", job_id=job_id, gate=gate_response.get("gate"))
+        # 앞의 실행이 죽어 잠금만 남았을 수 있다 — 받은 답을 버리지 않고, 풀릴 때까지 다시 해 본다
+        if (self.request.retries or 0) < 20:
+            raise self.retry(countdown=20, max_retries=20)
         return {"status": "skipped", "reason": "concurrent resume in progress"}
     try:
         log.info("pipeline_resume", job_id=job_id, gate=gate_response.get("gate"))
-        return asyncio.run(_resume(job_id=job_id, gate_response=gate_response))
+        stopped = _not_to_start(job_id, task_id)
+        if stopped:
+            return stopped
+        return asyncio.run(_until_cancelled(job_id, _resume(job_id=job_id, gate_response=gate_response), task_id))
     finally:
-        r.delete(lock_key)
+        leave(r, job_id, task_id)
 
 
 @celery_app.task(name="ada.meta.ping")
@@ -893,11 +977,13 @@ def _save_gate_data(job_id: str, final_dict: dict) -> None:
             _prev = {}
         payload = {
             "gate": gate,
+            "turn": new_turn(),  # 이 화면의 답은 한 번만 받는다
             "proposals": gate_entry.get("proposals") or [],
             # G2 흐름 재설계: AnalysisProposerAgent.__call__ 이
             # state.gate_responses[G2].topic_proposals 에 저장 → 여기서 forward.
             # _prev (Redis) 는 백그라운드 prefetch 시절 fallback (제거됨).
             "topic_proposals": gate_entry.get("topic_proposals") or _prev.get("topic_proposals"),
+            "topic": gate_entry.get("topic"),
             "g2_pending": _prev.get("g2_pending"),
             "category": final_dict.get("category"),
             "target_column": final_dict.get("target_column"),
@@ -928,7 +1014,7 @@ def _save_gate_data(job_id: str, final_dict: dict) -> None:
             "best_params": final_dict.get("best_params"),  # G4 튜닝 결과 = G5 화면 표시
             "explainability": final_dict.get("explainability"),  # G5 결과 = G6 화면 표시
         }
-        r.set(f"ada:gate_data:{job_id}", json.dumps(payload, ensure_ascii=False, default=str), ex=86400)
+        r.set(f"ada:gate_data:{job_id}", json.dumps(payload, ensure_ascii=False, default=str), ex=KEEP_SEC)
     except Exception:  # noqa: BLE001
         pass
 
@@ -1013,10 +1099,11 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
                 get_redis().set(
                     f"ada:full_state:{job_id}",
                     json.dumps(final_dict, ensure_ascii=False, default=str),
-                    ex=86400,
+                    ex=KEEP_SEC,
                 )
             except Exception:  # noqa: BLE001
                 pass
+            await _set_job_terminal(job_id, "running", gate=gate)  # 멈춘 것이 아니라 답을 기다리는 중이다
         return {"status": "completed", "final": final_dict}
     except Exception as e:
         tb = traceback.format_exc()
@@ -1327,6 +1414,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
                 _gd: dict = json.loads(_gd_raw) if _gd_raw else {}
                 _gd.pop("gate", None)
                 _gd["pipeline_status"] = "completed"
+                _gd["turn"] = new_turn()  # 끝난 뒤에도 앞 단계로 돌아가 다시 고를 수 있다
                 _gd["requested_outputs"] = final_dict.get("requested_outputs") or []
                 _gd["output_paths"] = final_dict.get("output_paths") or {}
                 if final_dict.get("best_model"):
@@ -1338,7 +1426,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
                     _gd["eval_result"] = final_dict["eval_result"]
                 if final_dict.get("eda_summary"):
                     _gd["eda_summary"] = final_dict["eda_summary"]
-                _r.set(f"ada:gate_data:{job_id}", json.dumps(_gd, ensure_ascii=False, default=str), ex=86400)
+                _r.set(f"ada:gate_data:{job_id}", json.dumps(_gd, ensure_ascii=False, default=str), ex=KEEP_SEC)
             except Exception:  # noqa: BLE001
                 pass
             # 재진행 완료 시에도 산출물/요청목록 + 모델 등록부 DB 영속화(교체 의미).
@@ -1360,10 +1448,11 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
                 get_redis().set(
                     f"ada:full_state:{job_id}",
                     json.dumps(final_dict, ensure_ascii=False, default=str),
-                    ex=86400,
+                    ex=KEEP_SEC,
                 )
             except Exception:  # noqa: BLE001
                 pass
+            await _set_job_terminal(job_id, "running", gate=gate)  # 멈춘 것이 아니라 답을 기다리는 중이다
         return {"status": "completed", "final": final_dict}
     except Exception as e:
         tb = traceback.format_exc()

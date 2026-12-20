@@ -1,0 +1,145 @@
+"""분석의 주제 — 1단계를 마친 AI 가 셋을 권하고, 사람이 고르거나 직접 적는다.
+
+고른 주제는 모든 단계가 따르는 주제이자 보고서의 제목이다. 그래서 AI 가 대신 확정하지 않는다.
+권하는 주제마다 어느 열을 맞히는지 정해 두고, 그 열로 정말 분석할 수 있는지 계산으로 확인한 것만 보인다.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from ada.security.pii_masking import Masker, mask_text
+from agents.data_diagnosis.investigation_prompt import describe_table
+from agents.data_diagnosis.own_decisions import JUDGE_RULES, AskModel
+from agents.data_diagnosis.read_once import with_table
+from pipelines.tabular_ml.diagnosis.column_names import plain_meaning
+from tools.person_notes import PersonNotes, clean_note
+
+HOW_MANY = 3
+MAX_TITLE = 40  # 보고서 표지의 제목 칸에 들어가는 글자 수
+_SHOWN_TARGETS = 40
+
+Topic = dict[str, Any]  # {"title", "target", "why", "by": ai | person | computed}
+
+SUGGEST_TASK = """[할 일] 이 자료로 할 분석의 주제를 세 가지 권합니다.
+사람이 하나를 골라 보고서의 제목으로 씁니다.
+- 열 하나(target)를 나머지 열로 미리 알아내거나, 그 값이 무엇에 따라 달라지는지 밝히는 주제만 적습니다.
+- 첫째는 사람이 적은 '알고 싶은 것'에 가장 가까운 주제입니다. 적은 것이 없으면 가장 쓸모 있는 주제입니다.
+- 세 주제는 서로 다른 물음이어야 합니다. 말만 바꾼 것은 안 됩니다.
+- title: 처음 보는 사람도 아는 우리말 제목(10~30자). 열 이름 대신 뜻을 쓰고, 자료에 없는 것을 약속하지 않습니다.
+- why: 왜 권하는지 한 문장(짧게).
+답: {"topics": [{"title": "…", "target": "열 이름", "why": "…"}, {…}, {…}]}"""
+READ_TASK = """[할 일] 사람이 분석 주제를 직접 적었습니다.
+이 주제를 다루려면 어느 열을 맞히거나 설명해야 하는지 고릅니다.
+- 지금 정해 둔 열로 다룰 수 있으면 그 열을 그대로 고릅니다.
+- 그 결과를 적은 열이 자료에 없거나, 열 하나를 맞히는 일로 다룰 수 없으면 target 을 null 로 둡니다.
+답: {"why": "그렇게 본 이유 한 문장", "target": "열 이름 또는 null"}"""
+
+
+async def suggest_topics(
+    ask: AskModel,
+    report: dict[str, Any],
+    masker: Masker,
+    notes: PersonNotes,
+    *,
+    fixed: bool,
+) -> list[Topic]:
+    """권하는 주제 셋. AI 가 모자라게 주거나 연결되지 않으면 계산으로 채운다.
+
+    여기서는 값이 모자라지 않은 열(``target_options``)인지만 본다. 끝까지 보는 판정은 무거워서, 고른 주제에만 한다.
+    fixed: 맞힐 열을 사람이 정했다 — 다른 열은 권하지 않는다.
+    """
+    now = report["plan"]["target"]
+    options = [now] if fixed else [now, *(c for c in report["target_options"] if c != now)][:_SHOWN_TARGETS]
+    text = with_table(
+        describe_table(report, masker, notes.text),
+        f"{SUGGEST_TASK}\n\n이미 확인을 마친 열: '{now}'\ntarget 으로 쓸 수 있는 열: {options}",
+    )
+    try:
+        said = (await ask(JUDGE_RULES, text, 600)).get("topics")
+    except Exception:  # noqa: BLE001 — 주제는 사람이 직접 적을 수도 있다. 계산으로 채운 것을 보인다
+        said = None
+    out: list[Topic] = []
+    for t in said if isinstance(said, list) else []:
+        title = clean_title(t.get("title")) if isinstance(t, dict) else ""
+        target = t.get("target") if isinstance(t, dict) else None
+        if len(re.sub(r"\W|_", "", title)) < 4 or target not in options or _same(title, out):
+            continue
+        out.append({"title": title, "target": target, "why": mask_text(str(t.get("why") or ""))[:160], "by": "ai"})
+        if len(out) == HOW_MANY:
+            break
+    return fill_topics(out, report)
+
+
+def fill_topics(topics: list[Topic], report: dict[str, Any]) -> list[Topic]:
+    """모자라는 자리를 계산으로 만든 주제로 채운다."""
+    out = list(topics)
+    for t in plain_topics(report):
+        if len(out) >= HOW_MANY:
+            break
+        if not _same(t["title"], out):
+            out.append(t)
+    return out[:HOW_MANY]
+
+
+def plain_topics(report: dict[str, Any]) -> list[Topic]:
+    """지금 정한 열로 늘 할 수 있는 주제."""
+    target = report["plan"]["target"]
+    known = ((report.get("understood") or {}).get("columns") or {}).get(target) or {}
+    said = (report["plan"].get("meanings") or {}).get(target) or known.get("meaning") or ""
+    name = plain_meaning(said)[:22].rstrip() or target[:22]
+    return [
+        {"title": clean_title(title), "target": target, "why": why, "by": "computed"}
+        for title, why in (
+            (f"{name} 미리 알아내기", "1단계에서 맞힐 값으로 확인한 열입니다."),
+            (f"{name}에 영향을 주는 요인 찾기", "어떤 열이 이 값과 관계가 깊은지 밝힙니다."),
+            (f"{name}에 따라 달라지는 특징 비교", "값이 다른 대상끼리 무엇이 다른지 견줍니다."),
+        )
+    ]
+
+
+async def read_topic(
+    ask: AskModel, report: dict[str, Any], masker: Masker, notes: PersonNotes, title: str
+) -> dict[str, Any]:
+    """직접 적은 주제가 어느 열을 맞히는 일인지. {"target": 열 또는 None, "why"}. 연결이 끊기면 오류를 올린다."""
+    now = report["plan"]["target"]
+    options = [now, *(c for c in report["target_options"] if c != now)]
+    text = with_table(
+        describe_table(report, masker, notes.text),
+        f"{READ_TASK}\n\n사람이 적은 주제: {title}\n"
+        f"지금 정해 둔 열: '{now}'\ntarget 으로 쓸 수 있는 열: {options[:_SHOWN_TARGETS]}",
+    )
+    answer = await ask(JUDGE_RULES, text, 300)
+    target = answer.get("target")
+    return {"target": target if target in options else None, "why": mask_text(str(answer.get("why") or ""))[:200]}
+
+
+def picked_topic(choice: Any, previous: dict[str, Any]) -> Topic | None:
+    """화면에서 고른 주제. 권한 주제는 번호만 받고 내용은 저장해 둔 것을 쓴다.
+
+    target 이 None 이면 어느 열을 맞히는 일인지 아직 모른다. keep: 다루기 어렵다고 해도 이 제목으로 진행한다.
+    """
+    said = choice.get("topic") if isinstance(choice, dict) else None
+    if not isinstance(said, dict):
+        return None
+    offered, at = previous.get("topics") or [], said.get("pick")
+    if isinstance(at, int) and not isinstance(at, bool) and 1 <= at <= len(offered):
+        return dict(offered[at - 1])
+    title = clean_title(said.get("text"))
+    if not title:
+        return None
+    return {"title": title, "target": None, "why": "", "by": "person", "keep": said.get("keep") is True}
+
+
+def clean_title(text: Any) -> str:
+    """제목으로 쓸 한 줄. 뒤 단계가 덧붙이는 '(분석 방향: …)' 꼴과 헷갈리지 않게 쌍점 앞말을 뗀다."""
+    line = re.sub(r"^(?:분석\s*)?(?:주제|제목|방향)\s*:\s*", "", clean_note(text)).strip(" .\"'")
+    if not re.search(r"[^\W_]", line):  # 기호뿐이면 제목이 아니다
+        return ""
+    return line if len(line) <= MAX_TITLE else line[:MAX_TITLE].rsplit(" ", 1)[0].rstrip()
+
+
+def _same(title: str, others: list[Topic]) -> bool:
+    plain = re.sub(r"\W+", "", title)
+    return any(re.sub(r"\W+", "", t["title"]) == plain for t in others)

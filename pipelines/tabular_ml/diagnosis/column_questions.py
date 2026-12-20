@@ -19,9 +19,11 @@ def date_orders(r: DiagnosisReport) -> dict[str, str]:
 def ask_columns(r: DiagnosisReport, columns: list[ColumnFact], plan: Plan, target: str | None) -> None:
     """날짜 순서·글자가 섞인 숫자·글자로 적힌 섞인 단위."""
     exclude: set[str] = set()
-    plan["as_number"] = []
+    plan["as_number"], plan["point_thousands"] = [], {}
     for c in columns:
         name, read = c["name"], c.get("read") or {}
+        if read.get("point_unsure"):
+            _ask_point(r, c, read["point_unsure"], plan)
         if c.get("date_problem") == "ambiguous" or f"dateorder:{name}" in r.answers:
             answer = r.ask(
                 f"dateorder:{name}", f"'{name}' 날짜는 어떤 순서인가요?",
@@ -71,6 +73,20 @@ def ask_columns(r: DiagnosisReport, columns: list[ColumnFact], plan: Plan, targe
     plan.update(exclude=sorted(exclude), date_order=date_orders(r))
 
 
+def _ask_point(r: DiagnosisReport, c: ColumnFact, dots: str, plan: Plan) -> None:
+    """1.234 가 천이백삼십사인지 일점이삼사인지. 값의 모양만으로는 가릴 수 없다."""
+    name, some = c["name"], dots == "some"
+    answer = r.ask(
+        f"point:{name}", f"'{name}' 의 점은 소수점인가요, 천 단위 표시인가요?",
+        "1.234 는 1보다 조금 큰 수일 수도, 천이백삼십사일 수도 있습니다(유럽식). 점 뒤가 모두 세 자리입니다."
+        + (" 점이 없는 값은 모두 세 자리 이하입니다." if some else ""),
+        [("point", "소수점입니다 (1.234 = 일점이삼사)"), ("thousand", "천 단위 표시입니다 (1.234 = 천이백삼십사)")],
+        blocking=True, safe=ASK_PERSON, hard_to_know=True,
+    )  # fmt: skip
+    if answer == "thousand":
+        plan["point_thousands"][name] = dots
+
+
 def _ask_number(r: DiagnosisReport, c: ColumnFact, mixed: dict[str, int], plan: Plan, target: str | None) -> None:
     """거의 다 숫자인데 글자가 조금 섞인 열. 소수점이 있으면 잰 값으로, 아니면 제품 번호일 수 있다고 본다."""
     name, texts = c["name"], mixed["text"]
@@ -101,6 +117,7 @@ def note_quality(r: DiagnosisReport, columns: list[ColumnFact]) -> None:
         "mixed_values": ("caution", "숫자 열에 섞인 글자를 빈 값으로 읽었습니다"),
         "mixed_types": ("caution", "숫자와 글자가 섞여 글자로 두었습니다"),
         "mixed_times": ("caution", "시각을 적은 모양이 여러 가지라 시각으로 읽지 못했습니다"),
+        "zones": ("info", "여러 시간대의 시각을 가장 많이 쓴 시간대로 맞춰 읽었습니다"),
         "outliers": ("info", "다른 값과 크게 떨어진 값이 있습니다"),
         "label_variants": ("caution", "같은 뜻으로 보이는 표기가 나뉘어 있습니다"),
         "high_cardinality": ("info", "값 종류가 매우 많습니다"),
