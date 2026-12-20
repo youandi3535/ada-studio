@@ -944,7 +944,7 @@ def _final_to_dict(final) -> dict | None:
 
 async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
     from orchestrator.checkpoint import CompatMemorySaver
-    from orchestrator.graph import build_graph
+    from orchestrator.graph import INTERRUPT_AFTER, build_graph
 
     try:
         # ── 셋업 코드도 try 안에 ── build_graph()/DB 실패 시 except 로 흘러야 함
@@ -955,6 +955,14 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
 
         final = await graph.ainvoke(state, config=config) if not resume else None
         final_dict = _final_to_dict(final)
+
+        # 1단계가 사람에게 묻지 않고 통과해도 interrupt_after 는 그 자리에서 멈춘다 — 다음 게이트까지 이어 간다
+        passes = len(INTERRUPT_AFTER)
+        while final_dict and passes and not any(final_dict.get(k) for k in ("current_gate", "error", "output_paths")):
+            final_dict = _final_to_dict(await graph.ainvoke(None, config=config))
+            passes -= 1
+        if final_dict and not any(final_dict.get(k) for k in ("current_gate", "error", "output_paths")):
+            raise RuntimeError("다음 단계로 이어 가지 못했습니다")  # 멈춘 곳도 산출물도 없는데 완료로 적지 않는다
 
         # 백그라운드 인사이트 윤색(create_task) 회수. 게이트/완료 publish
         # 직전에 미완 윤색을 모달에 마저 반영. pending 없으면 즉시 반환(no-op).

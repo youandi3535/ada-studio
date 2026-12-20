@@ -250,7 +250,7 @@ def test_person_can_bring_back_a_column_mistaken_for_names():
     found = {"담당": "이름"}
     r = diagnose(df, {}, target="이탈" if "이탈" in df else None, pii=found)
     q = next(q for q in r["questions"] if q["id"] == "pii:담당")
-    assert not q["blocking"] and r["pii"] == found and "담당" in r["plan"]["exclude"]
+    assert q["safe"] == "personal" and r["pii"] == found and "담당" in r["plan"]["exclude"]
     r = diagnose(df, {}, target=r["plan"]["target"], pii=found, answers={"pii:담당": "keep"})
     assert r["pii"] == {} and "담당" not in r["plan"]["exclude"] and r["answers"]["pii:담당"] == "keep"
 
@@ -279,7 +279,7 @@ def test_first_row_that_may_be_titles_is_shown_to_the_person():
     from tools.table_reader import read_table
 
     rng = np.random.default_rng(5)
-    for top, code in (("400,410,425,lab", "header_maybe"), ("400,410,420,lab", "header_guess")):
+    for top, code in (("1.0,1.1,1.3,lab", "header_maybe"), ("400,410,420,lab", "header_guess")):
         rows = [top] + [
             f"{a:.2f},{b:.2f},{c:.2f},{k}"
             for a, b, c, k in zip(*rng.normal(size=(3, 300)), rng.choice(["a", "b"], 300), strict=True)
@@ -324,8 +324,8 @@ def test_last_question_shows_strong_columns_first():
     y = g.integers(0, 2, 600)
     df = pd.DataFrame({"약함": g.normal(size=600), "걸린시간": y * 1.2 + g.normal(size=600), "y": y})
     q = next(q for q in diagnose(df, {}, target="y")["questions"] if q["id"] == "future_cols")
-    assert q["options"][0]["value"] == "걸린시간" and "맞힌 정도" in q["options"][0]["label"]
-    assert q["options"][1] == {"value": "약함", "label": "약함"}
+    assert q["options"][1]["value"] == "걸린시간" and "맞힌 정도" in q["options"][1]["label"]
+    assert q["options"][2] == {"value": "약함", "label": "약함"}
 
 
 def test_column_mistaken_for_names_is_asked_before_refusing():

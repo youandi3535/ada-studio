@@ -12,6 +12,7 @@ class Plan(TypedDict, total=False):
     """사람이 확정한 해석. ``apply_confirmed_plan`` 이 진단·AI 도구·학습에 똑같이 적용한다."""
 
     sheet: str | None  # 고른 표
+    meanings: dict[str, str]  # 이름만으로 뜻을 알 수 없던 열 → 사람이 적은 뜻
     source_column: str | None  # 여러 표를 이어 붙였을 때 어느 표에서 왔는지 적은 열
     drop_totals: bool
     drop_hidden_totals: bool
@@ -21,6 +22,7 @@ class Plan(TypedDict, total=False):
     unit_scale: dict[str, dict[str, Any]]  # 열 → {"side": above|below, "at"} 쪽 값에 times 를 곱하고 plus 를 더한다
     target_unknown: dict[str, Any]  # 정답 열의 모르는 값 {"column", "codes", "range"}. 원래 빈칸과 구별해 둔다
     valid_range: dict[str, list[float | None]]  # 열 → [가장 작은 값, 가장 큰 값]. 벗어나면 빈 값, None 은 끝이 없음
+    odd_dates: dict[str, Any]  # 빈 값으로 둘 날짜 {"future": [열], "reversed": [[먼저인 열, 나중인 열]]}
     date_order: dict[str, str]  # 열 → mdy | dmy | unix_s | unix_ms | excel
     today: str  # 처음 진단한 날. 앞날인지 볼 때 쓴다 — 다시 진단해도 결과가 같게 한다
     id_columns: list[str]
@@ -63,12 +65,12 @@ class Finding(TypedDict):
 
 
 class Question(TypedDict):
-    """사람에게 물을 것 하나."""
+    """정해야 할 것 하나. AI 가 먼저 정하고, AI 도 못 정한 것만 사람에게 묻는다."""
 
     id: str
     title: str
     why: str
-    kind: str  # single | multi | target
+    kind: str  # single | multi | text | target
     blocking: bool
     default: Any
     options: list[dict[str, str]]
@@ -79,6 +81,9 @@ class Question(TypedDict):
     column: str
     reason: str
     phase: int
+    safe: Any  # 확실히 정하지 못할 때 안전하게 진행하는 답. 없으면 None
+    by: str | None  # 누가 답했나: person | ai
+    ai_why: str
 
 
 class Diagnosis(TypedDict, total=False):
@@ -95,7 +100,7 @@ class Diagnosis(TypedDict, total=False):
     findings: list[Finding]
     questions: list[Question]
     pii: dict[str, str]
-    answers: dict[str, Any]
+    answers: dict[str, Any]  # 사람의 답만
     assumptions: list[str]
     plan: Plan
 
@@ -104,7 +109,7 @@ class Diagnosis(TypedDict, total=False):
     gate: str
     round: int
     before_ai: bool
-    target_asked: bool
+    decided: dict[str, dict[str, Any]]  # AI 가 정한 답과 근거
     looked_for: str | None  # AI 가 조사할 때의 예측할 열
     by_target: list[str]
     passed: str

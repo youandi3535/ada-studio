@@ -165,7 +165,7 @@ def test_the_answer_column_itself_is_never_taken_away(doubt):
     d = _customers()
     q = [{"column": "churn", "doubt": doubt, "why": "뜻을 모르겠다"}]
     r = diagnose(d, {}, target="churn", extra_questions=q, answers={"agent:churn": "unknown", "leak:churn": "unknown"})
-    assert r["target"]["name"] == "churn" and _level(r) == "caution"
+    assert r["target"]["name"] == "churn" and _level(r) == ("hold" if doubt == "meaning" else "caution")
     assert not any(x["id"] in ("agent:churn", "leak:churn") for x in r["questions"])
 
 
@@ -173,7 +173,8 @@ def test_not_picking_more_late_columns_is_written_down():
     d = _customers()
     assert any("예측하는 시점에" in a for a in diagnose(d, {}, target="churn")["assumptions"])
     assert not any(
-        "예측하는 시점에" in a for a in diagnose(d, {}, target="churn", answers={"future_cols": []})["assumptions"]
+        "예측하는 시점에" in a
+        for a in diagnose(d, {}, target="churn", answers={"future_cols": ["__none__"]})["assumptions"]
     )
 
 
@@ -259,3 +260,13 @@ def test_column_filled_only_after_the_result_is_asked():
     d, g = _customers(), np.random.default_rng(2)
     d["close_note"] = np.where(d["churn"] == 1, g.normal(50, 9, len(d)).round(2), np.nan)
     assert _question(diagnose(d, {}, target="churn"), "leak:close_note")["blocking"]
+
+
+def test_part_of_a_total_is_asked_even_when_it_was_only_weakly_suspected():
+    """혼자서도 답을 꽤 맞혀 약하게 의심해 둔 열이, 합계의 한 조각이면 따로 묻는다(마지막 확인에 묻히지 않게)."""
+    g = np.random.default_rng(0)
+    members, guests = g.normal(4000, 1200, 800).round(), g.gamma(2, 300, 800).round()
+    df = pd.DataFrame({"members": members, "guests": guests, "temp": g.normal(15, 5, 800), "total": members + guests})
+    r = diagnose(df, {}, target="total", ask_when=True)
+    asked = {q["id"] for q in r["questions"] if q["blocking"]}
+    assert {"leak:members", "leak:guests"} <= asked

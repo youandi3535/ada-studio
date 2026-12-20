@@ -36,7 +36,7 @@ def _ask(r, qid):
 # ---------------------------------------------------------------------------
 # 복사된 행
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize(("share", "must"), [(0.02, False), (0.2, True)])
+@pytest.mark.parametrize(("share", "must"), [(0.005, False), (0.02, True), (0.2, True)])
 def test_copied_rows_are_asked_and_only_removed_when_told(share, must):
     g = np.random.default_rng(0)
     d = _houses(g)

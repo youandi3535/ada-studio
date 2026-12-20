@@ -6,10 +6,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from agents.data_diagnosis.own_decisions import next_questions
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import find_wide_series, time_in
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
-from pipelines.tabular_ml.diagnosis.diagnosis_report import questions_before_ai
 from pipelines.tabular_ml.diagnosis.row_checks import find_unlabeled_totals
 from tools.table_reader import read_table
 
@@ -21,6 +21,11 @@ def _run(df, target=None, answers=None, **kw):
 
 def _blocking(r):
     return [q["id"] for q in r["questions"] if q["blocking"] and q["answer"] is None]
+
+
+def _first(r, target_set=True):
+    """조사하기 전에 가장 먼저 정할 질문."""
+    return [q["id"] for q in next_questions(r, {}, before=True, target_set=target_set)]
 
 
 def _codes(r):
@@ -162,7 +167,7 @@ def test_unmerged_cells_are_filled_only_when_the_person_says_so():
     )  # fmt: skip
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
     r = diagnose(table, info, target="판정")
-    assert [q["id"] for q in questions_before_ai(r, False, True)] == ["fill:묶음"]
+    assert _first(r) == ["fill:묶음"]
     r = diagnose(table, info, target="판정", answers={"fill:묶음": "yes"})
     assert apply_plan(table, info, r["plan"])[["묶음", "판정"]].notna().all().all() and "entity:묶음" in _blocking(r)
     r = diagnose(table, info, target="판정", answers={"fill:묶음": "no"})
@@ -195,11 +200,10 @@ def test_questions_come_one_stage_at_a_time():
     df = _stores().assign(비고="")
     df["등급"] = np.where(df["매출"] > 250, "Y", "")
     r = _run(df.assign(월=[f"2024-{m:02d}" for m in df["월"]]), "등급")
-    assert [q["id"] for q in questions_before_ai(r, False, True) if q["answer"] is None] == ["row_time"]
+    assert _first(r) == ["row_time"]
     r = _run(df.assign(월=[f"2024-{m:02d}" for m in df["월"]]), "등급", {"row_time": "same_time"})
-    first = questions_before_ai(r, False, True)
-    assert [q["id"] for q in first] == ["target_blank", "row_time"]  # 답한 것도 함께 보내 바꿀 수 있게 한다
-    assert questions_before_ai(r, False, False) == []  # 예측할 열을 AI 에게 맡겼으면 정답의 뜻은 나중에 묻는다
+    assert _first(r) == ["target_blank"]
+    assert _first(r, target_set=False) == ["target"]  # 예측할 열부터 정한다. 정답의 뜻은 그다음이다
 
 
 def test_one_answer_per_batch_is_asked_however_the_batch_is_written():
@@ -208,10 +212,11 @@ def test_one_answer_per_batch_is_asked_however_the_batch_is_written():
                        "압력": g.normal(3, 1, 600).round(2),
                        "판정": np.repeat(g.choice(["합격", "불합격"], 120), 5)})  # fmt: skip
     assert _blocking(_run(df, "판정")) == ["entity:묶음"]
-    assert _blocking(_run(df.assign(판정=g.choice(["합격", "불합격"], 600)), "판정")) == []
+    # 정답이 묶음마다 하나가 아니어도, 번호가 되풀이되는 까닭은 사람만 안다
+    assert _blocking(_run(df.assign(판정=g.choice(["합격", "불합격"], 600)), "판정")) == ["entity:묶음"]
     blank = df.assign(묶음=df["묶음"].where(~df["묶음"].duplicated(), ""), 판정=g.choice(["합격", "불합격"], 600))
     r = _run(blank, "판정", {"fill:묶음": "yes"})
-    assert _blocking(r) == []
+    assert _blocking(r) == ["entity:묶음"]
 
 
 def test_an_owner_called_a_group_is_not_kept_as_the_owner():

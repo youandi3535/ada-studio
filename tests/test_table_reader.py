@@ -201,9 +201,59 @@ def test_number_titles_guessed_from_a_text_column_are_flagged():
     df["label"] = r.choice(["yes", "no"], 300)
     out, info = read_table(df.to_csv(index=False).encode(), "csv")
     assert len(out) == 300 and info["header_guess"].startswith("400")
-    df["label"] = r.normal(size=300)  # 숫자 열만이면 짐작하지 않는다
-    _, info = read_table(df.to_csv(index=False).encode(), "csv")
-    assert "header_guess" not in info
+    df["label"] = r.normal(size=300)  # 숫자 열만 있어도 첫 줄이 아래와 딴판이면 알린다
+    _, info = read_table(df.drop(columns="label").to_csv(index=False).encode(), "csv")
+    assert info["header_guess"].startswith("400")
+
+
+@pytest.mark.parametrize("top", ["400,410,425,440,490", "1101,1205,1103,1300,1250"])
+def test_number_titles_over_only_numbers_are_flagged(top):
+    """글자 열이 하나도 없어도 값이 0~1 인데 첫 줄만 400, 410 이면 사람에게 확인한다."""
+    import random
+
+    random.seed(1)
+    rows = [",".join(f"{random.random():.3f}" for _ in range(5)) for _ in range(300)]
+    _, info = read_table(_csv([top, *rows]), "csv")
+    assert info["header_row"] == 1 and info["header_guess"].startswith(top.split(",")[0])
+    _, info = read_table(_csv(["id," + top, *(f"s{i},{r}" for i, r in enumerate(rows))]), "csv")
+    assert info["header_row"] == 1 and top.split(",")[0] in info["header_guess"]
+
+
+def test_number_title_edge_cases():
+    """차례대로인 0~9 는 묻지 않고, 합계 줄은 제목이 아니며, 고르지 않아도 차례대로면 묻는다."""
+    import random
+
+    random.seed(5)
+    small = [",".join(f"{random.random():.3f}" for _ in range(10)) for _ in range(200)]
+    _, info = read_table(_csv([",".join(map(str, range(10))), *small]), "csv")
+    assert info["header_row"] == 1 and "header_guess" not in info
+    total = [f"a{i}," + ",".join(str(random.randint(1, 9)) for _ in range(4)) for i in range(200)]
+    _, info = read_table(_csv(["합계,1001,998,1012,990", *total]), "csv")
+    assert info["header_row"] is None
+    wide = [",".join(str(random.randint(0, 900)) for _ in range(6)) for _ in range(40)]
+    _, info = read_table(_csv(["412,443,470,512,530,588", *wide]), "csv")
+    assert "header_maybe" in info
+    dice = [",".join(str(random.randint(1, 4)) for _ in range(3)) for _ in range(100)]
+    _, info = read_table(_csv(["1,2,3", *dice]), "csv")
+    assert "header_guess" in info
+
+
+def test_evenly_spaced_first_row_inside_the_usual_range_is_flagged():
+    """첫 줄만 10,20,30,40 으로 고르면 자료로 읽되 제목인지 묻는다."""
+    import random
+
+    random.seed(2)
+    rows = [",".join(f"{random.uniform(0, 100):.1f}" for _ in range(4)) for _ in range(300)]
+    df, info = read_table(_csv(["10,20,30,40", *rows]), "csv")
+    assert len(df) == 301 and info["header_maybe"] == "10 20 30 40"
+
+
+@pytest.mark.parametrize("first", [[1, 50, 300, 7], [2000, 100, 5, 1000], [0, 0, 0, 0]])
+def test_ordinary_numbers_without_titles_are_not_flagged(first):
+    """해마다 늘어나는 숫자 표의 첫 행은 제목이 아니다."""
+    rows = [",".join(str(v + i * (k + 1)) for k, v in enumerate(first)) for i in range(200)]
+    _, info = read_table(_csv(rows), "csv")
+    assert "header_maybe" not in info and "header_guess" not in info
 
 
 def test_unevenly_spaced_number_titles_read_as_data_are_flagged():
@@ -211,12 +261,12 @@ def test_unevenly_spaced_number_titles_read_as_data_are_flagged():
     import random
 
     random.seed(3)
-    lines = ["400,410,425,440,lab"]
+    lines = ["4.0,4.1,4.25,4.4,lab"]
     for _ in range(200):
-        lines.append(",".join(f"{random.uniform(0, 1):.3f}" for _ in range(4)) + "," + random.choice(["a", "b"]))
+        lines.append(",".join(f"{random.uniform(0, 4):.3f}" for _ in range(4)) + "," + random.choice(["a", "b"]))
     df, info = read_table(_csv(lines), "csv")
     assert info["header_row"] is None and len(df) == 201
-    assert info["header_maybe"].startswith("400 410 425 440")
+    assert info["header_maybe"].startswith("4.0 4.1 4.25 4.4")
 
 
 def test_ordinary_first_data_row_is_not_flagged_as_titles():

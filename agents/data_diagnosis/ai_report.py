@@ -8,9 +8,14 @@ from typing import Any
 from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import OTHER_ANALYSIS
 
+NO_END = 1e300  # 범위의 끝이 없다는 뜻. 무한대는 JSON 으로 저장할 수 없다
+
 
 def looked_into(agent: dict[str, Any] | None) -> bool:
-    """에이전트가 조사를 했는지. 연결이 안 됐거나 답을 내지 못한 조사는 진단으로 치지 않는다."""
+    """에이전트가 조사를 했는지. 연결이 안 됐거나 답을 내지 못한 조사는 진단으로 치지 않는다.
+
+    ``cut`` 이 있으면 조사는 했지만, 남은 것을 정하다 연결이 끊긴 것이다.
+    """
     return (agent or {}).get("status") in ("done", "out_of_steps")
 
 
@@ -38,6 +43,28 @@ def read_when_known(value: Any) -> dict[str, str]:
         if last in text.lower() and last == "after":
             out[str(column)] = re.sub(r"\s*(?:→|->|=>)?\s*after\b.*$", "", text, flags=re.I | re.S).strip()[:240]
     return out
+
+
+def read_ranges(value: Any) -> list[dict[str, Any]]:
+    """AI 가 열의 뜻을 보고 말한 범위. {"column", "doubt": "range", "low", "high"} 의 목록."""
+    out = []
+    for column, said in value.items() if isinstance(value, dict) else ():
+        if isinstance(said, str):  # "[0, 24]" 나 "0 ~ 24" 처럼 글로 적기도 한다
+            said = [None if x == "null" else float(x) for x in re.findall(r"null|(?<![\d.])-?\d+(?:\.\d+)?", said)]
+        if not isinstance(said, list) or len(said) != 2:
+            continue
+        ends = [_end(v) for v in said]
+        low, high = (-NO_END if ends[0] is None else ends[0]), (NO_END if ends[1] is None else ends[1])
+        if low < high and (ends[0] is not None or ends[1] is not None):
+            out.append({"column": str(column), "doubt": "range", "why": "", "low": low, "high": high})
+    return out
+
+
+def _end(value: Any) -> float | None:
+    """범위의 한쪽 끝. 숫자가 아니거나 무한대·터무니없이 큰 수면 끝이 없는 것으로 본다."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not abs(value) < NO_END:
+        return None
+    return float(value)
 
 
 def build_agent_part(
@@ -73,7 +100,11 @@ def build_agent_part(
             "column_meanings": {str(k): str(v)[:120] for k, v in meanings.items() if str(k) in kit.facts},
             "unsure_columns": [c for c in _texts(answer.get("unsure_columns")) if c in kit.facts],
         },
-        "questions": [*(q for q in kit.questions if q["column"] not in {x["column"] for x in late}), *late],
+        "questions": [
+            *(q for q in kit.questions if q["column"] not in {x["column"] for x in late}),
+            *late,
+            *(q for q in read_ranges(answer.get("possible_range")) if q["column"] in kit.facts),
+        ],
         "cautions": kit.notes,
         "past_cases": [c for c in _texts(answer.get("past_cases")) if c in kit.cited],
     }
@@ -89,12 +120,13 @@ def join_agent_parts(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[st
     """타깃이 바뀌어 다시 조사해도 앞 조사에서 묻고 적어 둔 것은 남긴다 — 사람이 뺀 열이 되살아나지 않게."""
     if not old:
         return new
-    asked = {q["column"] for q in new["questions"]}
+    asked = {(q["column"], q["doubt"] == "range") for q in new["questions"]}
     noted = {c["text"] for c in new["cautions"]}
     before, after = old.get("report") or {}, new["report"]
     return {
         **new,
-        "questions": [q for q in old.get("questions") or [] if q["column"] not in asked] + new["questions"],
+        "questions": [q for q in old.get("questions") or [] if (q["column"], q["doubt"] == "range") not in asked]
+        + new["questions"],
         "cautions": [c for c in old.get("cautions") or [] if c["text"] not in noted] + new["cautions"],
         "past_cases": list(dict.fromkeys([*(old.get("past_cases") or []), *new["past_cases"]])),
         "report": {

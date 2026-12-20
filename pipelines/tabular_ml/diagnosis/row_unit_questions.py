@@ -9,6 +9,7 @@ import pandas as pd
 
 from pipelines.tabular_ml.diagnosis import hidden_entity_checks, row_checks, time_checks
 from pipelines.tabular_ml.diagnosis.column_checks import is_number
+from pipelines.tabular_ml.diagnosis.column_names import named_like, shown
 from pipelines.tabular_ml.diagnosis.diagnosis_format import ColumnFact, Plan
 from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN, DiagnosisReport, names_of
 from pipelines.tabular_ml.diagnosis.drift_checks import find_drift
@@ -27,8 +28,11 @@ def ask_row_unit(
             if e["column"] not in timed and not (timed and (work.groupby(timed)[e["column"]].nunique() <= 1).all())
             or target and fixed_per(work, e["column"], target)
         ]  # fmt: skip
-    if not entities and timed is None:
-        _ask_hidden_entity(r, work, columns, target)
+    guessed = {e["column"] for e in entities if e["looks_only"]}
+    if timed is None and guessed & set(row_checks.find_grid(work, columns, target) or ()):
+        entities = [e for e in entities if not e["looks_only"]]  # 집계표의 항목이라 되풀이된다 — 집계표인지 묻는다
+    if timed is None and all(e["looks_only"] for e in entities):
+        _ask_hidden_entity(r, work, columns, target, guessed)
     for e in entities:
         _ask_entity(r, work, columns, target, plan, e)
     if timed is None:
@@ -40,6 +44,7 @@ def ask_row_unit(
 
 
 _BIRTH = re.compile(r"(?i)생년|생일|출생|birth|dob")
+_FEW_CASES = "정답이 대상마다 하나뿐이라 실제 사례가 모자랄 수 있는 일이라"
 _SEASONS = 18 * 30  # 이보다 짧은 기간의 변화는 계절과 구별할 수 없다(일)
 
 
@@ -47,7 +52,9 @@ def _note_drift(
     r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None, plan: Plan
 ) -> None:
     """시간이 지나며 정답이나 값의 모양이 크게 달라졌는지."""
-    dates = [c["name"] for c in columns if c["role"] == "date" and c["name"] != target and not _BIRTH.search(c["name"])]
+    dates = [
+        c["name"] for c in columns if c["role"] == "date" and c["name"] != target and not named_like(_BIRTH, c["name"])
+    ]
     if plan.get("time_column") in dates:
         dates = [plan["time_column"]]
     skip = {*dates, *plan["exclude"], *(plan.get("id_columns") or [])}
@@ -76,7 +83,9 @@ def _note_twice(r: DiagnosisReport, columns: list[str], twice: int) -> None:
     )  # fmt: skip
 
 
-def _ask_hidden_entity(r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None) -> None:
+def _ask_hidden_entity(
+    r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None, asked: set[str]
+) -> None:
     """번호 열이 없는데 같은 대상이 되풀이되는지 — 몇 행씩 이어지면 꼭 묻고, 흩어져 있으면 기본값을 두고 묻는다."""
     hidden = hidden_entity_checks.find_running_entity(work, columns, target)
     turns = hidden_entity_checks.find_numbered_turns(work, columns)
@@ -91,6 +100,8 @@ def _ask_hidden_entity(r: DiagnosisReport, work: pd.DataFrame, columns: list[Col
         if not hidden or hidden["kind"] != "entity":
             return
         text = f"{names_of(hidden['columns'])} 이(가) 모두 같은 행이 여러 번 나옵니다(약 {hidden['count']:,}가지)."
+    if asked & set(hidden["columns"]):  # 그 번호 열이 무엇인지 따로 묻는다
+        return
     running = bool(turns) or "runs" in hidden
     r.find(
         2, "hidden_entity", "strong" if running else "caution",
@@ -102,8 +113,7 @@ def _ask_hidden_entity(r: DiagnosisReport, work: pd.DataFrame, columns: list[Col
         [("separate", "아니요, 행마다 다른 대상입니다"),
          ("repeated", "네, 같은 대상의 반복 기록입니다"),
          (UNKNOWN, "모름")],
-        blocking=running, default=None if running else "separate",
-        assumed="번호 열이 없어 행마다 다른 대상으로 보았습니다.",
+        blocking=True, unknown_ok=None if running else "번호 열이 없어 행마다 다른 대상으로 보고 진행합니다.",
     )  # fmt: skip
     if answer == "repeated":
         r.stop("대상을 구별하는 번호 열을 넣어 다시 올려 주세요.")
@@ -127,6 +137,7 @@ def _ask_entity(
         f"같은 '{name}' 값이 여러 행에 반복됩니다({count:,}가지, 전체 {len(work):,}행).",
         columns=[name],
     )
+    tied, few = bool(target) and fixed_per(work, name, target), _too_few_entities(work, columns, target, name, count)
     answer = r.ask(
         f"entity:{name}",
         f"'{name}' 은(는) 무엇인가요?" if entity["named"] or fact["kind"] != "number"
@@ -139,9 +150,14 @@ def _ask_entity(
             (UNKNOWN, "모름"),
         ],
         blocking=must, default=None if must else "group",
+        unknown_ok=None if entity["firm"] else "소속이나 분류로 보고 진행합니다.",
+        safe="new" if entity["firm"] else None,  # 대상마다 나눠 평가하면 적어도 점수가 부풀지는 않는다
+        hard_to_know=entity["firm"] and few,  # 답에 자격이 달렸다
+        for_person=_FEW_CASES if entity["named"] and tied and few else "",
         assumed=f"'{name}' 은(는) 소속이나 분류로 보았습니다.",
+        group="entity", column=shown(name), reason=f"{count:,}가지 값이 {len(work):,}행에 반복됩니다.",
     )  # fmt: skip
-    if target and fixed_per(work, name, target):
+    if tied:
         r.find(
             7, "target_per_entity", "strong",
             f"'{target}' 값이 '{name}' 마다 하나로 "

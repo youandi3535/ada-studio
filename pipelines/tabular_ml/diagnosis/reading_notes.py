@@ -32,8 +32,7 @@ _LOSS_NOTES: tuple[tuple[str, str, str, _Text, str], ...] = (
 )  # fmt: skip
 _CELL_NOTES: tuple[tuple[str, str, str, _Text, str], ...] = (
     ("header_guess", "header_guess", "caution",
-     lambda v: f"첫 줄({v})을 숫자로 된 열 이름으로 "
-     "보고 읽었습니다. 자료의 첫 행이라면 제목 줄을 넣어 다시 올려 주세요.", ""),
+     lambda v: f"첫 줄({v})을 숫자로 된 열 이름으로 보고 읽었습니다.", ""),
     ("unit_row", "unit_row", "info", lambda v: f"제목 아래 단위 줄({v})은 자료에서 뺐습니다.", ""),
     ("merged_cells", "merged", "info",
      lambda v: f"세로로 합쳐진 칸 {v:,}곳은 아래 칸까지 같은 값으로 채워 읽었습니다.", ""),

@@ -537,7 +537,11 @@ def pick_table(parts: list[Part], wanted: str | None, error: type[ValueError]) -
         info.update(reshaped=[len(raw), raw.shape[1]], renamed_columns=[], long_table=False)
         raw = chosen.shape.build()
     if len(choices) > 1:
-        info["tables"] = [{k: getattr(c, k) for k in ("name", "kind", "rows", "cols", "hidden")} for c in choices]
+        info["tables"] = [
+            {k: getattr(c, k) for k in ("name", "kind", "rows", "cols", "hidden")}
+            | {"columns": [str(x)[:30] for x in c.part.raw.columns[:20]] if c.part and not c.shape else []}
+            for c in choices
+        ]
         info["table_question"] = question
         info["sheet"] = chosen.name
     else:

@@ -12,6 +12,8 @@ from typing import Any, NamedTuple
 import numpy as np
 import pandas as pd
 
+from pipelines.tabular_ml.diagnosis.column_names import named_like
+
 
 class Counted(NamedTuple):
     """숫자 열을 값마다 센 것. 작은 값부터. 빈 값과 무한대는 뺀다."""
@@ -65,9 +67,9 @@ def find_missing_codes(c: Counted, name: str = "") -> list[float]:
         two = [v for v in c.values if v == -1 or not _looks_like_code(v)]
         if two not in ([0, 1], [1, 2]):
             return []
-    strict = not whole or bool(_PRICE_NAME.search(name))
+    strict = not whole or bool(named_like(_PRICE_NAME, name))
     found = _codes_above(c.values, c.times, strict)
-    found += _codes_below(c.values, c.times, strict, bool(_SIGNED.search(name)))
+    found += _codes_below(c.values, c.times, strict, bool(named_like(_SIGNED, name)))
     return sorted(found)
 
 
@@ -125,7 +127,7 @@ def _codes_below(uniq: np.ndarray, k: np.ndarray, strict: bool, signed: bool) ->
             best = list(tail)
         elif rest[0] >= 0 and times >= 3 and (enough or not strict and times >= 0.002 * n):
             # 기온처럼 0 아래로 자연스럽게 이어지는 열이면 -1 도 0 보다 드물고, 0 도 가운데 값보다 드물다
-            tapering = tail[0] == -1 and rest[0] <= 1 and k[size] < 0.5 * k.max() and times <= 1.5 * k[size]
+            tapering = tail[0] == -1 and rest[0] <= 1 and k[size] < 0.5 * k.max() and times <= k[size]
             if not tapering and not (signed and times < 5 * near):
                 best = list(tail)
         elif gap >= 2 and gap > 3 * step and enough and times >= 5 * near:  # 음수가 있는 열에서 유난히 잦은 -99
@@ -152,17 +154,17 @@ _ZERO_IS_FINE = re.compile(
 def find_zero_as_missing(c: Counted, name: str) -> str | None:
     """0 이 '재지 않음'일 수 있는지. sure: 이름으로 보아 0 이 될 수 없다 / maybe: 0 만 홀로 떨어져 있다 / None."""
     at = np.searchsorted(c.values, 0.0)
-    if at >= len(c.values) or c.values[at] != 0 or at > 0 or _ZERO_IS_FINE.search(name):
+    if at >= len(c.values) or c.values[at] != 0 or at > 0 or named_like(_ZERO_IS_FINE, name):
         return None
     zeros, rest, k = int(c.times[0]), c.values[1:], c.times[1:]
     if zeros < 2 or k.sum() < 30 or len(rest) < 10:
         return None
     low, mid, high = float(rest[0]), *np.interp(np.array([0.5, 0.99]) * k.sum(), np.cumsum(k), rest)
-    if _NEVER_ZERO.search(name):
+    if named_like(_NEVER_ZERO, name):
         return "sure" if low >= 0.02 * mid else None
     step = float(np.median(np.diff(rest[:10])))
     # 나머지 값이 0 에서 멀리 떨어져 모여 있어야 한다. 금액처럼 0 근처까지 이어지는 열은 0 이 실제 값이다
-    lonely = low >= 0.2 * mid and high <= 10 * low and low >= 5 * step and len(rest) >= 15
+    lonely = low >= 0.1 * mid and high <= 20 * low and low >= 5 * step and len(rest) >= 15
     return "maybe" if lonely and zeros <= 0.6 * c.total else None
 
 
@@ -171,6 +173,8 @@ def find_zero_as_missing(c: Counted, name: str) -> str | None:
 # ---------------------------------------------------------------------------
 _PERCENT = "비율"
 FAR_OFF = "동떨어진 값"
+BY_MEANING = "열의 뜻에 맞는 값"
+MISREAD = 0.9  # 이보다 많이 벗어나면 값이 아니라 우리가 열을 잘못 읽은 것이다
 # (이름, 가장 작은 값, 가장 큰 값, 쉬운 말, 물리적으로 있을 수 없는지)
 _RULES: tuple[tuple[re.Pattern[str], float, float, str, bool], ...] = (
     (re.compile(r"(?i)(?<!average)(?<!mean)(?:^|_|\b)age$|^나이$|연령$|^만\s?나이$"), 0, 120, "나이", True),
@@ -187,8 +191,15 @@ _RULES: tuple[tuple[re.Pattern[str], float, float, str, bool], ...] = (
     (re.compile(r"(?i)산소\s*포화도|spo2"), 0, 100, _PERCENT, True),
     (re.compile(r"(?i)^기온|외기\s*온도|air_?temp|outdoor_?temp"), -100, 140, "기온", True),
     (re.compile(r"(?i)^학점|평균\s*평점|(?:^|_)gpa$"), 0, 5, "학점", True),
-    (re.compile(r"(?i)^(?:월|month|mon)$|(?<!per)_month$"), 0, 12, "월", True),
+    (re.compile(r"(?i)^(?:월|month|mon)$|(?<!per)(?<!of)_month$"), 0, 12, "월", True),
     (re.compile(r"(?i)^(?:시|시간대|hour|hh)$|(?<!per)_hour$"), 0, 24, "시각", True),
+    (
+        re.compile(
+            r"(?i)수면\s*시간|하루\s*수면|(?:하루|일일|1일|일평균).{0,8}시간$|sleep_?\s?(?:hours?|hrs?|duration)|"
+            r"(?:hours?|hrs?)_?\s?(?:of_?\s?)?sleep|(?:hours?|hrs?)_?\s?(?:per|a)_?\s?day|daily_\w*?_?(?:hours?|hrs?)$"
+        ),
+        0, 24, "하루 안의 시간", True,
+    ),
     (
         re.compile(r"(?i)습도|humidity|(?:^|_)(?:battery|soc)(?:_(?:level|pct|percent|soc)|$)|배터리\s*(?:잔량|율)"),
         0, 100, _PERCENT, True,
@@ -231,26 +242,28 @@ def find_impossible(c: Counted, name: str) -> dict[str, Any] | None:
     if not len(c.values):
         return None
     for pattern, low, high, what, sure in _RULES:
-        if not pattern.search(name) or (high == np.inf and _SIGNED.search(name)):
+        if not named_like(pattern, name) or (high == np.inf and named_like(_SIGNED, name)):
             continue
         usual = np.interp(0.95 * c.total, np.cumsum(c.times), c.values)
         if what == _PERCENT and usual <= 1:  # 0~1 로 적은 비율
             high = 1.0 if c.times[c.values > 1].sum() <= 0.05 * c.total else high
-        # 콘크리트의 재령(일)·건물의 나이, 화씨로 적은 체온 — 이름은 같아도 다른 값이다
-        if usual > {"나이": 100, "사람의 체온": 60, "학점": 5}.get(what, np.inf):  # 이수한 학점 수 130
-            return None
-        if what in _BY_NAME_ONLY and np.interp(0.05 * c.total, np.cumsum(c.times), c.values) < low:
-            return None
-        if what in _BY_NAME_ONLY and sure and usual > high:
-            return None
         bad = (c.values < low) | (c.values > high)
         count = int(c.times[bad].sum())
-        if not count or count > 0.3 * c.total:  # 이만큼 많으면 우리가 이름을 잘못 읽은 것이다
+        if not count or count > MISREAD * c.total:
             return None
         # 이름만 보고 정한 범위는 벗어난 값이 여럿이면 이름을 잘못 읽은 것일 수 있다.
         # 나머지와 자연스럽게 이어지는 값(미리 내서 음수인 연체일수, 백 년 넘은 회사)도 잘못 적은 값이 아니다
         natural = _runs_on(c, bad)
-        sure = sure and not natural and (what not in _BY_NAME_ONLY or count <= 0.01 * c.total)
+        if count > 0.05 * c.total and (high != np.inf or what in _BY_NAME_ONLY):
+            # 콘크리트의 재령(일)·계약 개월처럼 이름은 같아도 다른 값일 수 있다 — 동떨어진 값이 아니면 확인만 받는다
+            sure, good = False, c.values[~bad]
+            gap = max(good[0] - c.values[c.values < good[0]].max(initial=-np.inf),
+                      c.values[c.values > good[-1]].min(initial=np.inf) - good[-1],
+                      key=lambda g: g if np.isfinite(g) else -1.0)  # fmt: skip
+            natural = natural or gap < 2 * _spread(good, c.times[~bad])
+        sure = (
+            sure and not natural and count <= 0.3 * c.total and (what not in _BY_NAME_ONLY or count <= 0.01 * c.total)
+        )
         seen = c.values[bad][np.argsort(-c.times[bad], kind="stable")][:3]
         return {"low": low, "high": high, "count": count, "share": count / c.total, "what": what, "sure": sure,
                 "natural": natural, "seen": [float(v) for v in seen]}  # fmt: skip
@@ -279,7 +292,7 @@ _SCALE_NAME = re.compile(
 
 def find_off_scale(c: Counted, name: str) -> dict[str, Any] | None:
     """1~5 점처럼 정해진 눈금 밖의 값(0점·6점·55점)."""
-    if not _SCALE_NAME.search(name) or not 4 <= len(c.values) <= 20 or (c.values % 1 != 0).any():
+    if not named_like(_SCALE_NAME, name) or not 4 <= len(c.values) <= 20 or (c.values % 1 != 0).any():
         return None
     for low, high in ((1, 3), (1, 4), (1, 5), (0, 5), (1, 7), (1, 10), (0, 10)):
         on = (c.values >= low) & (c.values <= high)
@@ -289,6 +302,17 @@ def find_off_scale(c: Counted, name: str) -> dict[str, Any] | None:
             return {"low": low, "high": high, "count": off, "share": off / c.total, "sure": False,
                     "what": f"{low}~{high}점", "seen": [float(v) for v in c.values[~on][:3]]}  # fmt: skip
     return None
+
+
+def outside(c: Counted, low: float, high: float) -> dict[str, Any] | None:
+    """AI 가 열의 뜻을 보고 말한 범위를 벗어난 값. 많이 벗어났는지는 부르는 쪽이 본다."""
+    bad = (c.values < low) | (c.values > high)
+    count = int(c.times[bad].sum())
+    if not count:
+        return None
+    seen = c.values[bad][np.argsort(-c.times[bad], kind="stable")][:3]
+    return {"low": low, "high": high, "count": count, "share": count / c.total, "what": BY_MEANING, "sure": False,
+            "seen": [float(v) for v in seen]}  # fmt: skip
 
 
 def find_far_off(c: Counted) -> dict[str, Any] | None:
@@ -382,7 +406,7 @@ def find_unit_mix(c: Counted, name: str = "") -> dict[str, Any] | None:
     small, large = int(below[cut]), n - int(below[cut])
     middle_b, width_b = _shape(logs[b], times[b])
     for factor, plus, how, only in _RATIOS:
-        if only is not None and not only.search(name):
+        if only is not None and not named_like(only, name):
             continue
         middle_a, width_a = _shape(np.log(values[a] * factor + plus), times[a])
         slack = min(0.35, 0.06 + 1.6 * (width_a**2 / small + width_b**2 / large) ** 0.5)

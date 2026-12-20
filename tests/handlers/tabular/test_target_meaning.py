@@ -9,6 +9,7 @@ import pytest
 from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.diagnosis_report import TARGET
 from pipelines.tabular_ml.diagnosis.target_meaning import (
     apply_target_rule,
     cut_points,
@@ -32,7 +33,9 @@ def _run(y, answers=None, name="답"):
 
 def _asked(r, blocking=True):
     return [
-        q["id"] for q in r["questions"] if q["phase"] == 4 and q["blocking"] == blocking and q["id"] != "independent"
+        q["id"]
+        for q in r["questions"]
+        if q["phase"] == TARGET and q["blocking"] == blocking and q["id"] != "independent"
     ]
 
 

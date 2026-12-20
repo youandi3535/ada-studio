@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import has_decimals, is_date, is_number
+from pipelines.tabular_ml.diagnosis.column_names import named_like
 from pipelines.tabular_ml.diagnosis.diagnosis_report import TARGET, UNKNOWN, DiagnosisReport, names_of
 
 MIN_PER_CLASS = 20
@@ -207,7 +208,7 @@ class _Meaning:
         kinds = int(y.nunique())
         if not is_number(y) or kinds <= 2:
             return "classification" if not is_number(y) or not has_decimals(y) or kinds <= 2 else guessed
-        whole, named = not has_decimals(y), bool(_KIND_NAME.search(self.name))
+        whole, named = not has_decimals(y), bool(named_like(_KIND_NAME, self.name))
         short = kinds <= 50 and may_have_few_kinds(y)
         if kinds > 50 or (not whole and not short):
             return "regression"
@@ -219,13 +220,12 @@ class _Meaning:
         options.append(("regression", amount))
         sure = short and not named
         default = None if sure else "classification" if short else "regression"
-        seen_as = "종류" if default == "classification" else "크기"
         answer = self.ask(
             "target_kind", f"'{self.name}' 의 숫자는 종류인가요, 크기인가요?",
             "1·2·3 이 등급 이름이면 '종류', 횟수나 금액처럼 많고 적음이면 '크기'입니다."
             + (f" 값이 {kinds}가지뿐이라 숫자 그대로는 배울 수 없습니다." if short else ""),
-            options, blocking=sure, default=default,
-            assumed="" if sure else f"'{self.name}' 의 숫자는 {seen_as}로 보았습니다.",
+            options, blocking=not (short and named), default=default,
+            assumed=f"'{self.name}' 의 숫자는 종류로 보았습니다.",
         )  # fmt: skip
         if answer == "bins" and bins:
             edges = list(bins)
@@ -344,11 +344,11 @@ def notice_target(r: DiagnosisReport, y: pd.Series, name: str, kind: str) -> Non
     if 0 <= low and high <= 1:
         r.find(7, "ratio", "info", f"'{name}' 은(는) 0~1 사이의 비율입니다. 맞힌 값이 벗어날 수 있습니다.",
                columns=[name])  # fmt: skip
-    elif 0 <= low and high <= 100 and _RATE_NAME.search(name):
+    elif 0 <= low and high <= 100 and named_like(_RATE_NAME, name):
         r.find(7, "percent", "info", f"'{name}' 은(는) 0~100 사이의 비율입니다. 맞힌 값이 벗어날 수 있습니다.",
                columns=[name])  # fmt: skip
     elif 0 <= low and high <= 1000 and not has_decimals(v) and (
-        low == 0 or _COUNT_NAME.search(name) or (low <= 3 and float(v.skew()) > 0.3)
+        low == 0 or named_like(_COUNT_NAME, name) or (low <= 3 and float(v.skew()) > 0.3)
     ):  # fmt: skip
         r.find(7, "count", "info", f"'{name}' 은(는) 하나씩 세는 횟수로 보입니다.", columns=[name])
     top = float((v == v.max()).mean())
