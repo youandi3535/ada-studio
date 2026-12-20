@@ -17,6 +17,9 @@ class Plan(TypedDict, total=False):
     drop_totals: bool
     drop_hidden_totals: bool
     fill_down: list[str]  # 위 칸의 값으로 채울 열
+    point_thousands: dict[
+        str, str
+    ]  # 1.234 의 점을 천 단위 표시로 읽을 열 → all(모든 값에 점) | some(점 없는 값도 있다)
     as_number: list[str]  # 글자가 몇 건 섞였지만 숫자로 읽을 열
     missing_codes: dict[str, list[Any]]  # 열 → 빈 값으로 볼 값들. 날짜는 '1900-01-01' 처럼 적는다
     unit_scale: dict[str, dict[str, Any]]  # 열 → {"side": above|below, "at"} 쪽 값에 times 를 곱하고 plus 를 더한다
@@ -44,11 +47,12 @@ class ColumnFact(TypedDict, total=False):
     kind: str  # number | category | text | date | empty
     role: str  # input | id | date | constant | unusable
     n_unique: int
+    n_missing: int  # 빈칸의 수. 비율은 반올림되어 아주 적은 빈칸이 0 으로 보인다
     missing: float
     issues: list[dict[str, str]]
     stats: dict[str, float]
     top: list[list[Any]]
-    date_problem: str  # ambiguous | mixed
+    date_problem: str  # ambiguous | mixed | zones
     pii: str
     read: dict[str, Any]
 
@@ -112,4 +116,13 @@ class Diagnosis(TypedDict, total=False):
     decided: dict[str, dict[str, Any]]  # AI 가 정한 답과 근거
     looked_for: str | None  # AI 가 조사할 때의 예측할 열
     by_target: list[str]
+    notes: dict[str, Any]  # 분석하는 동안 사람이 적어 준 글과 그 번호(version)
+    understood: dict[str, Any]  # AI 가 알아낸 자료와 열의 뜻 {about, columns}
+    description: dict[str, Any]  # 자료 설명서 (data_description.describe_data)
+    scenes: list[dict[str, Any]]  # 화면에 보인 장면 (live_scenes)
+    topics: list[dict[str, Any]]  # 추천 주제
+    topics_for: dict[str, Any]  # 추천할 때의 예측할 열(target)과 사람 글의 번호(notes)
+    waiting_topic: bool
+    topic: dict[str, Any]  # 확정된 분석 주제
+    topic_problem: str  # 적어 준 주제가 이 자료와 맞지 않는 이유
     passed: str

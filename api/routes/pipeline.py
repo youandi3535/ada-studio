@@ -2,7 +2,9 @@
 
 POST /pipeline/start         → 새 job 시작
 GET  /pipeline/status/{job}  → 진행 상황
-POST /pipeline/resume/{job}  → 5게이트 응답 후 재개
+POST /pipeline/context/{job} → 분석하는 동안 사람이 적어 준 글 받기
+POST /pipeline/resume/{job}  → 게이트 응답 후 재개 (같은 답은 한 번만)
+POST /pipeline/cancel/{job}  → 분석 그만두기
 GET  /pipeline/result/{job}  → 최종 결과
 GET  /pipeline/gate/{job}    → 현재 게이트 proposals + 실시간 진행률
 """
@@ -10,7 +12,7 @@ GET  /pipeline/gate/{job}    → 현재 게이트 proposals + 실시간 진행�
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -24,12 +26,14 @@ from ada.db.models import Job, Output, Upload
 from ada.db.session import get_db
 from api.schemas.pipeline import (
     OutputItem,
+    PersonNotesRequest,
     PipelineResultResponse,
     PipelineResumeRequest,
     PipelineStartRequest,
     PipelineStartResponse,
     PipelineStatusResponse,
 )
+from orchestrator.run_control import EXPIRED, KEEP_SEC, ask_to_cancel, give_back_turn, newest, take_turn
 
 log = get_logger("api.pipeline")
 
@@ -95,6 +99,7 @@ async def status(job_id: str, db: AsyncSession = Depends(get_db)) -> PipelineSta
 
     effective_status = job.status
     effective_current_gate = job.current_gate
+    error = job.error_message
 
     # Redis gate_data 로 보정: 활성 게이트가 있으면 DB "completed" 를 "running" 으로 재정의.
     # 에러 복구 후 재시작 시 gate 재통과 과정에서 current_gate=None 이 되어 DB 가 completed 로
@@ -108,7 +113,9 @@ async def status(job_id: str, db: AsyncSession = Depends(get_db)) -> PipelineSta
         #   노출하면 프론트가 '분석 중(게이트 빔)'을 못 봐 lastSubmittedGate 를 못 비우고 로딩에
         #   영구 고착되던 버그 방지. 재실행 동안만 존재하는 ada:resume_lock 사용(Redis라 DB
         #   event-loop 이슈와 무관). 초기 run 태스크는 락이 없어 정방향 G1 흐름은 영향 없음.
-        if _r.get(f"ada:resume_lock:{job_id}"):
+        if job.status == "cancelled":
+            pass
+        elif _r.get(f"ada:resume_lock:{job_id}"):
             effective_status = "running"
             effective_current_gate = None
         else:
@@ -121,6 +128,8 @@ async def status(job_id: str, db: AsyncSession = Depends(get_db)) -> PipelineSta
                     effective_current_gate = _active_gate
                     if effective_status in ("completed", "pending"):
                         effective_status = "running"
+            elif job.status == "running" and job.current_gate:  # 답을 기다리는데 이어 갈 것이 지워졌다
+                effective_status, effective_current_gate, error = "failed", None, EXPIRED
     except Exception:
         pass
 
@@ -133,11 +142,34 @@ async def status(job_id: str, db: AsyncSession = Depends(get_db)) -> PipelineSta
         current_agent=None,
         current_gate=effective_current_gate,
         progress_pct=prog,
-        error=job.error_message,
+        error=error,
         created_at=job.created_at,
         updated_at=job.updated_at,
         requested_outputs=job.requested_outputs or [],
     )
+
+
+@router.post("/context/{job_id}")
+async def tell_about_data(job_id: str, req: PersonNotesRequest, db: AsyncSession = Depends(get_db)) -> dict:
+    """분석하는 동안 사람이 적어 준 글을 받는다. 진단은 멈추지 않고, 다음 확인 지점에서 읽어 간다.
+
+    ``version`` 은 진단 결과의 ``notes.version`` 과 견주어 이 글까지 반영됐는지 아는 데 쓴다.
+    """
+    job = await db.scalar(select(Job).where(Job.id == uuid.UUID(job_id)))
+    if job is None:
+        raise HTTPException(404, detail="job not found")
+    from orchestrator.runner import get_redis
+    from tools.person_notes import save_notes
+
+    try:
+        notes = save_notes(get_redis(), job_id, req.about, req.goal)
+    except Exception as e:  # noqa: BLE001 — 적은 글이 사라진 줄 모르고 넘어가지 않게 화면에 알린다
+        log.warning("person_notes_not_saved", error=type(e).__name__)
+        raise HTTPException(503, detail="적어 주신 글을 저장하지 못했습니다. 잠시 뒤 다시 눌러 주세요.") from e
+    if notes.text:
+        job.user_question = notes.text
+        await db.flush()
+    return {"job_id": job_id, "version": notes.version}
 
 
 @router.post("/resume/{job_id}")
@@ -145,13 +177,54 @@ async def resume(job_id: str, req: PipelineResumeRequest, db: AsyncSession = Dep
     job = await db.scalar(select(Job).where(Job.id == uuid.UUID(job_id)))
     if job is None:
         raise HTTPException(404, detail="job not found")
-    from orchestrator.runner import resume_pipeline_task
+    if job.status == "cancelled":
+        raise HTTPException(409, detail="그만둔 분석입니다. 파일을 다시 올려 시작해 주세요.")
+    from orchestrator.runner import get_redis, resume_pipeline_task
 
-    resume_pipeline_task.apply_async(
-        args=[job_id, {"gate": req.gate, "choice": req.choice}],
-        queue="pipeline",
-    )
+    r = get_redis()
+    if not r.exists(f"ada:full_state:{job_id}"):
+        raise HTTPException(410, detail=EXPIRED)
+    if not take_turn(r, job_id, req.turn):
+        return {"job_id": job_id, "gate": req.gate, "queued": False, "reason": "already"}
+    r.delete(f"ada:cancel:{job_id}")  # 멈춘 줄 알고 끝냈던 작업을 사람이 다시 이어 간다
+    # 앞 실행이 남긴 '완료'·'실패' 표시와 화면을 치운다. 실행기가 시작할 때까지 남아 있으면 옛 결과로 튄다
+    left = f"ada:gate_data:{job_id}"
+    before, screen = (job.status, job.current_gate, job.error_message), r.get(left)
+    r.delete(left, f"ada:progress:{job_id}")
+    try:
+        job.status, job.current_gate, job.error_message = "running", None, None
+        job.updated_at = datetime.now(timezone.utc)
+        await db.commit()  # 실행기가 먼저 적은 상태를 이 요청이 나중에 덮지 않게, 맡기기 전에 적어 둔다
+        resume_pipeline_task.apply_async(
+            args=[job_id, {"gate": req.gate, "choice": req.choice}],
+            queue="pipeline",
+            task_id=newest(r, job_id),
+        )
+    except Exception:
+        give_back_turn(r, job_id, req.turn)
+        if screen:
+            r.set(left, screen, ex=KEEP_SEC)
+        job.status, job.current_gate, job.error_message = before
+        await db.commit()
+        raise
     return {"job_id": job_id, "gate": req.gate, "queued": True}
+
+
+@router.post("/cancel/{job_id}")
+async def cancel(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """분석을 그만둔다. 돌고 있으면 실행기가 1초 안에 알아채 하던 AI 호출까지 끊는다."""
+    job = await db.scalar(select(Job).where(Job.id == uuid.UUID(job_id)))
+    if job is None:
+        raise HTTPException(404, detail="job not found")
+    if job.is_terminal:
+        return {"job_id": job_id, "status": job.status}
+    from orchestrator.runner import get_redis
+
+    job.status, job.current_gate = "cancelled", None
+    job.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    ask_to_cancel(get_redis(), job_id)
+    return {"job_id": job_id, "status": "cancelled"}
 
 
 @router.get("/result/{job_id}", response_model=PipelineResultResponse)
@@ -255,7 +328,9 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
                 "eda_summary",
                 "eval_result",
                 "g2_pending",
+                "turn",  # 이 화면의 답을 한 번만 받으려고 함께 돌려보내는 번호
                 "topic_proposals",  # G2 Sub-1 주제 후보 forward
+                "topic",  # 1단계 끝에서 정한 주제 — 있으면 2단계는 주제를 다시 묻지 않는다
                 # G3~G6 모달 콘텐츠용 풍부 필드 추가:
                 "chosen_recipe",  # G2 선택 결과 = G3 모달 첫 행
                 "user_intent",  # G1 사용자 의도 = G2 이후 화면 컨텍스트
@@ -592,7 +667,7 @@ async def propose_directions_for_topic(job_id: str, req: dict) -> dict:
         r.set(
             f"ada:gate_data:{job_id}",
             _json.dumps(gd, ensure_ascii=False, default=str),
-            ex=86400,
+            ex=KEEP_SEC,
         )
     except Exception as e:  # noqa: BLE001
         log.warning("g2_gate_data_patch_failed", error=str(e))
@@ -603,7 +678,7 @@ async def propose_directions_for_topic(job_id: str, req: dict) -> dict:
         r.set(
             f"ada:full_state:{job_id}",
             _json.dumps(state_dict, ensure_ascii=False, default=str),
-            ex=86400,
+            ex=KEEP_SEC,
         )
     except Exception as e:  # noqa: BLE001
         log.warning("g2_full_state_patch_failed", error=str(e))

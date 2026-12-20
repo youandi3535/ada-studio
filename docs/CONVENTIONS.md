@@ -49,7 +49,7 @@ Redis 키·로그에는 게이트 번호가 남아 있다. 읽을 때 이 표를
 
 | 번호 | 노드 | 클래스 | 사용자가 정하는 것 |
 |---|---|---|---|
-| G1 | `data_diagnosis` | `DataDiagnosisAgent` | 자료 해석, 예측할 열 |
+| G1 | `data_diagnosis` | `DataDiagnosisAgent` | 자료 해석, 예측할 열, 분석 주제 |
 | G2 | `gate_direction` | `AnalysisProposerAgent` | 분석 방향 |
 | G3 | `gate_methodology` | `MethodologyProposerAgent` | 방법론 |
 | G4 | `gate_model_strategy` | `ModelStrategyProposerAgent` | 모델 전략 |

@@ -41,6 +41,16 @@ def fill_down(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFram
     return df.assign(**{c: df[c].ffill() for c in columns}) if columns else df
 
 
+def read_points(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
+    """소수로 읽은 1.234 를 1234 로 되돌린다. 점 없이 적은 574 는 그대로다."""
+    out = {}
+    for c, dots in (plan.get("point_thousands") or {}).items():
+        if c in df.columns and is_number(df[c]):
+            whole = (df[c] % 1 == 0) if dots == "some" else pd.Series(False, index=df.index)
+            out[c] = df[c].where(whole, (df[c] * 1000).round())
+    return df.assign(**out) if out else df
+
+
 def read_numbers(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
     """글자가 몇 건 섞여 글자로 읽은 열을 숫자로 바꾼다. 숫자로 읽을 수 없는 칸은 빈 값."""
     out = {
@@ -140,7 +150,7 @@ def without_rows(df: pd.DataFrame, rows: np.ndarray) -> pd.DataFrame:
 
 RowStep = Callable[[pd.DataFrame, dict[str, Any], Plan], pd.DataFrame]
 # 표를 정리하는 순서는 여기 하나뿐이다. 진단도 이 순서대로 한 걸음씩 묻고 적용한다
-ROW_STEPS: tuple[RowStep, ...] = (clean_rows, fill_down, read_numbers, clean_values, drop_copies)
+ROW_STEPS: tuple[RowStep, ...] = (clean_rows, fill_down, read_points, read_numbers, clean_values, drop_copies)
 
 
 def rows_for_diagnosis(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:

@@ -42,3 +42,14 @@ def pipeline_state_min():
         target_column="Survived",
         user_intent="고객 생존 예측",
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_saved_ai_answers(monkeypatch):
+    """시험끼리 AI 의 답을 나눠 쓰지 않는다. 저장을 확인하는 시험만 스스로 켠다."""
+    import tools.saved_ai_answers as saved
+
+    def off():
+        raise ConnectionError("no saved answers in tests")
+
+    monkeypatch.setattr(saved, "_redis", off)

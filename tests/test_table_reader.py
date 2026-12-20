@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import zipfile
 
 import pandas as pd
@@ -311,3 +312,10 @@ def test_cells_with_only_spaces_are_reported_as_hidden_blanks():
     assert df["요금"].isna().sum() == 2
     assert df["요금"].dtype.kind == "f"
     assert any("(빈칸 글자)" in str(v) for v in info.values())
+
+
+def test_lists_inside_json_cells_become_text():
+    rows = [{"id": i, "tags": ["a", "b"] if i % 2 else [], "more": [{"k": i}], "y": i % 3} for i in range(40)]
+    df, _ = read_table(json.dumps(rows).encode(), "json")
+    assert df["tags"].tolist()[1] == "a, b" and df["tags"].isna().sum() == 20
+    assert df["more"].tolist()[0] == '[{"k": 0}]' and df["more"].nunique() == 40

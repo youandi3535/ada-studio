@@ -8,7 +8,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from orchestrator.runner import celery_app
+from orchestrator.run_control import EXPIRED, KEEP_SEC, ask_to_cancel
+from orchestrator.runner import celery_app, get_redis
 
 
 async def _capture(error_message: str, stack_trace: str, source: str) -> None:
@@ -71,8 +72,6 @@ def _analysis_active() -> bool:
     TTL 만료로 비정상 종료 시에도 자동 해제 → guardian 이 영구 차단되지 않는다.
     """
     try:
-        from orchestrator.runner import get_redis
-
         return bool(get_redis().exists("ada:analysis_active"))
     except Exception:  # noqa: BLE001
         return False
@@ -85,9 +84,8 @@ def scan_stalled_jobs() -> dict[str, Any]:
     hang·워커 사망·하드 time_limit kill 등 in-process 핸들러가 못 잡는 '미완료'를 포착하는 최종 그물.
     → 멈춤도 '오류'로 failure_logs 에 남겨 운영자가 볼 수 있게 한다.
 
-    안전(게이트 대기 정상 잡 보호): 임계값을 task 하드 time_limit(=pipeline_timeout_min) + 30분 으로 둔다.
-      활성 처리 중 task 는 time_limit 에서 강제 종료되므로, 그보다 오래 'running' 인 잡은 이미 고아이거나
-      게이트에서 30분 이상 방치된 세션 → failed 처리해도 정상 진행 중인 잡을 죽이지 않는다.
+    사람의 답을 기다리는 잡(current_gate 가 있음)은 멈춘 것이 아니다 — 보관 기간이 지나 이어 갈 수 없을 때만 끝낸다.
+    나머지는 task 하드 time_limit(=pipeline_timeout_min) + 30분 을 넘긴 것만 고아로 본다.
 
     분석 중에는 건너뛴다: (1) RAM 양보(guardian child 재활용 트리거 회피), (2) 느리지만
       정상 진행 중인 활성 잡을 watchdog 가 성급히 죽이지 않게. 분석 유휴 시 다음 폴에서 고아 잡 정리 재개.
@@ -111,10 +109,12 @@ def scan_stalled_jobs() -> dict[str, Any]:
         async with AsyncSessionLocal() as s:
             jobs = (await s.scalars(select(Job).where(Job.status == "running", Job.updated_at < cutoff))).all()
             for job in jobs:
-                err = (
-                    f"stalled: 파이프라인 진행 정지 (gate={job.current_gate or '-'}, "
-                    f"last_update={job.updated_at}, threshold={stale_sec // 60}min)"
-                )
+                if job.current_gate:  # 사람의 답을 기다리는 중 — 중간 결과가 지워진 뒤에만 끝낸다
+                    if job.updated_at < datetime.now(timezone.utc) - timedelta(seconds=KEEP_SEC):
+                        job.status, job.current_gate, job.error_message = "failed", None, EXPIRED
+                        swept += 1
+                    continue
+                err = f"stalled: 파이프라인 진행 정지 (last_update={job.updated_at}, threshold={stale_sec // 60}min)"
                 s.add(
                     FailureLog(
                         job_id=job.id,
@@ -126,6 +126,7 @@ def scan_stalled_jobs() -> dict[str, Any]:
                 )
                 job.status = "failed"
                 job.error_message = err[:2000]
+                ask_to_cancel(get_redis(), str(job.id))  # 뒤늦게 다시 나눠 받은 일이 끝난 작업을 되살리지 않게 한다
                 swept += 1
             if swept:
                 await s.commit()

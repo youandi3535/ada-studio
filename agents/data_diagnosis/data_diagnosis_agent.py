@@ -1,47 +1,75 @@
 """agents.data_diagnosis.data_diagnosis_agent — 1단계 데이터 진단 에이전트.
 
-파이프라인의 시작점이자 1단계의 유일한 에이전트다.
+파이프라인의 시작점이자 1단계의 유일한 에이전트다. 자료를 고치지 않고, 무엇인지 **파악**한다.
 
-1. 기본 검진(계산)으로 8단계를 빠짐없이 훑는다 — ``pipelines.tabular_ml.diagnosis``
-   계산만으로 정할 수 없는 것(어느 표인지·예측할 열·복제 등)은 **스스로 정한다** — ``own_decisions``
-2. 그 결과를 읽고 **스스로 조사한다** — 어떤 자료인지, 어느 열이 의심스러운지 가설을 세우고
-   도구(``agents.data_diagnosis.diagnosis_tools``)로 확인한다. 비슷한 과거 사례도 찾는다.
-3. 조사하며 생긴 의심도 스스로 정하고 다시 판정한다. 통과·주의면 멈추지 않고 다음 단계로 간다.
-   스스로 정할 수 없고 안전하게 넘어갈 방법도 없는 것이 남았을 때만 멈추고 사람에게 묻는다.
+1. 계산으로 가볍게 훑는다(크기·빈칸·튀는 값·똑같은 줄) — ``pipelines.tabular_ml.diagnosis``
+2. 무슨 자료인지와 **모든 열의 뜻**을 파악한다 — ``column_meanings``
+3. 계산만으로 정할 수 없는 것(어느 표인지·맞힐 열·복제 등)을 **스스로 정하고** — ``own_decisions``
+   의심스러운 것은 도구로 **스스로 조사한다** — ``diagnosis_tools``
+4. 판정하고, 이 자료로 할 만한 주제 셋을 권한다 — ``topic_choice``. 주제는 사람이 고른다.
+   고른 주제와 1단계에서 알아낸 모든 것이 다음 단계로 넘어간다.
+
+하는 일은 모두 장면으로 화면에 보인다(``progress_display``). 사람이 그동안 적어 준 글은 확인 지점마다 읽어
+관련된 것만 다시 본다 — 열의 뜻, AI 가 고른 표와 맞힐 열.
 
 판정 기준은 코드에 고정돼 있다. 에이전트는 위험을 더 찾아낼 수만 있고 기준을 낮출 수는 없다.
-1번에서 이미 자격 미달이면 조사하지 않고 이유와 함께 바로 거절한다. 조사는 거절을 풀 수 없다.
+1번에서 이미 자격 미달이면 AI 를 부르지 않고 이유와 함께 바로 거절한다. 조사는 거절을 풀 수 없다.
 거꾸로 에이전트가 정한 답 때문에 멈추거나 거절되면, 그 답은 쓰지 않고 사람에게 묻는다.
-2번을 마치지 못하거나 3번 도중에 연결이 끊기면 보류다. 계산 결과만으로는 다음 단계로 넘어가지 않고,
-AI 가 정할 것을 사람에게 떠넘기지도 않는다 — 다시 진단하면 남은 것부터 이어서 정한다.
+도중에 연결이 끊기면 보류다. 계산 결과만으로는 다음 단계로 넘어가지 않고, AI 가 정할 것을 사람에게
+떠넘기지도 않는다 — 다시 진단하면 남은 것부터 이어서 한다.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import copy
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
 
+from ada.core.stage_records import add_stage_record, drop_stage_records
 from ada.core.state import CATEGORIES, PipelineState
 from ada.security.pii_masking import Masker, find_pii_columns, mask_text
 from agents.data_diagnosis.ai_report import (
     build_agent_part,
     join_agent_parts,
     looked_into,
+    meanings_of,
+    no_investigation,
     read_late_columns,
     trusted_report,
     understanding_text,
+    with_understanding,
 )
-from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
+from agents.data_diagnosis.column_meanings import correct, is_complete, revise, understand
+from agents.data_diagnosis.diagnosis_tools import TOOL_LABEL, DiagnosisTools
 from agents.data_diagnosis.investigation_prompt import (
+    FINISH,
     GOAL,
     RANGE_RULES,
-    finish_for,
+    describe_table,
     write_briefing,
     write_range_question,
 )
-from agents.data_diagnosis.own_decisions import Decisions, choose_table, decide, next_questions, settle_target
+from agents.data_diagnosis.live_scenes import (
+    decide_scene,
+    look_scene,
+    meaning_scene,
+    missing_scene,
+    odd_scene,
+    open_scene,
+    size_scene,
+    target_scene,
+    verdict_scene,
+)
+from agents.data_diagnosis.own_decisions import (
+    JUDGE_RULES,
+    Decisions,
+    choose_table,
+    decide,
+    next_questions,
+    settle_target,
+)
 from agents.data_diagnosis.person_answers import (
     forget_guess,
     merge_answers,
@@ -50,12 +78,14 @@ from agents.data_diagnosis.person_answers import (
     still_decided,
 )
 from agents.data_diagnosis.progress_display import (
+    LiveScreen,
     announce_next_screen,
-    publish_steps,
     step_for_decisions,
     step_for_screen,
 )
+from agents.data_diagnosis.read_once import ReadOnce, with_table
 from agents.data_diagnosis.saved_diagnosis import (
+    answer_label,
     case_summary,
     fingerprint,
     next_round,
@@ -64,9 +94,12 @@ from agents.data_diagnosis.saved_diagnosis import (
     validation_summary,
     with_diagnosis,
 )
+from agents.data_diagnosis.time_plan import ALREADY_KNOWN, WRAP_UP, Clock
+from agents.data_diagnosis.topic_choice import Topic, fill_topics, picked_topic, read_topic, suggest_topics
 from agents.tool_use_loop import Investigation, ToolUsingAgent
-from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan, clean_rows
 from pipelines.tabular_ml.diagnosis.column_names import using_meanings
+from pipelines.tabular_ml.diagnosis.data_description import describe_data, far_values, stage_record
 from pipelines.tabular_ml.diagnosis.data_profile_and_card import (
     build_profile_and_card,
     contribute_dataset_and_domain,
@@ -74,166 +107,376 @@ from pipelines.tabular_ml.diagnosis.data_profile_and_card import (
 )
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
 from tools.file_store import load_raw_table
+from tools.person_notes import PersonNotes, clean_note, load_notes, read_notes
 from tools.table_reader import TableReadError
 
 CATEGORY = "tabular_ml"
 MAX_TURNS = 8  # 답이 새 질문을 부를 때 이어서 정하는 횟수
-Judge = Callable[..., dict[str, Any]]
+MAX_LOOKS = 3  # 적어 준 글 때문에 맞힐 열이 바뀌면 다시 조사하는 횟수
+_JUDGED = ("verdict", "stopped_by_answer", "table", "columns", "target", "target_options", "inputs", "findings",
+           "questions", "pii", "answers", "assumptions", "plan", "agent", "understood")  # fmt: skip
+MAX_MOVES = 2  # 글을 보고 다른 표로 옮겨 가는 횟수. 넘으면 지금 표로 마친다
+
+
+class OtherTableError(Exception):
+    """적어 준 글을 보니 다른 표를 봐야 한다."""
+
+    def __init__(self, picked: dict[str, Any], notes: PersonNotes) -> None:
+        super().__init__(picked["value"])
+        self.picked, self.notes = picked, notes
+
+
+@dataclass
+class Checkup:
+    """진단 한 번 동안 함께 들고 다니는 것."""
+
+    state: PipelineState
+    previous: dict[str, Any]
+    notes: PersonNotes
+    screen: LiveScreen
+    df: Any = None
+    info: dict[str, Any] = field(default_factory=dict)
+    pii: dict[str, str] = field(default_factory=dict)
+    answers: dict[str, Any] = field(default_factory=dict)
+    target: str | None = None  # 사람이 정한 맞힐 열
+    table_by_ai: dict[str, Any] | None = None
+    agent_part: dict[str, Any] | None = None  # 조사 결과
+    known: dict[str, Any] | None = None  # 파악한 자료와 열의 뜻
+    decided: Decisions = field(default_factory=dict)
+    looked_for: str | None = None  # AI 가 조사할 때의 맞힐 열
+    voted_again: bool = False  # 적어 준 글 때문에 맞힐 열을 다시 골랐다
+    report: dict[str, Any] = field(default_factory=dict)
+    steps: list[dict[str, Any]] = field(default_factory=list)  # 이번에 정하고 조사한 과정
+    memo: dict[Any, dict[str, Any]] = field(default_factory=dict)  # 같은 점검을 두 번 계산하지 않는다
+    picked: Topic | None = None  # 이번에 고른 주제
+
+    def hear(self) -> PersonNotes:
+        """지금까지 적어 준 글. '없음'이라고 했으면 앞에서 알던 것을 지우지 않는다."""
+        now = load_notes(self.state.job_id)
+        if now.version <= self.notes.version:
+            return self.notes
+        return now if now.text else PersonNotes(self.notes.about, self.notes.goal, now.version)
+
+    def masker(self) -> Masker:
+        return Masker(
+            self.report["pii"] if "pii" in self.report else self.pii
+        )  # 개인정보가 아니라고 정한 열은 빠져 있다
+
+    def judge(self, target: str | None, agent: dict[str, Any] | None, decided: Decisions) -> dict[str, Any]:
+        """지금까지 정한 것으로 판정한다."""
+        agent = with_understanding(agent, self.known)
+        said = (agent or {}).get("report") or {}
+        report = diagnose(
+            self.df,
+            self.info,
+            answers=self.answers,
+            decided=decided,
+            target=target,
+            suggested=said.get("target"),
+            pii=self.pii,
+            extra_questions=(agent or {}).get("questions") or (),
+            extra_cautions=(agent or {}).get("cautions") or (),
+            understanding=understanding_text(said),
+            purpose=self.notes.goal,
+            analysis=said.get("analysis") or "",
+            # 조사 전의 1차 판정에는 묻지 않는다
+            agent_done=looked_into(agent) and not (agent or {}).get("cut") if agent else True,
+            today=(self.previous.get("plan") or {}).get("today", ""),  # 며칠 뒤에 답해도 처음 진단한 날을 기준으로 본다
+            memo=self.memo,
+            unsure=said.get("unsure_columns") or (),
+            guesses=said.get("column_meanings") or {},
+            ask_when=looked_into(agent),
+        )
+        report.update(agent=agent, understood=self.known)
+        return report
+
+    async def judge_now(self) -> None:
+        self.report = await asyncio.to_thread(self.judge, self.target, self.agent_part, self.decided)
 
 
 class DataDiagnosisAgent(ToolUsingAgent):
-    """자료를 조사하고, 애매한 것을 스스로 정하고, 분석할 수 있는지 판정한다."""
+    """자료가 무엇인지 파악하고, 애매한 것을 스스로 정하고, 분석할 수 있는지 판정한다."""
 
     model_name = "claude-sonnet-4-6"
     uses_db_session = True  # Job 의 타깃 저장, 과거 사례 검색·저장
     gate_code = "G1"
-    max_steps = 10
+    max_steps = 4
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._reading = ReadOnce()  # AI 에게 보인 표 설명 — 같은 것을 두 번 읽히지 않는다
+        self._clock = Clock()
+
+    def _answer_limit_sec(self) -> float:
+        """답 하나가 늦어져도 1단계 전체가 5분을 크게 넘지 않게 한다."""
+        return min(super()._answer_limit_sec(), self._clock.for_one_answer())
 
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
+            self._clock = Clock()
             problem = _input_problem(state)
             if problem:
                 return state.with_update(error=problem, next_agent="error_recovery")
             previous = saved_diagnosis(state)
-            answers, target, target_changed = merge_answers(state, previous)
-            settled = (previous.get("plan") or {}).get("target")
-            asked_for = fingerprint(state.file_id, answers, target or settled)
-            if previous.get("passed") == asked_for and state.data_profile and looked_into(previous.get("agent")):
+            choice = ((state.gate_responses or {}).get(self.gate_code) or {}).get("user_choice")
+            picked = picked_topic(choice, previous)
+            if self._already_passed(state, previous, picked, answered=choice is not None):
                 # 이미 통과한 진단 — 그대로 지나간다. 자료에 없는 열이 타깃으로 들어와 있으면 확정한 타깃으로 되돌린다
-                return state.with_update(target_column=settled, current_gate=None, re_loop_count=0)
+                return state.with_update(
+                    target_column=previous["plan"]["target"], user_intent=(previous.get("topic") or {}).get("title"),
+                    current_gate=None, re_loop_count=0,
+                )  # fmt: skip
+            moves = 0
+            while True:
+                try:
+                    return await self._diagnose(state, previous, picked)
+                except OtherTableError as e:  # 다른 표는 다른 자료다 — 앞 표에 준 답과 주제는 쓰지 않는다
+                    moves, settled = moves + 1, (previous.get("plan") or {}).get("target")
+                    previous = {"decided": {"sheet": e.picked}, "notes": e.notes.as_dict(), "waiting_table": True,
+                                "round": previous.get("round"), "table_settled": moves >= MAX_MOVES}  # fmt: skip
+                    state, picked = _without_answers(state, settled), None
+                    self._reading = ReadOnce()  # 앞 표의 설명이 남으면 두 표를 섞어 본다
 
-            try:
-                df, info, table_by_ai = await self._open_table(state, answers, previous)
-            except TableReadError as e:
-                return self._stop(state, {**unreadable_report(str(e)), "round": next_round(previous)})
-            except Exception as e:  # noqa: BLE001 — 파일 저장소 오류 등 자료 탓이 아닌 실패
-                return state.with_update(error=f"file load failed: {e}", next_agent="error_recovery")
+    def _already_passed(
+        self, state: PipelineState, previous: dict[str, Any], picked: Topic | None, *, answered: bool
+    ) -> bool:
+        answers, target, _ = merge_answers(state, previous)
+        settled = (previous.get("plan") or {}).get("target")
+        if previous.get("passed") != fingerprint(state.file_id, answers, target or settled) or picked:
+            return False
+        if not (state.data_profile and looked_into(previous.get("agent"))):
+            return False
+        # 늦게 적은 글은 1단계로 돌아와 다시 진단할 때만 반영한다 — 뒤 단계를 이어 갈 때 1단계가 다시 돌지 않는다
+        now = load_notes(state.job_id) if answered else PersonNotes()
+        return not (now.text and now.version > read_notes(previous.get("notes")).version)
 
-            waited = bool(previous.get("waiting_table"))  # 앞 차례에는 어느 표인지만 물었다
-            moved = bool(previous) and not waited and previous.get("sheet") != info.get("sheet")
-            if moved:  # 다른 표는 다른 자료다 — 앞 표의 답을 쓰지 않는다
-                answers, target, target_changed = {"sheet": info.get("sheet")}, None, False
-            elif (
-                target is None
-                and settled in (previous.get("target_options") or [])
-                and not _left_to_ai(state, previous)
-            ):
-                target = settled  # 올릴 때 고른 타깃은, 뒤늦게 연결된 AI 가 바꾸지 못한다
-            pii = await asyncio.to_thread(find_pii_columns, df)
-            agent_part = None if moved else previous.get("agent")
-            if agent_part:  # 앞 차례에 연결이 끊겨 정하지 못한 것은 이번에 이어서 정한다
-                agent_part = {k: v for k, v in agent_part.items() if k != "cut"}
-            looked_for = None if moved else previous.get("looked_for")  # AI 가 조사할 때의 예측할 열
-            if target and looked_for and target != looked_for and looked_into(agent_part):
-                target_changed = True  # 앞 차례에 바꿨지만 답 때문에 멈춰, 새 열로는 아직 조사하지 못했다
-            unfinished = not looked_into(agent_part)
-            decided = {} if moved else still_decided(
-                previous, answers, target_changed=target_changed, look_again=unfinished
-            )  # fmt: skip
-            if table_by_ai and "sheet" not in answers:
-                decided["sheet"] = table_by_ai
-            memo: dict[Any, dict[str, Any]] = {}  # 이번 실행 안에서 같은 점검을 두 번 계산하지 않는다
-            purpose = state.user_question or state.user_intent or ""
-            today = (previous.get("plan") or {}).get("today", "")  # 며칠 뒤에 답해도 처음 진단한 날을 기준으로 본다
-            judge = partial(self._judge, df, info, answers, pii=pii, memo=memo, purpose=purpose, today=today)
-            report = await asyncio.to_thread(judge, target, agent_part, decided)
-            settled_already = report["stopped_by_answer"] or report["verdict"]["level"] == "reject"
-            if settled_already and (unfinished or target_changed):
-                # 자격 미달이거나 사람의 답으로 이미 멈췄다 — 몇 분 걸리는 조사를 해도 결과가 바뀌지 않는다
-                report.update(agent=agent_part, looked_for=looked_for, decided=decided)
-                return self._stop(state, remember_target_answers(report, previous), info, previous)
+    async def _diagnose(
+        self, state: PipelineState, previous: dict[str, Any], picked: Topic | None, opened: Checkup | None = None
+    ) -> PipelineState:
+        """opened: 방금 같은 표를 열어 본 진단 — 표를 다시 읽거나 이미 한 점검을 다시 하지 않는다."""
+        answers, target, target_changed = merge_answers(state, previous)
+        settled = (previous.get("plan") or {}).get("target")
+        run = Checkup(state, previous, _first_notes(state, previous), LiveScreen(state.job_id, previous.get("scenes")))
+        run.notes = run.hear() if not previous.get("columns") else run.notes
+        run.picked = picked
+        try:
+            if opened:
+                run.df, run.info, run.table_by_ai = opened.df, opened.info, opened.table_by_ai
+                run.pii, run.memo = opened.pii, opened.memo
+            else:
+                run.df, run.info, run.table_by_ai = await self._open_table(state, answers, previous, run.notes.text)
+        except TableReadError as e:
+            return self._stop(run, unreadable_report(str(e)))
+        except Exception as e:  # noqa: BLE001 — 파일 저장소 오류 등 자료 탓이 아닌 실패
+            return state.with_update(error=f"file load failed: {e}", next_agent="error_recovery")
 
-            steps: list[dict[str, Any]] = []  # 이번에 정하고 조사한 과정 — 화면에 차례대로 보인다
-            if unfinished or target_changed:
-                report["agent"] = agent_part
-                report, decided, _ = await self._settle(
-                    state, judge, report, target, agent_part, decided, steps, before=True
-                )
-                if _must_ask_first(report, decided):  # 답에 따라 조사할 표가 달라지는데 AI 도 정하지 못했다
-                    report.update(agent=agent_part, looked_for=looked_for, decided=decided, before_ai=True)
-                    return self._stop(state, remember_target_answers(report, previous), info, previous)
-                earlier = agent_part if target_changed and not unfinished else None
-                masker = Masker(report["pii"])  # 개인정보가 아니라고 정한 열은 빠져 있다
-                chosen = target or (decided.get("target") or {}).get("value")
-                looked = await self._investigate(state, df, info, report, masker, chosen, earlier, memo, steps)
-                agent_part = join_agent_parts(agent_part, looked)  # 이번에 못 마쳤으면 상태도 '못 마침'이 되어 보류된다
-                report = await asyncio.to_thread(judge, target, agent_part, decided)
-                chosen_now = settle_target(decided, report, agent_part["report"])
-                if chosen_now:
-                    report, chosen_now = await asyncio.to_thread(
-                        _judge_with, judge, report, target, agent_part, decided, chosen_now
-                    )
-                    decided = {**decided, **chosen_now}
-                if looked_into(looked):
-                    looked_for = report["plan"]["target"]
-            report["agent"] = agent_part
-            if looked_into(agent_part):
-                report, decided, cut = await self._settle(
-                    state, judge, report, target, agent_part, decided, steps, before=False
-                )
-                if cut:
-                    agent_part["cut"] = True
-                    report = await asyncio.to_thread(judge, target, agent_part, decided)
-                    report["agent"] = agent_part
-                agent_part["steps"] = [*(s for s in agent_part["steps"] if s not in steps), *steps]
+        waited = bool(previous.get("waiting_table"))  # 앞 차례에는 어느 표인지만 물었다
+        moved = bool(previous) and not waited and previous.get("sheet") != run.info.get("sheet")
+        if moved:  # 다른 표는 다른 자료다 — 앞 표의 답을 쓰지 않는다
+            answers, target, target_changed = {"sheet": run.info.get("sheet")}, None, False
+            run.screen.clear()
+        elif target is None and settled in (previous.get("target_options") or []) and not _left_to_ai(state, previous):
+            target = settled  # 올릴 때 고른 타깃은, 뒤늦게 연결된 AI 가 바꾸지 못한다
+        run.answers, run.target = answers, target
+        if not opened:  # 이것을 알기 전에는 화면에 아무것도 내보내지 않는다
+            run.pii = await asyncio.to_thread(find_pii_columns, run.df)
+        if not moved:
+            run.agent_part, run.known = previous.get("agent"), previous.get("understood")
+            run.looked_for = previous.get("looked_for")
+        if run.agent_part:  # 앞 차례에 연결이 끊겨 정하지 못한 것은 이번에 이어서 정한다
+            run.agent_part = {k: v for k, v in run.agent_part.items() if k != "cut"}
+        if target and run.looked_for and target != run.looked_for and looked_into(run.agent_part):
+            target_changed = True  # 앞 차례에 바꿨지만 답 때문에 멈춰, 새 열로는 아직 조사하지 못했다
+        unfinished = not looked_into(run.agent_part)
+        if not moved:
+            run.decided = still_decided(previous, answers, target_changed=target_changed, look_again=unfinished)
+        if run.table_by_ai and "sheet" not in answers:
+            run.decided["sheet"] = run.table_by_ai
+        if not run.screen.scenes:
+            run.screen.show(partial(open_scene, run.df, run.info, Masker(run.pii)), 0.02)
+        if picked and not moved and not unfinished and not target_changed and _same_answers(previous, answers, target):
+            run.report = _as_judged(previous)  # 주제만 골랐다 — 판정이 달라질 것이 없다
+        else:
+            await run.judge_now()
+        settled_already = run.report["stopped_by_answer"] or run.report["verdict"]["level"] == "reject"
+        await asyncio.to_thread(self._show_first_look, run)
+        if settled_already and (unfinished or target_changed):
+            # 자격 미달이거나 사람의 답으로 이미 멈췄다 — 몇 분 걸리는 조사를 해도 결과가 바뀌지 않는다
+            return self._stop(run)
+        if run.report.get("waiting_table"):
+            return self._stop(run)
 
-            report.update(agent=agent_part, looked_for=looked_for, decided=decided)
-            remember_target_answers(report, previous)
-            if not target and not looked_into(agent_part) and not (decided.get("target") or {}).get("value"):
-                forget_guess(report)  # AI 가 아직 조사하지 못했다 — 이름으로 짐작했을 뿐인 열을 보이지 않는다
-            carried = target_changed and show_carried(report)
-            if carried or report["verdict"]["level"] in ("hold", "reject"):
-                return self._stop(state, report, info, previous)
-            report.update(sheet=info.get("sheet"), gate=self.gate_code, round=next_round(previous))
-            return await self._pass(state, df, info, report, Masker(report["pii"]))
+        if picked and not (unfinished or target_changed):
+            picked, changed = await self._settle_topic(run, picked)
+            if changed is not None:  # 주제가 다른 열을 맞히는 일이다 — 그 열을 고른 것으로 보고 다시 본다
+                self._clock = Clock(spent=ALREADY_KNOWN)  # 열의 뜻은 이미 안다 — 남은 일에만 시간을 쓴다
+                return await self._diagnose(changed, previous, picked, run)
+            if picked is None:
+                return self._stop(run)
+
+        if not await self._find_meanings(run):
+            run.agent_part = {**run.agent_part, "cut": True} if run.agent_part else no_investigation("offline")
+            await run.judge_now()
+            self._forget_guess_before_looking(run)
+            return self._stop(run)
+        look = unfinished or target_changed
+        if target_changed:
+            run.screen.drop_target()
+        for _ in range(MAX_LOOKS):
+            earlier = run.agent_part if look and looked_into(run.agent_part) else None
+            if look and not await self._settle_and_investigate(run, earlier):
+                return self._stop(run, before_ai=True)
+            cut = looked_into(run.agent_part) and await self._settle_rest(run)
+            now = run.report["plan"]["target"]
+            if cut or not looked_into(run.agent_part) or not run.voted_again or now in (None, run.looked_for):
+                break
+            target_changed, look = True, True  # 적어 준 글 때문에 맞힐 열이 바뀌었다 — 새 열로 다시 조사한다
+            run.voted_again = False
+            run.screen.drop_target()
+            vote = run.decided.get("target")
+            run.decided = still_decided(_as_previous(run), run.answers, target_changed=True)
+            run.decided.update({"target": vote} if vote else {})
+            await run.judge_now()
+
+        remember_target_answers(run.report, previous)
+        self._forget_guess_before_looking(run)
+        carried = target_changed and run.target and show_carried(run.report)
+        now = run.report["plan"]["target"]
+        if carried or run.report["verdict"]["level"] in ("hold", "reject"):
+            return self._stop(run)
+        topic = picked or _still_fits(previous, now)
+        if topic is None or topic["target"] != now:  # 주제는 확정된 열의 이야기여야 한다 — 보고서의 제목이 된다
+            await self._offer_topics(run)
+            if topic:
+                run.report["topic_problem"] = _topic_moved(topic, now)
+            return self._stop(run)
+        return await self._pass(run, topic)
+
+    @staticmethod
+    def _forget_guess_before_looking(run: Checkup) -> None:
+        """AI 가 아직 조사하지 못했다 — 이름으로 짐작했을 뿐인 열을 보이지 않는다."""
+        if not run.target and not looked_into(run.agent_part) and not (run.decided.get("target") or {}).get("value"):
+            forget_guess(run.report)
+
+    # ------------------------------------------------------------------
+    # 파악하기 — 무슨 자료이고 열마다 무슨 뜻인지
+    # ------------------------------------------------------------------
+    async def _find_meanings(self, run: Checkup) -> bool:
+        """모든 열의 뜻을 파악한다. 도중에 연결이 끊기면 거짓 — 안 것은 남아 다음에 이어서 한다."""
+        names = [c["name"] for c in run.report["columns"]]
+        if is_complete(run.known, names):
+            return True
+        run.screen.say("어떤 자료인지 알아보는 중")
+        goal = run.notes.goal
+
+        def show(known: dict[str, Any]) -> None:
+            done = len(known["columns"]) / max(1, len(names))
+            run.screen.show(partial(meaning_scene, run.report, known, finished=False), 0.05 + 0.25 * done)
+
+        run.known = await understand(self._ask_model, run.report, run.masker(), run.hear, run.known, show, self._clock)
+        if not is_complete(run.known, names):
+            self.logger.warning("diagnosis_meanings_failed", error=run.known.get("error"))
+            return False
+        if run.known["notes"] >= run.hear().version:
+            run.notes = run.hear()  # 처음부터 이 글을 보고 파악했다
+        self._show_meanings(run)
+        if run.agent_part or run.notes.goal != goal:
+            await run.judge_now()
+        else:  # 조사하기 전에는 뜻이 판정을 바꾸지 않는다
+            run.report["understood"] = run.known
+        return True
+
+    async def _catch_up(self, run: Checkup) -> None:
+        """글을 새로 적었으면 그 글로 달라질 것만 다시 본다. 연결이 끊기면 오류를 올린다(글은 다음에 다시 읽는다)."""
+        now = run.hear()
+        if now.version <= run.notes.version:
+            return
+        if not now.text or now.text == run.notes.text:
+            run.notes = now
+            return
+        if run.table_by_ai and len(run.info.get("tables") or []) > 1 and not run.previous.get("table_settled"):
+            again = await choose_table(self._ask_model, run.info, now.text)
+            if again["value"] not in (None, run.info.get("sheet")):
+                raise OtherTableError(again, now)
+        if run.known:
+            run.known = await revise(self._ask_model, run.report, run.masker(), now, run.known)
+            self._show_meanings(run)
+        run.notes = now
+        if not run.target:  # 사람이 고른 열은 글이 바꾸지 못한다
+            run.voted_again = run.voted_again or "target" in run.decided
+            run.decided = {k: v for k, v in run.decided.items() if k not in ("target", "purpose")}
+        await run.judge_now()
 
     # ------------------------------------------------------------------
     # 사람에게 묻기 전에 스스로 정하기
     # ------------------------------------------------------------------
-    async def _settle(
-        self,
-        state: PipelineState,
-        judge: Judge,
-        report: dict[str, Any],
-        target: str | None,
-        agent_part: dict[str, Any] | None,
-        decided: Decisions,
-        steps: list[dict[str, Any]],
-        *,
-        before: bool,
-    ) -> tuple[dict[str, Any], Decisions, bool]:
-        """질문을 차례대로 AI 가 정하고 다시 판정한다. (판정, 정한 것, 도중에 연결이 끊겼는지)."""
-        asked = state.user_question or state.user_intent or ""
-        cut = False
+    async def _settle(self, run: Checkup, *, before: bool) -> bool:
+        """질문을 차례대로 AI 가 정하고 다시 판정한다. 도중에 연결이 끊겼으면 참."""
+
+        def tell(done: int, total: int) -> None:
+            run.screen.say(f"애매한 것을 정하는 중 ({total:,}개 중 {done:,}개)")
+
         for _ in range(MAX_TURNS):  # 앞의 답이 뒤의 질문을 바꾼다
-            known = bool(target or (decided.get("target") or {}).get("value"))
-            questions = next_questions(report, decided, before=before, target_set=known)
-            if not questions:
-                break
             try:
-                new = await decide(self._ask_model, report, questions, Masker(report["pii"]), asked)
+                await self._catch_up(run)
+                known = bool(run.target or (run.decided.get("target") or {}).get("value"))
+                questions = next_questions(run.report, run.decided, before=before, target_set=known)
+                if not questions:
+                    return False
+                run.screen.say("애매한 것을 정하는 중")
+                new = await decide(
+                    self._ask_model, run.report, questions, run.masker(), run.notes.text, tell, self._clock
+                )
+            except OtherTableError:
+                raise
             except Exception as e:  # noqa: BLE001 — 남은 질문은 정하지 않은 채로 두고 보류한다
                 self.logger.warning("diagnosis_decisions_failed", error=f"{type(e).__name__}: {e}"[:200])
-                cut = True
-                break
-            report, new = await asyncio.to_thread(_judge_with, judge, report, target, agent_part, decided, new)
-            report["agent"] = agent_part
-            decided = {**decided, **new}
-            steps.append(step_for_decisions(questions, report, new))
-            publish_steps(state.job_id, steps, self.max_steps)
-            if before and _must_ask_first(report, decided):  # 사람의 답이 뒤의 질문을 바꾼다
-                break
-        return report, decided, cut
+                return True
+            run.report, new = await asyncio.to_thread(_judge_with, run, new)
+            run.decided = {**run.decided, **new}
+            run.steps.append(step_for_decisions(questions, run.report, new))
+            self._show_decisions(run)
+            if before and _must_ask_first(run.report, run.decided):  # 사람의 답이 뒤의 질문을 바꾼다
+                return False
+        return False
+
+    async def _settle_rest(self, run: Checkup) -> bool:
+        """조사한 뒤에 남은 것을 정한다. 연결이 끊겼으면 참."""
+        cut = await self._settle(run, before=False)
+        if cut:
+            run.agent_part["cut"] = True
+            await run.judge_now()
+        run.agent_part["steps"] = [*(s for s in run.agent_part["steps"] if s not in run.steps), *run.steps]
+        run.report["agent"] = with_understanding(run.agent_part, run.known)
+        return cut
+
+    async def _settle_and_investigate(self, run: Checkup, earlier: dict[str, Any] | None) -> bool:
+        """조사 전에 정할 것을 정하고 조사한다. 사람의 답부터 받아야 하면 거짓."""
+        await self._settle(run, before=True)
+        if _must_ask_first(run.report, run.decided):  # 답에 따라 조사할 표가 달라지는데 AI 도 정하지 못했다
+            return False
+        self._show_target(run)
+        chosen = run.target or (run.decided.get("target") or {}).get("value")
+        looked = await self._investigate(run, chosen, earlier)
+        run.agent_part = join_agent_parts(run.agent_part, looked)  # 이번에 못 마쳤으면 상태도 '못 마침'이 되어 보류된다
+        await run.judge_now()
+        new = settle_target(run.decided, run.report, run.agent_part["report"])
+        if new:
+            run.report, new = await asyncio.to_thread(_judge_with, run, new)
+            run.decided = {**run.decided, **new}
+        if looked_into(looked):
+            run.looked_for = run.report["plan"]["target"]
+        return True
 
     async def _open_table(
-        self, state: PipelineState, answers: dict[str, Any], previous: dict[str, Any]
+        self, state: PipelineState, answers: dict[str, Any], previous: dict[str, Any], asked: str
     ) -> tuple[Any, dict[str, Any], dict[str, Any] | None]:
         """분석할 표를 연다. 파일에 표가 여럿이면 AI 가 먼저 고른다. (표, 읽은 기록, AI 가 고른 표)."""
         by_ai = (previous.get("decided") or {}).get("sheet")
         sheet = answers.get("sheet") or (by_ai or {}).get("value")
         df, info = await asyncio.to_thread(load_raw_table, state, sheet)
         if sheet is None and (info.get("table_question") or {}).get("must"):
-            by_ai = await self._pick_table(info, state.user_question or state.user_intent or "")
+            by_ai = await self._pick_table(info, asked)
             if by_ai["value"] not in (None, info["sheet"]):
                 df, info = await asyncio.to_thread(load_raw_table, state, by_ai["value"])
         return df, info, by_ai
@@ -248,12 +491,10 @@ class DataDiagnosisAgent(ToolUsingAgent):
 
     async def _ask_model(self, rules: str, question: str, max_tokens: int) -> dict[str, Any]:
         """JSON 으로 답하는 짧은 질문 하나. 잠깐의 오류는 한 번만 다시 해 본다."""
+        question = mask_text(self._reading.arrange(question))
         for attempt in (1, 2):
             try:
-                text = await self._call_llm(
-                    system_prompt=rules, user_prompt=mask_text(question), max_tokens=max_tokens, temperature=0.0,
-                    json_mode=True, track_progress=False,
-                )  # fmt: skip
+                text = await self._ask_once(rules, question, max_tokens=max_tokens)
                 return self._parse_json_object(text) or {}
             except Exception:  # noqa: BLE001
                 if attempt == 2:
@@ -263,40 +504,36 @@ class DataDiagnosisAgent(ToolUsingAgent):
     # ------------------------------------------------------------------
     # 조사 — 에이전트가 스스로 하는 부분
     # ------------------------------------------------------------------
-    async def _investigate(
-        self,
-        state: PipelineState,
-        df: Any,
-        info: dict[str, Any],
-        report: dict[str, Any],
-        masker: Masker,
-        chosen: str | None,
-        earlier: dict[str, Any] | None,
-        memo: dict[Any, dict[str, Any]],
-        steps: list[dict[str, Any]],
-    ) -> dict[str, Any]:
-        with using_meanings(report["plan"].get("meanings")):
-            kit = await asyncio.to_thread(DiagnosisTools, df, info, report, masker, self._search_past_cases, memo)
+    async def _investigate(self, run: Checkup, chosen: str | None, earlier: dict[str, Any] | None) -> dict[str, Any]:
+        meanings, masker = run.report["plan"].get("meanings"), run.masker()
+        with using_meanings(meanings):  # 사람이 알려 준 뜻으로 열 이름을 읽는다
+            kit = await asyncio.to_thread(
+                DiagnosisTools, run.df, run.info, run.report, masker, self._search_past_cases, run.memo
+            )
         try:
-            with using_meanings(report["plan"].get("meanings")):  # 사람이 알려 준 뜻으로 열 이름을 읽는다
-                return await self._look_around(state, report, masker, chosen, earlier, kit, steps)
+            with using_meanings(meanings):
+                return await self._look_around(run, masker, chosen, earlier, kit)
         except Exception as e:  # noqa: BLE001 — 조사가 어떻게 끝나든 계산으로 한 진단은 남아야 한다
             self.logger.warning("diagnosis_investigation_failed", error=f"{type(e).__name__}: {e}"[:200])
-            return build_agent_part("failed", steps, {}, kit, report)
+            return build_agent_part("failed", run.steps, {}, kit, run.report)
 
     async def _look_around(
-        self,
-        state: PipelineState,
-        report: dict[str, Any],
-        masker: Masker,
-        chosen: str | None,
-        earlier: dict[str, Any] | None,
-        kit: DiagnosisTools,
-        steps: list[dict[str, Any]],
+        self, run: Checkup, masker: Masker, chosen: str | None, earlier: dict[str, Any] | None, kit: DiagnosisTools
     ) -> dict[str, Any]:
+        report, told = run.report, run.notes.version
+        run.screen.say("의심스러운 곳을 조사하는 중")
+
         def show(record: dict[str, Any]) -> None:
-            steps.append(step_for_screen(record))
-            publish_steps(state.job_id, steps, self.max_steps)
+            run.steps.append({**step_for_screen(record), "target": chosen or ""})
+            self._show_look(run, record, kit, masker)
+
+        def news() -> str:
+            nonlocal told
+            now = run.hear()
+            if now.version <= told:
+                return ""
+            told = now.version
+            return f"자료를 올린 사람이 방금 알려 주었습니다: {now.text}" if now.text else ""
 
         def check(answer: dict[str, Any]) -> list[str]:
             problems = []
@@ -313,14 +550,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 )
             if answer.get("target") and str(answer["target"]) not in report["target_options"]:
                 problems.append(f"target 은 다음 중에서 고르거나 null: {report['target_options'][:40]}")
-            meanings = answer.get("column_meanings")
-            if not isinstance(meanings, dict) or not set(map(str, meanings)) <= names:
-                problems.append("column_meanings 는 실제 열 이름을 키로 쓴 객체여야 합니다")
-            if not answer.get("summary"):
-                problems.append("summary 가 비어 있습니다")
             return problems
 
-        asked = state.user_question or state.user_intent or ""
         goal = GOAL
         if chosen in report["target_options"]:
             goal += f"\n예측할 열은 이미 '{chosen}' (으)로 정해졌습니다. target 에는 이 열을 적습니다."
@@ -328,27 +559,28 @@ class DataDiagnosisAgent(ToolUsingAgent):
             goal += "\n예측할 열이 바뀌어 다시 하는 조사입니다. 새 타깃에서 정답이 새는 열이 있는지 중심으로 봅니다."
         found: Investigation = await self.investigate(
             goal=goal,
-            briefing=write_briefing(report, masker, asked),
+            briefing=write_briefing(report),
             tools=kit.tools(),
-            finish=finish_for(report),
+            finish=FINISH,
             check=check,
             on_step=show,
-            max_steps=6 if earlier else None,
-            clean=mask_text,
+            clean=lambda text: mask_text(self._reading.arrange(text)),
+            news=news,
+            hurry=lambda: self._clock.past(WRAP_UP),
+            shared=(JUDGE_RULES, with_table(describe_table(report, masker, run.notes.text), "")),
         )
         if found.status != "offline" and found.result:
-            found.result["possible_range"] = await self._ask_ranges(report, found.result)
+            run.known = correct(run.known, found.result.get("fixed_meanings"))
+            found.result["possible_range"] = await self._ask_ranges(run)
         self._run_payload_extra["diagnosis"] = {"status": found.status, "steps": len(found.trace), "calls": found.calls}
-        return build_agent_part(found.status, steps, found.result, kit, report)
+        return build_agent_part(found.status, list(run.steps), found.result, kit, report)
 
-    async def _ask_ranges(self, report: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any]:
+    async def _ask_ranges(self, run: Checkup) -> dict[str, Any]:
         """열의 뜻으로 보아 있을 수 있는 값의 범위. 벗어난 값은 바로 지우지 않고 어떻게 할지 따로 정한다."""
-        guesses = answer.get("column_meanings")
-        question = write_range_question(
-            report, {str(k): str(v) for k, v in guesses.items()} if isinstance(guesses, dict) else {}
-        )
+        question = write_range_question(run.report, meanings_of(run.known))
         if not question:
             return {}
+        run.screen.say("있을 수 있는 값인지 따져 보는 중")
         try:
             return await self._ask_model(RANGE_RULES, question, 1500)
         except Exception as e:  # noqa: BLE001 — 범위를 듣지 못해도 조사한 것은 남아야 한다
@@ -363,59 +595,145 @@ class DataDiagnosisAgent(ToolUsingAgent):
         return await KBRAG(self.session).search_datasets(query)
 
     # ------------------------------------------------------------------
+    # 주제 — 다음 단계로 가기 전에 사람이 고른다
+    # ------------------------------------------------------------------
+    async def _offer_topics(self, run: Checkup, unfit: str | None = None) -> None:
+        """이 자료로 할 만한 주제 셋을 권한다. 맞힐 열과 적어 준 글이 그대로면 앞에서 권한 것을 쓴다.
+
+        unfit: 분석할 수 없다고 확인된 열 — 그 열의 주제는 더 권하지 않는다.
+        """
+        now, before = run.report["plan"]["target"], run.previous
+        basis = {"target": now, "notes": run.notes.version}
+        topics = before.get("topics") if before.get("topics_for") == basis else None
+        if not topics:
+            run.screen.say("할 만한 주제를 고르는 중")
+            topics = await suggest_topics(self._ask_model, run.report, run.masker(), run.notes, fixed=bool(run.target))
+        if unfit:
+            topics = fill_topics([t for t in topics if t["target"] != unfit], run.report)
+        run.report.update(topics=topics, topics_for=basis, waiting_topic=True)
+
+    async def _can_use(self, run: Checkup, target: str) -> bool:
+        """그 열을 맞히는 분석이 자격 미달이 아닌지 계산으로 확인한다."""
+        decided = still_decided(_as_previous(run), run.answers, target_changed=True)
+        answers = {k: v for k, v in run.answers.items() if k != "target"}
+        trial = Checkup(run.state, run.previous, run.notes, run.screen, run.df, run.info, run.pii, answers,
+                        agent_part=run.agent_part, known=run.known, memo=run.memo)  # fmt: skip
+        report = await asyncio.to_thread(trial.judge, target, run.agent_part, decided)
+        return report["verdict"]["level"] != "reject" and not report["stopped_by_answer"]
+
+    async def _settle_topic(self, run: Checkup, picked: Topic) -> tuple[Topic | None, PipelineState | None]:
+        """고른 주제가 맞힐 열을 정한다. (주제, 맞힐 열이 바뀐 상태).
+
+        다룰 수 없는 주제면 까닭을 적고 주제를 다시 묻는다(주제가 None).
+        """
+        now, problem, keep, unfit = run.report["plan"]["target"], "", False, None
+        if now is None:
+            return picked, None
+        if picked["target"] is None and picked.pop("keep", False):
+            picked["target"] = now
+        if picked["target"] is None:
+            run.screen.say("적어 주신 주제를 살펴보는 중")
+            try:
+                said = await read_topic(self._ask_model, run.report, run.masker(), run.notes, picked["title"])
+                picked.update(target=said["target"], why=said["why"])
+                problem, keep = ("" if said["target"] else said["why"] or "이 주제의 답이 될 열을 찾지 못했어요."), True
+            except Exception as e:  # noqa: BLE001
+                self.logger.warning("diagnosis_topic_failed", error=f"{type(e).__name__}: {e}"[:200])
+                problem = "AI 에 연결하지 못해 주제를 확인하지 못했어요. 잠시 뒤 다시 눌러 주세요."
+        if not problem and picked["target"] != now and not await self._can_use(run, picked["target"]):
+            unfit = picked["target"]
+            problem = f"이 주제는 ‘{unfit}’ 열을 맞혀야 하는데, 그 열로는 분석할 수 없어요."
+        if problem:
+            await self._offer_topics(run, unfit)
+            own = picked["by"] == "person"
+            run.report["topic_problem"] = {"title": picked["title"], "why": problem, "can_keep": keep, "own": own}
+            return None, None
+        if picked["target"] == now:
+            return picked, None
+        responses = dict(run.state.gate_responses or {})
+        saved = dict(responses.get(self.gate_code) or {})
+        choice = saved.get("user_choice") if isinstance(saved.get("user_choice"), dict) else {}
+        saved["user_choice"] = {"answers": {**(choice.get("answers") or {}), "target": picked["target"]}}
+        return picked, run.state.with_update(gate_responses={**responses, self.gate_code: saved})
+
+    # ------------------------------------------------------------------
+    # 화면에 보이기
+    # ------------------------------------------------------------------
+    def _show_first_look(self, run: Checkup) -> None:
+        """계산으로 본 것 — 크기, 빈칸, 튀는 값."""
+        if not run.report["columns"] or run.screen.has("odd"):
+            return
+        run.screen.show(partial(size_scene, run.df, run.report, run.info), 0.03)
+        run.screen.show(partial(missing_scene, run.report), 0.04)
+        run.screen.show(lambda: odd_scene(_rows_of(run), run.report, run.masker()), 0.05)
+
+    def _show_meanings(self, run: Checkup) -> None:
+        run.screen.show(partial(meaning_scene, run.report, run.known or {}, finished=True), 0.3)
+
+    def _show_target(self, run: Checkup) -> None:
+        found = run.report["target"] or {}
+        known = ((run.known or {}).get("columns") or {}).get(found.get("name")) or {}
+        why = (run.decided.get("target") or {}).get("why") or ""
+        run.screen.show(lambda: target_scene(_rows_of(run), run.report, known, why), 0.35)
+
+    def _show_look(self, run: Checkup, record: dict[str, Any], kit: DiagnosisTools, masker: Masker) -> None:
+        good = [a for a in record["actions"] if "error" not in a]
+        if not good or not record["thought"]:
+            return
+        columns = [c for a in good for v in a["args"].values() for c in (v if isinstance(v, list) else [v])
+                   if isinstance(c, str) and c in kit.facts]  # fmt: skip
+        label = TOOL_LABEL.get(good[0]["tool"], "살펴보기")
+        share = min(0.9, 0.35 + 0.55 * len(run.steps) / self.max_steps)
+        run.screen.show(
+            partial(look_scene, len(run.steps), record["thought"], columns, kit.work, masker, label), share
+        )  # fmt: skip
+
+    def _show_decisions(self, run: Checkup) -> None:
+        items = [
+            {"title": q["title"], "answer": answer_label(q, q["answer"]), "why": q["ai_why"]}
+            for q in run.report["questions"]
+            if q["by"] == "ai" and q["blocking"] and q["kind"] != "text" and q["id"] != "target"
+        ]
+        if items:
+            run.screen.show(partial(decide_scene, items), 0.35)
+
+    # ------------------------------------------------------------------
     # 판정과 다음 단계로 넘기기
     # ------------------------------------------------------------------
-    @staticmethod
-    def _judge(
-        df: Any,
-        info: dict[str, Any],
-        answers: dict[str, Any],
-        target: str | None,
-        agent: dict[str, Any] | None,
-        decided: Decisions,
-        *,
-        pii: dict[str, str],
-        memo: dict[Any, dict[str, Any]],
-        purpose: str = "",
-        today: str = "",
-    ) -> dict[str, Any]:
-        agent = agent or {}
-        said = agent.get("report") or {}
-        return diagnose(
-            df,
-            info,
-            answers=answers,
-            decided=decided,
-            target=target,
-            suggested=said.get("target"),
-            pii=pii,
-            extra_questions=agent.get("questions") or (),
-            extra_cautions=agent.get("cautions") or (),
-            understanding=understanding_text(said),
-            purpose=purpose,
-            analysis=said.get("analysis") or "",
-            # 조사 전의 1차 판정에는 묻지 않는다
-            agent_done=looked_into(agent) and not agent.get("cut") if agent else True,
-            today=today,
-            memo=memo,
-            unsure=said.get("unsure_columns") or (),
-            guesses=said.get("column_meanings") or {},
-            ask_when=looked_into(agent),
-        )
+    def _finish_report(self, run: Checkup, report: dict[str, Any]) -> dict[str, Any]:
+        """화면과 다음 단계가 읽을 것을 모두 적는다."""
+        report.update(
+            agent=report.get("agent") or run.agent_part, looked_for=run.looked_for, decided=run.decided,
+            notes=run.notes.as_dict(), understood=run.known, sheet=run.info.get("sheet"), gate=self.gate_code,
+            round=next_round(run.previous),
+        )  # fmt: skip
+        for key in ("topics", "topics_for"):  # 통과한 뒤에도 주제를 바꿀 수 있게 권한 것을 남긴다
+            report.setdefault(key, run.previous.get(key))
+        if report["columns"]:
+            odd = far_values(_rows_of(run), report, run.masker())
+            report["description"] = describe_data(report, odd)
+            if report["target"] and report["target"].get("type"):
+                self._show_target(run)
+            run.screen.show(partial(verdict_scene, report), 0.95)
+        report["scenes"] = run.screen.scenes
+        return report
 
-    def _stop(
-        self,
-        state: PipelineState,
-        report: dict[str, Any],
-        info: dict[str, Any] | None = None,
-        previous: dict[str, Any] | None = None,
-    ) -> PipelineState:
+    def _stop(self, run: Checkup, report: dict[str, Any] | None = None, *, before_ai: bool = False) -> PipelineState:
         """사람의 확인을 기다린다."""
-        if previous is not None:
-            report.update(sheet=(info or {}).get("sheet"), gate=self.gate_code, round=next_round(previous))
-        responses = dict(state.gate_responses or {})
+        report = run.report if report is None else report
+        if report.get("columns"):
+            remember_target_answers(report, run.previous)
+        if before_ai:
+            report["before_ai"] = True
+        # 물을 것이 생겨 멈춰도 고른 주제는 남긴다 — 답한 뒤에 또 고르게 하지 않는다
+        now, before = (report.get("plan") or {}).get("target"), run.previous.get("topic")
+        report["topic"] = next(
+            (t for t in (run.picked, before) if t and t["target"] and now in (None, t["target"])), None
+        )
+        self._finish_report(run, report)
+        responses = dict(run.state.gate_responses or {})
         responses[self.gate_code] = {"proposals": [], "awaiting_decision": True, "auto_resolved": False}
-        return with_diagnosis(state, report).with_update(
+        return with_diagnosis(drop_stage_records(run.state, 1), report).with_update(
             category=CATEGORY,
             gate_responses=responses,
             current_gate=self.gate_code,
@@ -423,17 +741,13 @@ class DataDiagnosisAgent(ToolUsingAgent):
             validation=validation_summary(report),
         )
 
-    async def _pass(
-        self,
-        state: PipelineState,
-        df: Any,
-        info: dict[str, Any],
-        report: dict[str, Any],
-        masker: Masker,
-    ) -> PipelineState:
-        """확정된 해석으로 표를 정리하고, 다음 단계가 쓸 요약을 만든다."""
-        plan = report["plan"]
+    async def _pass(self, run: Checkup, topic: Topic) -> PipelineState:
+        """주제까지 정해졌다 — 확정된 해석으로 표를 읽고, 다음 단계들이 쓸 것을 모두 넘긴다."""
+        state, report = run.state, run.report
+        plan, masker = report["plan"], run.masker()
         target = plan["target"]
+        report["topic"] = {k: v for k, v in topic.items() if k != "keep"}
+        self._finish_report(run, report)
         report["passed"] = fingerprint(state.file_id, report["answers"], target)
         responses = dict(state.gate_responses or {})
         # 답은 진단 결과에 옮겨 적었다. 여기 남겨 두면 나중에 2단계에서 바꾼 타깃을 옛 답이 되돌려 놓는다
@@ -445,11 +759,14 @@ class DataDiagnosisAgent(ToolUsingAgent):
             target_column=target,
             task=report["target"]["type"],
             validation=validation_summary(report),
+            user_intent=topic["title"],
+            user_question=run.notes.text or state.user_question,
             current_gate=None,
             re_loop_count=0,
             error=None,
             next_agent="gate_direction",
         )
+        new = add_stage_record(new, 1, sanitize_for_serialization(stage_record(report)))
         agent_report = trusted_report(report)
         domain = {
             "domain": agent_report.get("domain", ""),
@@ -460,7 +777,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
         }
 
         def build() -> tuple[Any, dict[str, Any], dict[str, Any] | None]:
-            table = apply_plan(df, info, plan)
+            table = apply_plan(run.df, run.info, plan)
             profile, card = build_profile_and_card(table, new, domain)
             profile["sample_rows"] = masker.rows(profile.get("sample_rows") or [])
             return table, profile, card
@@ -487,33 +804,80 @@ class DataDiagnosisAgent(ToolUsingAgent):
             job = await self.session.get(Job, uuid.UUID(str(state.job_id)))
             if job is not None:
                 job.category, job.target_column = state.category, state.target_column
+                job.user_intent = state.user_intent  # 사람이 정한 주제
             await KBRAG(self.session).remember_dataset(state.file_id, case_summary(report))
             await self.session.flush()
         except Exception as e:  # noqa: BLE001
             self.logger.warning("diagnosis_save_failed", error=str(e)[:200])
 
 
-def _judge_with(
-    judge: Judge,
-    report: dict[str, Any],
-    target: str | None,
-    agent_part: dict[str, Any] | None,
-    decided: Decisions,
-    new: Decisions,
-) -> tuple[dict[str, Any], Decisions]:
+def _judge_with(run: Checkup, new: Decisions) -> tuple[dict[str, Any], Decisions]:
     """새로 정한 답으로 다시 판정한다. AI 의 답만으로 멈추거나 거절되면, 그렇게 만든 답은 사람에게 넘긴다."""
 
     def stuck(now: dict[str, Any]) -> bool:
         return now["stopped_by_answer"] or now["verdict"]["level"] == "reject"
 
-    now = judge(target, agent_part, {**decided, **new})
-    if not stuck(now) or stuck(report):
+    judge = partial(run.judge, run.target, run.agent_part)
+    now = judge({**run.decided, **new})
+    if not stuck(now) or stuck(run.report):
         return now, new
     kept: Decisions = {}
     for qid, said in new.items():
-        now = judge(target, agent_part, {**decided, **kept, qid: said})
+        now = judge({**run.decided, **kept, qid: said})
         kept[qid] = {**said, "value": None} if stuck(now) else said
-    return judge(target, agent_part, {**decided, **kept}), kept
+    return judge({**run.decided, **kept}), kept
+
+
+def _rows_of(run: Checkup) -> Any:
+    """화면에 보일 표 — 합계 줄과 표 아래 설명 줄은 값이 아니므로 뺀다."""
+    return clean_rows(run.df, run.info, run.report["plan"]) if run.report.get("plan") else run.df
+
+
+def _first_notes(state: PipelineState, previous: dict[str, Any]) -> PersonNotes:
+    """앞 차례에 반영한 글. 처음이면 분석을 부탁할 때 함께 적은 목적."""
+    if previous:
+        return read_notes(previous.get("notes"))
+    return PersonNotes(goal=clean_note(state.user_question or state.user_intent))
+
+
+def _as_previous(run: Checkup) -> dict[str, Any]:
+    """지금까지 정한 것을, 앞 차례의 진단을 읽는 함수에 줄 모양으로."""
+    now = remember_target_answers({**run.report, "decided": run.decided}, run.previous)
+    return {**now, "answers": run.answers}
+
+
+def _same_answers(previous: dict[str, Any], answers: dict[str, Any], target: str | None) -> bool:
+    """주제를 기다리던 진단에서 답이 하나도 바뀌지 않았는지."""
+    settled = (previous.get("plan") or {}).get("target")
+    return bool(previous.get("waiting_topic")) and target in (None, settled) and (
+        {**answers, "target": settled} == {**(previous.get("answers") or {}), "target": settled})  # fmt: skip
+
+
+def _as_judged(previous: dict[str, Any]) -> dict[str, Any]:
+    """저장해 둔 진단에서 판정만 꺼낸다 — 화면과 다음 단계에 줄 것은 다시 적는다."""
+    return copy.deepcopy({k: previous[k] for k in _JUDGED if k in previous})
+
+
+def _still_fits(previous: dict[str, Any], target: str | None) -> Topic | None:
+    """앞에서 고른 주제를 그대로 쓸 수 있는지. 맞힐 열이 바뀌었으면 주제도 다시 고른다."""
+    topic = previous.get("topic")
+    return topic if topic and topic.get("target") == target else None
+
+
+def _topic_moved(topic: Topic, target: str) -> dict[str, Any]:
+    """고른 주제와 확정된 열이 어긋났다 — 주제를 고르는 사이에 답이나 글 때문에 맞힐 열이 바뀌었다."""
+    own = topic["by"] == "person"
+    why = "이 제목이 그대로 맞는지 봐 주세요." if own else "그 열에 맞는 주제를 다시 골라 주세요."
+    return {"title": topic["title"], "why": f"맞힐 값이 ‘{target}’ 열로 정해졌어요. {why}", "can_keep": own, "own": own}
+
+
+def _without_answers(state: PipelineState, settled: str | None) -> PipelineState:
+    """settled: 앞 표에서 정해져 ``target_column`` 에 적힌 열. 사람이 올릴 때 고른 열이 아니면 함께 비운다."""
+    responses = dict(state.gate_responses or {})
+    seen = responses.get("G1") or {}
+    responses["G1"] = {k: v for k, v in seen.items() if k != "user_choice"}
+    target = None if state.target_column == settled else state.target_column
+    return state.with_update(gate_responses=responses, target_column=target)
 
 
 def _left_to_ai(state: PipelineState, previous: dict[str, Any]) -> bool:

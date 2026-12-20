@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_names import named_like
+from pipelines.tabular_ml.diagnosis.date_spelling import short_years, spelled_months, without_zone
 
 ID_NAME = re.compile(
     r"(?i:(?:^|[_\s-])(?:id|no|key|uuid|code|idx|index)$|번호$|아이디$|순번$|코드$)|[a-z](?:Id|ID|No|Key|Code)$"
@@ -44,7 +45,10 @@ def has_decimals(s: pd.Series) -> bool:
 
 
 def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | None, str | None]:
-    """글자·정수 열을 날짜로 해석한다. (날짜 열 | None, 문제 | None) — 문제 = 'ambiguous' | 'mixed'."""
+    """글자·정수 열을 날짜로 해석한다. (날짜 열 | None, 문제 | None).
+
+    문제 = 'ambiguous'(월·일 순서를 모름) | 'mixed'(순서가 섞임) | 'zones'(여러 시간대를 하나로 맞춤).
+    """
     values = s.dropna()
     if values.empty or is_date(s):
         return None, None
@@ -69,8 +73,9 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
     if not real.any():
         return None, None
     lookup_from, uniq = lookup_from[real.to_numpy()], uniq[real].reset_index(drop=True)
+    uniq, shift = without_zone(uniq)
     head = uniq.head(2000)
-    issue, day_first = None, False
+    issue, day_first, parsed = None, False, None
     if head.str.match(_YMD).mean() >= 0.95:
         text = uniq.str.replace(r"\s?[년월]\s?", "-", regex=True).str.replace("일", "", regex=False)
     elif head.str.match(_YM).mean() >= 0.95:
@@ -86,12 +91,17 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
         elif not first and not second and not order:
             issue = "ambiguous"
         day_first = order == "dmy" or first
+    elif (short := short_years(uniq, order)) is not None:
+        parsed, issue = short
     else:
-        looks = head.str.match(_YMD) | head.str.match(_DMY)
-        return None, "mixed" if looks.mean() >= 0.95 else None
-    parsed = pd.to_datetime(text, format="mixed", dayfirst=day_first, errors="coerce")
-    if getattr(parsed.dtype, "tz", None) is not None:
-        parsed = parsed.dt.tz_localize(None)
+        parsed = spelled_months(uniq)
+        if parsed is None:
+            looks = head.str.match(_YMD) | head.str.match(_DMY)
+            return None, "mixed" if looks.mean() >= 0.95 else None
+    if parsed is None:
+        parsed = pd.to_datetime(text, format="mixed", dayfirst=day_first, errors="coerce")
+    if shift is not None:
+        parsed, issue = parsed + shift, issue or "zones"
     if parsed.notna().mean() < 0.95:
         return None, None
     lookup = dict(zip(lookup_from, parsed, strict=False))
@@ -135,7 +145,8 @@ def describe_columns(
         work[name] = s
         values = s.dropna()
         uniq = int(values.nunique())
-        col.update(n_unique=uniq, missing=round(float(s.isna().mean()), 4))
+        blank = int(s.isna().sum())
+        col.update(n_unique=uniq, n_missing=blank, missing=round(blank / max(1, len(s)), 4))
         if uniq == 0:
             col.update(kind="empty", role="unusable")
         elif is_date(s):
@@ -155,6 +166,8 @@ def describe_columns(
     return pd.DataFrame(work, index=df.index), facts
 
 
+FAR_TIMES = 3.0  # 가운데 절반의 폭보다 이만큼 더 떨어져 있으면 '유난히 튀는 값'
+FAR_MOST = 0.05  # 그런 값이 이보다 많으면 튀는 값이 아니라 한쪽으로 길게 퍼진 열이다
 _CLOCK = re.compile(r"\b\d{1,2}:\d{2}")
 _ONLY_CLOCK = re.compile(r"\s*\d{1,2}:\d{2}(?::\d{2})?\s*\Z")
 
@@ -179,6 +192,8 @@ def _quality(col: dict[str, Any], s: pd.Series, values: pd.Series, n: int) -> No
     if read.get("bad_numbers"):
         bad = read["bad_numbers"]
         add("mixed_values", f"숫자 열에 글자가 {bad['count']}건 섞여 빈 값으로 읽었습니다.")
+    if col.get("date_problem") == "zones":
+        add("zones", "여러 시간대의 시각이 섞여 있어 가장 많이 쓴 시간대로 맞췄습니다.")
     if read.get("mixed_types") and col["kind"] == "number":  # 사람이 숫자 열이라고 했다
         add("mixed_values", f"숫자 열에 글자가 {read['mixed_types']['text']}건 섞여 빈 값으로 읽었습니다.")
     elif read.get("mixed_types"):
@@ -202,8 +217,9 @@ def _quality(col: dict[str, Any], s: pd.Series, values: pd.Series, n: int) -> No
                 "q3": q3, "max": float(finite.max()), "zeros": round(float((finite == 0).mean()), 4),
             }  # fmt: skip
             if q3 > q1:
-                far = int(((finite < q1 - 3 * (q3 - q1)) | (finite > q3 + 3 * (q3 - q1))).sum())
-                if far and far <= 0.05 * len(finite):
+                width = FAR_TIMES * (q3 - q1)
+                far = int(((finite < q1 - width) | (finite > q3 + width)).sum())
+                if far and far <= FAR_MOST * len(finite):
                     add("outliers", f"다른 값과 크게 떨어진 값이 {far}건 있습니다.")
     elif col["kind"] in ("category", "text"):
         counts = values.astype(str).value_counts()

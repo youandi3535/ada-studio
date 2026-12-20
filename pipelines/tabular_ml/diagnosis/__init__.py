@@ -33,6 +33,7 @@
 - leak_questions : 정답이 새는 열 (조사가 끝나면 target_questions 가 나중에 적는 열이 있는지 언제나 묻는다)
 
 진단 뒤의 요약
+- data_description : 자료 설명서(무슨 자료이고 열마다 무슨 뜻인지)와 다음 단계로 넘기는 1단계 기록을 만든다
 - facts_from_diagnosis : 1단계가 확정한 사실을 뒤에서 쓰게 꺼낸다
 - measure_data_signals : 자료의 신호(불균형·상관·식별자·타깃 관련도)를 잰다
 - classify_data_archetype : 잰 신호로 자료 유형을 나누고 유형별 권장 결정을 담는다

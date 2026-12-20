@@ -123,6 +123,11 @@ class LocalFileStore:
     def download_bytes(self, object_name: str) -> bytes:
         return self._path(object_name).read_bytes()
 
+    def size_of(self, object_name: str) -> int:
+        """파일 크기(바이트). 없으면 0."""
+        path = self._path(object_name)
+        return path.stat().st_size if path.is_file() else 0
+
     def object_exists(self, object_name: str) -> bool:
         try:
             return self._path(object_name).is_file()
@@ -234,4 +239,5 @@ def load_raw_table(state: Any, sheet: str | None = None) -> tuple[Any, dict[str,
     keys = client.list_objects(prefix=f"uploads/{file_id}/")
     name = keys[0] if keys else file_id  # 레거시: file_id 자체가 경로인 경우
     fmt = name.rsplit(".", 1)[-1].lower() if "." in name else "csv"
-    return client.load_table(name, fmt, sheet=sheet)
+    df, info = client.load_table(name, fmt, sheet=sheet)
+    return df, {**info, "bytes": client.size_of(name)}

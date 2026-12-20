@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
-import warnings
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -29,6 +29,7 @@ MIN_ROWS = 100
 NOTABLE = 0.1  # 열 하나로 이만큼 맞히면 사람과 AI 에게 따로 보여 준다(0=찍기, 1=완벽)
 TOO_GOOD = 0.99  # 열을 모두 합쳐 이만큼 맞히면(1=완벽) 정답이 섞여 들었는지 의심한다
 _SAMPLE = 4000
+_LARGEST = 1e37  # 나무 모델은 이보다 큰 수를 받지 못한다. 값의 차례만 보므로 줄여도 결과가 같다
 
 _TARGET_EXACT = re.compile(r"(?i)^(?:target|label|class|y|outcome|result|타깃|타겟|정답|라벨|결과)$")
 _TARGET_HINT = re.compile(
@@ -83,7 +84,7 @@ def encode(x: pd.Series, top_k: int = 30) -> np.ndarray:
     if is_date(x):
         x = x.astype("int64").where(x.notna())
     if is_number(x):
-        v = x.astype(float).replace([np.inf, -np.inf], np.nan)
+        v = x.astype(float).replace([np.inf, -np.inf], np.nan).clip(-_LARGEST, _LARGEST)
         return np.c_[v.fillna(v.median() if v.notna().any() else 0).to_numpy(), x.isna().to_numpy()].astype(float)
     top = x.value_counts().index[:top_k]
     blocks = [(x == t).to_numpy() for t in top] or [np.zeros(len(x), dtype=bool)]
@@ -92,27 +93,48 @@ def encode(x: pd.Series, top_k: int = 30) -> np.ndarray:
 
 def predict_score(X: np.ndarray, y: pd.Series, kind: str) -> float:
     """얕은 나무로 교차 검증한 점수 — 분류는 찍기=0·완벽=1 로 맞춘 균형 정확도, 회귀는 설명력(R2)."""
-    from sklearn.model_selection import KFold, StratifiedKFold, cross_val_score
+    return score_against(y, kind)(X)
+
+
+def score_against(y: pd.Series, kind: str) -> Callable[[np.ndarray], float]:
+    """이 정답을 맞혀 보는 채점기. 나누는 법은 정답에만 달려 있어, 열이 수천 개여도 한 번만 나눈다."""
+    from sklearn.model_selection import KFold, StratifiedKFold
     from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        if kind == "classification":
-            counts = y.value_counts()
-            ok = y.isin(counts.index[counts >= 5])
-            X, y = X[ok.to_numpy()], y[ok].astype(str)
-            k = y.nunique()
-            if k < 2:
-                return 0.0
-            # 나무는 한 번에 값 하나씩 가르므로, 종류가 많으면 그만큼 깊어야 정답을 옮겨 적은 열을 알아본다
-            depth = min(max(4, k), 40)
+    if kind != "classification":
+        goal = y.to_numpy(dtype=float)
+        folds = list(KFold(5, shuffle=True, random_state=0).split(goal))
+
+        def explained(X: np.ndarray) -> float:
+            scores = []
+            for train, test in folds:
+                m = DecisionTreeRegressor(max_depth=4, min_samples_leaf=5, random_state=0)
+                left = float(((goal[test] - m.fit(X[train], goal[train]).predict(X[test])) ** 2).sum())
+                spread = float(((goal[test] - goal[test].mean()) ** 2).sum())
+                scores.append(1 - left / spread if spread else float(left == 0))
+            return max(0.0, float(np.mean(scores)))
+
+        return explained
+
+    counts = y.value_counts()
+    ok = y.isin(counts.index[counts >= 5]).to_numpy()
+    names, goal = np.unique(y[ok].astype(str).to_numpy(dtype=str), return_inverse=True)
+    k = len(names)
+    if k < 2:
+        return lambda X: 0.0
+    folds = list(StratifiedKFold(5, shuffle=True, random_state=0).split(goal, goal))
+    # 나무는 한 번에 값 하나씩 가르므로, 종류가 많으면 그만큼 깊어야 정답을 옮겨 적은 열을 알아본다
+    depth = min(max(4, k), 40)
+
+    def balanced(X: np.ndarray) -> float:
+        X, scores = X[ok], []
+        for train, test in folds:
             m = DecisionTreeClassifier(max_depth=depth, min_samples_leaf=5, class_weight="balanced", random_state=0)
-            cv = StratifiedKFold(5, shuffle=True, random_state=0)
-            s = cross_val_score(m, X, y, cv=cv, scoring="balanced_accuracy").mean()
-            return max(0.0, float((s - 1 / k) / (1 - 1 / k)))
-        m = DecisionTreeRegressor(max_depth=4, min_samples_leaf=5, random_state=0)
-        s = cross_val_score(m, X, y, cv=KFold(5, shuffle=True, random_state=0), scoring="r2").mean()
-        return max(0.0, float(s))
+            right = m.fit(X[train], goal[train]).predict(X[test]) == goal[test]
+            scores.append(np.mean(np.bincount(goal[test], right, k) / np.bincount(goal[test], minlength=k)))
+        return max(0.0, float((np.mean(scores) - 1 / k) / (1 - 1 / k)))
+
+    return balanced
 
 
 def signal_strength(X: np.ndarray, y: pd.Series, kind: str, rounds: int = 200) -> tuple[float, float]:
@@ -168,7 +190,7 @@ def column_score(df: pd.DataFrame, column: str, target: str, kind: str) -> float
     """열 하나만으로 타깃을 맞히는 정도."""
     ok = df[target].notna()
     d, y = _subsample(df[ok], df.loc[ok, target], kind)
-    return _score(encode(d[column]), d[column], y, kind)
+    return _score(encode(d[column]), d[column], y, kind, score_against(y, kind))
 
 
 def look_for_leak(df: pd.DataFrame, column: str, target: str, kind: str) -> tuple[float, dict[str, Any] | None]:
@@ -187,8 +209,8 @@ def _even_rows(x: pd.Series, y: pd.Series) -> tuple[pd.Series, pd.Series]:
     return x.iloc[keep], y.iloc[keep]
 
 
-def _score(encoded: np.ndarray, x: pd.Series, y: pd.Series, kind: str) -> float:
-    score = predict_score(encoded, y, kind)
+def _score(encoded: np.ndarray, x: pd.Series, y: pd.Series, kind: str, grade: Callable[[np.ndarray], float]) -> float:
+    score = grade(encoded)
     return max(score, same_order(x, y)) if kind == "regression" else score
 
 
@@ -203,17 +225,21 @@ def check_target(
 ) -> dict[str, Any]:
     """타깃 하나를 끝까지 점검한다. df 는 날짜를 해석한 작업용 표.
 
-    memo: 같은 표를 여러 번 판정할 때 결과를 다시 쓰는 곳. 표를 바꾸는 답이 달라지면 새 dict 를 준다.
+    memo: 여러 번 판정할 때 결과를 다시 쓰는 곳. 답에 따라 값이 바뀐 열이 하나라도 있으면 다시 계산한다.
     """
     kind = kind or target_type(df[target])
     if memo is None:
         return _check_target(df, target, inputs, ids, kind)
-    # 같은 열이라도 사람이 정한 뜻에 따라 값이 바뀐다
-    values = int(pd.util.hash_pandas_object(df[target], index=False).sum())
-    key = (target, kind, len(df), values, tuple(inputs), tuple(ids))
+    used = [target, *inputs, *ids]
+    key = (target, kind, len(df), tuple(inputs), tuple(ids), tuple(_values_of(df[c]) for c in used))
     if key not in memo:
         memo[key] = _check_target(df, target, inputs, ids, kind)
     return copy.deepcopy(memo[key])
+
+
+def _values_of(s: pd.Series) -> int:
+    """값이 하나라도 다르면 달라지는 번호."""
+    return hash(pd.util.hash_pandas_object(s, index=False).to_numpy().tobytes())
 
 
 def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[str], kind: str) -> dict[str, Any]:
@@ -240,10 +266,11 @@ def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[st
 
     ds, ys = _subsample(d, y, kind)
     encoded = {c: encode(ds[c]) for c in inputs}
-    scores = {c: round(_score(encoded[c], ds[c], ys, kind), 3) for c in inputs}
+    grade = score_against(ys, kind)
+    scores = {c: round(_score(encoded[c], ds[c], ys, kind, grade), 3) for c in inputs}
     out["scores"] = dict(sorted(scores.items(), key=lambda kv: -kv[1])[:30])
     # 적혀 있는지만 봐도 답이 보이는 열은 결과가 나온 뒤에 적은 것일 때가 많다
-    empty = {c: round(predict_score(encoded[c][:, -1:], ys, kind), 3) for c in out["scores"]
+    empty = {c: round(grade(encoded[c][:, -1:]), 3) for c in out["scores"]
              if scores[c] >= NOTABLE and 0.05 <= ds[c].isna().mean() <= 0.95}  # fmt: skip
     out["blank_scores"] = {c: s for c, s in empty.items() if s >= NOTABLE and s >= 0.5 * scores[c]}
     suspects = []
@@ -269,7 +296,7 @@ def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[st
     linked = []
     for c in ids:
         z = pd.to_numeric(ds[c].astype(str).str.replace(r"\D", "", regex=True).str[-12:], errors="coerce")
-        if z.notna().all() and predict_score(encode(z), ys, kind) >= 0.3:
+        if z.notna().all() and grade(encode(z)) >= 0.3:
             linked.append(c)
     out["linked_ids"] = linked
     return out

@@ -113,3 +113,8 @@ def find_nameless(names: Iterable[str]) -> list[str]:
         if placeholder or number or re.fullmatch(r"[^가-힣]", n):
             out.append(n)
     return out
+
+
+def says_nothing(name: str) -> bool:
+    """이 이름 하나만 놓고 보아도 뜻이 없는지. 하나뿐인 x7 도 뜻이 없다(``find_nameless`` 는 여럿일 때만 묻는다)."""
+    return name in find_nameless([name, name])

@@ -21,7 +21,7 @@ class _Agent(ToolUsingAgent):
         return state
 
     async def _call_llm(self, **kw):
-        self.prompts.append(kw["user_prompt"])
+        self.prompts.append("\n".join([*(part for turn in kw.get("earlier", ()) for part in turn), kw["user_prompt"]]))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -50,6 +50,14 @@ async def test_sees_tool_result_then_decides_to_finish():
     assert "[add] 42" in agent.prompts[1]
 
 
+async def test_news_from_the_person_is_heard_while_investigating():
+    said = iter(["시작 전에 적은 글", "", "조사하는 동안 적은 글"])
+    steps = [_use("add", a=1, b=1), _use("add", a=1, b=2), {"finish": {"answer": 3}}]
+    agent, _ = await _run(steps, news=lambda: next(said))
+    assert "시작 전에 적은 글" in agent.prompts[0] and "조사하는 동안 적은 글" not in agent.prompts[1]
+    assert agent.prompts[2].count("[새 소식]") == 2 and "조사하는 동안 적은 글" in agent.prompts[2]
+
+
 async def test_errors_come_back_so_it_can_correct_itself():
     agent, got = await _run(
         [_use("nope"), _use("boom"), _use("add", a=1, b=1), _use("add", a=1, b=1), {"finish": {"answer": 2}}]
@@ -67,8 +75,22 @@ async def test_wrong_answer_is_sent_back():
 
 
 async def test_stops_after_last_step():
-    agent, got = await _run([_use("add", a=i, b=0) for i in range(5)])
-    assert got.status == "out_of_steps" and got.calls == 5 and "마지막 차례" in agent.prompts[-1]
+    agent, got = await _run([_use("add", a=i, b=0) for i in range(9)])
+    assert got.status == "out_of_steps" and got.calls == 6
+    assert "마지막 차례" in agent.prompts[4] and "도구는 더 쓸 수 없습니다" in agent.prompts[5]
+
+
+async def test_conclusion_is_heard_even_after_the_last_step_used_a_tool():
+    _, got = await _run([*(_use("add", a=i, b=0) for i in range(5)), {"finish": {"answer": 4}}])
+    assert got.status == "done" and got.result == {"answer": 4}
+
+
+async def test_hurry_ends_the_investigation_early_but_never_without_looking():
+    agent, got = await _run([_use("add", a=1, b=1), {"finish": {"answer": 2}}], hurry=lambda: True)
+    assert got.status == "done" and "마지막 차례" not in agent.prompts[0] and "마지막 차례" in agent.prompts[1]
+    agent, _ = await _run([{"finish": {"answer": 1}}, _use("add", a=1, b=1), {"finish": {"answer": 2}}],
+                          hurry=lambda: True, check=lambda a: [] if a["answer"] == 2 else ["먼저 보세요"])  # fmt: skip
+    assert "마지막 차례" not in agent.prompts[1] and "마지막 차례" in agent.prompts[2]
 
 
 @pytest.mark.parametrize("replies,status", [([RuntimeError("no key")], "offline"), (["??", "??", "??"], "failed")])

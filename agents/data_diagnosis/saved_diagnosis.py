@@ -62,6 +62,7 @@ def case_summary(report: dict[str, Any]) -> str:
     ]
     by = {who: [f"{q['title']} → {_label(q)}" for q in answered if q["by"] == who] for who in ("person", "ai")}
     parts = [
+        f"주제: {(report.get('topic') or {}).get('title') or '미정'}",
         f"분야: {agent.get('domain') or '미확인'}. {agent.get('summary') or ''}",
         f"열: {', '.join(_with_meaning(c['name'], plan) for c in report['columns'][:25])}",
         f"예측: {target.get('name')} ({target.get('type')}), {report['table'].get('rows')}행",

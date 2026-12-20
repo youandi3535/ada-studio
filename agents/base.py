@@ -14,10 +14,11 @@ import re
 import time
 import traceback
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ada.core.circuit_breaker import get_breaker
@@ -124,6 +125,12 @@ async def drain_background_insights(timeout: float = 25.0) -> None:
 _AGENT_RUN_AUDIT_TIMEOUT_S: float = 5.0  # 1회 기록 시도 상한(초)
 _AGENT_RUN_AUDIT_COOLDOWN_S: float = 60.0  # 실패 후 재시도까지 건너뛸 시간(초)
 _agent_run_audit_skip_until: float = 0.0  # time.monotonic() 기준 — 이 시각 전엔 audit 시도 생략
+
+
+def _conversation(earlier: Sequence[tuple[str, str]], now: str) -> list[dict[str, str]]:
+    """주고받은 말을 모델이 받는 모양으로. 앞의 말은 고치지 않아야 다시 읽지 않는다."""
+    said = [m for asked, answer in earlier for m in (("user", asked), ("assistant", answer))]
+    return [{"role": role, "content": text} for role, text in (*said, ("user", now))]
 
 
 class BaseAgent(abc.ABC):
@@ -449,6 +456,7 @@ class BaseAgent(abc.ABC):
         on_partial: Any = None,  # Callable[[str], None] — Ollama streaming 시만 활용
         force_backend: str | None = None,  # "ollama"|"anthropic" 강제 (None=기본 라우팅)
         track_progress: bool = True,  # False 면 진행률 보간·llm_end publish 생략(보조 호출용)
+        earlier: Sequence[tuple[str, str]] = (),  # 앞에서 주고받은 (물은 말, 들은 답) — 모델이 읽어 둔 것을 이어서 쓴다
     ) -> str:
         prefix = f"{self.persona}\n\n" if self.persona else ""
         full_system = prefix + system_prompt
@@ -500,6 +508,7 @@ class BaseAgent(abc.ABC):
                         temperature=temperature,
                         json_mode=json_mode,
                         force_json=force_json,
+                        earlier=earlier,
                     )
             elif settings.anthropic_api_key:
                 text = await self._call_llm_api(
@@ -508,11 +517,13 @@ class BaseAgent(abc.ABC):
                     max_tokens=max_tokens,
                     temperature=temperature,
                     model_name=model_name,
+                    earlier=earlier,
                 )
             else:
+                talk = "".join(f"{asked}\n\n[당신의 답]\n{said}\n\n" for asked, said in earlier)
                 text = await self._call_llm_cli(
                     system_prompt=full_system,
-                    user_prompt=user_prompt,
+                    user_prompt=talk + user_prompt,
                     max_tokens=max_tokens,
                 )
         finally:
@@ -605,6 +616,7 @@ class BaseAgent(abc.ABC):
         max_tokens: int,
         temperature: float,
         model_name: str | None,
+        earlier: Sequence[tuple[str, str]] = (),
     ) -> str:
         import anthropic
 
@@ -623,7 +635,7 @@ class BaseAgent(abc.ABC):
                 max_tokens=max_tokens,
                 temperature=temperature,
                 system=system_prompt,
-                messages=[{"role": "user", "content": user_prompt}],
+                messages=_conversation(earlier, user_prompt),
             )
 
         with track_llm(
@@ -675,6 +687,10 @@ class BaseAgent(abc.ABC):
                 text += blk.text
         return text
 
+    def _answer_limit_sec(self) -> float:
+        """모델의 답 하나를 기다리는 시간(초). 시간이 정해진 단계는 더 짧게 잡는다."""
+        return float(settings.ollama_timeout_sec)
+
     async def _call_llm_ollama(
         self,
         *,
@@ -684,17 +700,14 @@ class BaseAgent(abc.ABC):
         temperature: float = 0.2,
         json_mode: bool = False,
         force_json: bool = True,
+        earlier: Sequence[tuple[str, str]] = (),
     ) -> str:
-        """Ollama /api/chat 호출 (asyncio.to_thread + urllib).
+        """Ollama /api/chat 호출 (httpx).
 
         분석 파이프라인 전 과정에서 사용. settings.ollama_model_analysis 기본 = qwen2.5:7b
         (서버·로컬 PC 성능 한계로 14b 미사용).
         Anthropic API 와 동일한 (system, user) → text 시그니처 유지.
         """
-        import json as _json
-        import urllib.error as _ue
-        import urllib.request as _ur
-
         _mark_analysis_active()  # Ollama 사용 신호 → guardian 워커 RAM 양보(worker·api 공통)
         base_url = settings.ollama_base_url.rstrip("/")
         model = settings.ollama_model_analysis
@@ -704,7 +717,7 @@ class BaseAgent(abc.ABC):
             "model": model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
+                *_conversation(earlier, user_prompt),
             ],
             "stream": False,
             "think": settings.ollama_think,
@@ -727,45 +740,41 @@ class BaseAgent(abc.ABC):
         #   모델이 5개 중 2개만 만들고 배열을 닫던 문제(주제 생성)에서 5개 지시를 따르게 한다.
         if json_mode and force_json:
             _body["format"] = "json"
-        payload = _json.dumps(_body, ensure_ascii=False).encode("utf-8")
-
         from ada.core.langfuse_client import track_llm
 
-        def _do_call() -> str:
-            req = _ur.Request(
-                f"{base_url}/api/chat",
-                data=payload,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
+        async def _do_call() -> str:
+            # 비동기로 부른다 — 사람이 분석을 그만두면 연결이 끊겨 모델도 바로 멈춘다(스레드는 끊을 수 없다)
+            limit = self._answer_limit_sec()
             try:
-                with _ur.urlopen(req, timeout=settings.ollama_timeout_sec) as resp:
-                    data = _json.loads(resp.read())
-                # Ollama 네이티브 타이밍 메트릭 로깅 (병목 진단).
-                #   load=콜드스타트(모델 로딩), prompt_eval=입력 처리, eval=토큰 생성.
-                #   나노초→밀리초 환산. 어느 구간이 wall-clock 을 먹는지 식별용.
-                try:
-                    _ns = 1_000_000  # ns→ms
-                    _ec = int(data.get("eval_count", 0) or 0)
-                    _ed = int(data.get("eval_duration", 0) or 0)
-                    self.logger.info(
-                        "ollama_timing",
-                        agent=self.__class__.__name__,
-                        model=model,
-                        total_ms=round(int(data.get("total_duration", 0) or 0) / _ns, 1),
-                        load_ms=round(int(data.get("load_duration", 0) or 0) / _ns, 1),
-                        prompt_eval_ms=round(int(data.get("prompt_eval_duration", 0) or 0) / _ns, 1),
-                        prompt_tokens=int(data.get("prompt_eval_count", 0) or 0),
-                        eval_ms=round(_ed / _ns, 1),
-                        eval_tokens=_ec,
-                        tok_per_sec=round(_ec / (_ed / 1_000_000_000), 1) if _ed > 0 else 0.0,
-                    )
-                except Exception:  # noqa: BLE001
-                    pass
-                return data.get("message", {}).get("content", "") or ""
-            except (_ue.URLError, TimeoutError, OSError, ValueError) as e:
-                self.logger.error("ollama_call_failed", error=str(e), model=model)
+                async with httpx.AsyncClient(timeout=httpx.Timeout(limit, connect=10)) as client:
+                    resp = await client.post(f"{base_url}/api/chat", json=_body)
+                resp.raise_for_status()
+                data = resp.json()
+            except (httpx.HTTPError, ValueError) as e:
+                self.logger.error("ollama_call_failed", error=str(e) or type(e).__name__, model=model, limit=limit)
                 raise
+            # Ollama 네이티브 타이밍 메트릭 로깅 (병목 진단).
+            #   load=콜드스타트(모델 로딩), prompt_eval=입력 처리, eval=토큰 생성.
+            #   나노초→밀리초 환산. 어느 구간이 wall-clock 을 먹는지 식별용.
+            try:
+                _ns = 1_000_000  # ns→ms
+                _ec = int(data.get("eval_count", 0) or 0)
+                _ed = int(data.get("eval_duration", 0) or 0)
+                self.logger.info(
+                    "ollama_timing",
+                    agent=self.__class__.__name__,
+                    model=model,
+                    total_ms=round(int(data.get("total_duration", 0) or 0) / _ns, 1),
+                    load_ms=round(int(data.get("load_duration", 0) or 0) / _ns, 1),
+                    prompt_eval_ms=round(int(data.get("prompt_eval_duration", 0) or 0) / _ns, 1),
+                    prompt_tokens=int(data.get("prompt_eval_count", 0) or 0),
+                    eval_ms=round(_ed / _ns, 1),
+                    eval_tokens=_ec,
+                    tok_per_sec=round(_ec / (_ed / 1_000_000_000), 1) if _ed > 0 else 0.0,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            return data.get("message", {}).get("content", "") or ""
 
         with track_llm(
             name=self.__class__.__name__,
@@ -774,7 +783,7 @@ class BaseAgent(abc.ABC):
             agent=self.__class__.__name__,
         ) as span:
             try:
-                text = await asyncio.to_thread(_do_call)
+                text = await _do_call()
             except Exception as e:
                 if span is not None and hasattr(span, "update"):
                     try:
@@ -819,67 +828,55 @@ class BaseAgent(abc.ABC):
         Redis publish 등 수행. 최종 누적 텍스트 반환.
 
         누수 방지:
-          - HTTP 연결: `with urlopen` 자동 close
+          - HTTP 연결: `async with` 자동 close
           - on_partial 예외: try/except 로 본 흐름 보호
           - timeout 180s + breaker 패턴 미적용 (streaming 은 breaker 호환 안 함, 명시적 timeout)
           - chunk 단위 메모리 누적: 도메인 응답 ~3KB, 안전
         """
         import json as _json
-        import urllib.error as _ue
-        import urllib.request as _ur
 
         _mark_analysis_active()  # Ollama 사용 신호 → guardian 워커 RAM 양보(worker·api 공통)
         base_url = settings.ollama_base_url.rstrip("/")
         model = settings.ollama_model_analysis
-        payload = _json.dumps(
-            {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "stream": True,
-                "think": settings.ollama_think,
-                # non-streaming 과 동일하게 모델 30분 상주(콜드스타트 방지).
-                #   _dynamic_insights 가 streaming 으로 전환되며 단계 간 재로드가 생기지 않게 유지.
-                "keep_alive": "30m",
-                "options": {
-                    "num_predict": max_tokens,
-                    "temperature": temperature,
-                    "top_p": 0.9,
-                    "num_gpu": getattr(settings, "ollama_num_gpu", 0),
-                    "num_thread": _ollama_num_thread(),
-                    "stop": _OLLAMA_STOP_TOKENS,
-                },
+        _body: dict[str, Any] = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "stream": True,
+            "think": settings.ollama_think,
+            # non-streaming 과 동일하게 모델 30분 상주(콜드스타트 방지).
+            #   _dynamic_insights 가 streaming 으로 전환되며 단계 간 재로드가 생기지 않게 유지.
+            "keep_alive": "30m",
+            "options": {
+                "num_predict": max_tokens,
+                "temperature": temperature,
+                "top_p": 0.9,
+                "num_gpu": getattr(settings, "ollama_num_gpu", 0),
+                "num_thread": _ollama_num_thread(),
+                "stop": _OLLAMA_STOP_TOKENS,
             },
-            ensure_ascii=False,
-        ).encode("utf-8")
+        }
 
         from ada.core.langfuse_client import track_llm
 
-        def _do_stream() -> str:
+        async def _do_stream() -> str:
             accumulated = ""
-            req = _ur.Request(
-                f"{base_url}/api/chat",
-                data=payload,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
+            limit = httpx.Timeout(self._answer_limit_sec(), connect=10)
             try:
-                with _ur.urlopen(req, timeout=settings.ollama_timeout_sec) as resp:
-                    for raw_line in resp:
-                        if not raw_line:
-                            continue
-                        line_str = raw_line.decode("utf-8", errors="replace").strip()
-                        if not line_str:
-                            continue
+                async with (
+                    httpx.AsyncClient(timeout=limit) as client,
+                    client.stream("POST", f"{base_url}/api/chat", json=_body) as resp,
+                ):
+                    resp.raise_for_status()
+                    async for line in resp.aiter_lines():
                         try:
-                            chunk = _json.loads(line_str)
-                        except Exception:
+                            chunk = _json.loads(line)
+                        except ValueError:
                             continue
                         # Ollama chunk: {"message":{"role":"assistant","content":"..."},"done":false}
-                        msg = chunk.get("message") or {}
-                        content = msg.get("content", "") or ""
+                        content = (chunk.get("message") or {}).get("content") or ""
                         if content:
                             accumulated += content
                             try:
@@ -888,8 +885,8 @@ class BaseAgent(abc.ABC):
                                 self.logger.warning("ollama_stream_callback_failed", error=str(cb_e))
                         if chunk.get("done"):
                             break
-            except (_ue.URLError, TimeoutError, OSError, ValueError) as e:
-                self.logger.error("ollama_stream_failed", error=str(e), model=model)
+            except httpx.HTTPError as e:
+                self.logger.error("ollama_stream_failed", error=str(e) or type(e).__name__, model=model)
                 raise
             return accumulated
 
@@ -900,7 +897,7 @@ class BaseAgent(abc.ABC):
             agent=self.__class__.__name__,
         ) as span:
             try:
-                text = await asyncio.to_thread(_do_stream)
+                text = await _do_stream()
             except Exception as e:
                 if span is not None and hasattr(span, "update"):
                     try:

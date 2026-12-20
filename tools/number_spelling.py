@@ -1,0 +1,94 @@
+"""숫자를 적는 여러 방식을 ``-1234.5`` 한 가지 모양으로 바꾼다.
+
+뜻이 하나뿐인 모양만 바꾼다. 두 가지로 읽히는 것(``1.234``)은 ``points_are_thousands`` 가 가리고,
+가릴 수 없으면 사람이나 AI 가 정하게 남긴다.
+"""
+
+from __future__ import annotations
+
+import re
+
+_WIDE = {ord("０") + i: ord("0") + i for i in range(10)} | {
+    ord("．"): ".", ord("，"): ",", ord("－"): "-", ord("＋"): "+", ord("％"): "%", ord("−"): "-",
+}  # fmt: skip
+_WIDE_DIGIT = re.compile("[０-９−]")
+_MONEY = r"[₩$€¥£]"
+_SIGN_FIRST = re.compile(rf"([-+])\s*({_MONEY})\s*(?=\d)")  # -$1,234
+_IN_PARENS = re.compile(rf"\(\s*({_MONEY})\s*(\d[\d,]*(?:\.\d+)?)\s*\)\Z")  # ($1,234.50)
+_SIGN_LAST = re.compile(r"(\d[\d,]*(?:\.\d+)?)-\Z")  # 1,234-
+_QUOTE_GROUPS = re.compile(r"[-+]?\d{1,3}(?:['’]\d{3})+(?:\.\d+)?\Z")  # 1'234'567
+_SPACE_GROUPS = re.compile(r"[-+]?\d{1,3}(?:[\u00a0\u202f]\d{3})+(?:[.,]\d+)?\Z")  # 줄바꿈 없는 빈칸으로 나눈 1 234
+_INDIAN = re.compile(r"[-+]?\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?\Z")  # 12,34,567
+_SHORTENED = re.compile(rf"([-+]?)({_MONEY}?)(\d[\d,]*(?:\.\d+)?)\s?([KkMB])\Z")  # 1.2K
+_TIMES = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
+_EURO_AMOUNT = re.compile(r"[-+]?\d{1,3}(?:\.\d{3})+,\d+\Z")  # 1.234,56
+_EURO_PART = re.compile(r"[-+]?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?\Z")
+_POINT_GROUPS = re.compile(r"[-+]?[1-9]\d{0,2}(?:\.\d{3})+\Z")
+_SMALL_WHOLE = re.compile(r"[-+]?\d{1,3}\Z")
+
+
+def plain_spelling(text: str) -> str:
+    """뜻이 하나뿐인 다른 표기를 흔한 표기로. 해당하지 않으면 그대로 돌려준다."""
+    if _WIDE_DIGIT.search(text):
+        text = text.translate(_WIDE)
+    m = _IN_PARENS.match(text)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}"
+    text = _SIGN_FIRST.sub(r"\2\1", text, count=1) if text[:1] in "-+" else text
+    if _QUOTE_GROUPS.match(text):
+        return re.sub("['’]", "", text)
+    if _SPACE_GROUPS.match(text):
+        return re.sub("[\u00a0\u202f]", "", text).replace(",", ".")
+    return text.replace(",", "") if _INDIAN.match(text) else text
+
+
+def signs_first(texts: list[str]) -> list[str] | None:
+    """``100``·``101-`` 처럼 빼기를 뒤에 적은 열이면 앞으로 옮긴 것. 모두 뒤에 붙었으면 번호일 수 있어 두지 않는다."""
+    last = [bool(_SIGN_LAST.match(t)) for t in texts]
+    if not any(last) or all(last):
+        return None
+    return [f"-{t[:-1]}" if at_end else t for t, at_end in zip(texts, last, strict=True)]
+
+
+def lengthened(texts: list[str]) -> list[str] | None:
+    """``1.2K``·``3.4M`` 처럼 줄여 적은 열을 원래 크기로. 크기나 제품 번호(5K, 3M)와 헷갈리면 None."""
+    found = [_SHORTENED.match(t) for t in texts]
+    marks = {m.group(4).lower() for m in found if m}
+    if not marks or not (len(marks) > 1 or any(m and "." in m.group(3) for m in found)):
+        return None
+    if marks == {"m"}:  # 1.2M 는 미터일 수도 있다 — 크기가 모두 같은 단위라 그대로 두어도 견줄 수 있다
+        return None
+    out = []
+    for t, m in zip(texts, found, strict=True):
+        out.append(f"{m.group(1)}{float(m.group(3).replace(',', '')) * _TIMES[m.group(4).lower()]:.10g}" if m else t)
+    return out
+
+
+def european_amounts(texts: list[str]) -> list[str] | None:
+    """``1.234,56`` 이 있는 열 — 점은 천 단위, 쉼표는 소수점이다."""
+    if not any(_EURO_AMOUNT.match(t) for t in texts):
+        return None
+    fits = [bool(_EURO_PART.match(t)) for t in texts]
+    if sum(fits) < 0.95 * len(texts):
+        return None
+    return [t.replace(".", "").replace(",", ".") if ok else t for t, ok in zip(texts, fits, strict=True)]
+
+
+def points_are_thousands(texts: list[str], *, european: bool) -> str | None:
+    """``1.234`` 의 점이 천 단위 표시인지. yes | maybe_all | maybe_some | None(소수점이거나 점이 없다).
+
+    maybe_all: 모든 값에 점이 있다. maybe_some: ``574`` 처럼 점 없는 값도 있다.
+    european: 칸을 ``;`` 로 나눈 파일 — 쉼표를 소수점으로 쓰는 나라의 자료일 때가 많다.
+    """
+    dotted = {t for t in texts if "." in t}
+    if len(dotted) < 5 or not all(_POINT_GROUPS.match(t) for t in dotted):
+        return None
+    if any(t.count(".") > 1 for t in dotted):
+        return "yes"
+    whole = {t for t in texts if t and "." not in t}
+    if not whole:
+        return "maybe_all" if european else None  # 1.037 처럼 세 자리까지 잰 값이 훨씬 흔하다
+    if not all(_SMALL_WHOLE.match(t) for t in whole):
+        return None
+    # 1.230 이라 적으면서 574.000 이 아니라 574 라고 적었다 — 자릿수를 맞춘 소수도, 0 을 지운 소수도 아니다
+    return "yes" if any(t.endswith("0") for t in dotted) else "maybe_some"
