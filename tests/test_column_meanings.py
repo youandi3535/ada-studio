@@ -18,12 +18,12 @@ from agents.data_diagnosis.column_meanings import (
     SHORT_TASK,
     correct,
     fits_values,
-    group_alike,
     is_complete,
     revise,
     understand,
 )
 from agents.data_diagnosis.time_plan import MEANINGS_BRIEFLY, MEANINGS_STOP, OUT_OF_TIME
+from pipelines.tabular_ml.diagnosis.column_names import group_alike
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
 from tools.person_notes import PersonNotes
 
@@ -98,8 +98,8 @@ async def test_every_column_gets_an_entry_and_missed_ones_are_asked_once_more():
     known = await understand(ask, report, masker, lambda: NO_NOTES)
     assert list(known["columns"]) and set(known["columns"]) == {c["name"] for c in report["columns"]}
     assert is_complete(known, [c["name"] for c in report["columns"]])
-    assert len(ask.texts) == 3  # 자료 · 모든 열 · 빠뜨린 열
-    again = ask.texts[-1].split("\n[열]\n")[-1]
+    assert len(ask.texts) == 4 and ABOUT_TASK in ask.texts[2]  # 모든 열 · 빠뜨린 열 · 자료 · 아직 모르는 열
+    again = ask.texts[1].split("\n[열]\n")[-1]
     assert "'x7'" in again and "'name'" in again and "'age'" not in again and "'churn'" not in again
     assert known["columns"]["age"] | {"meaning": "나이", "unit": "살", "state": "sure"} == known["columns"]["age"]
     assert set(unknown_columns(known)) == {"x7", "name", "churn"}
@@ -139,15 +139,21 @@ async def test_person_is_quoted_only_when_the_note_really_says_so():
 
 
 async def test_columns_that_differ_only_by_number_are_asked_together_but_listed_one_by_one():
-    many = {f"px{i}": np.arange(300) % 17 + i for i in range(1, 29)}
+    many = {f"pixel{i}": np.arange(300) % 17 + i for i in range(1, 29)}
     report, masker = _report(_table(**many))
-    ask = _ai({"px1": _say("화소 밝기")})
+    ask = _ai({"pixel1": _say("화소 밝기")})
     known = await understand(ask, report, masker, lambda: NO_NOTES)
-    assert "28개가 번호만 다름" in ask.texts[1] and "'px9'" not in ask.texts[1].split("\n[열]\n")[-1]
-    assert [known["columns"][f"px{i}"]["meaning"] for i in (1, 28)] == ["화소 밝기 — 1번", "화소 밝기 — 28번"]
-    assert known["columns"]["px3"]["state"] == "guess"
-    few = group_alike(["a1", "a2", "b"], {c: {"kind": "number"} for c in ("a1", "a2", "b")})
-    assert few == [["a1"], ["a2"], ["b"]]
+    assert "28개가 번호만 다름" in ask.texts[0] and "'pixel9'" not in ask.texts[0].split("\n[열]\n")[-1]
+    assert [known["columns"][f"pixel{i}"]["meaning"] for i in (1, 28)] == ["화소 밝기 — 1번", "화소 밝기 — 28번"]
+    assert known["columns"]["pixel3"]["state"] == "guess"
+
+    def groups(names):
+        return [len(g) for g in group_alike(names, {c: {"kind": "number"} for c in names})]
+
+    assert groups(["a1", "a2", "b"]) == [1, 1, 1]
+    assert groups([f"Q{i}_{j}" for i in (1, 2) for j in range(5)]) == [10]  # 가운데 번호가 달라도 한 묶음
+    assert groups([f"열{i}" for i in range(28)]) == [1] * 28  # 이름이 번호뿐이면 저마다 다른 값일 수 있다
+    assert groups([f"V{i}" for i in range(60)]) == [60]
 
 
 async def test_wide_tables_end_in_a_few_calls_and_say_what_was_left_out():
@@ -189,12 +195,12 @@ async def test_lost_connection_keeps_what_was_learned_and_goes_on_later():
     every = {c: _say("뜻") for c in names}
     seen = []
     half = await understand(
-        _ai(every, broken_after=2), report, masker, lambda: NO_NOTES, None, lambda k: seen.append(1)
+        _ai(every, broken_after=1), report, masker, lambda: NO_NOTES, None, lambda k: seen.append(1)
     )
-    assert half["error"] and not is_complete(half, names) and len(half["columns"]) == 10 and len(seen) == 2
+    assert half["error"] and not is_complete(half, names) and len(half["columns"]) == 10 and len(seen) == 1
     ask = _ai(every)
     whole = await understand(ask, report, masker, lambda: NO_NOTES, half)
-    assert is_complete(whole, names) and len(ask.texts) == 1
+    assert is_complete(whole, names) and len(ask.texts) == 2 and whole["about"]["what"]
     assert "'age'" not in ask.texts[0].split("\n[열]\n")[-1]  # 이미 안 열은 다시 묻지 않는다
 
 
@@ -271,8 +277,133 @@ async def test_meanings_end_in_time_and_say_what_was_not_looked_at():
     report, masker = _report(pd.DataFrame({w: rng.normal(size=200) for w in words}))
     ask = _ai({w: _say("뜻") for w in words})
     got = await understand(ask, report, masker, lambda: NO_NOTES, clock=_Spent(ask.texts, MEANINGS_BRIEFLY / 2))
-    assert SHORT_TASK in ask.texts[-1] and len(ask.texts) == 3  # 무슨 자료 → 자세히 → 남은 것은 한꺼번에 짧게
+    assert [t in x for t, x in zip((SHORT_TASK, ABOUT_TASK), ask.texts[2:], strict=True)] == [True, True]
     ask = _ai({w: _say("뜻") for w in words})
     got = await understand(ask, report, masker, lambda: NO_NOTES, clock=_Spent(ask.texts, MEANINGS_STOP / 2))
     late = [c for c, v in got["columns"].items() if v["why"] == OUT_OF_TIME]
     assert is_complete(got, words) and late and all(got["columns"][c]["state"] == "unknown" for c in late)
+
+
+async def test_what_the_table_is_comes_from_what_the_columns_mean():
+    """열의 뜻을 먼저 알고 나서 무슨 자료인지 묻는다. 알고 난 뒤에 모르는 열을 한 번 더 묻는다."""
+    report, masker = _report(_table())
+    every = {"age": _say("나이"), "grade": _say("등급", "category"), "name": _say("이름", "name"),
+             "churn": _say("해지 여부", "yesno"), "x7": _say(None)}  # fmt: skip
+    ask = _ai(every)
+    await understand(ask, report, masker, lambda: NO_NOTES)
+    about = next(x for x in ask.texts if ABOUT_TASK in x)
+    assert "churn = 해지 여부" in about and "무슨 자료: 고객 기록" in ask.texts[-1]
+    assert re.findall(r"^\d+\) '(.+?)'", ask.texts[-1].split("\n[열]\n")[-1], re.M) == ["x7"]
+
+
+async def test_an_answer_that_was_cut_is_asked_again_in_halves():
+    report, masker = _report(_table())
+    every, sizes = _ai({c["name"]: _say("뜻") for c in report["columns"]}), []
+
+    async def ask(rules, text, limit):
+        n = len(re.findall(r"^\d+\) '", text.split("\n[열]\n")[-1], re.M)) if ABOUT_TASK not in text else 0
+        sizes.append(n)
+        return {} if n > 3 else await every(rules, text, limit)
+
+    known = await understand(ask, report, masker, lambda: NO_NOTES)
+    assert sizes == [5, 2, 3, 0] and not unknown_columns(known)
+
+
+async def test_a_piece_of_a_cut_answer_is_not_taken_for_the_whole():
+    """잘린 답에서 안쪽 조각 하나만 읽혔으면 답이 없는 것과 같다."""
+    report, masker = _report(_table())
+    every, pieces = _ai({c["name"]: _say("뜻") for c in report["columns"]}), []
+
+    async def ask(rules, text, limit):
+        n = len(re.findall(r"^\d+\) '", text.split("\n[열]\n")[-1], re.M)) if ABOUT_TASK not in text else 0
+        pieces.append(n)
+        return _say("나이") if n > 3 else await every(rules, text, limit)
+
+    known = await understand(ask, report, masker, lambda: NO_NOTES)
+    assert pieces == [5, 2, 3, 0] and not unknown_columns(known)
+
+
+async def test_the_field_the_short_names_belong_to_helps_the_rest():
+    """줄임말들이 함께 쓰이는 곳을 알아내면 무슨 자료인지 정할 때 알려 준다. 열 이름으로 답해도 읽는다."""
+    report, masker = _report(_table())
+    asked = []
+
+    async def ask(rules, text, limit):
+        asked.append(text)
+        if ABOUT_TASK in text:
+            return {"domain": "환경", "what": "산불 기록", "row": "한 번"}
+        return {"set": "산불 위험 지수", **{c["name"]: _say("뜻") for c in report["columns"]}}
+
+    known = await understand(ask, report, masker, lambda: NO_NOTES)
+    assert len(asked) == 2 and "산불 위험 지수" in asked[1] and not unknown_columns(known)
+
+
+async def test_names_with_short_forms_and_copied_names_are_not_called_confirmed():
+    report, masker = _report(_table(**{"F.Undergrad": np.arange(300), "Grad.Rate": np.arange(300) % 99}))
+    said = {"F.Undergrad": _say("학부생 수", "count"), "Grad.Rate": _say("Grad Rate", "rate")}
+    known = (await understand(_ai(said), report, masker, lambda: NO_NOTES))["columns"]
+    assert {known[c]["state"] for c in said} == {"guess"}
+
+
+async def test_units_that_do_not_fit_the_values_are_left_out():
+    report, masker = _report(_table(death_rate=np.arange(300) + 400.0, years=np.arange(300) - 20))
+    said = {
+        "death_rate": _say("사망률", "rate", unit="%"),
+        "years": _say("나이", unit="세"),
+        "age": _say("나이", unit="세"),
+    }
+    known = (await understand(_ai(said), report, masker, lambda: NO_NOTES))["columns"]
+    assert [known[c]["unit"] for c in said] == ["", "", "세"]
+
+
+async def test_looking_at_the_values_can_mend_what_the_table_is():
+    report, masker = _report(_table())
+    known = await understand(_ai({}), report, masker, lambda: NO_NOTES)
+    mended = correct(known, None, {"what": "환자 검사 기록", "row": ""})
+    assert mended["about"]["what"] == "환자 검사 기록" and mended["about"]["row"] == "고객 한 명"
+    assert correct(known, None, {"what": "환자 검사 기록"}, told=True)["about"] == known["about"]
+
+
+async def test_a_meaning_that_only_names_the_kind_of_value_is_no_meaning():
+    report, masker = _report(_table(X=np.arange(300) % 9))
+    said = {"X": _say("분류 또는 등급을 나타내는 지표"), "grade": _say("등급", "category")}
+    known = (await understand(_ai(said), report, masker, lambda: NO_NOTES))["columns"]
+    assert known["X"]["state"] == "unknown" and known["grade"]["meaning"] == "등급"
+
+
+async def test_one_readable_column_is_not_enough_to_say_what_the_data_is():
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.normal(size=(300, 4)).round(2), columns=["V1", "V2", "V3", "V4"])
+    report, masker = _report(df.assign(Class=rng.integers(1, 3, 300)))
+    ask = _ai({"Class": _say("종류", "category"), "V1": _say("혈압")})
+    known = await understand(ask, report, masker, lambda: NO_NOTES)
+    assert not known["about"] and known["columns"]["V1"]["state"] == "unknown" and not known.get("error")
+    told = await understand(ask, report, masker, lambda: PersonNotes("헌혈 기록이에요", "", 1))
+    assert told["about"] and told["columns"]["V1"]["meaning"] == "혈압"
+
+
+async def test_number_of_the_first_column_is_not_given_to_the_whole_family():
+    more = {f"TMP_{i:02d}_AVG": np.arange(300) * 0.1 + i for i in range(1, 9)}
+    report, masker = _report(_table(**more))
+    ask = _ai(
+        {c["name"]: _say("1번 센서의 평균 온도") for c in report["columns"]}
+        | {"TMP_##_AVG": _say("1번 센서의 평균 온도")}
+    )
+    known = (await understand(ask, report, masker, lambda: NO_NOTES))["columns"]
+    assert known["TMP_03_AVG"]["meaning"].startswith("센서의 평균 온도") and "03" in known["TMP_03_AVG"]["meaning"]
+
+
+async def test_a_yes_or_no_column_is_never_called_a_length():
+    """0과 1뿐인 'ht' 를 키라고 하면 버리고, 무슨 자료인지 안 뒤에 한 번 더 묻는다."""
+    df = _table()
+    df["ht"] = (df["x7"] > 0).astype(int)
+    report, masker = _report(df)
+    first = {c: _say(c + " 뜻") for c in df} | {"ht": _say("키", source="guess", unit="m")}
+    ask = _ai(first)
+    known = await understand(ask, report, masker, lambda: NO_NOTES)
+    assert known["columns"]["ht"]["state"] == "unknown" and not known["columns"]["ht"]["meaning"]
+    assert "ht" in ask.texts[-1].split("\n[열]\n")[-1]
+    assert "0과 1뿐" in ask.texts[-1]
+    ask = _ai(first | {"ht": _say("고혈압 여부", "yesno", "guess")})
+    known = await understand(ask, report, masker, lambda: NO_NOTES)
+    assert known["columns"]["ht"]["meaning"] == "고혈압 여부"

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from pipelines.tabular_ml.diagnosis.column_names import clean_meaning, show_meanings, shown
+from pipelines.tabular_ml.diagnosis.column_names import MAX_MEANING, clean_meaning, show_meanings, shown
 
 UNKNOWN = "unknown"
 ASK_PERSON = "ask_person"  # 안전하게 넘어갈 답이 없어 사람에게 묻는다는 표시
@@ -31,6 +31,7 @@ class DiagnosisReport:
         self.assumptions: list[str] = []
         self.holds: list[str] = []
         self.stops: list[str] = []  # 고른 답 때문에 멈춘 이유 — 더 조사해도 바뀌지 않는다
+        self.beyond = False  # 자료는 파악했지만 지금 기능으로는 할 수 없는 분석이라 멈췄다
         self.rejects: list[str] = []
 
     def find(self, step: int, code: str, level: str, text: str, fix: str = "", columns: Iterable[str] = ()) -> None:
@@ -48,8 +49,9 @@ class DiagnosisReport:
         if level == "reject":
             self.rejects.append(show_meanings(text))
 
-    def stop(self, text: str) -> None:
-        """이 답으로는 분석할 수 없다. 답을 바꾸거나 자료를 고쳐야 풀린다."""
+    def stop(self, text: str, *, beyond: bool = False) -> None:
+        """이 답으로는 분석할 수 없다. 답을 바꾸거나 자료를 고쳐야 풀린다. beyond: 아직 없는 기능 탓이다."""
+        self.beyond = self.beyond or beyond
         self.stops.append(show_meanings(text))
         self.holds.append(show_meanings(text))
 
@@ -73,6 +75,7 @@ class DiagnosisReport:
         safe: Any = None,
         for_person: str = "",
         hard_to_know: bool = False,
+        longest: int = MAX_MEANING,
     ) -> Any:
         """질문을 등록하고 지금 답(없으면 기본값)을 돌려준다.
 
@@ -89,6 +92,7 @@ class DiagnosisReport:
         for_person: AI 가 대신 정하지 않는 까닭. 사용자가 직접 적은 말을 뒤집거나, 잘못 정하면 자격 미달인 자료가
             통과하는 질문에 적는다.
         hard_to_know: 값만 보아서는 알 수 없을 때가 많은 질문 — AI 가 처음부터 '가릴 수 없다'도 고를 수 있게 한다.
+        longest: 직접 적는 답의 글자 수.
         꼭 답해야 하는 질문(blocking)만 AI 가 정한다. 나머지는 기본값으로 두고 화면에서 바꿀 수 있게 한다.
         """
         values = [v for v, _ in options]
@@ -99,7 +103,7 @@ class DiagnosisReport:
             picked = [v for v in raw if v in values] if isinstance(raw, list) else []
             answer: Any = [v for v in picked if v != NOTHING] or picked or None  # 아무것도 고르지 않은 것은 답이 아니다
         elif kind == "text":
-            answer = None if not isinstance(raw, str) else clean_meaning(raw) or UNKNOWN
+            answer = None if not isinstance(raw, str) else clean_meaning(raw, longest) or UNKNOWN
         else:
             answer = raw if raw in values else None
         seen = self.decided.get(qid) or {}
@@ -136,6 +140,13 @@ class DiagnosisReport:
     def handed_over(self, qid: str) -> bool:
         """AI 도 정하지 못해 사람에게 넘긴 질문인지."""
         return qid in self.decided and self.decided[qid].get("value") is None
+
+    def ask_only(self, qid: str) -> None:
+        """이 질문 하나만 남기고, 아직 답하지 않은 다른 질문은 꼭 답하지 않아도 되게 한다."""
+        later = {q["title"] for q in self.questions if q["id"] != qid and q["blocking"] and q["answer"] is None}
+        self.holds = [x for x in self.holds if x not in later]
+        for q in self.questions:
+            q["blocking"] = q["blocking"] and q["title"] not in later
 
     def waiting(self, qid: str) -> bool:
         """꼭 답해야 하는데 아직 답하지 않은 질문인지."""

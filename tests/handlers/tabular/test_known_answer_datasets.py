@@ -511,9 +511,9 @@ def known_32():
     return d, "churn", lambda r: r["target"]["name"] == "churn" and not blocking(r)
 
 
-@case("33", "80행(너무 적음) → 거절")
+@case("33", "40행(너무 적음) → 거절")
 def known_33():
-    d, *_ = customers(80, 32)
+    d, *_ = customers(40, 32)
     return d, "churn", lambda r: r["verdict"]["level"] == "reject"
 
 

@@ -48,6 +48,7 @@ from agents.data_diagnosis.investigation_prompt import (
     GOAL,
     RANGE_RULES,
     describe_table,
+    outcome_options,
     write_briefing,
     write_range_question,
 )
@@ -68,7 +69,9 @@ from agents.data_diagnosis.own_decisions import (
     choose_table,
     decide,
     next_questions,
+    recheck_target,
     settle_target,
+    target_doubts,
 )
 from agents.data_diagnosis.person_answers import (
     forget_guess,
@@ -94,11 +97,11 @@ from agents.data_diagnosis.saved_diagnosis import (
     validation_summary,
     with_diagnosis,
 )
-from agents.data_diagnosis.time_plan import ALREADY_KNOWN, WRAP_UP, Clock
+from agents.data_diagnosis.time_plan import ALREADY_KNOWN, LOOK_UNTIL, ONE_LOOK, TOPICS_UNTIL, Clock
 from agents.data_diagnosis.topic_choice import Topic, fill_topics, picked_topic, read_topic, suggest_topics
 from agents.tool_use_loop import Investigation, ToolUsingAgent
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan, clean_rows
-from pipelines.tabular_ml.diagnosis.column_names import using_meanings
+from pipelines.tabular_ml.diagnosis.column_names import clean_meaning, find_silent, using_meanings
 from pipelines.tabular_ml.diagnosis.data_description import describe_data, far_values, stage_record
 from pipelines.tabular_ml.diagnosis.data_profile_and_card import (
     build_profile_and_card,
@@ -106,6 +109,8 @@ from pipelines.tabular_ml.diagnosis.data_profile_and_card import (
     sanitize_for_serialization,
 )
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN
+from pipelines.tabular_ml.diagnosis.meaning_questions import ABOUT_DATA, LONGEST_ABOUT
 from tools.file_store import load_raw_table
 from tools.person_notes import PersonNotes, clean_note, load_notes, read_notes
 from tools.table_reader import TableReadError
@@ -113,8 +118,9 @@ from tools.table_reader import TableReadError
 CATEGORY = "tabular_ml"
 MAX_TURNS = 8  # 답이 새 질문을 부를 때 이어서 정하는 횟수
 MAX_LOOKS = 3  # 적어 준 글 때문에 맞힐 열이 바뀌면 다시 조사하는 횟수
-_JUDGED = ("verdict", "stopped_by_answer", "table", "columns", "target", "target_options", "inputs", "findings",
-           "questions", "pii", "answers", "assumptions", "plan", "agent", "understood")  # fmt: skip
+_JUDGED = ("verdict", "stopped_by_answer", "beyond", "facts", "table", "columns", "target",
+           "target_options", "inputs", "findings", "questions", "pii", "answers", "assumptions", "plan", "agent",
+           "understood")  # fmt: skip
 MAX_MOVES = 2  # 글을 보고 다른 표로 옮겨 가는 횟수. 넘으면 지금 표로 마친다
 
 
@@ -144,6 +150,9 @@ class Checkup:
     known: dict[str, Any] | None = None  # 파악한 자료와 열의 뜻
     decided: Decisions = field(default_factory=dict)
     looked_for: str | None = None  # AI 가 조사할 때의 맞힐 열
+    told: str = ""  # '어떤 자료인가요?' 라는 질문에 적어 준 답
+    unclear: bool = False  # 무슨 자료인지 알 실마리가 없다
+    doubted: set[str] = field(default_factory=set)  # 계산과 어긋나 한 번 더 따진 맞힐 열
     voted_again: bool = False  # 적어 준 글 때문에 맞힐 열을 다시 골랐다
     report: dict[str, Any] = field(default_factory=dict)
     steps: list[dict[str, Any]] = field(default_factory=list)  # 이번에 정하고 조사한 과정
@@ -155,7 +164,9 @@ class Checkup:
         now = load_notes(self.state.job_id)
         if now.version <= self.notes.version:
             return self.notes
-        return now if now.text else PersonNotes(self.notes.about, self.notes.goal, now.version)
+        if not now.text:
+            return PersonNotes(self.notes.about, self.notes.goal, now.version)
+        return _with_answer(now, self.told)
 
     def masker(self) -> Masker:
         return Masker(
@@ -186,6 +197,7 @@ class Checkup:
             unsure=said.get("unsure_columns") or (),
             guesses=said.get("column_meanings") or {},
             ask_when=looked_into(agent),
+            unclear=self.unclear,
         )
         report.update(agent=agent, understood=self.known)
         return report
@@ -292,6 +304,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
             run.decided = still_decided(previous, answers, target_changed=target_changed, look_again=unfinished)
         if run.table_by_ai and "sheet" not in answers:
             run.decided["sheet"] = run.table_by_ai
+        self._take_answer(run)
         if not run.screen.scenes:
             run.screen.show(partial(open_scene, run.df, run.info, Masker(run.pii)), 0.02)
         if picked and not moved and not unfinished and not target_changed and _same_answers(previous, answers, target):
@@ -353,6 +366,18 @@ class DataDiagnosisAgent(ToolUsingAgent):
         return await self._pass(run, topic)
 
     @staticmethod
+    def _take_answer(run: Checkup) -> None:
+        """'어떤 자료인가요?' 의 답은 적어 준 글로 읽는다. 처음 듣는 답이면 열의 뜻부터 다시 파악한다."""
+        said = run.answers.get(ABOUT_DATA)
+        run.told = clean_note(clean_meaning(said, LONGEST_ABOUT)) if said != UNKNOWN else ""
+        if not run.told or run.told in run.notes.about:
+            return
+        run.notes = _with_answer(run.notes, run.told)
+        run.known = None
+        run.voted_again = "target" in run.decided
+        run.decided = {k: v for k, v in run.decided.items() if k not in ("target", "purpose")}
+
+    @staticmethod
     def _forget_guess_before_looking(run: Checkup) -> None:
         """AI 가 아직 조사하지 못했다 — 이름으로 짐작했을 뿐인 열을 보이지 않는다."""
         if not run.target and not looked_into(run.agent_part) and not (run.decided.get("target") or {}).get("value"):
@@ -391,6 +416,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
         now = run.hear()
         if now.version <= run.notes.version:
             return
+        run.unclear = False  # 적을 것이 없다는 것도 답이다
         if not now.text or now.text == run.notes.text:
             run.notes = now
             return
@@ -452,8 +478,16 @@ class DataDiagnosisAgent(ToolUsingAgent):
 
     async def _settle_and_investigate(self, run: Checkup, earlier: dict[str, Any] | None) -> bool:
         """조사 전에 정할 것을 정하고 조사한다. 사람의 답부터 받아야 하면 거짓."""
+        await self._ask_what_it_is(run, every=True)
+        if run.unclear and _must_ask_first(run.report, run.decided):
+            return False
         await self._settle(run, before=True)
+        await self._doubt_target(run)
+        await self._ask_what_it_is(run)
         if _must_ask_first(run.report, run.decided):  # 답에 따라 조사할 표가 달라지는데 AI 도 정하지 못했다
+            return False
+        if not run.target and (run.decided.get("target") or {}).get("nothing"):
+            self._forget_guess_before_looking(run)  # 맞힐 결과가 없는 자료다 — 무엇을 조사할지부터 사람이 정한다
             return False
         self._show_target(run)
         chosen = run.target or (run.decided.get("target") or {}).get("value")
@@ -467,6 +501,36 @@ class DataDiagnosisAgent(ToolUsingAgent):
         if looked_into(looked):
             run.looked_for = run.report["plan"]["target"]
         return True
+
+    async def _doubt_target(self, run: Checkup) -> None:
+        """AI 가 고른 맞힐 열이 계산과 어긋나면 한 번 더 따진다."""
+        for _ in range(2):  # 바꾼 열도 같은 눈으로 본다
+            vote = (run.decided.get("target") or {}).get("value")
+            doubts = [] if run.target or not vote or vote in run.doubted else target_doubts(run.report)
+            if not doubts:
+                break
+            run.doubted.add(vote)
+            run.screen.say("맞힐 값을 한 번 더 따져 보는 중")
+            try:
+                new = await recheck_target(self._ask_model, run.report, run.masker(), run.notes.text, doubts)
+            except Exception as e:  # noqa: BLE001 — 다시 따지지 못하면 앞의 결정을 둔다
+                self.logger.warning("diagnosis_decisions_failed", error=f"{type(e).__name__}: {e}"[:200])
+                break
+            if new is None:
+                break
+            run.decided = {**still_decided(_as_previous(run), run.answers, target_changed=True), "target": new}
+            await run.judge_now()
+            await self._settle(run, before=True)
+
+    async def _ask_what_it_is(self, run: Checkup, *, every: bool = False) -> None:
+        """실마리가 없는 자료면 무슨 자료인지 묻게 한다. every: 모든 열이 그렇다 — 맞힐 열을 고르게 할 것도 없다."""
+        if run.unclear or not _no_clue(run):
+            return
+        if every and len(find_silent(run.report["columns"])) < len(run.report["columns"]):
+            return
+        run.unclear = True
+        await run.judge_now()
+        await self._settle(run, before=True)
 
     async def _open_table(
         self, state: PipelineState, answers: dict[str, Any], previous: dict[str, Any], asked: str
@@ -548,8 +612,9 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 problems.append(
                     'late_columns 는 [{"column": "실제 열 이름", "why": "이유"}] 모양입니다. 없으면 [] 로 적으세요'
                 )
-            if answer.get("target") and str(answer["target"]) not in report["target_options"]:
-                problems.append(f"target 은 다음 중에서 고르거나 null: {report['target_options'][:40]}")
+            options = [*outcome_options(report, run.notes.text), *([chosen] if chosen else [])]
+            if answer.get("target") and str(answer["target"]) not in options:
+                problems.append(f"target 은 다음 중에서 고르거나 null: {options[:40]}")
             return problems
 
         goal = GOAL
@@ -559,26 +624,32 @@ class DataDiagnosisAgent(ToolUsingAgent):
             goal += "\n예측할 열이 바뀌어 다시 하는 조사입니다. 새 타깃에서 정답이 새는 열이 있는지 중심으로 봅니다."
         found: Investigation = await self.investigate(
             goal=goal,
-            briefing=write_briefing(report),
+            briefing=write_briefing(report, run.notes.text),
             tools=kit.tools(),
             finish=FINISH,
             check=check,
             on_step=show,
             clean=lambda text: mask_text(self._reading.arrange(text)),
             news=news,
-            hurry=lambda: self._clock.past(WRAP_UP),
+            hurry=lambda: self._clock.past(LOOK_UNTIL),
+            first_look=_look_first(report, chosen),
             shared=(JUDGE_RULES, with_table(describe_table(report, masker, run.notes.text), "")),
         )
         if found.status != "offline" and found.result:
-            run.known = correct(run.known, found.result.get("fixed_meanings"))
+            run.known = correct(
+                run.known, found.result.get("fixed_meanings"), found.result.get("fixed_about"),
+                told=bool(run.notes.about),
+            )  # fmt: skip
             found.result["possible_range"] = await self._ask_ranges(run)
+            if self._clock.past(ONE_LOOK) and not found.result["possible_range"]:
+                kit.add_caution("5분 안에 마치려고, 열의 뜻에 비추어 있을 수 없는 값인지는 따져 보지 못했습니다.", [])
         self._run_payload_extra["diagnosis"] = {"status": found.status, "steps": len(found.trace), "calls": found.calls}
         return build_agent_part(found.status, list(run.steps), found.result, kit, report)
 
     async def _ask_ranges(self, run: Checkup) -> dict[str, Any]:
         """열의 뜻으로 보아 있을 수 있는 값의 범위. 벗어난 값은 바로 지우지 않고 어떻게 할지 따로 정한다."""
         question = write_range_question(run.report, meanings_of(run.known))
-        if not question:
+        if not question or self._clock.past(ONE_LOOK):  # 시간이 모자라면 이름과 값만으로 찾은 것까지만 본다
             return {}
         run.screen.say("있을 수 있는 값인지 따져 보는 중")
         try:
@@ -607,7 +678,11 @@ class DataDiagnosisAgent(ToolUsingAgent):
         topics = before.get("topics") if before.get("topics_for") == basis else None
         if not topics:
             run.screen.say("할 만한 주제를 고르는 중")
-            topics = await suggest_topics(self._ask_model, run.report, run.masker(), run.notes, fixed=bool(run.target))
+            topics = (
+                fill_topics([], run.report)
+                if self._clock.past(TOPICS_UNTIL)
+                else await suggest_topics(self._ask_model, run.report, run.masker(), run.notes, fixed=bool(run.target))
+            )
         if unfit:
             topics = fill_topics([t for t in topics if t["target"] != unfit], run.report)
         run.report.update(topics=topics, topics_for=basis, waiting_topic=True)
@@ -831,6 +906,35 @@ def _judge_with(run: Checkup, new: Decisions) -> tuple[dict[str, Any], Decisions
 def _rows_of(run: Checkup) -> Any:
     """화면에 보일 표 — 합계 줄과 표 아래 설명 줄은 값이 아니므로 뺀다."""
     return clean_rows(run.df, run.info, run.report["plan"]) if run.report.get("plan") else run.df
+
+
+def _with_answer(notes: PersonNotes, told: str) -> PersonNotes:
+    """적어 준 글에, 질문에 답한 글을 더한다. 길면 뒤가 잘리므로 답을 앞에 둔다."""
+    if not told or told in notes.about:
+        return notes
+    return PersonNotes(f"{told} {notes.about}".strip(), notes.goal, notes.version)
+
+
+def _look_first(report: dict[str, Any], chosen: str | None) -> list[dict[str, Any]]:
+    """시간이 모자랄 때 꼭 볼 것 — 정답이 새는 열이 있는지, 맞힐 값과 가장 관계 깊은 열들이 어떤 값인지."""
+    target = chosen or report["plan"]["target"]
+    if not target:
+        return []
+    scores = (report["target"] or {}).get("scores") or {}
+    close = sorted((c for c in scores if c != target), key=scores.get, reverse=True)[:4]
+    return [{"tool": "check_target", "args": {"name": target}},
+            {"tool": "look_at_columns", "args": {"names": [target, *close]}}]  # fmt: skip
+
+
+def _no_clue(run: Checkup) -> bool:
+    """이름도 값도 뜻을 말해 주지 않는 열이 절반을 넘고, 맞힐 열도 그런 열이라 무엇을 맞힐지 알 수 없는지.
+
+    사람이 이미 글을 적었거나(없음이라고 한 것도 답이다) 맞힐 열을 골랐으면 묻지 않는다.
+    """
+    if run.target or run.notes.version or run.notes.text or ABOUT_DATA in run.answers:
+        return False
+    silent, target = set(find_silent(run.report["columns"])), run.report["plan"]["target"]
+    return len(silent) > len(run.report["columns"]) / 2 and (target is None or target in silent)
 
 
 def _first_notes(state: PipelineState, previous: dict[str, Any]) -> PersonNotes:

@@ -71,6 +71,11 @@ def _time_columns(
     return out
 
 
+def is_time_column(df: pd.DataFrame, column: dict[str, Any]) -> bool:
+    """날짜·연도·월·시처럼 '언제'만 적은 열인지."""
+    return bool(_time_columns(df, [column], None)) or column["role"] == "date"
+
+
 def _days(s: pd.Series) -> pd.Series:
     """가장 이른 시각부터 센 날수. 시작한 날은 attrs 에 적어 둔다."""
     out = (s - s.min().normalize()) / pd.Timedelta(days=1)

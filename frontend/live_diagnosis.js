@@ -76,10 +76,10 @@ const DRAW={
     return d.items.map(function(x){ return '<div class="pick">'+esc(x.title)+'<div class="a">→ '+esc(x.answer)+'</div>'+(x.why?'<div class="w">'+esc(x.why)+'</div>':'')+'</div>'; }).join('')+(d.more?'<p class="key">그 밖에 '+commas(d.more)+'개</p>':'');
   },
   verdict:function(d){
-    const c=d.counts||{}, t=d.target, lines=[d.what, d.row?'한 줄이 '+d.row:'', commas(d.rows)+'행, '+commas(d.cols)+'열', t?'맞힐 값: '+t.name+(t.meaning?' ('+t.meaning+')':''):'', d.ready==='unfit'&&!d.what?'':'열의 뜻: '+(c.told?'알려 주신 것 '+c.told+'개, ':'')+'이름으로 파악 '+(c.named||0)+'개, 추정 '+(c.guess||0)+'개, 모름 '+(c.unknown||0)+'개'].filter(Boolean);
-    const stop=d.ready==='ask'||d.ready==='unfit', list=stop?d.reasons:d.explore;
+    const c=d.counts||{}, t=d.target, lines=[d.what, d.row?'한 줄이 '+d.row:'', commas(d.rows)+'행, '+commas(d.cols)+'열', t?'맞힐 값: '+t.name+(t.meaning?' ('+t.meaning+')':''):'', d.ready==='unfit'&&!d.what?'':'열의 뜻: '+(c.told?'알려 주신 것 '+c.told+'개, ':'')+'이름으로 파악 '+(c.named||0)+'개, 추정 '+(c.guess||0)+'개, 모름 '+(c.unknown||0)+'개'].concat(d.facts||[]).filter(Boolean);
+    const stop=d.ready==='ask'||d.ready==='known'||d.ready==='unfit', list=stop?d.reasons:d.explore;
     return '<div class="verdict v-'+esc(d.ready)+'">'+esc(d.label)+'</div><div class="two"><div class="box"><b>이런 데이터예요</b>'+lines.map(esc).join('<br>')+'</div>'
-      +'<div class="box"><b>'+(d.ready==='unfit'?'분석할 수 없는 이유':stop?'확인이 필요한 이유':'2단계에서 깊이 볼 것')+'</b>'+(!stop&&(d.watch||[]).length?'<p style="margin:0 0 6px">⚠️ '+d.watch.map(esc).join('<br>⚠️ ')+'</p>':'')+((list||[]).length?'<ol>'+list.map(function(x){ return '<li>'+esc(x)+'</li>'; }).join('')+'</ol>':(d.watch||[]).length?'':'특별히 걱정되는 곳은 없어요.')
+      +'<div class="box"><b>'+(d.ready==='unfit'?'분석할 수 없는 이유':d.ready==='known'?'예측할 수 없는 이유와 바꾸는 방법':stop?'확인이 필요한 이유':'2단계에서 깊이 볼 것')+'</b>'+(!stop&&(d.watch||[]).length?'<p style="margin:0 0 6px">⚠️ '+d.watch.map(esc).join('<br>⚠️ ')+'</p>':'')+((list||[]).length?'<ol>'+list.map(function(x){ return '<li>'+esc(x)+'</li>'; }).join('')+'</ol>':(d.watch||[]).length?'':'특별히 걱정되는 곳은 없어요.')
       +(!stop&&(d.fix||[]).length?'<p class="key">고칠 것 '+d.fix.length+'가지는 3단계에서 다뤄요.</p>':'')+'</div></div>';
   }
 };

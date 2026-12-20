@@ -60,6 +60,7 @@ _COLUMN_NOTES = (
     ("maybe_missing", "caution", "'없음·모름' 같은 글자를 빈 값이 아닌 실제 값으로 두었습니다"),
     ("open_date", "info", "9999-12-31 은 '아직 끝나지 않음' 표시로 보고 빈 값으로 읽었습니다"),
     ("thousands", "info", "쉼표가 든 숫자(1,234)를 숫자로 읽었습니다"),
+    ("limits", "caution", "끝만 적은 값을 그 숫자로 읽었습니다. 실제 값은 그보다 작거나 큽니다"),
     ("unit", "info", "같은 단위가 붙은 값에서 단위를 떼고 숫자로 읽었습니다"),
     ("decimal_comma", "caution", "쉼표를 소수점으로 읽었습니다(3,14 → 3.14)"),
     ("point_thousands", "caution", "점을 천 단위 표시로 읽었습니다(1.234 → 1234)"),
@@ -152,4 +153,9 @@ def _note_columns(r: DiagnosisReport, info: dict[str, Any]) -> None:
     for code, level, text in _COLUMN_NOTES:
         cols = [c for c, note in notes.items() if note.get(code)]
         if cols:
-            r.find(1, code, level, f"{text}: {names_of(cols)}", columns=cols)
+            seen = (
+                ", ".join(dict.fromkeys(str(x) for c in cols for x in notes[c][code]["examples"][:2]))
+                if code == "limits"
+                else ""
+            )
+            r.find(1, code, level, f"{text}: {names_of(cols)}" + (f" (예: {seen[:80]})" if seen else ""), columns=cols)

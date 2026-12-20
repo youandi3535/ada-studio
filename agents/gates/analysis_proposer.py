@@ -354,6 +354,7 @@ def _learned_in_stage_one(state: PipelineState) -> dict[str, Any]:
         "person_notes": (" / ".join(t for t in told if t) or state.user_question or "")[:600],
         "one_row_is": about.get("row"),
         "data_purpose": about.get("purpose"),
+        "basic_facts": [*(about.get("kinds") or []), *(about.get("facts") or [])][:8],
         "column_meanings": {n: str(meanings[n])[:60] for n in names[:25]},
         "look_closer": (about.get("explore") or [])[:5],
     }

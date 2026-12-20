@@ -17,9 +17,14 @@ from pipelines.tabular_ml.diagnosis.target_checks import MIN_PER_CLASS, MIN_ROWS
 
 
 def ask_row_unit(
-    r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None, plan: Plan
+    r: DiagnosisReport,
+    work: pd.DataFrame,
+    columns: list[ColumnFact],
+    target: str | None,
+    plan: Plan,
+    computed: set[str] | frozenset[str] = frozenset(),
 ) -> None:
-    """한 행의 뜻 — 대상 반복, 집계표, 시간 기록."""
+    """한 행의 뜻 — 대상 반복, 집계표, 시간 기록. computed: 다른 열로 계산한 열."""
     entities = row_checks.find_entities(work, columns, target, (plan.get("fill_down") or [])[:1])
     timed = _ask_time(r, work, columns, target, plan)
     if timed is not None:  # 시간 기록의 대상은 이미 안다 — 정답이 대상마다 하나뿐일 때만 어떻게 쓰는지 더 묻는다
@@ -32,7 +37,8 @@ def ask_row_unit(
     if timed is None and guessed & set(row_checks.find_grid(work, columns, target) or ()):
         entities = [e for e in entities if not e["looks_only"]]  # 집계표의 항목이라 되풀이된다 — 집계표인지 묻는다
     if timed is None and all(e["looks_only"] for e in entities):
-        _ask_hidden_entity(r, work, columns, target, guessed)
+        # 계산한 열은 재료가 같으면 늘 같다 — 함께 되풀이되어도 같은 대상이라는 근거가 아니다
+        _ask_hidden_entity(r, work, [c for c in columns if c["name"] not in computed], target, guessed)
     for e in entities:
         _ask_entity(r, work, columns, target, plan, e)
     if timed is None:
@@ -256,6 +262,7 @@ def _ask_time(
     if answer == "future":
         r.stop(
             "앞날의 값을 이어서 만드는 시계열 예측은 아직 할 수 없습니다. '다음 달 값'처럼 맞힐 값을 각 행에 "
-            "열로 적어 다시 올리면 분석할 수 있습니다."
+            "열로 적어 다시 올리면 분석할 수 있습니다.",
+            beyond=True,
         )
     return owner

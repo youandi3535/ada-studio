@@ -16,6 +16,7 @@ from ada.security.pii_masking import mask_text, redact
 
 MAX_NOTE = 500  # 질문 하나에 적는 글자 수
 KEEP_SECONDS = 86_400
+GOAL_LABEL = "알고 싶은 것:"  # 글에 이 말이 있으면 사람이 목적을 적은 것이다
 
 
 @dataclass(frozen=True)
@@ -31,7 +32,7 @@ class PersonNotes:
         """AI 에게 보일 글. 아무것도 적지 않았으면 빈 글."""
         parts = [
             f"어떤 자료인지: {self.about}" if self.about else "",
-            f"알고 싶은 것: {self.goal}" if self.goal else "",
+            f"{GOAL_LABEL} {self.goal}" if self.goal else "",
         ]
         return " / ".join(p for p in parts if p)
 

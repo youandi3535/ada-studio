@@ -261,3 +261,24 @@ def test_unrelated_column_suspected_by_ai_does_not_interrupt():
 def test_numbered_columns_are_not_years():
     assert time_in("c1950") is None and time_in("x2001") is None
     assert time_in("y2024") and time_in("sales2019") and time_in("2024년")
+
+
+def test_bare_time_and_status_columns_mean_survival_only_together():
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame(
+        {"time": rng.integers(1, 900, 300), "status": rng.integers(0, 2, 300), "age": rng.integers(30, 80, 300)}
+    )
+    assert "survival" in {q["id"] for q in _run(df, "status")["questions"]}
+    assert "survival" not in {
+        q["id"] for q in _run(df.drop(columns="status").assign(합격=df["status"]), "합격")["questions"]
+    }
+
+
+def test_records_without_an_answer_say_how_to_make_one():
+    rng = np.random.default_rng(2)
+    df = pd.DataFrame(
+        {"고객번호": rng.integers(1, 60, 900), "금액": rng.normal(50, 9, 900).round(1), "수량": rng.integers(1, 9, 900)}
+    )
+    report = diagnose(df, {}, answers={"target": "__none__"})
+    assert report["beyond"] == (report["verdict"]["level"] == "hold")
+    assert any("한 줄로 모으고 맞힐 값을 붙이면" in f["text"] for f in report["findings"])

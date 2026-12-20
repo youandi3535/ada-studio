@@ -18,6 +18,7 @@ from pipelines.tabular_ml.diagnosis.column_names import clean_meaning, find_name
 from pipelines.tabular_ml.diagnosis.diagnosis_report import NAMES, UNKNOWN, DiagnosisReport, names_of
 
 MANY_NAMELESS = 30  # 이보다 많으면 하나씩 적게 하지 않고, 이름을 고쳐 올릴지 한 번만 묻는다
+ABOUT_DATA, LONGEST_ABOUT = "about_data", 300
 MAX_UNSURE = 12  # AI 가 뜻을 모르겠다고 한 열은 이만큼까지만 묻는다
 _PREFIX = "meaning:"
 _WHO = (  # 그 자체로 사람을 가리키는 말
@@ -85,6 +86,17 @@ def meanings_in(answers: dict[str, Any], columns: Iterable[str]) -> dict[str, st
     """{열: 사람이 적은 뜻}. 다듬은 글만 담는다."""
     texts = {c: clean_meaning(answers.get(f"{_PREFIX}{c}")) for c in map(str, columns) if f"{_PREFIX}{c}" in answers}
     return {c: text for c, text in texts.items() if text}
+
+
+def ask_about_data(r: DiagnosisReport) -> None:
+    """이름도 값도 뜻을 말해 주지 않아 무엇을 맞힐지 정할 수 없을 때, 이것 하나만 묻는다."""
+    r.ask(
+        ABOUT_DATA, "어떤 자료인가요?",
+        "열 이름과 값만으로는 무슨 자료인지 알 수 없습니다. 무엇을 모은 자료이고 무엇이 궁금한지 적어 주시면, "
+        "그에 맞춰 다시 봅니다.", [],
+        blocking=True, kind="text", unknown_ok="", phase=NAMES, longest=LONGEST_ABOUT,
+        for_person="이름과 값 어디에도 실마리가 없어",
+    )  # fmt: skip
 
 
 def ask_meanings(

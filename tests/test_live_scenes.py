@@ -140,9 +140,9 @@ def test_scenes_stay_small_for_thousands_of_columns():
 
 
 def test_refused_table_still_gets_scenes_and_a_reason():
-    scenes, report = _scenes(_people(60))
+    scenes, report = _scenes(_people(40))
     assert report["verdict"]["level"] == "reject" and scenes["verdict"]["data"]["ready"] == "unfit"
-    assert "행이 60개뿐" in scenes["verdict"]["note"]
+    assert "행이 40개뿐" in scenes["verdict"]["note"]
 
 
 def test_words_never_hide_what_the_numbers_warn():
@@ -300,3 +300,12 @@ def test_screen_replaces_scenes_and_never_stops_the_diagnosis(monkeypatch):
     monkeypatch.setattr(runner, "publish_stage_partial", down)
     screen.show(lambda: {**made, "id": "c"}, 0.4)
     assert screen.has("c")
+
+
+def test_known_but_not_predictable_yet_is_not_called_unfit():
+    _, report = _scenes(_people().drop(columns="name"), target="survived")
+    report["verdict"], report["beyond"] = {"level": "hold", "label": "", "reasons": ["앞날 예측이 필요합니다"]}, True
+    report["description"] = describe_data(report)
+    made = verdict_scene(report)
+    assert made["data"]["ready"] == "known" and made["note"] == "앞날 예측이 필요합니다"
+    assert "파악은 끝났" in made["title"] and "예측할 수 없음" in made["data"]["label"]

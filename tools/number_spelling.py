@@ -12,7 +12,8 @@ _WIDE = {ord("０") + i: ord("0") + i for i in range(10)} | {
     ord("．"): ".", ord("，"): ",", ord("－"): "-", ord("＋"): "+", ord("％"): "%", ord("−"): "-",
 }  # fmt: skip
 _WIDE_DIGIT = re.compile("[０-９−]")
-_MONEY = r"[₩$€¥£]"
+MONEY = "[₩$€¥£₹₽₫฿₺₪₦₱₴]"
+_MONEY = MONEY
 _SIGN_FIRST = re.compile(rf"([-+])\s*({_MONEY})\s*(?=\d)")  # -$1,234
 _IN_PARENS = re.compile(rf"\(\s*({_MONEY})\s*(\d[\d,]*(?:\.\d+)?)\s*\)\Z")  # ($1,234.50)
 _SIGN_LAST = re.compile(r"(\d[\d,]*(?:\.\d+)?)-\Z")  # 1,234-
@@ -25,6 +26,19 @@ _EURO_AMOUNT = re.compile(r"[-+]?\d{1,3}(?:\.\d{3})+,\d+\Z")  # 1.234,56
 _EURO_PART = re.compile(r"[-+]?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?\Z")
 _POINT_GROUPS = re.compile(r"[-+]?[1-9]\d{0,2}(?:\.\d{3})+\Z")
 _SMALL_WHOLE = re.compile(r"[-+]?\d{1,3}\Z")
+_LIMIT_FIRST = re.compile(r"[<>≤≥＜＞]\s*=?\s*([-+]?\d[\d,]*(?:\.\d+)?)\Z")  # <0.1, >= 40
+_LIMIT_LAST = re.compile(r"([-+]?\d[\d,]*(?:\.\d+)?)\s*(?:\+|이상|이하|초과|미만)\Z")  # 10+, 5 이상
+
+
+def limit_in(text: str) -> str | None:
+    """잴 수 있는 끝만 적은 값(``<0.1``·``10+``·``5 이상``)의 그 숫자. 아니면 None."""
+    m = _LIMIT_FIRST.match(text) or _LIMIT_LAST.match(text)
+    return m.group(1).replace(",", "") if m else None
+
+
+def plus_is_a_grade(texts: list[str]) -> bool:
+    """``1``·``1+``·``2`` 처럼 맨숫자와 더하기를 붙인 것이 함께 있는 등급인지. '10 이상'이라는 뜻의 10+ 가 아니다."""
+    return len(texts) <= 12 and any(t[:-1] in texts for t in texts if re.fullmatch(r"\d+\+", t))
 
 
 def plain_spelling(text: str) -> str:

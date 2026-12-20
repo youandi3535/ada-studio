@@ -14,6 +14,7 @@ import pandas as pd
 from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, ID_NAME, is_number
 from pipelines.tabular_ml.diagnosis.column_names import named_like, said
 from pipelines.tabular_ml.diagnosis.diagnosis_report import PURPOSE, TARGET, UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.time_checks import is_time_column
 
 # 이름 → 적힌 목적에서 찾는 낱말
 OTHER_ANALYSIS = {
@@ -37,6 +38,8 @@ _FOLLOW_NAME = re.compile(
 )
 _LENGTH_NAME = re.compile(r"(?i)기간|개월수|일수|근속|tenure|duration|lifetime|수명|사용\s*시간|days$|months$")
 _WHEN_NAME = re.compile(r"(?i)time|date|일시|시각")
+_PLAIN_LENGTH = re.compile(r"(?i)^(?:time|duration|t|futime|기간|시간)$")  # 사건 열이 함께 있을 때만 추적 기간으로 본다
+_PLAIN_EVENT = re.compile(r"(?i)^(?:status|event|fustat|delta|cens\w*|death\w*|dead|died|사건|사망\w*|상태)$")
 _EVENT_NAME = re.compile(
     r"(?i)사건|사망|재발|절단|이탈|해지|탈퇴|고장|퇴사|발생|event|status|death|died|dead|censor|relapse|churn|fail|left$|attrition"
 )
@@ -81,26 +84,45 @@ def ask_purpose(r: DiagnosisReport, purpose: str, analysis: str, target_by_perso
         blocking=True, phase=PURPOSE, for_person="직접 적어 주신 내용과 달라지는 일이라" if who == _WRITTEN else "",
     )  # fmt: skip
     if answer == "other":
-        r.stop(f"{label} 분석은 아직 할 수 없습니다. 맞힐 값이 든 열을 정해 예측으로 바꾸면 분석할 수 있습니다.")
+        r.stop(f"{label} 분석은 아직 할 수 없습니다. 맞힐 값이 든 열을 정해 예측으로 바꾸면 분석할 수 있습니다.",
+               beyond=True)  # fmt: skip
 
 
 # ---------------------------------------------------------------------------
 # 생존 자료
 # ---------------------------------------------------------------------------
-def find_survival(df: pd.DataFrame, columns: list[dict[str, Any]], target: str) -> tuple[str, str] | None:
-    """(기간 열, 사건 여부 열). 아직 일어나지 않은 대상의 기간은 '지금까지'일 뿐이라 그대로 배우면 틀린다."""
+def _survival_columns(
+    df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None
+) -> tuple[list[str], list[str]]:
+    """(기간으로 보이는 열들, 사건 여부로 보이는 열들)."""
     by_name = {c["name"]: c for c in columns}
 
     def amount(name: str) -> bool:
         return is_number(df[name]) and by_name[name]["n_unique"] > 20
 
     lengths = [n for n in by_name if amount(n) and named_like(_FOLLOW_NAME, n)]
-    if not lengths and amount(target) and named_like(_LENGTH_NAME, target):
+    if not lengths and any(c["n_unique"] == 2 and named_like(_PLAIN_EVENT, n) for n, c in by_name.items()):
+        lengths = [n for n in by_name if amount(n) and named_like(_PLAIN_LENGTH, n)]
+    if not lengths and target and amount(target) and named_like(_LENGTH_NAME, target):
         lengths = [target]
     events = [
         n for n, c in by_name.items()
         if n not in lengths and c["n_unique"] == 2 and c["role"] in ("input", "id") and named_like(_EVENT_NAME, n)
     ]  # fmt: skip
+    return lengths, events
+
+
+def find_follow_up(df: pd.DataFrame, columns: list[dict[str, Any]]) -> tuple[str, str] | None:
+    """(기간 열, 사건 여부 열)이 하나로 정해질 때만. 병력(heart_failure)과 사망(death)처럼 둘이면 짚지 않는다."""
+    lengths, events = _survival_columns(df, columns, None)
+    return (lengths[0], events[0]) if lengths and len(events) == 1 else None
+
+
+def find_survival(df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None) -> tuple[str, str] | None:
+    """(기간 열, 사건 여부 열). 아직 일어나지 않은 대상의 기간은 '지금까지'일 뿐이라 그대로 배우면 틀린다."""
+    lengths, events = _survival_columns(df, columns, target)
+    if target is None:
+        return (lengths[0], events[0]) if lengths and events else None
     for length in lengths:
         if target == length and events:
             return length, events[0]
@@ -109,16 +131,27 @@ def find_survival(df: pd.DataFrame, columns: list[dict[str, Any]], target: str) 
     return None
 
 
-def ask_survival(r: DiagnosisReport, df: pd.DataFrame, columns: list[dict[str, Any]], target: str) -> None:
-    found = find_survival(df, columns, target)
-    if not found:
-        return
-    length, event = found
+def _tell_survival(r: DiagnosisReport, length: str, event: str) -> None:
     r.find(
         2, "survival", "caution",
         f"'{length}'(기간)과 '{event}'(일어났는지)가 함께 있습니다. 끝까지 지켜보지 못한 대상이 섞인 "
         "생존 자료(중도절단)일 수 있습니다.", columns=[length, event],
     )  # fmt: skip
+
+
+def note_survival(r: DiagnosisReport, df: pd.DataFrame, columns: list[dict[str, Any]]) -> None:
+    """맞힐 열을 정하지 않았어도, 기간과 사건이 함께 있다는 사정은 알린다."""
+    found = find_survival(df, columns, None)
+    if found:
+        _tell_survival(r, *found)
+
+
+def ask_survival(r: DiagnosisReport, df: pd.DataFrame, columns: list[dict[str, Any]], target: str) -> None:
+    found = find_survival(df, columns, target)
+    if not found:
+        return
+    length, event = found
+    _tell_survival(r, length, event)
     answer = r.ask(
         "survival", "아직 일이 일어나지 않아 기간이 끝나지 않은 대상이 섞여 있나요?",
         f"'{event}' 이(가) 일어나지 않은 대상의 '{length}' 은(는) 지금까지의 기간일 뿐입니다. "
@@ -131,7 +164,8 @@ def ask_survival(r: DiagnosisReport, df: pd.DataFrame, columns: list[dict[str, A
     if answer == "censored":
         r.stop(
             "생존 분석은 아직 할 수 없습니다. '정해진 기간(예: 1년) 안에 일어났는지'를 적은 열을 만들고, "
-            "그 기간을 다 지켜보지 못한 대상은 빼서 다시 올려 주세요."
+            "그 기간을 다 지켜보지 못한 대상은 빼서 다시 올려 주세요.",
+            beyond=True,
         )
 
 
@@ -224,7 +258,33 @@ def ask_only_ids(r: DiagnosisReport, columns: list[dict[str, Any]], inputs: list
         blocking=True, by_target=True, phase=TARGET, default="stop",
     )  # fmt: skip
     if answer == "stop" and not r.waiting("only_ids"):
-        r.stop("추천 분석은 아직 할 수 없습니다. 나이·가격처럼 대상의 특징을 적은 열을 넣어 다시 올려 주세요.")
+        r.stop("추천 분석은 아직 할 수 없습니다. 나이·가격처럼 대상의 특징을 적은 열을 넣어 다시 올려 주세요.",
+               beyond=True)  # fmt: skip
+    return True
+
+
+def ask_only_time(r: DiagnosisReport, df: pd.DataFrame, columns: list[dict[str, Any]], inputs: list[str]) -> bool:
+    """입력이 날짜·시각뿐인지(날짜 x 매출). 설명할 값이 없으면 앞날을 이어 만드는 일이라, 묻고 True."""
+    by_name = {c["name"]: c for c in columns}
+    if not inputs or not all(is_time_column(df, by_name[c]) for c in inputs):
+        return False
+    r.find(
+        2, "only_time", "strong", f"예측에 쓸 열이 날짜뿐입니다({names_of(inputs)}). 값을 설명할 다른 열이 없습니다.",
+        "날씨·행사·가격처럼 그때의 상황을 적은 열을 더하면 예측할 수 있습니다.", inputs,
+    )  # fmt: skip
+    answer = r.ask(
+        "only_time", "날짜만으로 값을 맞히려는 건가요?",
+        "날짜와 값뿐인 자료는 보통 앞으로의 값을 이어서 만드는 시계열 예측으로 풉니다. 그 분석은 아직 할 수 없습니다.",
+        [("stop", "앞날의 값이 필요합니다 — 여기서 멈춥니다"),
+         ("go", "그래도 예측합니다 — 요일·달처럼 되풀이되는 모양만 배웁니다")],
+        blocking=True, by_target=True, phase=TARGET, default="stop",
+        for_person="지금 기능으로는 할 수 없는 분석일 수 있어",
+    )  # fmt: skip
+    if answer == "stop" and not r.waiting("only_time"):
+        r.stop(
+            "날짜와 값만 있어, 앞날을 이어서 만드는 시계열 예측이 필요합니다. 아직 할 수 없는 분석입니다. 그때의 "
+            "상황을 적은 열(날씨·행사·가격)을 더해 다시 올리면 예측할 수 있습니다.", beyond=True,
+        )  # fmt: skip
     return True
 
 

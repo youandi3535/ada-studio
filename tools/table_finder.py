@@ -223,6 +223,25 @@ def _odd_rows(numbers: np.ndarray, filled: np.ndarray, a: int, b: int) -> list[i
     return out
 
 
+def data_shape(text: str) -> str:
+    """자료에서만 보이는 생김새 — 날짜 '9/9/9', 시각 '9:9', 번호 'K-9'. 보통 숫자나 글자뿐인 칸이면 ''."""
+    if len(text) > 40 or _NUMBER.match(text):
+        return ""
+    shape = re.sub(r"\d+", "9", text)
+    return shape if "9" in shape else ""
+
+
+def looks_like_data(row: Any, below: Any) -> bool:
+    """row 가 제목이 아니라 자료인지 — 날짜·번호처럼 생긴 칸이 아래 칸들과 똑같이 생겼다."""
+    for j, text in enumerate(row):
+        shape = data_shape(str(text))
+        if shape:
+            under = [str(r[j]) for r in below if str(r[j])]
+            if len(under) >= 3 and sum(data_shape(v) == shape for v in under) > 0.5 * len(under):
+                return True
+    return False
+
+
 def _starts_new_table(
     texts: np.ndarray, numbers: np.ndarray, filled: np.ndarray, head: int | None, row: int, begin: int
 ) -> bool:
@@ -236,6 +255,8 @@ def _starts_new_table(
         return False
     if head is not None and _same_names(texts[head], texts[row]):
         return False  # 같은 제목이 다시 나온 것 — 이어지는 같은 표다
+    if looks_like_data(texts[row], texts[below]):
+        return False  # 칸이 밀리거나 따옴표가 빠져 망가진 자료 줄이다
     above = slice(max((head if head is not None else begin) + 1, row - 1000), row)  # 가까운 줄만 봐도 안다
     if above.stop - above.start < 1:
         return False
@@ -256,6 +277,12 @@ def _starts_new_table(
         return False
     if other_width or bool((was != now)[here].any()):
         return True
+    always = (filled[above].mean(axis=0) >= 0.9) & (filled[below].mean(axis=0) >= 0.9)
+    always[0] = False  # 줄 번호 열은 제목을 비워 두곤 한다
+    named = filled[head] if head is not None else np.ones_like(here)  # 이름만 있고 늘 비어 있는 열
+    never = ~filled[below].any(axis=0) & ~filled[above].any(axis=0) & ~named
+    if filled[row - 1].any() and ((always & ~here).any() or (here & never).any()):
+        return False  # 빈 줄도 없이 앞뒤가 같은 표인데 이 줄만 칸 수가 다르다 — 망가진 자료 줄이다
     return int(titled.sum()) >= 2 or (int(titled.sum()) == 1 and int(here.sum()) >= 2 and now.any())
 
 
@@ -304,6 +331,8 @@ def has_second_header(raw: pd.DataFrame) -> bool:
         if (head.map(lambda t: bool(_NUMBER.match(t)))).mean() > 0.8:
             column = _texts(raw.iloc[:, j])
             odd = [u for u in column.unique() if u and not _NUMBER.match(u)]
+            if not odd and j == 0 and str(raw.columns[0]).startswith("Unnamed: "):
+                continue  # 줄 번호 열은 아래 표에서도 제목이 비어 있다
             texts[j] = column.isin(odd).to_numpy()
             if not odd:
                 return False

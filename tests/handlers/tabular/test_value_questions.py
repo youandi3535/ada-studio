@@ -338,3 +338,18 @@ def test_person_is_told_why_a_column_cannot_be_predicted(rng, make, reason):
     asked = next(q for q in r["questions"] if q["id"] == "target")
     assert asked["blocking"]
     assert reason in asked["why"]
+
+
+def test_a_wrong_guess_of_the_meaning_does_not_erase_good_values():
+    """뜻을 잘못 짐작하면 멀쩡한 값이 여러 가지로 범위를 벗어난다. 0 같은 표시 하나만 벗어나면 그대로 묻는다."""
+    rng = np.random.default_rng(1)
+    weight = np.where(rng.random(400) < 0.4, rng.integers(100, 250, 400), rng.integers(20, 60, 400))
+    marked = np.where(rng.random(400) < 0.4, 0, rng.integers(60, 180, 400))
+    df = pd.DataFrame({"lwt": weight, "glu": marked, "y": rng.integers(0, 2, 400)})
+    doubts = [{"doubt": "range", "why": "", "column": "lwt", "low": 10, "high": 60},
+              {"doubt": "range", "why": "", "column": "glu", "low": 30, "high": 500}]  # fmt: skip
+    r = diagnose(df, {}, target="y", extra_questions=doubts)
+    asked = {q["column"]: q for q in r["questions"] if q["group"] == "range"}
+    assert not asked["lwt"]["blocking"] and asked["lwt"]["default"] == "real"
+    assert "lwt" not in r["plan"]["valid_range"]
+    assert any(q["id"].startswith("code:glu") and q["blocking"] for q in r["questions"])

@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from pipelines.tabular_ml.diagnosis.column_checks import parse_dates
+from tools.number_spelling import plus_is_a_grade
 from tools.table_reader import TableReadError, read_table
 
 N = 60
@@ -108,3 +109,23 @@ def test_dates_with_month_names_and_short_years(fmt):
     days = pd.date_range("2023-11-20", periods=N)
     got = parse_dates(pd.Series([d.strftime(fmt) for d in days]))[0]
     assert (got == days).all()
+
+
+def test_values_written_only_as_a_limit_stay_numbers():
+    """'<0.1' 이나 '10+' 는 빈칸이 아니라 그만큼 작거나 크다는 값이다. 모두 그런 모양이면 나이대 같은 분류다."""
+    df, info = _read(lambda i: f"{'<0.1' if i % 10 == 0 else '50+' if i % 10 == 1 else 0.5 + i},{i}")
+    assert df["v"].dtype.kind == "f" and df["v"].isna().sum() == 0 and (df["v"].min(), df["v"][1]) == (0.1, 50)
+    assert info["columns"]["v"]["limits"]["count"] == 12
+    for write in (lambda i: f"{20 + i % 4 * 10}+,{i}", lambda i: f"{'ABC'[i % 3]}+,{i}"):
+        assert not pd.api.types.is_numeric_dtype(_read(write)[0]["v"])
+
+
+def test_a_plus_next_to_the_same_bare_number_is_a_grade():
+    assert plus_is_a_grade(["1+", "1", "2"]) and not plus_is_a_grade([*map(str, range(10)), "10+"])
+
+
+@pytest.mark.parametrize("one", ["£{}.50", "{},000 €", "₹{},500", "{} ₽", "US${}", "EUR {}", "R${}.25", "{} GBP"])
+def test_money_of_any_country_is_a_number(one):
+    body = "\n".join(["날짜,금액", *(f'0{i % 9 + 1}/01/2024,"{one.format(i + 10)}"' for i in range(60))])
+    df, _ = read_table(body.encode(), "csv")
+    assert pd.api.types.is_numeric_dtype(df["금액"]) and df["금액"].notna().all()

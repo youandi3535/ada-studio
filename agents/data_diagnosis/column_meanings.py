@@ -1,6 +1,7 @@
 """도메인 파악 — 무슨 자료인지와 **모든 열**의 뜻을 AI 가 하나씩 알아낸다.
 
-열을 빠뜨리지 않도록 몇 개씩 나눠 묻고, 답이 없는 열은 한 번 더 묻는다.
+열의 뜻을 먼저 모으고, 그것을 근거로 무슨 자료인지 정한다. 자료부터 짐작하면 그 짐작에 맞춰 열의 뜻을 지어낸다.
+열을 빠뜨리지 않도록 몇 개씩 나눠 묻고, 답이 잘리면 반으로 나눠 다시 묻고, 답이 없는 열은 한 번 더 묻는다.
 AI 가 스스로 매긴 확신은 믿지 않는다. 이름이 뜻을 말해 주고 값의 종류도 맞을 때만 '확인됨'으로 적고,
 나머지는 '추정'이나 '모름'으로 남긴다.
 """
@@ -12,36 +13,51 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ada.security.pii_masking import Masker, mask_text
-from agents.data_diagnosis.investigation_prompt import describe_table
+from agents.data_diagnosis.investigation_prompt import calculated, describe_table
 from agents.data_diagnosis.own_decisions import JUDGE_RULES, AskModel
 from agents.data_diagnosis.read_once import with_table
 from agents.data_diagnosis.time_plan import MEANINGS_BRIEFLY, MEANINGS_STOP, OUT_OF_TIME, Clock
-from pipelines.tabular_ml.diagnosis.column_names import find_nameless, says_nothing
+from pipelines.tabular_ml.diagnosis.column_names import (
+    clean_meaning,
+    family_name,
+    find_nameless,
+    find_silent,
+    group_alike,
+    says_nothing,
+)
 from tools.person_notes import PersonNotes
 
 Understanding = dict[str, Any]  # {"about": {...}, "columns": {열: {...}}, "notes": 글의 번호}
 TOGETHER = 10  # 한 번에 묻는 열의 수
 FULL = 60  # 자세히 묻는 묶음의 수. 나머지는 뜻만 짧게 묻는다 — 열이 수백 개여도 몇 분 안에 끝나게
 SHORT_TOGETHER = 30
-FAMILY = 6  # 이름이 번호만 다른 열이 이만큼이면 한 묶음으로 묻는다
 MAX_ITEMS = 400  # 하나씩 묻는 묶음의 수. 넘는 열은 '모름'으로 두고 그렇게 적는다
 ONLY_BRIEFLY = "열이 많아 간단히만 살펴봤습니다."
 TOO_MANY = "열이 너무 많아 뜻을 하나씩 알아보지 못했습니다."
+MAX_AGAIN = 20  # 무슨 자료인지 안 뒤에 다시 묻는, 뜻을 모르는 열의 수
 NO_ANSWER = "이름과 값만으로는 뜻을 알 수 없습니다."
 
-ABOUT_TASK = """[할 일] 무슨 자료인지 파악합니다. 열 이름과 값, 사람이 알려 준 것을 함께 봅니다.
-모르는 것은 지어내지 않고 null 로 둡니다.
-답: {"domain": "분야(짧게. 예: 통신, 의료)", "what": "무슨 자료인지 이름처럼 짧게. 예: 통신사 고객별 이용 기록",
+ABOUT_TASK = """[할 일] 무슨 자료인지 파악합니다. 열 이름과 값, 파악해 둔 열의 뜻, 사람이 알려 준 것을 함께 봅니다.
+- 먼저 자료를 가장 분명하게 말해 주는 열을 둘셋 고르고(evidence), 그 열들이 함께 가리키는 것으로 정합니다.
+- '짐작'이라고 적힌 뜻은 틀릴 수 있습니다. 짐작 하나만 보고 정하지 않습니다.
+- 모르는 것은 지어내지 않고 null 로 둡니다.
+답: {"evidence": ["열 이름"],
+ "domain": "분야(짧게. 예: 통신, 의료)", "what": "무슨 자료인지 이름처럼 짧게. 예: 통신사 고객별 이용 기록",
  "row": "한 줄이 가리키는 것(짧게). 예: 고객 한 명", "who": "누구에게서 또는 어디서 모았는지. 모르면 null",
  "purpose": "보통 무엇을 알려고 모으는 자료인지 한 구절. 모르면 null"}"""
 COLUMNS_TASK = """[할 일] 아래 열마다 무엇을 적은 열인지 적습니다. 하나도 빠뜨리지 않습니다.
-- meaning: 뜻을 우리말로 짧게. 알 수 없으면 null 로 두고 지어내지 않습니다.
+표의 다른 열들과 함께 보아 어느 분야의 자료인지 떠올리고, 그 분야에서 이 이름과 값이 무엇인지 적습니다.
+- set: 먼저, 줄임말 열들이 어느 분야에서 함께 쓰는 지표 묶음인지 그 이름. 줄임말이 없거나 모르면 null
+- full: 이름이 줄임말일 때만, 그 분야에서 쓰는 원래 말 전체. 모르면 적지 않습니다.
+- meaning: 뜻을 우리말로 짧게(full 이 있으면 그것을 옮긴 말). 이름만 옮기지 말고 이 자료에서 무엇의 값인지까지
+  적습니다(시간 → 전화한 시간). 알 수 없으면 null 로 두고 지어내지 않습니다.
 - unit: 이름·설명에 적혀 있거나 뜻에서 분명한 단위(나이 → 살). 짐작이면 null
 - type: amount(크기를 잰 수) | count(센 수) | rate(비율·점수) | yesno(둘 중 하나) | category(나누는 이름·등급)
   | id(하나를 가리키는 번호) | date(날짜·시각) | name(이름) | text(글)
 - codes: 값이 1·2·S 같은 기호이고 그 뜻이 분명할 때만 {"값": "뜻"}. 아니면 적지 않습니다.
 - from: person(사람이 알려 준 글에 있다) | name(열 이름이 그대로 말해 준다) | values(값을 보고 짐작) | guess(그 밖)
-답: {"1": {"meaning": "…", "unit": null, "type": "…", "from": "…"}, "2": {…}}"""
+열쇠는 열의 번호입니다.
+답: {"set": "…", "1": {"full": "…", "meaning": "…", "unit": null, "type": "…", "from": "…"}, "2": {…}}"""
 SHORT_TASK = """[할 일] 아래 열마다 무엇을 적은 열인지 우리말로 아주 짧게 적습니다. 하나도 빠뜨리지 않습니다.
 알 수 없으면 null 로 두고 지어내지 않습니다.
 답: {"1": "뜻", "2": null, …}"""
@@ -51,9 +67,18 @@ REVISE_TASK = """[할 일] 사람이 자료에 대해 새로 알려 주었습니
 답: {"about": {"domain": "…", "what": "…", "row": "…", "who": "…"},
  "columns": {"열 이름": {"meaning": "고친 뜻", "unit": null}}}"""
 
+ENOUGH = 3  # 대부분의 열에 실마리가 없을 때, 뜻을 아는 열이 이만큼은 있어야 무슨 자료인지 말할 수 있다
 _ABOUT = {"domain": 40, "what": 120, "row": 80, "who": 120, "purpose": 160}
-_TAIL_NUMBER = re.compile(r"^(.*?)[\s_.\-]?(\d+)$")
-_SHORT_NAME = re.compile(r"(?!id$|no$)[a-z]{1,2}", re.I)  # cp·tp 같은 줄임말은 이름만으로 뜻을 안다고 하지 않는다
+_PART = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
+# cp·tp·hdl 같은 줄임말이 낀 이름은 이름만으로 뜻을 안다고 하지 않는다. 아래는 누구나 아는 짧은 말이다
+_EVERYDAY = frozenset("id no of in to is on by at or per ph tv kg km cm mm hr am pm day yy mm dd".split())
+# '분류 또는 등급을 나타내는 지표'처럼 무엇을 적었는지는 말하지 않는 풀이
+_SAYS_NOTHING = re.compile(
+    r"(?:(?:분류|등급|구분|수치|숫자|값|지표|상태|표시|범주|항목|변수|데이터|특성"
+    r"|또는|및|나타내는|관련|기타|[을를의,]|[A-Za-z]$)\s*)+$"
+)
+_NUMBERED = re.compile(r"(?:제\s*)?\d+\s*번째?\s*(?:의\s*)?|첫\s*번째\s*|(?<=질문)\s*\d+|(?<=문항)\s*\d+")
+_IN_YEARS = re.compile(r"^(?:만\s*)?(?:살|세|년생|years?(?: old)?)$", re.I)
 _WORD = re.compile(r"[가-힣]{2,}|[A-Za-z]{3,}")
 
 
@@ -83,14 +108,15 @@ async def understand(
     if first:
         out["notes"] = notes.version
     try:
-        if not out["about"].get("what"):
-            answer = await ask(JUDGE_RULES, _prompt(report, masker, notes, ABOUT_TASK), 400)
-            out["about"] = read_about(answer)
-            _tell(show, out)
+        silent = [] if notes.text else [c for c in find_silent(report["columns"]) if c not in out["columns"]]
+        hidden = set(silent) if len(silent) > len(facts) / 2 else set()
+        if hidden:  # 실마리가 없는 열이 대부분이면 묻지 않는다 — 물으면 그럴듯하게 지어낸다
+            out["columns"].update({c: unknown() for c in silent})
         waiting = group_alike([c for c in facts if c not in out["columns"]], facts)
         for c in (c for item in waiting[MAX_ITEMS:] for c in item):
             out["columns"][c] = unknown(TOO_MANY)
         waiting = waiting[:MAX_ITEMS]
+        together = ""  # 줄임말 열들이 함께 쓰이는 곳 — 낱낱으로는 모를 이름도 이것을 알면 풀린다
         for again in (False, True):  # 빠뜨린 열은 한 번 더 묻는다
             missed: list[list[str]] = []
             batches = _batches(waiting)
@@ -104,10 +130,17 @@ async def understand(
                 short = len(batch) > TOGETHER
                 notes = hear()
                 task = SHORT_TASK if short else COLUMNS_TASK
-                text = _prompt(report, masker, notes, task, _list_columns(batch, facts, masker))
-                answer = await ask(JUDGE_RULES, text, (40 if short else 110) * len(batch) + 250)
+                more = f"{_used_in(together)}\n\n{_list_columns(batch, facts, masker)}".strip()
+                text = _prompt(report, masker, notes, task, more)
+                answer = await ask(JUDGE_RULES, text, (40 if short else 150) * len(batch) + 350)
+                cut = not answer or "meaning" in answer  # 답이 길어 잘렸다 — 남은 안쪽 조각만 읽혔다
+                if cut and len(batch) > 1 and not again:
+                    half = len(batch) // 2
+                    batches[:0] = [batch[:half], batch[half:]]
+                    continue
+                together = together or clean_meaning(answer.get("set"), _ABOUT["what"])
                 for n, item in enumerate(batch, 1):
-                    said = answer.get(str(n))
+                    said = answer.get(str(n), answer.get(item[0]))  # 번호 대신 열 이름으로 답하기도 한다
                     said = {"meaning": said} if isinstance(said, str) else said
                     if not isinstance(said, dict) and not again and not (short and str(n) in answer):
                         missed.append(item)
@@ -117,9 +150,47 @@ async def understand(
             waiting = missed
             if not waiting:
                 break
+        if not out["about"].get("what") and not (hidden and len(facts) - len(silent) < ENOUGH):
+            notes = hear()
+            text = _prompt(
+                {**report, "understood": out}, masker, notes, ABOUT_TASK + calculated(report) + _used_in(together)
+            )
+            out["about"] = read_about(await ask(JUDGE_RULES, text, 450))
+            _tell(show, out)
+            vague = [
+                c
+                for c, k in out["columns"].items()
+                if k["state"] == "unknown" and k["why"] == NO_ANSWER and c not in hidden
+            ]
+            if out["about"]["what"] and 0 < len(vague) <= MAX_AGAIN and not clock.past(MEANINGS_BRIEFLY):
+                await _ask_again(ask, {**report, "understood": out}, masker, notes, vague, facts, nameless, out)
+                _tell(show, out)
     except Exception as e:  # noqa: BLE001 — 안 것은 남기고, 남은 열은 다음에 이어서 묻는다
         out["error"] = f"{type(e).__name__}: {e}"[:200]
     return out
+
+
+def _used_in(together: str) -> str:
+    return f"\n줄임말 열들이 함께 쓰이는 곳(짐작): {together}" if together else ""
+
+
+async def _ask_again(
+    ask: AskModel,
+    report: dict[str, Any],
+    masker: Masker,
+    notes: PersonNotes,
+    names: list[str],
+    facts: dict[str, dict[str, Any]],
+    nameless: set[str],
+    out: Understanding,
+) -> None:
+    """무슨 자료인지 알고 나서 뜻을 모르는 열을 한 번 더 묻는다. 그래도 모르면 '모름'으로 남는다."""
+    for i in range(0, len(names), TOGETHER):
+        batch = [[c] for c in names[i : i + TOGETHER]]
+        text = _prompt(report, masker, notes, COLUMNS_TASK, _list_columns(batch, facts, masker))
+        answer = await ask(JUDGE_RULES, text, 150 * len(batch) + 350)
+        for n, item in enumerate(batch, 1):
+            out["columns"].update(_read_item(answer.get(str(n)), item, facts, nameless, notes))
 
 
 async def revise(
@@ -154,14 +225,15 @@ def is_complete(known: Understanding | None, names: list[str]) -> bool:
     return bool(known) and not known.get("error") and set(names) <= set(known.get("columns") or {})
 
 
-def correct(known: Understanding, fixed: Any) -> Understanding:
-    """조사하며 값을 보고 고친 뜻을 반영한다. 사람이 알려 준 뜻은 바꾸지 않는다."""
+def correct(known: Understanding, fixed: Any, about: Any = None, *, told: bool = False) -> Understanding:
+    """조사하며 값을 보고 고친 것을 반영한다. 사람이 알려 준 것은 바꾸지 않는다(told: 무슨 자료인지 적어 주었다)."""
     columns = dict(known["columns"])
+    better = {} if told else {k: v for k, v in read_about(about).items() if v and k in ("what", "row")}
     for name, meaning in fixed.items() if isinstance(fixed, dict) else ():
         text = _line(meaning, 120)
         if name in columns and text and columns[name]["basis"] not in ("person", "notes"):
             columns[name] = {**columns[name], "meaning": text, "state": "guess", "basis": "looked", "why": ""}
-    return {**known, "columns": columns}
+    return {**known, "columns": columns, "about": {**known["about"], **better}}
 
 
 def unknown(why: str = NO_ANSWER) -> dict[str, Any]:
@@ -171,18 +243,6 @@ def unknown(why: str = NO_ANSWER) -> dict[str, Any]:
 def read_about(answer: Any) -> dict[str, str]:
     answer = answer if isinstance(answer, dict) else {}
     return {k: _line(answer.get(k), limit) for k, limit in _ABOUT.items()}
-
-
-def group_alike(names: list[str], facts: dict[str, dict[str, Any]]) -> list[list[str]]:
-    """이름이 번호만 다르고 값의 종류도 같은 열(x1 … x28, 2020-01 … 2020-12)은 한 묶음으로 본다."""
-    families: dict[tuple[str, str], list[str]] = {}
-    for c in names:
-        m = _TAIL_NUMBER.match(c)
-        families.setdefault((m[1].lower() if m else f"\0{c}", facts[c]["kind"] if m else ""), []).append(c)
-    out: list[list[str]] = []
-    for members in families.values():
-        out += [members] if len(members) >= FAMILY else [[c] for c in members]
-    return sorted(out, key=lambda item: names.index(item[0])) if len(names) < 5000 else out
 
 
 def _briefly(batches: list[list[list[str]]]) -> list[list[list[str]]]:
@@ -208,14 +268,16 @@ def _list_columns(batch: list[list[str]], facts: dict[str, dict[str, Any]], mask
     lines = ["[열]"]
     for n, item in enumerate(batch, 1):
         c = facts[item[0]]
-        title = f"'{item[0]}'" if len(item) == 1 else f"'{item[0]}' … '{item[-1]}' ({len(item)}개가 번호만 다름)"
+        title = family_name(item)
         bits = [c["kind"], f"값 {c['n_unique']}가지"]
         if c.get("pii"):
             bits.append(f"개인정보({c['pii']})")
         elif c.get("top"):
             bits.append("값: " + ", ".join(str(masker.value(c["name"], v, limit=20)) for v, _ in c["top"][:6]))
         elif c.get("stats"):
-            bits.append(f"{c['stats']['min']:g}~{c['stats']['max']:g}")
+            # 줄임말 'ht' 를 키(cm)라고 짐작하지 않게 — 재는 값이 아니라 그런지 아닌지를 적은 열이다
+            ends = f"{c['stats']['min']:g}~{c['stats']['max']:g}"
+            bits.append("0과 1뿐 — 크기가 아니라 예·아니오" if _only_zero_one(c) else ends)
         lines.append(f"{n}) {title} — {' | '.join(bits)}")
     return "\n".join(lines)
 
@@ -226,24 +288,33 @@ def _read_item(
     """한 묶음의 답을 열마다 나눠 적는다."""
     said = said if isinstance(said, dict) else {}
     meaning = _line(said.get("meaning"), 120)
-    if not meaning or meaning.lower() in ("null", "none", "모름", "알 수 없음"):
+    empty = item[0] in nameless and _SAYS_NOTHING.match(meaning)
+    if not meaning or meaning.lower() in ("null", "none", "모름", "알 수 없음") or empty:
         return {c: unknown() for c in item}
     kind = str(said.get("type") or "").strip().lower().split("(")[0]
     source = str(said.get("from") or "").strip().lower().split("(")[0]
     codes = said.get("codes") if isinstance(said.get("codes"), dict) else {}
     codes = {str(k)[:30]: text for k, v in list(codes.items())[:12] if (text := _line(v, 40))}
+    if len(item) > 1:  # 첫 열만 보고 '1번 센서'라고 적어도 묶음 전체의 뜻이 되게 — 번호는 열마다 따로 붙인다
+        meaning = _NUMBERED.sub("", meaning).strip() or meaning
     out = {}
     for c in item:
         fact = facts[c]
         fits = fits_values(kind, fact)
-        clear = _is_clear(c, nameless)
+        clear = _is_clear(c, nameless) and not _repeats_name(c, meaning)
         told = source == "person" and _told(c, meaning, notes, clear=clear)
+        unit = _line(said.get("unit"), 20)
+        if kind in ("amount", "rate") and unit and _only_zero_one(fact) and not told:
+            out[c] = (
+                unknown()
+            )  # 0과 1뿐인 열을 '키 m' 라고 했다 — 틀린 뜻을 남기지 않고, 무슨 자료인지 안 뒤에 다시 묻는다
+            continue
         sure = told or (source == "name" and fits and clear and len(item) == 1)
         seen = {str(v) for v, _ in fact.get("top") or []}
-        number = _TAIL_NUMBER.match(c)
+        number = "-".join(re.findall(r"\d+", c))
         out[c] = {
-            "meaning": meaning if len(item) == 1 or not number else f"{meaning} — {number[2]}번"[:120],
-            "unit": _line(said.get("unit"), 20),
+            "meaning": meaning if len(item) == 1 or not number else f"{meaning} — {number}번"[:120],
+            "unit": _fitting_unit(unit, fact),
             "type": kind,
             "codes": {} if fact.get("pii") else {k: v for k, v in codes.items() if _same_code(k, seen)},
             "state": "sure" if sure else "guess",
@@ -251,6 +322,11 @@ def _read_item(
             "why": ONLY_BRIEFLY if not kind else "" if fits else "짐작한 뜻과 실제 값의 모양이 조금 다릅니다.",
         }  # fmt: skip
     return out
+
+
+def _only_zero_one(fact: dict[str, Any]) -> bool:
+    stats = fact.get("stats") or {}
+    return fact["n_unique"] == 2 and (stats.get("min"), stats.get("max")) == (0, 1)
 
 
 def fits_values(kind: str, fact: dict[str, Any]) -> bool:
@@ -274,8 +350,26 @@ def fits_values(kind: str, fact: dict[str, Any]) -> bool:
 
 
 def _is_clear(name: str, nameless: set[str]) -> bool:
-    """이름만 보고도 뜻을 알 수 있는 열인지."""
-    return name not in nameless and not says_nothing(name) and not _SHORT_NAME.fullmatch(name)
+    """이름만 보고도 뜻을 알 수 있는 열인지. 줄임말이 끼어 있으면(F.Undergrad · trestbps_cp) 짐작일 뿐이다."""
+    short = (p.lower() for p in _PART.findall(name))
+    cut = any((len(p) <= 2 or len(p) == 3 and not re.search("[aeiouy]", p)) and p not in _EVERYDAY for p in short)
+    return name not in nameless and not says_nothing(name) and not cut
+
+
+def _repeats_name(name: str, meaning: str) -> bool:
+    """뜻이라면서 영어 이름을 그대로 옮겨 적었는지."""
+    plain = re.sub(r"[\W_]+", "", meaning).lower()
+    return not re.search("[가-힣]", meaning) and plain == re.sub(r"[\W_]+", "", name).lower()
+
+
+def _fitting_unit(unit: str, fact: dict[str, Any]) -> str:
+    """값과 어긋나는 단위는 적지 않는다."""
+    stats = fact.get("stats") or {}
+    if not unit or not stats:
+        return unit
+    if unit in ("%", "퍼센트") and stats["median"] > 100:
+        return ""
+    return "" if _IN_YEARS.match(unit) and (stats["max"] > 150 or stats["min"] < 0) else unit
 
 
 def _told(column: str, meaning: str, notes: PersonNotes, *, clear: bool) -> bool:
