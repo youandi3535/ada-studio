@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 
+from pipelines.tabular_ml.diagnosis.column_names import named_like
 from pipelines.tabular_ml.diagnosis.value_checks import Counted
 
 _DEFAULT_DATES = {
@@ -56,10 +57,9 @@ def find_odd_dates(dates: pd.Series, name: str, today: pd.Timestamp) -> dict[str
         new_year = day.month == 1 and day.day == 1
         if new_year and times >= max(5, 0.005 * len(days)) and len(others) >= 20 and times >= 5 * others.max():
             out["codes"][day.strftime("%Y-%m-%d")] = int(times)
-    if not _PLANNED.search(name):
+    if not named_like(_PLANNED, name):
         usual = days[~days.dt.strftime("%Y-%m-%d").isin(list(out["codes"]))]
-        later = int((usual > today).sum())
-        out["future"] = later if later <= 0.2 * len(days) else 0
+        out["future"] = int((usual > today).sum())
     return out
 
 
@@ -68,26 +68,37 @@ def find_number_dates(c: Counted, name: str) -> str | None:
     if len(c.values) < 3:
         return None
     low, high = float(c.values[0]), float(c.values[-1])
-    if _TIME_NAME.search(name) and (c.values % 1 == 0).all():
+    if named_like(_TIME_NAME, name) and (c.values % 1 == 0).all():
         for unit, size in (("unix_s", 1), ("unix_ms", 1000)):
             if 631_152_000 * size <= low and high <= 4_102_444_800 * size:  # 1990년 ~ 2100년
                 return unit
-    if _DATE_NAME.search(name) and 18_000 <= low and high <= 60_000:  # 1949년 ~ 2064년
+    if named_like(_DATE_NAME, name) and 18_000 <= low and high <= 60_000:  # 1949년 ~ 2064년
         return "excel"
     return None
 
 
+def may_be_number_dates(c: Counted) -> str | None:
+    """이름에는 티가 없지만 값이 모두 최근 날짜(2000~2033년)로 읽히는 숫자인지. 금액이나 번호일 수도 있다."""
+    if len(c.values) < 20 or (c.values % 1 != 0).any():
+        return None
+    low, high = float(c.values[0]), float(c.values[-1])
+    for unit, size in (("unix_s", 1), ("unix_ms", 1000)):
+        if 946_684_800 * size <= low and high <= 2_000_000_000 * size:
+            return unit
+    return "excel" if 36_526 <= low and high <= 48_580 and (c.values % 10 == 0).mean() < 0.3 else None
+
+
 def find_reversed_dates(df: pd.DataFrame, dates: list[str]) -> list[tuple[str, str, int]]:
-    """[(먼저인 열, 나중인 열, 뒤집힌 행 수)] — 거의 모든 행에서 한쪽이 먼저인데 몇 행만 거꾸로인 짝."""
+    """[(먼저인 열, 나중인 열, 뒤집힌 행 수)] — 이름이나 값으로 보아 한쪽이 먼저인데 거꾸로인 행이 있는 짝."""
     out = []
     for a, b in combinations(dates[:12], 2):
         both = df[[a, b]].dropna()
-        if len(both) < 50:
-            continue
         before, after = int((both[a] < both[b]).sum()), int((both[a] > both[b]).sum())
         for first, then, normal, wrong in ((a, b, before, after), (b, a, after, before)):
-            named = bool(_FIRST.search(first) and _THEN.search(then))  # 이름까지 맞으면 많이 뒤집혀도 잘못 적은 것이다
-            few = wrong <= (0.3 if named else 0.05) * len(both)  # 같은 날은 어느 쪽도 아니다
-            if wrong and few and normal >= max(0.3 * len(both), (2 if named else 14) * wrong):
+            # 입원일·퇴원일처럼 이름이 차례를 말하면 몇 행이 뒤집혔든 묻는다. 같은 날은 어느 쪽도 아니다
+            named = bool(named_like(_FIRST, first) and named_like(_THEN, then))
+            backwards = bool(named_like(_FIRST, then) and named_like(_THEN, first))
+            few = len(both) >= 50 and wrong <= 0.15 * len(both) and normal >= max(0.3 * len(both), 5 * wrong)
+            if wrong and (named or few and not backwards):
                 out.append((first, then, wrong))
     return out

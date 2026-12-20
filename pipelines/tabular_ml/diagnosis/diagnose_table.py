@@ -1,6 +1,6 @@
-"""표 하나를 8단계로 검사하고, 사람에게 물을 질문과 답을 모아 판정한다 — 통과 · 주의 · 보류 · 거절.
+"""표 하나를 8단계로 검사하고, 정해야 할 질문과 답(AI 의 것·사람의 것)을 모아 판정한다 — 통과 · 주의 · 보류 · 거절.
 
-여기에는 순서와 판정만 있다. 계산은 ``*_checks``, 사람에게 묻는 글과 답의 효과는 ``*_questions`` 에 있고,
+여기에는 순서와 판정만 있다. 계산은 ``*_checks``, 묻는 글과 답의 효과는 ``*_questions`` 에 있고,
 기준은 그 파일들의 상수에 있다. 에이전트는 질문·주의를 더할 수는 있어도 기준을 낮출 수 없다.
 
 - 거절: 답을 바꿔도 분석할 수 없는 자료 (행 100 미만, 입력 열 0개, 쓸 수 있는 타깃 0개)
@@ -31,6 +31,7 @@ from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import (
     fill_down,
     read_numbers,
 )
+from pipelines.tabular_ml.diagnosis.column_names import using_meanings
 from pipelines.tabular_ml.diagnosis.column_questions import (
     ask_agent_doubt,
     ask_columns,
@@ -39,8 +40,10 @@ from pipelines.tabular_ml.diagnosis.column_questions import (
     note_same_columns,
 )
 from pipelines.tabular_ml.diagnosis.diagnosis_format import Diagnosis
-from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN, DiagnosisReport
+from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING, UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.meaning_questions import ask_meanings, meanings_in, pii_by_meaning
 from pipelines.tabular_ml.diagnosis.reading_notes import note_reading
+from pipelines.tabular_ml.diagnosis.reading_questions import ask_blank_words, ask_reading
 from pipelines.tabular_ml.diagnosis.row_unit_questions import ask_row_unit
 from pipelines.tabular_ml.diagnosis.table_questions import (
     ask_context,
@@ -72,7 +75,9 @@ def diagnose(
     info: dict[str, Any],
     *,
     answers: dict[str, Any] | None = None,
+    decided: dict[str, dict[str, Any]] | None = None,
     target: str | None = None,
+    suggested: str | None = None,
     pii: dict[str, str] | None = None,
     extra_questions: Iterable[dict[str, Any]] = (),
     extra_cautions: Iterable[dict[str, Any]] = (),
@@ -83,29 +88,78 @@ def diagnose(
     today: str = "",
     memo: dict[Any, dict[str, Any]] | None = None,
     what_if: bool = False,
+    unsure: Iterable[str] = (),
+    guesses: dict[str, str] | None = None,
+    ask_when: bool = False,
 ) -> Diagnosis:
     """표 하나를 8단계로 진단한다. 같은 입력이면 항상 같은 결과를 낸다(난수 고정).
 
-    extra_questions: 에이전트가 사람에게 묻기로 한 것 {"column", "doubt", "why"}. doubt 는 ``DOUBTS`` 의 키.
+    answers: 사람의 답. decided: AI 가 정한 답과 근거(``DiagnosisReport``) — 사람의 답이 먼저다.
+    target: 사람이 정한 예측할 열. suggested: 에이전트가 조사하고 고른 열(아무도 정하지 않았을 때 쓴다).
+    extra_questions: 에이전트가 조사하다 의심한 것 {"column", "doubt", "why"}. doubt 는 ``DOUBTS`` 의 키.
     understanding: 에이전트가 이해한 자료 설명. 사람이 맞는지 확인한다.
     doubt 가 wrong 이면 "values" 에 이상한 값들을 적을 수 있다 — 그 값만 빈 값으로 둘지 묻는다.
     today: 처음 진단한 날(연-월-일). 다시 진단할 때 같은 날을 주어야 결과가 같다.
     what_if: 답을 바꿔 보는 시험 진단(다시 그 안에서 답을 바꿔 보지 않는다).
     purpose: 사용자가 적은 분석 목적. analysis: 에이전트가 본 분석 종류(``OTHER_ANALYSIS`` 의 키 또는 predict).
+    unsure: 에이전트가 조사하고도 뜻을 모르겠다고 한 열. guesses: 에이전트가 짐작한 열의 뜻(질문에 함께 보인다).
+    ask_when: 조사까지 끝난 마지막 판정 — 나머지 열이 예측 시점에 이미 아는 값인지 꼭 확인받는다.
     """
-    r = DiagnosisReport(dict(answers or {}))
+    given = dict(answers or {})
+    meanings = meanings_in(given, df.columns)
+    with using_meanings(meanings):
+        return _diagnose(
+            df, info, answers=given, decided=decided, target=target, suggested=suggested, pii=pii,
+            extra_questions=list(extra_questions),
+            extra_cautions=extra_cautions, understanding=understanding, purpose=purpose, analysis=analysis,
+            agent_done=agent_done, today=today, memo=memo, what_if=what_if, unsure=list(unsure),
+            guesses=guesses or {}, ask_when=ask_when, meanings=meanings,
+        )  # fmt: skip
+
+
+def _diagnose(
+    df: pd.DataFrame,
+    info: dict[str, Any],
+    *,
+    answers: dict[str, Any],
+    decided: dict[str, dict[str, Any]] | None,
+    target: str | None,
+    suggested: str | None,
+    pii: dict[str, str] | None,
+    extra_questions: list[dict[str, Any]],
+    extra_cautions: Iterable[dict[str, Any]],
+    understanding: str,
+    purpose: str,
+    analysis: str,
+    agent_done: bool,
+    today: str,
+    memo: dict[Any, dict[str, Any]] | None,
+    what_if: bool,
+    unsure: list[str],
+    guesses: dict[str, str],
+    ask_when: bool,
+    meanings: dict[str, str],
+) -> Diagnosis:
+    """적어 준 뜻으로 이름을 읽으며 차례대로 진단한다."""
+    r = DiagnosisReport(answers, decided)
     given_pii = dict(pii or {})
     ask_table(r, info)
     if r.holds:  # 어느 표인지 정해지기 전에는 나머지를 봐도 소용이 없다
         return _waiting_for_table(r, df, info)
-    pii = ask_names(r, df, given_pii)
+    puzzles = [q["column"] for q in extra_questions if q.get("doubt") == "meaning"]
+    all_pii = pii_by_meaning(df, meanings, given_pii)
+    ask_meanings(r, df, given_pii, [*puzzles, *unsure], hide=all_pii)
+    pii = ask_names(r, df, all_pii)
+    ask_reading(r, info)
     note_reading(r, info)
-    ask_purpose(r, purpose, analysis, target_by_person=bool(target or r.answers.get("target")))
+    # 다른 분석이 필요한지 사람이 답했으면, 예측할 열을 함께 골랐어도 그 답을 듣는다
+    target_by_person = bool(target or answers.get("target")) and "purpose" not in answers
+    ask_purpose(r, purpose, analysis, target_by_person=target_by_person)
 
     t = WorkingTable(df, info)
     t.plan["today"] = today or date.today().isoformat()
-    wanted = r.answers.get("target") or target
-    extra_questions = list(extra_questions)
+    t.plan["meanings"] = meanings
+    wanted = r.answers.get("target") or target or suggested
     rows = _settle_rows(r, t, pii, wanted, extra_questions)
     plan, n = t.plan, len(t.work)
     basis = t.work if len(rows) == n else t.work.iloc[rows].reset_index(drop=True)
@@ -143,7 +197,9 @@ def diagnose(
     note_same_columns(r, t.work, t.columns, chosen)
     result = None
     if kind:
-        inputs, result = check_chosen_target(r, t.work, t.columns, chosen, kind, inputs, plan, memo, late)
+        inputs, result = check_chosen_target(
+            r, t.work, t.columns, chosen, kind, inputs, plan, memo, late, ask_when=ask_when, guesses=guesses
+        )
     if n >= MIN_ROWS:
         _note_size(r, n, len(inputs), regression=bool(result and result["type"] == "regression"))
 
@@ -157,8 +213,9 @@ def diagnose(
     if r.rejects and not what_if:
         if len(df) >= MIN_ROWS:  # 원래 행이 모자라면 무슨 답을 해도 살릴 수 없다
             retry = partial(
-                diagnose, df, info, target=target, pii=given_pii, extra_questions=extra_questions, purpose=purpose,
-                analysis=analysis, today=today, memo=memo, what_if=True,
+                diagnose, df, info, target=target, suggested=suggested, pii=given_pii,
+                extra_questions=extra_questions, purpose=purpose,
+                analysis=analysis, today=today, memo=memo, what_if=True, unsure=unsure, guesses=guesses,
             )  # fmt: skip
             _keep_answerable(r, lambda changed: retry(answers=changed), target_set=bool(wanted))
         _offer_other_table(r, info)
@@ -177,7 +234,7 @@ def diagnose(
         "findings": r.findings,
         "questions": r.questions,
         "pii": pii,
-        "answers": {q["id"]: q["answer"] for q in r.questions if q["answer"] is not None},
+        "answers": {q["id"]: q["answer"] for q in r.questions if q["by"] == "person"},
         "assumptions": r.assumptions,
         "plan": plan,
     }  # fmt: skip
@@ -191,7 +248,7 @@ def _settle_rows(
 ) -> np.ndarray:
     """②③④ 표를 정리하는 질문을 차례로 하고 답을 적용한다. 대상의 반복을 볼 행(몇 번째인지)을 돌려준다.
 
-    wanted: 사람이 정한 예측할 열. doubts: 에이전트가 만든 질문(이상한 값을 짚은 것은 여기서 묻는다).
+    wanted: 정해진 예측할 열(사람이나 AI 가). doubts: 에이전트가 만든 질문(이상한 값을 짚은 것은 여기서 묻는다).
     """
     ask_totals(r, t.table, t.info, t.plan)
     t.apply(clean_rows)
@@ -202,14 +259,15 @@ def _settle_rows(
 
     t.plan["date_order"] = date_orders(r)
     t.read()
-    ask_columns(r, [c for c in t.columns if c["name"] not in pii], t.plan)
+    ask_columns(r, [c for c in t.columns if c["name"] not in pii], t.plan, wanted)
     t.apply(read_numbers)
     t.read(only=t.plan["as_number"])
     ask_number_dates(r, t, pii)
     inputs = [c["name"] for c in t.columns if c["role"] == "input" and c["name"] not in pii]
     changed = ask_values(r, t, _likely_target(t, inputs, wanted), wanted, pii, doubts)
+    ask_blank_words(r, t.info, t.plan, _likely_target(t, inputs, wanted))
     t.apply(clean_values)
-    t.read(only=changed)
+    t.read(only=list(dict.fromkeys([*changed, *t.plan["missing_codes"]])))
     if pii:
         r.find(
             3, "pii", "info",
@@ -230,7 +288,7 @@ def _settle_rows(
 
 
 def _likely_target(t: WorkingTable, usable: list[str], wanted: str | None) -> str | None:
-    """예측할 열. 사람이 아직 정하지 않았으면 이름으로 짐작한다(맞힐 열이 없다고 했으면 None)."""
+    """예측할 열. 아직 정해지지 않았으면 이름으로 짐작한다(맞힐 열이 없다고 했으면 None)."""
     if wanted == NO_TARGET:
         return None
     return wanted if wanted in t.by_name else guess_target(t.columns, usable)
@@ -307,6 +365,11 @@ def _keep_answerable(r: DiagnosisReport, retry: Callable[[dict[str, Any]], Diagn
         return d["verdict"]["level"] != "reject" and not d["stopped_by_answer"]
 
     saving, reasons = _saving_questions(r, saved_by), list(r.rejects)
+    meant = [q for q in r.questions if q["kind"] == "text" and q["answer"] not in (None, UNKNOWN)]
+    if not saving and meant and saved_by({k: v for k, v in r.answers.items() if k not in {q["id"] for q in meant}}):
+        saving = meant  # 사람이 적은 뜻 때문에 막혔다 — 거절하지 않고 뜻을 고칠 수 있게 한다
+        reasons = [f"{x} 적어 주신 뜻({names_of(q['id'].partition(':')[2] for q in meant)})이 맞는지 확인해 주세요."
+                   for x in reasons]  # fmt: skip
     if not saving:
         return
     for f in r.findings:
@@ -326,10 +389,10 @@ def _keep_answerable(r: DiagnosisReport, retry: Callable[[dict[str, Any]], Diagn
 
 def _saving_questions(r: DiagnosisReport, saved_by: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
     """답을 바꾸면 거절을 면하는 질문."""
-    asked = [q for q in r.questions if q["id"] not in ("sheet", "understanding", "collection")]
+    asked = [q for q in r.questions if q["id"] not in ("sheet", "understanding", "collection") and q["kind"] != "text"]
     saving, tries = [], 0
     for at, q in enumerate(asked):
-        others = [[]] if q["kind"] == "multi" else [o["value"] for o in q["options"][:MANY_OPTIONS]]
+        others = [[NOTHING]] if q["kind"] == "multi" else [o["value"] for o in q["options"][:MANY_OPTIONS]]
         used = q["answer"] if q["answer"] is not None else q["default"]
         for value in others:
             if value in (used, UNKNOWN, NO_TARGET):
@@ -345,9 +408,14 @@ def _saving_questions(r: DiagnosisReport, saved_by: Callable[[dict[str, Any]], b
         if len(saving) == ASK_AT_ONCE:
             break
     answered = [q for q in asked if q["answer"] is not None and q["id"] != "target"]
-    if not saving and len(answered) > 1 and saved_by({k: v for k, v in r.answers.items() if k in ("sheet", "target")}):
+    if not saving and len(answered) > 1 and saved_by(_basics(r.answers)):
         return answered  # 여러 답이 함께 막고 있다
     return saving
+
+
+def _basics(answers: dict[str, Any]) -> dict[str, Any]:
+    """어느 표의 무엇을 맞힐지와 열의 뜻만 남긴 답."""
+    return {k: v for k, v in answers.items() if k in ("sheet", "target") or k.startswith("meaning:")}
 
 
 def _offer_other_table(r: DiagnosisReport, info: dict[str, Any]) -> None:

@@ -13,6 +13,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import re
 import zipfile
 from typing import Any
@@ -134,6 +135,36 @@ def _evenly_spaced(numbers: list[str]) -> bool:
     return len(vals) >= 3 and steps[0] != 0 and all(abs(s - steps[0]) <= 1e-9 * max(1.0, abs(steps[0])) for s in steps)
 
 
+_TOTAL_WORD = re.compile(r"(?i)^(?:합계|총계|소계|총합|합|계|전체|평균|(?:grand |sub)?total|sum|average|mean)$")
+
+
+def _unlike_the_rows_below(cells: list[list[str]], numeric: list[int]) -> str | None:
+    """첫 줄이 아래와 딴판인지. far(값은 0~1 인데 첫 줄만 400, 410) | even(첫 줄만 간격이나 차례가 고르다) | None."""
+    top, below = cells[0], cells[1:]
+    if len(below) < 5 or len(numeric) < 3 or any(_TOTAL_WORD.match(v) for v in top):
+        return None  # '합계'로 시작하는 줄은 제목이 아니라 합계 행이다
+    far = 0
+    for j in numeric:
+        values = [float(r[j].replace(",", "")) for r in below if _is_plain_number(r[j])]
+        if len(values) >= 5 and _is_plain_number(top[j]):
+            low, high, v = min(values), max(values), float(top[j].replace(",", ""))
+            far += max(low - v, v - high) > high - low
+    if far >= 0.8 * len(numeric) and len({top[j] for j in numeric}) == len(numeric):
+        return "far"
+    for enough, regular in ((4, _evenly_spaced), (6, _in_order)):
+        if len(numeric) >= enough and regular([top[j] for j in numeric]):
+            if not any(regular([r[j] for j in numeric]) for r in below):
+                return "even"
+    return None
+
+
+def _is_plain_number(text: str) -> bool:
+    try:
+        return math.isfinite(float(text.replace(",", "")))
+    except ValueError:
+        return False
+
+
 def _first_row_is_header(cells: list[list[str]], numeric: list[int], info: dict[str, Any] | None = None) -> bool:
     """첫 줄에 이미 숫자가 있을 때(연도가 제목인 표 등) 그 줄이 제목인지."""
     top = cells[0]
@@ -152,18 +183,31 @@ def _first_row_is_header(cells: list[list[str]], numeric: list[int], info: dict[
         # 숫자가 더 많고 그 글자가 '측정불가' 같은 말이면 제목이 아니라 자료다. 400,410,420 처럼 차례대로면 제목이다
         if len(named) >= len(numbers) or not any(STATUS_WORD.search(top[j]) for j in named) or _in_order(numbers):
             return True
-    if not named and len(numbers) >= 3:  # 분류 열의 첫 글자가 아래에 안 나오면 숫자 제목일 수 있다
-        clue = False
+    if (
+        not named and len(numbers) >= 3
+    ):  # 첫 줄이 아래와 딴판이거나, 분류 열의 첫 글자가 아래에 안 나오면 숫자 제목일 수 있다
+        unlike = None if _header_from_numbers(numbers) else _unlike_the_rows_below(cells, numeric)
+        clue = bool(unlike)
         for j in set(range(len(top))) - set(numeric):
             below = [r[j] for r in cells[1:]]
             clue = clue or (bool(top[j]) and top[j] not in below and len(set(below)) <= 0.5 * len(below))
-        if clue and _evenly_spaced(numbers):  # 400,410,420 처럼 간격이 일정하면 제목으로 본다
+        if (
+            unlike == "far" or clue and unlike != "even" and _evenly_spaced(numbers)
+        ):  # 400,410,420 처럼 고르면 제목으로 본다
             if info is not None:  # 짐작으로 정한 제목이다 — 사람이 확인하게 알린다
                 info["header_guess"] = " ".join(top)[:80]
             return True
         if clue and info is not None and _in_order(numbers) and not _header_from_numbers([top[j] for j in numeric]):
             info["header_maybe"] = " ".join(top)[:80]  # 자료로 읽지만 제목일 수도 있다 — 사람이 확인하게 알린다
-    return _header_from_numbers([top[j] for j in numeric])
+    header = _header_from_numbers([top[j] for j in numeric])
+    if (
+        header
+        and info is not None
+        and len(numeric) <= 6
+        and all(any(r[j] == top[j] for r in cells[1:]) for j in numeric)
+    ):
+        info["header_guess"] = " ".join(top)[:80]  # 1,2,3 이 아래에도 흔한 값이면 우연히 차례대로인 자료일 수 있다
+    return header
 
 
 def _find_header(rows: list[list[str]], width: int, info: dict[str, Any] | None = None) -> int | None:
@@ -819,6 +863,8 @@ def _convert_text(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]]:
         note["paren_negative"] = True
     if any("," in v for v, p in zip(vals, plain, strict=False) if p) and not note.get("decimal_comma"):
         note["thousands"] = True
+        if decimal_comma and all(_DECIMAL_COMMA.match(v) for v in vals if "," in v):
+            note["comma_unsure"] = True  # 쉼표 뒤가 모두 세 자리라 소수점인지 천 단위인지 알 수 없다
     nums = pd.to_numeric(
         pd.Series([c if p else None for c, p in zip(cleaned, plain, strict=False)], dtype=object), errors="coerce"
     )

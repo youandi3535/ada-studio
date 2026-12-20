@@ -15,6 +15,7 @@ import pandas as pd
 from ada.security.pii_masking import Masker
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import rows_for_diagnosis
 from pipelines.tabular_ml.diagnosis.column_checks import describe_columns, is_date, is_number
+from pipelines.tabular_ml.diagnosis.column_names import meaning_of
 from pipelines.tabular_ml.diagnosis.column_questions import DOUBTS
 from pipelines.tabular_ml.diagnosis.leak_checks import find_formula, value_groups
 from pipelines.tabular_ml.diagnosis.target_checks import check_target, column_score, target_type
@@ -35,7 +36,7 @@ TOOL_LABEL = {
     "check_leak": "정답이 새는지 확인",
     "test_formula": "계산식인지 확인",
     "search_past_cases": "과거 사례 찾기",
-    "ask_person": "사람에게 질문",
+    "note_doubt": "의심 기록",
     "add_caution": "주의 사항 기록",
 }
 
@@ -67,7 +68,6 @@ class DiagnosisTools:
         self.questions: list[dict[str, Any]] = []
         self.notes: list[dict[str, Any]] = []
         self.cited: list[str] = []
-        self.on_question: Callable[[], None] | None = None  # 질문을 올릴 때마다 부른다(화면에 바로 띄우기)
         self.looked: set[str] = set()  # 자료를 실제로 들여다본 도구 이름
 
     # ------------------------------------------------------------------
@@ -114,6 +114,8 @@ class DiagnosisTools:
                 continue
             item = {k: c[k] for k in ("name", "kind", "role", "missing", "n_unique", "stats") if c.get(k)}
             item["missing"] = c["missing"]
+            if meaning_of(name):
+                item["사람이 알려 준 뜻"] = meaning_of(name)
             item["issues"] = [i["text"] for i in c["issues"]]
             top = s.dropna().value_counts().head(8)
             if len(top) and (c["kind"] != "number" or c["n_unique"] <= 20):
@@ -271,7 +273,7 @@ class DiagnosisTools:
         return rows or "비슷한 과거 사례가 없습니다."
 
     # ------------------------------------------------------------------
-    def ask_person(self, column: str, doubt: str, why: str, values: list[Any] | None = None) -> str:
+    def note_doubt(self, column: str, doubt: str, why: str, values: list[Any] | None = None) -> str:
         column = self._col(column)
         if doubt not in DOUBTS:
             raise ValueError(f"doubt 는 다음 중 하나입니다: {DOUBTS}")
@@ -284,15 +286,13 @@ class DiagnosisTools:
                 f"'{column}' 에 그런 값이 없습니다: {values[:5]}. look_at_columns 로 실제 값을 확인하세요."
             )
         if column == self._target() and not there:
-            return "예측할 열은 묻지 않아도 됩니다. 무엇을 예측할지는 화면에서 사람이 따로 확인합니다."
+            return "예측할 열은 적지 않아도 됩니다. 무엇을 예측할지는 따로 정합니다."
         if any(q["column"] == column for q in self.questions):
-            return "이 열은 이미 물었습니다. 답은 조사가 끝난 뒤에 받으니, 기다리지 말고 다른 것을 확인하세요."
+            return "이 열은 이미 적었습니다. 어떻게 할지는 조사가 끝난 뒤에 정하니 다른 것을 확인하세요."
         if doubt != "late" and sum(q["doubt"] != "late" for q in self.questions) >= MAX_QUESTIONS:
-            return f"late 가 아닌 질문은 모두 합쳐 {MAX_QUESTIONS}개까지입니다. 이 질문은 올리지 않았습니다."
+            return f"late 가 아닌 의심은 모두 합쳐 {MAX_QUESTIONS}개까지입니다. 이 의심은 적지 않았습니다."
         self.questions.append({"column": column, "doubt": doubt, "why": str(why)[:240], "values": there})
-        if self.on_question:
-            self.on_question()
-        return "질문을 올렸습니다. 답은 조사가 끝난 뒤에 받습니다. 기다리지 말고 다른 것을 확인하거나 마치세요."
+        return "의심을 적었습니다. 어떻게 할지는 조사가 끝난 뒤에 정합니다. 다른 것을 확인하거나 마치세요."
 
     def add_caution(self, text: str, columns: list[str] | None = None) -> str:
         if len(self.notes) >= MAX_NOTES:
@@ -310,9 +310,6 @@ class DiagnosisTools:
                 return result
 
             return run
-
-        async def ask_person(**kwargs: Any) -> str:  # 질문을 화면에 띄우며 다시 판정하므로 따로 돌린다
-            return await asyncio.to_thread(self.ask_person, **kwargs)
 
         return [
             Tool("look_at_columns", "열의 값 분포·빈 값·품질 문제를 자세히 봅니다.", threaded(self.look_at_columns),
@@ -335,9 +332,9 @@ class DiagnosisTools:
             Tool("search_past_cases", "예전에 진단한 비슷한 자료에서 사람이 어떻게 정했는지 찾습니다.",
                  self.search_past_cases,
                  {"query": "찾을 내용(분야·열 구성·고민)"}),
-            Tool("ask_person",
-                 "계산으로 알 수 없는 것을 사람에게 묻습니다. 사람은 그 열을 쓸지 뺄지, 이상한 값만 비울지 고릅니다.",
-                 ask_person,
+            Tool("note_doubt",
+                 "의심스러운 열이나 값을 적어 둡니다. 조사가 끝나면 그 열을 쓸지 뺄지, 이상한 값만 비울지 정합니다.",
+                 self.note_doubt,
                  {"column": "관련된 열(예측할 열은 values 를 적을 때만)",
                   "doubt": " | ".join(f"{k}: {v}" for k, v in DOUBTS.items()),
                   "why": "그렇게 본 이유 한 문장",

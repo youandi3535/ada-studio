@@ -1,0 +1,216 @@
+"""이름만으로는 무슨 값인지 알 수 없는 열의 뜻을 사람에게 묻는다.
+
+뜻을 알면 '나이인데 300', '결과가 나온 뒤에 적는 값'처럼 숫자만 보아서는 모르는 것을 찾을 수 있다.
+모르면 비워 두면 된다 — 그때는 값만 보고 진단한다.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from typing import Any
+
+import pandas as pd
+
+from ada.security.pii_masking import mask_text, pii_kind
+from pipelines.tabular_ml.diagnosis.column_checks import is_date, is_number
+from pipelines.tabular_ml.diagnosis.column_names import clean_meaning, find_nameless, plain_meaning, said
+from pipelines.tabular_ml.diagnosis.diagnosis_report import NAMES, UNKNOWN, DiagnosisReport, names_of
+
+MANY_NAMELESS = 30  # 이보다 많으면 하나씩 적게 하지 않고, 이름을 고쳐 올릴지 한 번만 묻는다
+MAX_UNSURE = 12  # AI 가 뜻을 모르겠다고 한 열은 이만큼까지만 묻는다
+_PREFIX = "meaning:"
+_WHO = (  # 그 자체로 사람을 가리키는 말
+    r"고객|환자|회원|직원|사원|학생|교사|보호자|의사|설계사|판매원|기사|예금주|선수|강사|승객|사람|본인|소유주|주인|저자|배우|감독"
+    r"|매니저|지점장|점장|팀장|부장|회장|변호사|회계사|세무사|약사|상담원|은행원|대리인|개인|성도|주민|손님|임차인|임대인|선생|사장|부모|아이|자녀|아버지|어머니|간호사|교수|원장|점주|후보|조사원|친구|세대주|가족"
+    r"|(?:담당|신청|작성|대표|계약|수령|수취|예약|상담|사용|이용|구매|운전|피보험|가입|참가|응답|근로|책임|관리|보호|배우)[자인]"
+)
+_WHO_EN = (
+    r"customer|client|member|patient|employee|person|people|student|teacher|user|guest|owner|contact|doctor|nurse|driver"
+    r"|passenger|player|author|manager|agent|buyer|seller|parent|child|staff|worker"
+)
+_WHAT = (  # 이름이 있어도 사람이 아닌 것
+    r"상품|제품|품목|물건|회사|고객사|거래처|업체|기업|기관|단체|학교|학과|부서|지점|매장|가게|점포|브랜드|모델|설비|장비|기계|기기"
+    r"|부품|재료|파일|도시|지역|국가|나라|건물|과목|강의|질병|질환|약품|품종|동물|식물|호텔|영화|노래|게임|프로젝트|서비스|사이트"
+    r"|서버|변수|항목|은행|병원|카드|보험|메뉴|음식|차종|요금제|등급|행사|팀|공정|라인|색상|상태|종목|종류|직업|직무|직급|노선|단계|유형|(?:^|\s)(?:역|병|약|색|책|열|품|곡|지|과)"
+)
+_WHAT_EN = (
+    r"product|item|goods|company|firm|brand|city|country|region|state|file|model|store|shop|school|department|team|project"
+    r"|service|site|server|machine|device|part|drug|disease|species|colou?r|hotel|movie|book|song|game|variable|column|bank"
+    r"|hospital|street|building|station|menu|food|car"
+)
+_NAME = r"(?:이름|성명|성함|명(?:$|\s))"
+_PERSON_NAME = re.compile(  # '이름' 바로 앞의 말이 사람이다. 사이에 다른 말이 끼면(고객 등급 이름) 확실하지 않다
+    rf"(?i)(?:{_WHO})(?:님|들)?(?:의)?\s*{_NAME}|\b(?:{_WHO_EN})(?:'?s)?\s?(?:(?:full|first|last)\s)?names?\b"
+    rf"|\bnames? of (?:the |a |an |all )?(?:{_WHO_EN})s?\b|^성명|^성함|실명|이름과 ?성|성과 ?이름|surname"
+    r"|\b(?:full|first|last|family|given|maiden) ?names?\b"
+)
+_THING_NAME = re.compile(
+    rf"(?i)(?:{_WHAT})(?:의)?\s*{_NAME}|\b(?:{_WHAT_EN})s?(?:'s)? ?names?\b"
+    rf"|\bnames? of (?:the |a |an |all )?(?:{_WHAT_EN})s?\b"
+)
+_ANY_NAME = re.compile(
+    r"(?i)이름(?! ?길이)|성명|성함|닉네임|별명|^성$|\b(?:nick)?names?\b"
+    r"|[가-힣]{2}(?<![설투증발생수조문분])명(?:$|\s)"
+)
+_LIKE_A_NAME = re.compile(r"^(?:[가-힣]{2,4}|[A-Z][a-z'.\-]*(?: [A-Z][a-z'.\-]*){0,3})$")
+_ENDS_WITH_PERSON = re.compile(rf"(?i)(?:{_WHO})(?:님)?$|\b(?:{_WHO_EN})s?$|\bin charge$|누구|누군지")
+
+_STREET = re.compile(  # 12 Baker Street · 7 Elm Rd, Leeds · Hauptstraße 5
+    r"(?i)^\s*\d+\w?[\s,].*\b(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd|court|ct|place|pl|square|sq"
+    r"|way|highway|hwy|terrace|parkway|pkwy|broadway|rue)\b|(?:stra(?:ss|ß)e|str\.|weg|platz)\s*\d+"
+    r"|^\s*(?:calle|via|rua|avenida|rue)\s.+\d"
+)
+_GIVEN_NAMES = frozenset(  # 여러 나라에서 흔한 이름. 사람 이름이 적힌 열이면 값 열에 셋은 여기에 든다
+    (
+        "james john robert michael william david richard joseph thomas charles christopher daniel matthew "
+        "anthony mark donald steven paul andrew joshua kenneth kevin brian george edward ronald timothy jason "
+        "jeffrey ryan jacob gary nicholas eric jonathan stephen larry justin scott brandon benjamin samuel "
+        "gregory frank alexander raymond patrick jack dennis jerry tyler aaron jose henry adam peter nathan "
+        "arthur harry fred albert walter oliver leo lucas noah liam ethan simon martin hans karl carl luis "
+        "juan carlos miguel pedro antonio marco mario giovanni pierre jean ivan ahmed mohammed muhammad ali "
+        "omar raj amit wei tom tim ben sam joe bob jim mike dave steve chris nick alex mary patricia jennifer "
+        "linda elizabeth barbara susan jessica sarah karen lisa nancy betty margaret sandra ashley kimberly "
+        "emily donna michelle carol amanda melissa deborah stephanie rebecca laura helen sharon cynthia "
+        "kathleen amy angela shirley anna ruth brenda pamela nicole katherine samantha christine emma "
+        "catherine virginia rachel janet maria heather diane julie joyce victoria kelly christina joan evelyn "
+        "lauren judith olivia martha cheryl megan andrea hannah jacqueline ann jane alice julia sophia sofia "
+        "isabella mia lena eva nina elena carmen ana lucia fatima priya mei kate sue annie ellen clara edith "
+        "bertha agnes"
+    ).split()
+)
+
+
+def meanings_in(answers: dict[str, Any], columns: Iterable[str]) -> dict[str, str]:
+    """{열: 사람이 적은 뜻}. 다듬은 글만 담는다."""
+    texts = {c: clean_meaning(answers.get(f"{_PREFIX}{c}")) for c in map(str, columns) if f"{_PREFIX}{c}" in answers}
+    return {c: text for c, text in texts.items() if text}
+
+
+def ask_meanings(
+    r: DiagnosisReport, df: pd.DataFrame, pii: dict[str, str], unsure: Iterable[str], hide: Iterable[str] = ()
+) -> None:
+    """이름이 뜻을 말해 주지 않는 열과, AI 가 조사하고도 뜻을 모르겠다고 한 열을 묻는다.
+
+    hide: 사람이 적은 뜻으로 개인정보임을 알게 된 열 — 값을 보기로 보이지 않는다.
+    """
+    names = [str(c) for c in df.columns]
+    worth = {c for c in names if c not in pii and _worth_asking(df[c])}
+    nameless = [c for c in find_nameless(names) if c in worth]
+    answered = [c for c in names if f"{_PREFIX}{c}" in r.answers and c in worth]
+    known = {*nameless, *answered}  # 이름을 모른다고 한 열을 AI 가 또 묻지 않는다
+    if len(nameless) > MANY_NAMELESS:
+        _ask_many(r, nameless)
+        nameless = []
+    room = MAX_UNSURE - len([c for c in answered if c not in nameless])  # 답할 때마다 새로 12개씩 나오지 않게 한다
+    puzzled = [c for c in dict.fromkeys(unsure) if c in worth and c not in known][: max(0, room)]
+    hidden = set(hide)
+    for c in dict.fromkeys([*nameless, *answered, *puzzled]):
+        why = "AI 도 조사해서 뜻을 알아내지 못한 열입니다. " if c in puzzled else ""
+        r.ask(
+            f"{_PREFIX}{c}", f"'{c}' 은(는) 무엇을 적은 열인가요?",
+            "뜻을 알면 있을 수 없는 값이나 나중에 적는 값을 찾아낼 수 있습니다. 모르면 비워 두세요.", [],
+            blocking=True, kind="text", unknown_ok="", phase=NAMES, group="meaning", column=c,
+            reason=f"{why}{'개인정보라 값을 보이지 않습니다.' if c in hidden else _looks(df[c])}",
+        )  # fmt: skip
+    left = [q["column"] for q in r.questions if q["group"] == "meaning" and q["answer"] == UNKNOWN]
+    if left:
+        r.assumptions.append(f"뜻을 모르는 열({names_of(left)})은 이름으로 짐작하지 않고 값만 보고 진단했습니다.")
+
+
+def names_what(name: str) -> str | None:
+    """사람이 적은 뜻(없으면 열 이름)이 무엇의 이름이라고 말하는지. 값의 모양은 보지 않는다.
+
+    person(고객 이름) | thing(상품 이름) | unclear(그냥 '이름', '고객 등급 이름', '담당자') | None(이름이 아니다).
+    """
+    text = plain_meaning(said(name)).replace("_", " ")
+    person, thing = _PERSON_NAME.search(text), _THING_NAME.search(text)
+    if person or thing:
+        return "unclear" if person and thing else "person" if person else "thing"
+    return "unclear" if _ANY_NAME.search(text) or _ENDS_WITH_PERSON.search(text) else None
+
+
+def pii_by_meaning(df: pd.DataFrame, meanings: dict[str, str], pii: dict[str, str]) -> dict[str, str]:
+    """사람이 적은 뜻('고객 이름')이나 열 이름('담당자')으로 알게 된 개인정보 열도 더한다. 찾은 것은 빼지 않는다."""
+    out = dict(pii)
+    for c in map(str, df.columns):
+        if c in out or is_number(df[c]) and c not in meanings or is_date(df[c]):
+            continue
+        values = df[c].dropna().head(20_000).unique()[:500]
+        kind, text = None, meanings.get(c)
+        if text:
+            joined = re.sub(r"\s+", "", text)  # '핸드폰 번호' → 핸드폰번호
+            kind = pii_kind(text, values) or pii_kind(joined, values)
+        # 사람이 적은 뜻이면 값의 모양을 보지 않고, 열 이름뿐이면 값도 이름처럼 생겼을 때만 의심한다
+        if not kind and not is_number(df[c]) and _may_be_names(c, values, by_person=bool(text)):
+            kind = "이름"
+        if kind:
+            out[c] = kind
+    return out
+
+
+def _may_be_names(column: str, values: Iterable[Any], *, by_person: bool) -> bool:
+    what = names_what(column)
+    if what not in ("person", "unclear"):
+        return False
+    text = [str(v).strip() for v in values]
+    if by_person and (what == "person" or _ANY_NAME.search(said(column).replace("_", " "))):
+        return True  # 이름이라고 적었으면 값의 모양을 보지 않는다
+    if len(text) <= 2 or sum(bool(re.search(r"\d", v)) for v in text) >= 0.5 * len(text):
+        return False  # '학생: 예/아니오'
+    return by_person or sum(bool(_LIKE_A_NAME.match(v)) for v in text) >= 0.6 * len(text)
+
+
+def looks_personal(column: str, kind: str, values: Iterable[Any]) -> bool:
+    """로마자로 적은 사람 이름이나 집 주소인지. 한글은 값의 모양으로 따로 가린다(``pii_kind``).
+
+    흔한 이름(John Smith)이 많거나, 제목이 사람을 가리키고(담당자) 값도 이름처럼 생겼으면(Kevin) 사람 이름이다.
+    """
+    text = [str(v).strip() for v in values]
+    if not text:
+        return False
+    if kind == "주소":
+        return sum(bool(_STREET.search(v)) for v in text) >= 0.5 * len(text)
+    if sum(not _GIVEN_NAMES.isdisjoint(re.findall(r"[a-z]+", v.lower())[:3]) for v in text) >= 0.3 * len(text):
+        return True
+    titled = _ENDS_WITH_PERSON.search(plain_meaning(said(column)).replace("_", " "))
+    return bool(titled) and sum(v.isascii() and bool(_LIKE_A_NAME.match(v)) for v in text) >= 0.6 * len(text)
+
+
+def _ask_many(r: DiagnosisReport, nameless: list[str]) -> None:
+    answer = r.ask(
+        "nameless", f"열 {len(nameless)}개의 이름만으로는 무슨 값인지 알 수 없습니다. 어떻게 할까요?",
+        f"{names_of(nameless)} 처럼 이름이 뜻을 말해 주지 않습니다. 이름에 뜻이 있으면 있을 수 없는 값이나 "
+        "나중에 적는 값을 찾아낼 수 있습니다.",
+        [("keep", "이름의 뜻을 모릅니다 — 값만 보고 진단합니다"),
+         ("fix", "뜻을 압니다 — 열 이름을 고쳐 다시 올리겠습니다")],
+        blocking=True, phase=NAMES,
+    )  # fmt: skip
+    if answer == "fix":
+        r.stop("열 이름을 무슨 값인지 알 수 있게 고쳐 다시 올려 주세요.")
+    elif answer == "keep":
+        r.assumptions.append(f"이름에 뜻이 없는 열 {len(nameless)}개는 값만 보고 진단했습니다.")
+
+
+def _worth_asking(s: pd.Series) -> bool:
+    """값이 두 가지 이상이고, 그저 0·1·2 … 로 센 행 번호가 아닌 열."""
+    values = s.dropna()
+    if values.nunique() < 2:
+        return False
+    return not (is_number(s) and len(values) == len(s) and (s.astype(float).diff().dropna() == 1).all())
+
+
+def _looks(s: pd.Series) -> str:
+    """무슨 값인지 떠올리게 할 보기. 개인정보가 섞여 있으면 가린다."""
+    values = s.dropna()
+    kinds = int(values.nunique())
+    examples = ", ".join(mask_text(_text(v))[:24] for v in values.drop_duplicates().head(4))
+    if is_number(s) and kinds > 4:
+        return f"숫자 {_text(values.min())} ~ {_text(values.max())} · 예: {examples}"
+    return f"{'날짜' if is_date(s) else '숫자' if is_number(s) else '글자'} {kinds:,}가지 · 예: {examples}"
+
+
+def _text(v: Any) -> str:
+    if isinstance(v, pd.Timestamp):
+        return v.strftime("%Y-%m-%d")
+    return f"{v:.6g}" if isinstance(v, float) else str(v)

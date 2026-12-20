@@ -8,6 +8,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from pipelines.tabular_ml.diagnosis.column_names import named_like
+
 ID_NAME = re.compile(
     r"(?i:(?:^|[_\s-])(?:id|no|key|uuid|code|idx|index)$|번호$|아이디$|순번$|코드$)|[a-z](?:Id|ID|No|Key|Code)$"
 )
@@ -103,10 +105,10 @@ def _is_identifier(s: pd.Series, name: str) -> bool:
     if is_number(s):
         if has_decimals(s):
             return False  # 소수가 있으면 측정값이다
-        if ID_NAME.search(name):
+        if named_like(ID_NAME, name):
             return True
         return bool(values.max() - values.min() + 1 <= 1.2 * len(values))  # 연번(빠진 번호 약 17%까지)
-    if ID_NAME.search(name):
+    if named_like(ID_NAME, name):
         return True
     text = values.astype(str)
     return bool(text.str.len().std() < 3 and text.str.contains(" ").mean() <= 0.3)

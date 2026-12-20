@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, has_decimals, is_date, is_number
+from pipelines.tabular_ml.diagnosis.column_names import named_like
 
 _YEAR_NAME = re.compile(
     r"(?i)^(?:기준|회계|조사|관측|측정)?[_\s]?(?:연도|년도|년|해|year|yr|yyyy)$|(?:_|\s)(?:year|연도|년도)$"
@@ -41,10 +42,10 @@ def _time_columns(
             out.append(([name], _days(s)))
         elif is_number(s) and not has_decimals(s):
             low, high = s.min(), s.max()
-            if _YEAR_NAME.search(name) and 1900 <= low and high <= 2100:
+            if named_like(_YEAR_NAME, name) and 1900 <= low and high <= 2100:
                 years.append(name)
             else:
-                size = next((k for k, p in _PART_NAME.items() if p.search(name) and 0 <= low and high <= k), None)
+                size = next((k for k, p in _PART_NAME.items() if named_like(p, name) and 0 <= low and high <= k), None)
                 if size:
                     parts[size] = name
                 if size == 24:
@@ -111,7 +112,7 @@ def find_time_rows(df: pd.DataFrame, columns: list[dict[str, Any]], target: str 
             if c["role"] == "input" and c["name"] not in (target, *names) and 2 <= c["n_unique"] <= n / 3
             and not c["missing"] and (c["kind"] == "category" or not has_decimals(df[c["name"]]))
         ]  # fmt: skip
-        keys.sort(key=lambda c: (not ENTITY_NAME.search(c["name"]), c["kind"] != "category", -c["n_unique"]))
+        keys.sort(key=lambda c: (not named_like(ENTITY_NAME, c["name"]), c["kind"] != "category", -c["n_unique"]))
         singles = [[c["name"]] for c in keys[:15]]
         pairs = [[a["name"], b["name"]] for a, b in combinations([c for c in keys if c["kind"] == "category"][:6], 2)]
         for owner in ([], *singles, *pairs):
@@ -133,7 +134,9 @@ def find_same_moment(
     """
     n = len(df)
     times = _time_columns(df, columns, target)
-    times += [([c["name"]], df[c["name"]]) for c in columns if _VISIT_NAME.search(c["name"]) and c["kind"] == "number"]
+    times += [
+        ([c["name"]], df[c["name"]]) for c in columns if named_like(_VISIT_NAME, c["name"]) and c["kind"] == "number"
+    ]
     likely = [
         c["name"] for c in columns
         if c["role"] == "input" and c["name"] != target and 2 <= c["n_unique"] <= n / 3

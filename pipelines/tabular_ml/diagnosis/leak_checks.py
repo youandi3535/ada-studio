@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import is_date, is_number
+from pipelines.tabular_ml.diagnosis.column_names import named_like, said
 
 COPY = 0.95  # 열 하나로 맞힌 정도(0=찍기, 1=완벽). 이 이상이면 정답을 옮겨 적은 것으로 의심한다
 STRONG = 0.80  # 혼자서 많이 맞히는 열 — 원래 중요한 열일 수도 있어 가볍게 묻는다
@@ -97,17 +98,18 @@ def decides_by_kind(x: pd.Series) -> bool:
 
 def sounds_late(name: str) -> bool:
     """이름이 '결과가 나온 뒤에 적는 값'처럼 들리는지."""
-    words = re.findall(r"[a-z]+", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).lower())
-    return bool(_LATE_NAME.search(name) or _LATE_WORD & set(words)) and not _EARLY_NAME.search(name)
+    words = re.findall(r"[a-z]+", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", said(name)).lower())
+    return bool(named_like(_LATE_NAME, name) or _LATE_WORD & set(words)) and not named_like(_EARLY_NAME, name)
 
 
 def sibling_result(name: str, target: str) -> bool:
     """'불량A_여부' 와 '불량B_여부' 처럼 정답과 함께 나오는 다른 결과로 보이는지."""
-    if name == target or not (_RESULT_NAME.search(name) and _RESULT_NAME.search(target)):
+    if name == target or not (named_like(_RESULT_NAME, name) and named_like(_RESULT_NAME, target)):
         return False
-    start = len(os.path.commonprefix([name, target]))
-    end = len(os.path.commonprefix([name[start:][::-1], target[start:][::-1]]))
-    return start + end >= 0.6 * max(len(name), len(target))
+    a, b = said(name), said(target)
+    start = len(os.path.commonprefix([a, b]))
+    end = len(os.path.commonprefix([a[start:][::-1], b[start:][::-1]]))
+    return start + end >= 0.6 * max(len(a), len(b))
 
 
 def suspect(name: str, target: str, score: float, value: str | None) -> dict[str, Any] | None:

@@ -53,29 +53,29 @@ def test_check_leak_separates_the_zeros(kit):
 
 
 def test_question_about_the_target_is_turned_away(kit):
-    assert "묻지 않아도" in kit.ask_person("churn", "meaning", "뜻")
+    assert "적지 않아도" in kit.note_doubt("churn", "meaning", "뜻")
     assert kit.questions == []
 
 
 def test_late_columns_are_never_cut_by_the_question_limit(kit):
     for c in ("tenure", "city", "joined"):
-        kit.ask_person(c, "wrong", "이상")
-    assert "기다리지 말고" in kit.ask_person("fee", "late", "해지 뒤의 값")
+        kit.note_doubt(c, "wrong", "이상")
+    assert "의심을 적었습니다" in kit.note_doubt("fee", "late", "해지 뒤의 값")
     assert [q["doubt"] for q in kit.questions] == ["wrong"] * 3 + ["late"]
     with pytest.raises(ValueError, match="late"):
-        kit.ask_person("fee", "이상함", "x")
+        kit.note_doubt("fee", "이상함", "x")
 
 
 def test_odd_values_are_passed_on_only_when_they_exist(kit):
     with pytest.raises(ValueError, match="그런 값이 없습니다"):
-        kit.ask_person("tenure", "wrong", "있을 수 없는 값", values=[12345])
-    kit.ask_person("tenure", "wrong", "이상한 값", values=["40", 12345])
+        kit.note_doubt("tenure", "wrong", "있을 수 없는 값", values=[12345])
+    kit.note_doubt("tenure", "wrong", "이상한 값", values=["40", 12345])
     assert kit.questions[-1]["values"] == [40.0]
-    kit.ask_person("city", "meaning", "무슨 뜻인지 모름", values=["서울"])
+    kit.note_doubt("city", "meaning", "무슨 뜻인지 모름", values=["서울"])
     assert kit.questions[-1]["values"] == []  # 값을 짚는 것은 '이상한 값'일 때만 뜻이 있다
 
 
 def test_target_can_be_asked_only_about_odd_values(kit):
-    assert "묻지 않아도" in kit.ask_person("churn", "wrong", "이상함")
-    kit.ask_person("churn", "wrong", "이상한 값", values=[1])
+    assert "적지 않아도" in kit.note_doubt("churn", "wrong", "이상함")
+    kit.note_doubt("churn", "wrong", "이상한 값", values=[1])
     assert kit.questions[-1]["column"] == "churn"

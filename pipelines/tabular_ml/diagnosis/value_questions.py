@@ -1,7 +1,7 @@
-"""이상한 값에 대해 묻는 것 — 찾기는 넓게, 바꾸기는 사람이.
+"""이상한 값에 대해 묻는 것 — 찾기는 넓게, 바꾸기는 물어본 뒤에.
 
 묻지 않고 바꾸는 것은 무한대뿐이다. 물리적으로 있을 수 없는 값은 빈 값으로 두되 되돌릴 수 있게 알리고,
-나머지는 사람이 고르기 전까지 원래 값을 그대로 둔다. 예측할 열이면 정답이 달라지므로 언제나 답을 받는다.
+나머지는 답이 정해지기 전까지 원래 값을 그대로 둔다. 예측할 열이면 정답이 달라지므로 언제나 답을 받는다.
 여기서 하는 검사는 모두 값을 정리하기 **전** 표에서 한다. 정리한 뒤에 보면 답한 질문이 사라져 다시 묻게 된다.
 """
 
@@ -16,7 +16,13 @@ import pandas as pd
 from pipelines.tabular_ml.diagnosis import value_checks as checks
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_values
 from pipelines.tabular_ml.diagnosis.column_checks import is_date, is_number
-from pipelines.tabular_ml.diagnosis.date_checks import find_number_dates, find_odd_dates, find_reversed_dates
+from pipelines.tabular_ml.diagnosis.column_names import shown as shown_name
+from pipelines.tabular_ml.diagnosis.date_checks import (
+    find_number_dates,
+    find_odd_dates,
+    find_reversed_dates,
+    may_be_number_dates,
+)
 from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN, DiagnosisReport, names_of
 from pipelines.tabular_ml.diagnosis.working_table import WorkingTable
 
@@ -26,17 +32,23 @@ REAL = ("real", "실제 값입니다 — 그대로 둡니다")
 
 def ask_number_dates(r: DiagnosisReport, t: WorkingTable, pii: Iterable[str]) -> None:
     """1700000000 · 45000 처럼 숫자로 적은 날짜를 날짜로 읽는다."""
-    found = {}
+    found, sure = {}, set()
     for c in t.columns:
         if c["kind"] == "number" and c["role"] in ("input", "id") and c["name"] not in pii:
-            unit = find_number_dates(t.count(c["name"]), c["name"])
+            counted = t.count(c["name"])
+            unit = find_number_dates(counted, c["name"])
+            if unit:
+                sure.add(c["name"])
+            unit = unit or may_be_number_dates(counted)
             if unit:
                 found[c["name"]] = unit
     for name, unit in found.items():
         how = "1900년부터 센 날수(엑셀 날짜)" if unit == "excel" else "1970년부터 센 시간(유닉스 시각)"
         answer = r.ask(
             f"datenumber:{name}", f"'{name}' 을(를) 날짜로 읽을까요?", f"값이 {how}로 보입니다.",
-            [("date", "네, 날짜입니다"), ("number", "아니요, 숫자입니다")], blocking=False, default="date",
+            [("date", "네, 날짜입니다"), ("number", "아니요, 숫자입니다 (금액·번호 등)"),
+             *([] if name in sure else [(UNKNOWN, "모름")])],
+            blocking=name not in sure, unknown_ok="숫자로 보고 진행합니다.", default="date" if name in sure else None,
         )  # fmt: skip
         if answer == "date":
             t.plan["date_order"][name] = unit
@@ -55,11 +67,21 @@ def ask_values(
 ) -> list[str]:
     """이상한 값을 묻고 답의 효과를 plan 에 적는다. 값이 바뀌는 열을 돌려준다.
 
-    aim: 예측할 열(짐작일 수 있다). wanted: 사람이 정한 예측할 열.
+    aim: 예측할 열(짐작일 수 있다). wanted: 정해진 예측할 열(사람이나 AI 가).
     """
     t.plan.update(missing_codes={}, unit_scale={}, valid_range={}, target_unknown={})
+    t.plan["odd_dates"] = {"future": [], "reversed": []}
     if aim and aim == wanted and t.table[aim].isna().any():  # 원래 빈칸은 '아니오'나 0 일 수 있다
         t.plan["target_unknown"] = {"column": aim, "codes": [], "range": None}
+    words = ((t.info.get("columns") or {}).get(aim) or {}).get("maybe_missing") if aim else None
+    for word, times in (words or {}).items():  # 정답에 적힌 '모름' 은 한 종류가 아니라 모르는 값일 수 있다
+        answer = _ask_code(
+            r, aim, word, [("missing", "모르는 값입니다 — 그 행은 학습에서 뺍니다"),
+                           ("real", "뜻이 있는 종류입니다 — 그대로 맞힙니다")],
+            keep_unknown=True, what="모르는 값", reason=f"'{word}' 이(가) {times:,}건", for_target=True,
+        )  # fmt: skip
+        if answer == "missing":
+            _blank(t, aim, [word])
     open_columns = [c for c in t.columns if c["name"] not in pii]
     mixed: dict[str, dict[str, Any]] = {}
     rest: dict[str, checks.Counted] = {}
@@ -77,26 +99,31 @@ def ask_values(
             mixed[name] = unit
     others = [c["name"] for c in open_columns if c["role"] == "input" and c["name"] not in mixed]
     for name, unit in mixed.items():
-        if not _two_kinds(t.work, name, unit["cut"], others):
-            _ask_unit(r, t, name, unit, aim)
+        # 다른 열도 똑같이 두 무리로 갈리면 원래 다른 두 종류일 때가 많다 — 그래도 마지막 확인에는 보인다
+        other_kinds = _two_kinds(t.work, name, unit["cut"], others)
+        _ask_unit(r, t, name, unit, aim, likely=not other_kinds)
+        if not other_kinds or name in t.plan["unit_scale"]:
             if name in t.plan["unit_scale"]:
                 tidy = clean_values(t.table[[name]], t.info, t.plan)[name]
                 rest[name] = checks.count_values(tidy).without(t.plan["target_unknown"].get("codes") or [])
             else:  # 다른 단위로 적은 값을 '있을 수 없는 값'으로 또 묻지 않는다
                 del rest[name]
-    limits = {name: _ask_range(r, t, name, counted, aim) for name, counted in rest.items()}
+    by_meaning = {
+        q["column"]: (float(q["low"]), float(q["high"]))
+        for q in doubts
+        if q.get("doubt") == "range" and None not in (q.get("low"), q.get("high"))
+    }
+    limits = {name: _ask_range(r, t, name, counted, aim, by_meaning.get(name)) for name, counted in rest.items()}
     for first, then, count in find_reversed_dates(t.work, [c["name"] for c in open_columns if c["role"] == "date"]):
-        r.find(
-            5, "dates_reversed", "caution", f"'{then}' 이(가) '{first}' 보다 빠른 행이 {count:,}개 있습니다.",
-            "날짜를 잘못 적은 행인지 확인해 주세요.", [first, then],
-        )  # fmt: skip
+        _ask_reversed(r, t, first, then, count, aim)
     for q in doubts:
         _ask_agent_values(r, t, q, aim, pii, limits.get(q.get("column")))
     infinite = [c["name"] for c in t.columns if any(i["code"] == "infinite" for i in c["issues"])]
     if infinite:
         r.find(5, "infinite", "caution", f"무한대 값을 빈 값으로 바꿨습니다: {names_of(infinite)}", columns=infinite)
-    plan = t.plan
-    return list(dict.fromkeys([*plan["missing_codes"], *plan["unit_scale"], *plan["valid_range"], *infinite]))
+    plan, odd = t.plan, t.plan["odd_dates"]
+    dates = [*odd["future"], *(c for pair in odd["reversed"] for c in pair)]
+    return list(dict.fromkeys([*plan["missing_codes"], *plan["unit_scale"], *plan["valid_range"], *infinite, *dates]))
 
 
 # ---------------------------------------------------------------------------
@@ -122,7 +149,7 @@ def _ask_codes(r: DiagnosisReport, t: WorkingTable, name: str, counted: checks.C
         sure = zero == "sure" or not is_zero
         amount = f"{_text(v)} 이(가) {times:,}건({times / counted.total:.1%})"
         answer = _ask_code(
-            r, name, _text(v), options, blocking=sure or name == aim,
+            r, name, _text(v), options,
             keep_unknown=maybe_cap or not sure or times > 0.05 * counted.total,
             what="재지 않음" if is_zero else "무응답",
             reason=f"{amount} · 나머지는 {rest.values[0]:g}~{rest.values[-1]:g}",
@@ -139,22 +166,21 @@ def _ask_code(
     shown: str,
     options: list[tuple[str, str]],
     *,
-    blocking: bool,
     keep_unknown: bool,
     what: str,
     reason: str,
     for_target: bool,
 ) -> str | None:
     """표시 하나를 묻는다. missing | real | cap | None(아직 답하지 않음)."""
+    label = shown_name(name)
     why = f"{reason}. {what}인데 값으로 쓰면 평균과 관계가 틀어집니다."
     if for_target:
         why += f" 예측할 열이라, {what}이면 그 행은 학습에서 뺍니다."
     answer = r.ask(
         f"code:{name}={shown}", f"'{name}' 의 {shown} 은(는) 실제 값인가요, '{what}' 표시인가요?", why,
-        [*options, (UNKNOWN, "모름")], blocking=blocking, default=None if blocking else "real",
+        [*options, (UNKNOWN, "모름")], blocking=True,
         unknown_ok="실제 값으로 보고 그대로 둡니다." if keep_unknown else "빈 값으로 보고 진행합니다.",
-        assumed="" if blocking else f"'{name}' 의 {shown} 은(는) 실제 값으로 보았습니다.",
-        group="code", column=f"{name} = {shown}", reason=reason, by_target=for_target,
+        group="code", column=f"{label} = {shown}", reason=reason, by_target=for_target,
     )  # fmt: skip
     return ("real" if keep_unknown else "missing") if answer == UNKNOWN else answer
 
@@ -172,7 +198,7 @@ def _ask_dates(r: DiagnosisReport, t: WorkingTable, name: str, aim: str | None) 
     for day, times in odd["codes"].items():
         answer = _ask_code(
             r, name, day, [("missing", "무응답·재지 않음·해당 없음 표시입니다"), ("real", "실제 값입니다")],
-            blocking=True, keep_unknown=False, what="무응답", reason=f"{day} 이(가) {times:,}건 · 나머지 날짜와 멉니다",
+            keep_unknown=False, what="무응답", reason=f"{day} 이(가) {times:,}건 · 나머지 날짜와 멉니다",
             for_target=name == aim,
         )  # fmt: skip
         if answer == "missing":
@@ -182,19 +208,124 @@ def _ask_dates(r: DiagnosisReport, t: WorkingTable, name: str, aim: str | None) 
             5, "future_date", "caution", f"'{name}' 에 아직 오지 않은 날짜가 {odd['future']:,}건 있습니다.",
             "날짜를 잘못 적은 행인지 확인해 주세요.", [name],
         )  # fmt: skip
+        if name == aim:
+            return
+        answer = r.ask(
+            f"future:{name}", f"'{name}' 에 적힌 앞날의 날짜는 맞는 값인가요?",
+            f"진단한 날({t.plan['today']})보다 뒤의 날짜가 {odd['future']:,}건 있습니다.",
+            [("real", "맞습니다 — 예정일처럼 앞날을 적는 열입니다"),
+             ("missing", "잘못 적은 날짜입니다 — 빈 값으로 둡니다"), (UNKNOWN, "모름")],
+            blocking=True, unknown_ok="날짜를 그대로 두고 진행합니다.",
+        )  # fmt: skip
+        if answer == "missing":
+            t.plan["odd_dates"]["future"].append(name)
+
+
+def _ask_reversed(r: DiagnosisReport, t: WorkingTable, first: str, then: str, count: int, aim: str | None) -> None:
+    """시작보다 빠른 끝 — 잘못 적은 것인지, 원래 그럴 수 있는지."""
+    r.find(
+        5, "dates_reversed", "caution", f"'{then}' 이(가) '{first}' 보다 빠른 행이 {count:,}개 있습니다.",
+        "날짜를 잘못 적은 행인지 확인해 주세요.", [first, then],
+    )  # fmt: skip
+    if aim in (first, then):
+        return
+    answer = r.ask(
+        f"reversed:{first}|{then}", f"'{then}' 이(가) '{first}' 보다 빠를 수도 있나요?",
+        f"'{first}' 이(가) 먼저여야 할 것으로 보이는데, {count:,}개 행이 거꾸로입니다.",
+        [("real", "네, 그럴 수 있습니다 — 그대로 둡니다"),
+         ("missing", "아니요, 잘못 적은 것입니다 — 그 행의 두 날짜를 빈 값으로 둡니다"),
+         (UNKNOWN, "모름")],
+        blocking=True, unknown_ok="날짜를 그대로 두고 진행합니다.",
+    )  # fmt: skip
+    if answer == "missing":
+        t.plan["odd_dates"]["reversed"].append([first, then])
 
 
 # ---------------------------------------------------------------------------
 # 있을 수 없는 값, 잘라 적은 최댓값
 # ---------------------------------------------------------------------------
 def _ask_range(
-    r: DiagnosisReport, t: WorkingTable, name: str, counted: checks.Counted, aim: str | None
+    r: DiagnosisReport,
+    t: WorkingTable,
+    name: str,
+    counted: checks.Counted,
+    aim: str | None,
+    by_meaning: tuple[float, float] | None = None,
 ) -> list[float] | None:
-    """있을 수 없어 보이는 값을 묻고, 물었으면 괜찮은 범위 [가장 작은 값, 가장 큰 값]을 돌려준다."""
-    bad = checks.find_impossible(counted, name) or checks.find_off_scale(counted, name) or checks.find_far_off(counted)
-    if not bad:
+    """있을 수 없어 보이는 값을 종류마다 묻고, 물었으면 괜찮은 범위 [가장 작은 값, 가장 큰 값]을 돌려준다.
+
+    수량에 -5 도 있고 1,000,000 도 있으면 까닭이 다르므로 따로 묻는다. 앞에서 물은 값은 빼고 다음 것을 찾는다.
+    """
+    asked: list[list[float]] = []
+    kept = {"low": False, "high": False}  # 앞에서 '실제 값'이라고 한(또는 아직 답하지 않은) 값이 그쪽에 있는지
+    finders = (  # 질문 번호는 종류마다 고정한다. 앞 종류가 나중에 생겨도 답이 다른 질문으로 옮겨 가지 않는다
+        (f"range:{name}", lambda c: checks.find_impossible(c, name)),
+        (f"range:{name}=scale", lambda c: checks.find_off_scale(c, name)),
+        (f"range:{name}=far", checks.find_far_off),
+        (f"range:{name}=meaning", lambda c: _outside_meaning(r, c, name, by_meaning)),
+    )
+    for number, find in finders:
+        bad = find(counted)
+        if not bad:
+            continue
+        under, over = counted.values[counted.values < bad["low"]], counted.values[counted.values > bad["high"]]
+        asked.append([bad["low"], bad["high"]])
+        # 실제로 벗어난 값이 있는 쪽만 묻고 적용한다
+        bad = {**bad, "low": bad["low"] if len(under) else -np.inf, "high": bad["high"] if len(over) else np.inf}
+        if not _ask_one_range(r, t, name, bad, aim, number, again=len(asked) > 1):
+            kept = {"low": kept["low"] or len(under) > 0, "high": kept["high"] or len(over) > 0}
+        elif len(under) and kept["low"] or len(over) and kept["high"]:
+            _blank(t, name, _as_written(t, name, [*under, *over]))  # 범위로 자르면 그대로 두기로 한 값까지 지워진다
+        else:
+            _limit(t, name, bad)
+        counted = counted.without([*under, *over])
+    return [max(low for low, _ in asked), min(high for _, high in asked)] if asked else None
+
+
+def _as_written(t: WorkingTable, name: str, values: list[float]) -> list[float]:
+    """단위를 맞춘 열이면 맞추기 전에 적혀 있던 값으로 되돌린다. 무응답 표시는 단위를 맞추기 전에 지우기 때문이다."""
+    if name in t.plan["unit_scale"]:
+        unit_only = {**t.plan, "missing_codes": {}, "valid_range": {}, "target_unknown": {}}
+        seen = clean_values(t.work[[name]], t.info, unit_only)[name]
+        values = t.work.loc[seen.isin(values), name].unique()
+    return [float(v) for v in values]
+
+
+def _limit(t: WorkingTable, name: str, bad: dict[str, Any]) -> None:
+    """이 범위를 벗어난 값을 빈 값으로 보기로 한다."""
+    unknown = t.plan["target_unknown"]
+    for_target = unknown.get("column") == name
+    before = (unknown["range"] if for_target else t.plan["valid_range"].get(name)) or [None, None]
+    low = max((v for v in (before[0], bad["low"]) if v is not None and np.isfinite(v)), default=None)
+    high = min((v for v in (before[1], bad["high"]) if v is not None and np.isfinite(v)), default=None)
+    if for_target:
+        unknown["range"] = [low, high]
+    else:
+        t.plan["valid_range"][name] = [low, high]
+
+
+def _outside_meaning(
+    r: DiagnosisReport, counted: checks.Counted, name: str, by_meaning: tuple[float, float] | None
+) -> dict[str, Any] | None:
+    if not by_meaning:
         return None
-    far_off = bad["what"] == checks.FAR_OFF
+    low, high = (v if abs(v) < 1e300 else np.sign(v) * np.inf for v in by_meaning)
+    bad = checks.outside(counted, low, high)
+    if bad and bad["share"] > checks.MISREAD:
+        r.find(
+            5, "meaning_mismatch", "caution",
+            f"'{name}' 의 값이 AI 가 짐작한 뜻과 맞지 않습니다(값의 {bad['share']:.0%}가 AI 가 말한 범위 밖).",
+            "AI 가 열의 뜻이나 단위를 잘못 짐작했을 수 있어 그 범위는 쓰지 않았습니다.", [name],
+        )  # fmt: skip
+        return None
+    return bad
+
+
+def _ask_one_range(
+    r: DiagnosisReport, t: WorkingTable, name: str, bad: dict[str, Any], aim: str | None, number: str, *, again: bool
+) -> bool:
+    """한 종류를 묻고, 빈 값으로 두기로 했는지 돌려준다."""
+    far_off, more = bad["what"] == checks.FAR_OFF, "더 " if again else ""
     ends = [f"{bad['low']:g}보다 작은 값" if np.isfinite(bad["low"]) else "",
             f"{bad['high']:g}보다 큰 값" if np.isfinite(bad["high"]) else ""]  # fmt: skip
     limit, seen = "이나 ".join(e for e in ends if e), ", ".join(f"{v:g}" for v in bad["seen"])
@@ -205,27 +336,27 @@ def _ask_range(
     else:
         text = f"'{name}' 에 {bad['what']}(으)로 볼 수 없는 값이 {bad['count']:,}건 있습니다."
     r.find(5, "impossible", "caution", text, columns=[name])
-    default, must = "missing" if bad["sure"] else "real", name == aim and not far_off and not bad.get("natural")
+    default, must = "missing" if bad["sure"] else "real", not bad.get("natural") and (not bad["sure"] or name == aim)
     why = f"{limit}이 {bad['count']:,}건({bad['share']:.1%}) 있습니다(예: {seen})."
     if far_off:
         why += " 자릿수를 잘못 적은 값이면 빈 값으로 두는 것이 낫습니다."
+    elif bad["what"] == checks.BY_MEANING:
+        why += " AI 는 이 열의 뜻을 보고 있을 수 없는 값이라고 보았습니다."
+        if bad["share"] > 0.3:
+            why += " 다만 벗어난 값이 많아, AI 가 뜻이나 단위를 잘못 짐작했을 수도 있습니다."
     elif not bad["sure"]:
-        why += " 환불·취소·정산처럼 실제 값일 수도 있습니다."
+        negative = bad["what"].startswith("음수") or bad["seen"][0] < 0
+        why += f" {'환불·취소·정산처럼 ' if negative else ''}실제 값일 수도 있습니다."
     if name == aim:
         why += f" 예측할 열이라, 빈 값으로 두면 그 {bad['count']:,}행은 학습에서 뺍니다."
     answer = r.ask(
-        f"range:{name}", f"'{name}' 에 있을 수 없어 보이는 값이 있습니다. 어떻게 할까요?", why,
+        number, f"'{name}' 에 있을 수 없어 보이는 값이 {more}있습니다. 어떻게 할까요?", why,
         [BLANK, REAL, (UNKNOWN, "모름")], blocking=must, default=None if must else default,
         unknown_ok=dict([BLANK, REAL])[default] + ".",
         assumed=f"'{name}' 의 있을 수 없어 보이는 값: {dict([BLANK, REAL])[default]}.", by_target=name == aim,
+        group="range", column=shown_name(name), reason=why,
     )  # fmt: skip
-    if (default if answer == UNKNOWN else answer) == "missing":
-        limits = [bad[end] if np.isfinite(bad[end]) else None for end in ("low", "high")]
-        if t.plan["target_unknown"].get("column") == name:
-            t.plan["target_unknown"]["range"] = limits
-        else:
-            t.plan["valid_range"][name] = limits
-    return [bad["low"], bad["high"]]
+    return (default if answer == UNKNOWN else answer) == "missing"
 
 
 def _note_cap(r: DiagnosisReport, name: str, counted: checks.Counted, aim: str | None) -> None:
@@ -259,11 +390,18 @@ def _two_kinds(work: pd.DataFrame, name: str, cut: float, others: list[str]) -> 
     return False
 
 
-def _ask_unit(r: DiagnosisReport, t: WorkingTable, name: str, unit: dict[str, Any], aim: str | None) -> None:
+def _ask_unit(
+    r: DiagnosisReport, t: WorkingTable, name: str, unit: dict[str, Any], aim: str | None, *, likely: bool
+) -> None:
+    """likely: 다른 종류가 섞인 것이 아니라 단위가 섞인 것으로 보인다."""
     few_is_large = unit["large"] < unit["small"]
     few = min(unit["large"], unit["small"])
     r.find(
-        5, "unit_mix", "strong", f"'{name}' 에 단위가 다른 값이 섞인 것으로 보입니다({unit['how']}).", columns=[name]
+        5,
+        "unit_mix",
+        "strong" if likely else "info",
+        f"'{name}' 에 단위가 다른 값이 섞인 것으로 보입니다({unit['how']}).",
+        columns=[name],
     )
     options = [
         ("convert", f"네, 섞였습니다 — {few:,}건을 나머지 단위에 맞춥니다"),
@@ -275,8 +413,9 @@ def _ask_unit(r: DiagnosisReport, t: WorkingTable, name: str, unit: dict[str, An
         f"scale:{name}", f"'{name}' 에 두 가지 단위가 섞여 있나요?",
         f"값이 {unit['cut']:,.4g} 을(를) 사이에 두고 {unit['small']:,}건과 {unit['large']:,}건으로 갈라지고, 두 무리가 "
         f"{unit['how']} 차이로 겹칩니다.",
-        [*options, (UNKNOWN, "모름")], blocking=True, unknown_ok="값을 그대로 두고 진행합니다.",
-        by_target=name == aim,
+        [*options, (UNKNOWN, "모름")], blocking=likely, unknown_ok="값을 그대로 두고 진행합니다.",
+        default=None if likely else "real", by_target=name == aim,
+        assumed=f"'{name}' 의 두 무리는 단위가 아니라 원래 다른 종류로 보았습니다.",
     )  # fmt: skip
     if answer == "exclude":
         t.plan["exclude"].append(name)

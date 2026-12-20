@@ -57,21 +57,34 @@ def case_summary(report: dict[str, Any]) -> str:
     """다음 진단이 참고할 한 덩어리 글. 실제 값은 넣지 않고 열 이름과 결정만 남긴다."""
     agent = trusted_report(report)
     plan, target = report["plan"], report["target"] or {}
-    answered = [q for q in report["questions"] if q["answer"] is not None and q["id"] != "target"]
-    decisions = [f"{q['title']} → {_label(q)}" for q in answered]
+    answered = [
+        q for q in report["questions"] if q["answer"] is not None and q["id"] != "target" and q["kind"] != "text"
+    ]
+    by = {who: [f"{q['title']} → {_label(q)}" for q in answered if q["by"] == who] for who in ("person", "ai")}
     parts = [
         f"분야: {agent.get('domain') or '미확인'}. {agent.get('summary') or ''}",
-        f"열: {', '.join(c['name'] for c in report['columns'][:25])}",
+        f"열: {', '.join(_with_meaning(c['name'], plan) for c in report['columns'][:25])}",
         f"예측: {target.get('name')} ({target.get('type')}), {report['table'].get('rows')}행",
         f"뺀 열: {', '.join(plan.get('exclude') or []) or '없음'}",
-        f"사람의 결정: {' / '.join(decisions[:8]) or '없음'}",
+        f"사람의 결정: {' / '.join(by['person'][:8]) or '없음'}",
+        f"AI 가 정한 것(사람이 확인하지 않음): {' / '.join(by['ai'][:6]) or '없음'}",
     ]
     return "\n".join(parts)[:1000]
+
+
+def _with_meaning(name: str, plan: dict[str, Any]) -> str:
+    meaning = (plan.get("meanings") or {}).get(name)
+    return f"{name}({meaning})" if meaning else name
 
 
 def _label(q: dict[str, Any]) -> str:
     if q["by_target"] and not q["column"]:  # 정답의 뜻을 묻는 질문은 선택지 글에 실제 값이 들어 있다
         return str(q["answer"]) or "없음"
+    return answer_label(q, q["answer"])
+
+
+def answer_label(q: dict[str, Any], answer: Any) -> str:
+    """고른 답을 화면에 보이는 글로."""
     labels = {o["value"]: o["label"] for o in q["options"]}
-    picked = q["answer"] if isinstance(q["answer"], list) else [q["answer"]]
+    picked = answer if isinstance(answer, list) else [answer]
     return ", ".join(str(labels.get(v, v)) for v in picked) or "없음"

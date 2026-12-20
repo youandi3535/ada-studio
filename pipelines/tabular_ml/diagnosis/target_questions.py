@@ -8,8 +8,9 @@ import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import ask_survival
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import unknown_target
+from pipelines.tabular_ml.diagnosis.column_names import meaning_of, shown
 from pipelines.tabular_ml.diagnosis.diagnosis_format import ColumnFact, Plan
-from pipelines.tabular_ml.diagnosis.diagnosis_report import TARGET, UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING, TARGET, UNKNOWN, DiagnosisReport, names_of
 from pipelines.tabular_ml.diagnosis.leak_questions import ask_leaks
 from pipelines.tabular_ml.diagnosis.row_unit_questions import fixed_per
 from pipelines.tabular_ml.diagnosis.target_checks import (
@@ -56,22 +57,22 @@ def _why_not(work: pd.DataFrame, fact: ColumnFact) -> str:
 def ask_target(
     r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], usable: list[str], wanted: str | None
 ) -> str | None:
-    """예측할 열을 정한다. 못 정하거나 쓸 수 없는 열이면 사람에게 묻는다."""
+    """예측할 열을 정한다. 못 정하거나 쓸 수 없는 열이면 꼭 답해야 하는 질문으로 남긴다."""
     names = {c["name"] for c in columns}
     none = wanted == NO_TARGET
     picked = None if none else wanted if wanted in names else guess_target(columns, usable)
     by_blank = {c["name"] for c in columns if c["role"] in ("constant", "date")}
-    options = [(c, f"{c} (적혀 있는지 맞히기)" if c in by_blank else c) for c in usable]
+    options = [(c, f"{shown(c)} (적혀 있는지 맞히기)" if c in by_blank else shown(c)) for c in usable]
     options.append((NO_TARGET, "맞힐 열이 없습니다 (비슷한 것끼리 묶기·이상한 것 찾기)"))
     if picked and picked not in usable:
-        options.insert(0, (picked, f"{picked} (지금은 쓸 수 없음)"))
+        options.insert(0, (picked, f"{shown(picked)} (지금은 쓸 수 없음)"))
     if usable:
         r.answers["target"] = r.answers.get("target") if r.answers.get("target") in {*names, NO_TARGET} else None
-        good = picked in usable or none
+        good = (picked in usable or none) and not r.handed_over("target")
         r.ask(
             "target", "무엇을 예측할까요?",
             "이 열의 값을 나머지 열로 맞히는 것이 분석의 목표가 됩니다."
-            if good else "예측할 열을 확실히 정하지 못했습니다. 직접 골라 주세요." if not picked
+            if good else "예측할 열을 확실히 정하지 못했습니다. 직접 골라 주세요." if not picked or picked in usable
             else f"'{picked}' 은(는) 예측할 값으로 쓸 수 없습니다: "
             f"{_why_not(work, next(c for c in columns if c['name'] == picked))} 다른 열을 골라 주세요.",
             options, blocking=not good, default=picked if picked in usable else None, kind="target",
@@ -89,7 +90,7 @@ def ask_target(
 
 
 def settled_target(work: pd.DataFrame, table: pd.DataFrame, target: str, plan: Plan) -> pd.Series:
-    """사람이 확인한 뜻대로 바꾼 정답."""
+    """정한 뜻대로 바꾼 정답."""
     unknown = unknown_target(table, plan, target)
     y = apply_target_rule(work[target], plan.get("target_rule"))
     return y if unknown is None else y.mask(unknown)
@@ -120,23 +121,20 @@ def check_chosen_target(
     plan: Plan,
     memo: dict[Any, dict[str, Any]] | None,
     late: dict[str, str],
+    ask_when: bool = False,
+    guesses: dict[str, str] | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
-    """⑦ 타깃 점검과 누수 질문. (답을 반영한 입력 열, 결과)."""
+    """⑦ 타깃 점검과 누수 질문. (답을 반영한 입력 열, 결과).
+
+    ask_when: AI 조사까지 끝났다 — 나머지 열도 미리 아는 값인지 꼭 정하고 넘어간다. guesses: AI 가 짐작한 열의 뜻.
+    """
     ids = [c["name"] for c in columns if c["role"] == "id" and c["name"] != target]
-    kept, drop, out = ask_leaks(r, work, target, inputs, ids, kind, memo, late)
+    kept, drop, out, hints, asked = ask_leaks(r, work, target, inputs, ids, kind, memo, late, all_at_once=ask_when)
     out.pop("rare_all", None)
+    out["doubts"] = {c: hints[c] for c in inputs if c in hints}
     if inputs:
-        # 정답을 잘 맞히는 열일수록 놓쳤을 때 손해가 크다 — 사람이 먼저 보게 맨 위에 둔다
-        power = {c: float(s) for c, s in (out.get("scores") or {}).items() if c in inputs and s >= NOTABLE}
-        listed = sorted(inputs, key=lambda c: -power.get(c, 0.0))
-        r.ask(
-            "future_cols", "예측하는 시점에는 아직 모르는 열이 더 있나요?",
-            "결과가 나온 뒤에야 적히는 열(해지 사유, 걸린 시간, 처리 결과 등)을 고르면 분석에서 뺍니다."
-            + (" 정답을 잘 맞히는 열부터 보여 드립니다." if power else ""),
-            [(c, f"{c} (맞힌 정도 {power[c]:.0%})" if c in power else c) for c in listed],
-            blocking=False, default=[], kind="multi", by_target=True,
-            assumed="따로 고르지 않은 열은 모두 예측하는 시점에 알 수 있는 값으로 보았습니다.",
-        )  # fmt: skip
+        rest = [c for c in inputs if c not in asked]  # 따로 물은 열은 또 묻지 않는다
+        _ask_when_known(r, rest, out, hints, guesses or {}, must=ask_when, more=len(rest) < len(inputs))
     plan["exclude"] = [*plan["exclude"], *sorted(drop)]
     if drop:
         r.find(7, "excluded", "info", f"예측 시점에 알 수 없어 뺀 열: {names_of(sorted(drop))}", columns=sorted(drop))
@@ -159,6 +157,42 @@ def check_chosen_target(
             "시간이 이어지는 자료라 점수가 실제보다 높게 나올 수 있습니다."
         )
     return kept, out
+
+
+def _ask_when_known(
+    r: DiagnosisReport,
+    inputs: list[str],
+    out: dict[str, Any],
+    hints: dict[str, str],
+    guesses: dict[str, str],
+    *,
+    must: bool,
+    more: bool,
+) -> None:
+    """예측하는 시점에 아직 모르는 열을 고르게 한다. 언제 적히는 값인지는 숫자만 보아서는 알 수 없다."""
+    # 정답을 잘 맞히는 열일수록 놓쳤을 때 손해가 크다 — 사람이 먼저 보게 맨 위에 둔다
+    power = {c: float(s) for c, s in (out.get("scores") or {}).items() if c in inputs and s >= NOTABLE}
+    listed = sorted(inputs, key=lambda c: (c not in hints, -power.get(c, 0.0)))
+
+    def label(c: str) -> str:
+        guess = "" if meaning_of(c) or not guesses.get(c) else f" — AI 짐작: {guesses[c][:40]}"
+        score = f" (맞힌 정도 {power[c]:.0%})" if c in power else ""
+        return f"{shown(c)}{guess}{score}{' · 의심됨' if c in hints else ''}"
+
+    why = "결과가 나온 뒤에야 적히는 열(해지 사유, 걸린 시간, 처리 결과 등)을 고르면 분석에서 뺍니다."
+    if power:
+        why += " 정답을 잘 맞히는 열부터 보여 드립니다."
+    if hints:
+        why += " 의심한 이유: " + " / ".join(f"'{c}' {hints[c]}" for c in list(hints)[:4])
+    if out.get("too_good"):
+        why += " 지금 열들을 합치면 답을 거의 완벽하게 맞혀, 나중에 적는 열이 섞였을 수 있습니다."
+    none = f"없습니다 — {'아래 열은 ' if more else ''}모두 예측하기 전에 이미 압니다"
+    r.ask(
+        "future_cols", f"예측하는 시점에는 아직 모르는 열이 {'더 ' if more else ''}있나요?", why,
+        [(NOTHING, none), *((c, label(c)) for c in listed)],
+        blocking=must, default=None if must else [], kind="multi", by_target=True,
+        assumed="따로 고르지 않은 열은 모두 예측하는 시점에 알 수 있는 값으로 보았습니다.",
+    )  # fmt: skip
 
 
 def _note_amounts(r: DiagnosisReport, target: str, kind: str, out: dict[str, Any]) -> None:
@@ -196,8 +230,9 @@ def _note_order(r: DiagnosisReport, work: pd.DataFrame, target: str, plan: Plan,
         f"같은 값이 한 덩어리로 길게 이어지고, 적은 쪽은 {order['few_runs']}덩어리뿐입니다. "
         f"한 덩어리가 사건 하나라면 배울 사례가 {order['few_runs']}건인 셈입니다.",
         [("rows", "행마다 별개의 사건입니다"), ("runs", "한 덩어리가 사건 하나입니다"), (UNKNOWN, "모름")],
-        blocking=order["few_runs_sure"], default=None if order["few_runs_sure"] else "rows",
-        by_target=True, phase=TARGET, assumed=f"이어진 '{target}' 구간은 행마다 별개의 사건으로 보았습니다.",
+        blocking=True, by_target=True, phase=TARGET,
+        unknown_ok=None if order["few_runs_sure"] else "행마다 별개의 사건으로 보고 진행합니다.",
+        hard_to_know=order["few_runs_sure"],
     )  # fmt: skip
     r.find(7, "few_runs", "strong", f"'{target}' 값이 {order['few_runs']}덩어리로만 나타납니다.")
     if answer == "runs":

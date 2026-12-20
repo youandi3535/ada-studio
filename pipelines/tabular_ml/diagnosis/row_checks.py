@@ -10,7 +10,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, has_decimals, is_number
+from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, has_decimals, is_date, is_number
+from pipelines.tabular_ml.diagnosis.column_names import named_like, said
 
 _KIND_OF = re.compile(  # 묶음이나 종류의 번호 — 사람·설비처럼 기록이 되풀이되는 대상이 아닐 때가 많다
     r"(?i)상품|제품|품목|품번|모델|매장|점포|지점|지역|부서|우편|행정|학교|학급|카테고리|분류"
@@ -29,13 +30,26 @@ def find_entities(
     found: list[dict[str, Any]] = []
     for col in usable:
         name, k = col["name"], col["n_unique"]
-        named = name in known or bool(ENTITY_NAME.search(name)) and name.lower() != "no"  # 'no' 는 낱말일 수도 있다
+        named = (
+            name in known or bool(named_like(ENTITY_NAME, name)) and said(name).lower() != "no"
+        )  # 'no' 는 낱말일 수도 있다
         decimal = col["kind"] == "number" and has_decimals(df[name])
         # 이름에 티가 나지 않는 정수도 대상 번호일 수 있다. 함께 고정된 숫자 속성이 있어야 그렇게 본다
         plain = not named and col["kind"] == "number" and not decimal
         numbered = plain and 20 <= k and _repeats_like_number(df[name])
         if numbered and k >= n / 3:
-            found.append({"column": name, "count": k, "fixed": [], "named": False, "sure": True, "must": False})
+            found.append(
+                {
+                    "column": name,
+                    "count": k,
+                    "fixed": [],
+                    "named": False,
+                    "sure": True,
+                    "firm": False,
+                    "must": True,
+                    "looks_only": False,
+                }
+            )
             continue
         if k < 2 or k >= 0.9 * n or not (named or k < (n / 3 if not plain else n / 2) and (not plain or k >= 20)):
             continue
@@ -66,7 +80,9 @@ def find_entities(
         else:
             strong |= sum(1 for o in fixed if df[o].nunique() != k) >= 3
         tied = target in df and name != target and _one_answer_each(df[name], df[target], k)
-        if strong or named or tied:
+        # 이름은 낯설어도 'C0178' 처럼 번호로 적은 값이 되풀이되면 대상의 번호일 수 있다 — 사람에게 묻는다
+        coded = not named and k >= 20 and _written_as_code(df[name])
+        if strong or named or tied or coded:
             sure = strong or tied or (not has_row_id and name not in known)
             found.append(
                 {
@@ -75,11 +91,13 @@ def find_entities(
                     "fixed": fixed,
                     "named": named,
                     "sure": sure,
-                    "must": sure and (tied or named and not _KIND_OF.search(name)),
+                    "firm": sure and (tied or named and not named_like(_KIND_OF, name)),
+                    "must": tied or not named_like(_KIND_OF, name),
+                    "looks_only": not (strong or named or tied),  # 번호처럼 생겼다는 것밖에 모른다
                 }
             )
-    # 다른 대상 열에 딸린 속성(환자 → 그 환자의 소득)은 따로 묻지 않는다
-    found.sort(key=lambda e: (-e["count"], not e["named"]))
+    # 다른 대상 열에 딸린 속성(환자 → 그 환자의 소득)은 따로 묻지 않는다. 가짓수가 같으면 번호처럼 생긴 열을 남긴다
+    found.sort(key=lambda e: (-e["count"], not e["named"], _unlike_number(df[e["column"]])))
     out: list[dict[str, Any]] = []
     for e in found:
         if not any(
@@ -88,6 +106,24 @@ def find_entities(
         ):
             out.append(e)
     return out[:3]
+
+
+def _written_as_code(s: pd.Series) -> bool:
+    """'C0178', 'AA-1042' 처럼 글자를 앞세운 번호로 적은 열인지."""
+    if is_number(s) or is_date(s):
+        return False
+    texts = pd.Series(s.dropna().astype(str).unique()[:500])
+    return bool(texts.str.fullmatch(r"[^\W\d]{1,6}[-_ ]?\d[\w-]*").mean() >= 0.9)
+
+
+def _unlike_number(s: pd.Series) -> int:
+    """대상의 번호처럼 생겼을수록 작은 수 — 글자와 숫자를 섞은 번호, 이어지는 정수, 글, 그 밖의 정수, 소수."""
+    values = s.dropna()
+    if not is_number(s):
+        return 0 if _written_as_code(s) else 2
+    if has_decimals(s):
+        return 4
+    return 1 if values.max() - values.min() < 2 * values.nunique() else 3
 
 
 def _repeats_like_number(s: pd.Series) -> bool:

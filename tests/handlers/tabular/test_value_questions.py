@@ -147,7 +147,7 @@ def test_other_unit_is_not_asked_again_as_impossible(rng, answer):
     df = table(rng, 체온=body)
     r = diagnose(df, {}, target="결과", answers={"scale:체온": answer})
     assert "scale:체온" in ids(r, blocking=True)
-    assert "range:체온" not in ids(r)
+    assert not [q for q in ids(r) if q.startswith("range:체온")]
     after = apply_plan(df, {}, r["plan"])["체온"]
     assert after.isna().sum() == 0
     assert (after > 50).sum() == (0 if answer == "convert" else 30)
@@ -165,7 +165,7 @@ def test_far_value_already_asked_is_not_asked_again_for_the_agent(rng):
     calls = put(rng.poisson(6, N), [10], 560)
     doubt = {"column": "연락횟수", "doubt": "wrong", "why": "지나치게 많습니다", "values": [560]}
     r = diagnose(table(rng, 연락횟수=calls), {}, target="결과", extra_questions=[doubt])
-    assert [q for q in ids(r) if "연락횟수" in q] == ["range:연락횟수"]
+    assert [q for q in ids(r) if "연락횟수" in q] == ["range:연락횟수=far"]
 
 
 def test_agent_values_are_matched_in_the_converted_table(rng):
@@ -273,7 +273,7 @@ def test_number_column_with_some_words_is_asked(rng, answer, numeric):
     df, info = read_table(table(rng, 크기=size).to_csv(index=False).encode(), "csv")
     r = diagnose(df, info, target="결과", answers={"number:크기": answer} if answer else {})
     asked = next(q for q in r["questions"] if q["id"] == "number:크기")
-    assert asked["blocking"] is False
+    assert asked["blocking"] and asked["default"] == "number"
     after = apply_plan(df, info, r["plan"])["크기"]
     assert pd.api.types.is_numeric_dtype(after) is numeric
     assert after.isna().sum() == (100 if numeric else 0)
@@ -306,7 +306,7 @@ def test_values_that_run_on_past_the_limit_are_kept(rng, name, make):
     r = diagnose(df, {}, target="결과")
     assert ids(r, blocking=True) == []
     assert apply_plan(df, {}, r["plan"])[name].isna().sum() == 0
-    assert f"range:{name}" not in ids(diagnose(df, {}, target=name), blocking=True)
+    assert not [q for q in ids(diagnose(df, {}, target=name), blocking=True) if q.startswith(f"range:{name}")]
 
 
 def test_impossible_values_far_from_the_rest_are_blanked_and_told(rng):

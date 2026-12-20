@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from ada.core.state import PipelineState
+from tests.test_data_diagnosis_agent import _say_when
 
 JOB = "00000000-0000-0000-0000-0000000000e1"
 
@@ -41,6 +42,7 @@ def redis(monkeypatch):
     import orchestrator.runner as runner
     from agents.base import BaseAgent
     from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
+    from agents.data_diagnosis.own_decisions import JUDGE_RULES, TARGET_TASK, WHEN_TASK
 
     r = _MemoryRedis()
     monkeypatch.setattr(runner, "get_redis", lambda: r)
@@ -57,6 +59,13 @@ def redis(monkeypatch):
     monkeypatch.setattr(BaseAgent, "_call_llm", no_llm)
 
     async def looked(self, **kw):  # 1단계 에이전트만 연결돼 있다 — 행을 한 번 보고 조사를 끝낸다
+        if TARGET_TASK in kw["user_prompt"]:
+            names = kw["user_prompt"].split("쓸 수 있는 열: ")[-1]
+            return json.dumps({"target": "churn" if "churn" in names else None})
+        if WHEN_TASK in kw["user_prompt"]:
+            return json.dumps(_say_when(kw["user_prompt"]), ensure_ascii=False)
+        if kw["system_prompt"] == JUDGE_RULES:
+            return "{}"  # 스스로 정하지 못한다
         if "번째 차례 — 당신]" not in kw["user_prompt"]:
             return json.dumps({"thought": "행부터 본다", "actions": [{"tool": "show_rows", "args": {"start": 0}}]})
         finish = {"summary": "고객 기록", "target": None, "late_columns": [], "column_meanings": {}}
@@ -91,14 +100,11 @@ def _frame(n=900):
     return pd.DataFrame({"tenure": (a * 10 + 40).round(1), "fee": (b * 5 + 60).round(2), "churn": y, "closed": y * 3})
 
 
-async def _start(redis, fid, target="unknown"):
-    from orchestrator.runner import _invoke, _resume
+async def _start(redis, fid, target=None):
+    from orchestrator.runner import _invoke
 
-    await _invoke(job_id=JOB, state=PipelineState(job_id=JOB, file_id=fid, category="pending"), resume=False)
-    gate = json.loads(redis.get(f"ada:gate_data:{JOB}"))
-    if gate["diagnosis"].get("before_ai"):  # 예측할 열을 조사 전에 먼저 묻는다
-        assert [q["id"] for q in gate["diagnosis"]["questions"]][0] == "target"
-        await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"answers": {"target": target}}})
+    state = PipelineState(job_id=JOB, file_id=fid, category="pending", target_column=target)
+    await _invoke(job_id=JOB, state=state, resume=False)
     return json.loads(redis.get(f"ada:gate_data:{JOB}")), json.loads(redis.get(f"ada:progress:{JOB}"))
 
 
@@ -114,7 +120,8 @@ async def test_upload_stops_at_stage_one_then_answer_reaches_stage_two(redis):
     gate = json.loads(redis.get(f"ada:gate_data:{JOB}"))
     assert gate["gate"] == "G1"
 
-    await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"answers": {"leak:closed": "later"}}})
+    answers = {"leak:closed": "later"}
+    await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"answers": answers}})
     gate = json.loads(redis.get(f"ada:gate_data:{JOB}"))
     progress = json.loads(redis.get(f"ada:progress:{JOB}"))
     assert gate["gate"] == "G2", gate.get("diagnosis", {}).get("verdict")
@@ -145,9 +152,16 @@ async def test_stage_two_never_opens_without_the_agent(redis, monkeypatch):
         await _start(redis, _upload(_frame(), "e2e4"), target="churn")
         gate = await press({"leak:closed": "later"})
         assert gate["gate"] == "G1" and gate["diagnosis"]["verdict"]["level"] == "hold"
-    gate = await press({})
-    assert gate["gate"] == "G1" and gate["diagnosis"]["agent"]["status"] == "done"
     assert (await press({}))["gate"] == "G2"
+
+
+async def test_table_the_ai_can_settle_reaches_stage_two_by_itself(redis):
+    """사람이 아무것도 누르지 않아도 2단계 화면까지 가고, AI 가 정한 것이 함께 전달된다."""
+    gate, progress = await _start(redis, _upload(_frame().drop(columns="closed"), "e2e5"))
+    assert gate["gate"] == "G2" and progress["status"] == "awaiting_user"
+    d = gate["diagnosis"]
+    assert d["passed"] and d["target"]["name"] == "churn" and d["answers"] == {}
+    assert {q["id"] for q in d["questions"] if q["by"] == "ai"} >= {"target", "future_cols"}
 
 
 async def test_rejected_table_waits_at_stage_one(redis):
@@ -163,14 +177,14 @@ async def test_stage_two_card_with_another_target_goes_back_to_stage_one_then_on
     df = _frame().drop(columns="closed")
     df["region"] = np.where(df["fee"] > 62, "S", np.where(df["fee"] > 58, "B", "D"))
     df["branch"] = df["region"] + "1"
-    await _start(redis, _upload(df, "e2e3"))
+    gate, full = await _start(redis, _upload(df, "e2e3"))
 
     async def answer(gate, choice):
         await _resume(job_id=JOB, gate_response={"gate": gate, "choice": choice})
         return json.loads(redis.get(f"ada:gate_data:{JOB}")), json.loads(redis.get(f"ada:full_state:{JOB}"))
 
-    gate, full = await answer("G1", {"answers": {"target": "churn"}})
     assert gate["gate"] == "G2", gate["diagnosis"]["verdict"]
+    full = json.loads(redis.get(f"ada:full_state:{JOB}"))
     cards = [
         {"id": 1, "title": "지역", "target_column": "region"},
         {"id": 2, "title": "가격", "target_column": "price"},

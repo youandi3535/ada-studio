@@ -72,7 +72,29 @@ def clean_values(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataF
         if c in df.columns:
             s = out.get(c, df[c])
             out[c] = s.mask((s < (-np.inf if low is None else low)) | (s > (np.inf if high is None else high)))
+    out.update(_blank_odd_dates(df.assign(**out) if out else df, plan))
     return df.assign(**out) if out else df
+
+
+def _blank_odd_dates(df: pd.DataFrame, plan: Plan) -> dict[str, pd.Series]:
+    """사람이 잘못 적었다고 한 날짜(앞날, 시작보다 빠른 끝)를 빈 값으로 둔다."""
+    odd, order = plan.get("odd_dates") or {}, plan.get("date_order") or {}
+    future = [c for c in odd.get("future") or [] if c in df.columns]
+    pairs = [p for p in odd.get("reversed") or [] if set(p) <= set(df.columns)]
+    dates = {  # 엑셀의 날짜 칸은 이미 날짜다
+        c: df[c] if is_date(df[c]) else parse_dates(df[c], order.get(c))[0]
+        for c in dict.fromkeys([*future, *(c for p in pairs for c in p)])
+    }
+    out: dict[str, pd.Series] = {}
+    for c in future:
+        if dates[c] is not None:
+            out[c] = df[c].mask(dates[c].dt.normalize() > pd.Timestamp(plan["today"]))
+    for first, then in pairs:
+        if dates[first] is not None and dates[then] is not None:
+            wrong = dates[first] > dates[then]
+            for c in (first, then):  # 어느 쪽이 틀렸는지는 알 수 없다
+                out[c] = out.get(c, df[c]).mask(wrong)
+    return out
 
 
 def _is_code(s: pd.Series, codes: list[Any], date_order: str | None) -> pd.Series:

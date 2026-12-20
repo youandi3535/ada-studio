@@ -5,36 +5,53 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from pipelines.tabular_ml.diagnosis.column_names import clean_meaning, show_meanings, shown
+
 UNKNOWN = "unknown"
+ASK_PERSON = "ask_person"  # 안전하게 넘어갈 답이 없어 사람에게 묻는다는 표시
+NOTHING = "__none__"  # 고를 것이 하나도 없다는 답(여러 개 고르는 질문)
 
 # 질문을 묻는 차례. 앞 차례의 답이 뒤 차례의 질문을 바꾸므로, 앞 차례가 남아 있으면 그것만 먼저 묻는다
-TABLE, PURPOSE, MEANING, TARGET = 1, 2, 3, 4
+TABLE, NAMES, PURPOSE, MEANING, TARGET = 1, 2, 3, 4, 5
 
 
 class DiagnosisReport:
-    """찾은 것과 물어볼 것을 모은다."""
+    """찾은 것과 물어볼 것을 모은다.
 
-    def __init__(self, answers: dict[str, Any]) -> None:
-        self.answers = answers
+    decided: AI 가 먼저 본 질문 {번호: {"value": 답, "why": 근거}}. 사람의 답이 있으면 사람의 것을 쓴다.
+    value 가 None 이면 AI 도 정하지 못해 사람에게 넘긴 질문이다.
+    """
+
+    def __init__(self, answers: dict[str, Any], decided: dict[str, dict[str, Any]] | None = None) -> None:
+        self.decided = {k: d for k, d in (decided or {}).items() if answers.get(k) is None}
+        by_ai = {k: d["value"] for k, d in self.decided.items() if d.get("value") is not None}
+        self.answers = {**answers, **by_ai}
         self.findings: list[dict[str, Any]] = []
         self.questions: list[dict[str, Any]] = []
         self.assumptions: list[str] = []
         self.holds: list[str] = []
-        self.stops: list[str] = []  # 사람의 답 때문에 멈춘 이유 — 더 조사해도 바뀌지 않는다
+        self.stops: list[str] = []  # 고른 답 때문에 멈춘 이유 — 더 조사해도 바뀌지 않는다
         self.rejects: list[str] = []
 
     def find(self, step: int, code: str, level: str, text: str, fix: str = "", columns: Iterable[str] = ()) -> None:
         """level: info | caution | strong | hold | reject."""
         self.findings.append(
-            {"step": step, "code": code, "level": level, "text": text, "fix": fix, "columns": [str(c) for c in columns]}
+            {
+                "step": step,
+                "code": code,
+                "level": level,
+                "text": show_meanings(text),
+                "fix": show_meanings(fix),
+                "columns": [str(c) for c in columns],
+            }
         )
         if level == "reject":
-            self.rejects.append(text)
+            self.rejects.append(show_meanings(text))
 
     def stop(self, text: str) -> None:
         """이 답으로는 분석할 수 없다. 답을 바꾸거나 자료를 고쳐야 풀린다."""
-        self.stops.append(text)
-        self.holds.append(text)
+        self.stops.append(show_meanings(text))
+        self.holds.append(show_meanings(text))
 
     def ask(
         self,
@@ -53,38 +70,72 @@ class DiagnosisReport:
         column: str = "",
         reason: str = "",
         phase: int = MEANING,
+        safe: Any = None,
+        for_person: str = "",
+        hard_to_know: bool = False,
     ) -> Any:
         """질문을 등록하고 지금 답(없으면 기본값)을 돌려준다.
 
-        blocking 질문은 답이 없거나 '모름'이면 보류다. unknown_ok 를 주면 '모름'일 때 그 가정으로 진행하고 기록한다.
+        blocking 질문은 답이 없거나 '모름'이면 보류다. unknown_ok 를 주면 '모름'일 때 그 가정으로 진행하고 기록한다
+        (빈 글이면 기록 없이 진행한다).
+        kind: single(하나 고르기) | multi(여러 개 고르기) | text(직접 적기) | target(예측할 열).
         assumed: 사람이 손대지 않으면 기본값으로 진행하며 남길 가정. 화면은 이런 기본값을 사람의 답으로 보내지 않는다.
         by_target: 예측할 열에 달린 질문이라, 예측할 열이 바뀌면 다시 묻는다.
         group·column·reason: 화면이 같은 종류의 질문을 한 쪽에 모아 열 이름과 이유만 짧게 보일 때 쓴다.
-        phase: 묻는 차례(TABLE → PURPOSE → MEANING → TARGET).
+        phase: 묻는 차례(TABLE → NAMES → PURPOSE → MEANING → TARGET).
+        safe: 누구도 확실히 정하지 못할 때 안전하게 진행하는 답. 적지 않으면 unknown_ok 가 있을 때 '모름'이다.
+            '모름'으로 넘어가면 결과가 크게 달라지는 질문은 ASK_PERSON 을 적어 사람에게 묻는다.
+            꼭 답해야 하는 질문에 unknown_ok 도 safe 도 없으면 ASK_PERSON 과 같다.
+        for_person: AI 가 대신 정하지 않는 까닭. 사용자가 직접 적은 말을 뒤집거나, 잘못 정하면 자격 미달인 자료가
+            통과하는 질문에 적는다.
+        hard_to_know: 값만 보아서는 알 수 없을 때가 많은 질문 — AI 가 처음부터 '가릴 수 없다'도 고를 수 있게 한다.
+        꼭 답해야 하는 질문(blocking)만 AI 가 정한다. 나머지는 기본값으로 두고 화면에서 바꿀 수 있게 한다.
         """
         values = [v for v, _ in options]
+        if safe not in (None, ASK_PERSON, *values):
+            raise ValueError(f"{qid}: 안전한 답 '{safe}' 이(가) 보기에 없습니다")
         raw = self.answers.get(qid)
         if kind == "multi":
-            answer = [v for v in raw if v in values] if isinstance(raw, list) else None
+            picked = [v for v in raw if v in values] if isinstance(raw, list) else []
+            answer: Any = [v for v in picked if v != NOTHING] or picked or None  # 아무것도 고르지 않은 것은 답이 아니다
+        elif kind == "text":
+            answer = None if not isinstance(raw, str) else clean_meaning(raw) or UNKNOWN
         else:
             answer = raw if raw in values else None
+        seen = self.decided.get(qid) or {}
+        by = None if answer is None else "ai" if seen.get("value") is not None else "person"
+        if safe is None and unknown_ok is not None:
+            safe = UNKNOWN
+        elif safe == ASK_PERSON:
+            safe = None
         self.questions.append(
             {
-                "id": qid, "title": title, "why": why, "kind": kind, "blocking": blocking, "default": default,
-                "options": [{"value": v, "label": label} for v, label in options], "answer": answer,
-                "assumed": assumed, "by_target": by_target, "group": group, "column": column, "reason": reason,
-                "phase": phase,
+                "id": qid, "title": show_meanings(title), "why": show_meanings(why), "kind": kind,
+                "blocking": blocking, "default": default,
+                "answer": answer,
+                "options": [{"value": v, "label": show_meanings(label)} for v, label in options],
+                "assumed": assumed, "by_target": by_target, "group": group, "column": column,
+                "reason": show_meanings(reason),
+                "phase": phase, "safe": safe, "by": by, "ai_why": seen.get("why") or "",
+                "for_person": for_person, "hard_to_know": hard_to_know,
             }
         )  # fmt: skip
-        if answer == UNKNOWN and unknown_ok:
-            self.assumptions.append(f"{title} → 모름. {unknown_ok}")
+        title = show_meanings(title)
+        if answer == UNKNOWN and unknown_ok is not None:
+            if unknown_ok:
+                who = "AI 도 확실히 정하지 못했습니다" if by == "ai" else "모름"
+                self.assumptions.append(f"{title} → {who}. {unknown_ok}")
         elif blocking and answer == UNKNOWN:
             self.stop(title)
         elif blocking and answer is None:
             self.holds.append(title)
         elif answer is None and assumed:
-            self.assumptions.append(assumed)
+            self.assumptions.append(show_meanings(assumed))
         return answer if answer is not None else default
+
+    def handed_over(self, qid: str) -> bool:
+        """AI 도 정하지 못해 사람에게 넘긴 질문인지."""
+        return qid in self.decided and self.decided[qid].get("value") is None
 
     def waiting(self, qid: str) -> bool:
         """꼭 답해야 하는데 아직 답하지 않은 질문인지."""
@@ -92,24 +143,5 @@ class DiagnosisReport:
 
 
 def names_of(names: Iterable[str], limit: int = 5) -> str:
-    names = [str(n) for n in names]
+    names = [shown(str(n)) for n in names]
     return ", ".join(names[:limit]) + (f" 외 {len(names) - limit}개" if len(names) > limit else "")
-
-
-def questions_before_ai(report: dict[str, Any], ask_target: bool, target_set: bool = False) -> list[dict[str, Any]]:
-    """AI 가 조사를 시작하기 전에 답을 받을 질문 — 계산만으로 이미 알고, 답에 따라 조사할 표나 정답이 달라지는 것.
-
-    앞 차례의 답이 뒤 차례의 질문을 바꾸므로 한 차례씩만 묻는다. 정답의 뜻은 예측할 열을 사람이 정했을 때만 묻는다.
-    이미 답한 질문도 뒤에 붙여 보내, 화면에서 답을 바꿀 수 있게 한다.
-    """
-    asked = [q for q in report["questions"] if q["blocking"] and q["group"] != "leak" and q["id"] != "target"]
-    waiting = [q for q in asked if q["answer"] is None and (target_set or not q["by_target"])]
-    target = next((q for q in report["questions"] if q["id"] == "target"), None)
-    if target and ask_target:
-        let_ai = {"value": UNKNOWN, "label": "아직 모르겠습니다 — AI 가 조사해서 권해 줍니다"}
-        waiting.insert(0, {**target, "blocking": True, "answer": None, "options": [*target["options"], let_ai]})
-    if not waiting:
-        return []
-    now = min(q["phase"] for q in waiting)
-    done = [q for q in report["questions"] if q["blocking"] and q["answer"] is not None and q["id"] != "target"]
-    return [q for q in waiting if q["phase"] == now] + done

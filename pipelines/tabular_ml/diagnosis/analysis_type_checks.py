@@ -1,7 +1,7 @@
 """분석 종류 가려내기 — 열 하나를 맞히는 예측으로 풀 수 없는 자료를 찾아, 이유와 바꾸는 방법을 알린다.
 
 이 프로그램이 맡는 것은 '한 행이 한 대상이고, 다른 열로 열 하나를 맞히는' 분석이다. 묶기·추천·생존·앞날 예측 같은
-다른 분석이 필요해 보이면 조용히 진행하지 않고 사람에게 묻는다.
+다른 분석이 필요해 보이면 조용히 진행하지 않고 묻는다 — 사용자가 목적에 적은 분석이면 반드시 사람에게 묻는다.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from typing import Any
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, ID_NAME, is_number
+from pipelines.tabular_ml.diagnosis.column_names import named_like, said
 from pipelines.tabular_ml.diagnosis.diagnosis_report import PURPOSE, TARGET, UNKNOWN, DiagnosisReport, names_of
 
 # 이름 → 적힌 목적에서 찾는 낱말
@@ -26,6 +27,7 @@ OTHER_ANALYSIS = {
     "causal": ("원인과 효과 확인(인과 분석)", r"인과|효과\s*(?:검증|측정|분석)|A/?B\s*테스트|causal|uplift"),
     "text": ("글의 뜻 분석", r"감성\s*분석|글\s*요약|토픽|번역|sentiment|summari[sz]"),
 }
+_WRITTEN = "적어 주신 목적을 보면"
 _PREDICT = re.compile(r"(?i)예측|예상|분류|맞히|맞추|판별|predict|classif|regress|forecast")
 
 _FOLLOW_NAME = re.compile(
@@ -34,6 +36,7 @@ _FOLLOW_NAME = re.compile(
     r"(?:days|months|time)$"
 )
 _LENGTH_NAME = re.compile(r"(?i)기간|개월수|일수|근속|tenure|duration|lifetime|수명|사용\s*시간|days$|months$")
+_WHEN_NAME = re.compile(r"(?i)time|date|일시|시각")
 _EVENT_NAME = re.compile(
     r"(?i)사건|사망|재발|절단|이탈|해지|탈퇴|고장|퇴사|발생|event|status|death|died|dead|censor|relapse|churn|fail|left$|attrition"
 )
@@ -59,8 +62,11 @@ _TWO_VALUES = re.compile(r"-?\d+(?:\.\d+)?\s*[/~xX×*]\s*-?\d+(?:\.\d+)?\s*(?:mm
 
 
 def ask_purpose(r: DiagnosisReport, purpose: str, analysis: str, target_by_person: bool) -> None:
-    """적힌 목적이나 AI 의 판단이 '열 하나 맞히기'가 아니면 어떻게 할지 묻는다."""
-    found, who = None, "적어 주신 목적을 보면"
+    """적힌 목적이나 AI 의 판단이 '열 하나 맞히기'가 아니면 어떻게 할지 묻는다.
+
+    target_by_person: 예측할 열을 사람이 골랐다 — AI 의 짐작보다 먼저다(AI 가 고른 열은 해당하지 않는다).
+    """
+    found, who = None, _WRITTEN
     if purpose and not _PREDICT.search(purpose):
         found = next((k for k, (_, words) in OTHER_ANALYSIS.items() if re.search(words, purpose, re.I)), None)
     if not found and analysis in OTHER_ANALYSIS and not target_by_person:
@@ -72,7 +78,7 @@ def ask_purpose(r: DiagnosisReport, purpose: str, analysis: str, target_by_perso
         "purpose", f"{label} — 이 분석이 꼭 필요한가요?",
         f"{who} {label} 분석이 맞아 보입니다. 지금은 열 하나를 다른 열로 맞히는 예측만 할 수 있습니다.",
         [("predict", "아니요, 열 하나를 맞히는 예측으로 진행합니다"), ("other", "네, 그 분석이 꼭 필요합니다")],
-        blocking=True, phase=PURPOSE,
+        blocking=True, phase=PURPOSE, for_person="직접 적어 주신 내용과 달라지는 일이라" if who == _WRITTEN else "",
     )  # fmt: skip
     if answer == "other":
         r.stop(f"{label} 분석은 아직 할 수 없습니다. 맞힐 값이 든 열을 정해 예측으로 바꾸면 분석할 수 있습니다.")
@@ -88,12 +94,12 @@ def find_survival(df: pd.DataFrame, columns: list[dict[str, Any]], target: str) 
     def amount(name: str) -> bool:
         return is_number(df[name]) and by_name[name]["n_unique"] > 20
 
-    lengths = [n for n in by_name if amount(n) and _FOLLOW_NAME.search(n)]
-    if not lengths and amount(target) and _LENGTH_NAME.search(target):
+    lengths = [n for n in by_name if amount(n) and named_like(_FOLLOW_NAME, n)]
+    if not lengths and amount(target) and named_like(_LENGTH_NAME, target):
         lengths = [target]
     events = [
         n for n, c in by_name.items()
-        if n not in lengths and c["n_unique"] == 2 and c["role"] in ("input", "id") and _EVENT_NAME.search(n)
+        if n not in lengths and c["n_unique"] == 2 and c["role"] in ("input", "id") and named_like(_EVENT_NAME, n)
     ]  # fmt: skip
     for length in lengths:
         if target == length and events:
@@ -156,15 +162,15 @@ def find_wide_series(columns: list[dict[str, Any]]) -> list[list[str]]:
     for c in columns:
         if c["kind"] not in ("number", "empty") or c["role"] == "id":
             continue
-        bare_numbers += bool(re.fullmatch(r"\d+(?:\.\d+)?", c["name"]))
-        found = time_in(c["name"])
+        bare_numbers += bool(re.fullmatch(r"\d+(?:\.\d+)?", said(c["name"])))
+        found = time_in(said(c["name"]))
         if found:
             groups.setdefault(found[:2], []).append((found[2], c["name"]))
     out = []
     for (stem, _), items in groups.items():
         if len({order for order, _ in items}) < 3:
             continue
-        if stem == "#" and all(n.isdigit() for _, n in items) and bare_numbers > 1.5 * len(items):
+        if stem == "#" and all(said(n).isdigit() for _, n in items) and bare_numbers > 1.5 * len(items):
             continue  # 400, 410 … 2490 처럼 파장·번호를 적은 제목이다
         out.append([name for _, name in sorted(items)])
     return out
@@ -204,8 +210,8 @@ def ask_wide_series(
 def ask_only_ids(r: DiagnosisReport, columns: list[dict[str, Any]], inputs: list[str]) -> bool:
     """입력이 대상 번호뿐인지(사용자 x 상품 x 점수). 그렇다면 묻고 True."""
     by_name = {c["name"]: c for c in columns}
-    plain = [c for c in inputs if by_name[c]["role"] != "date" and not re.search(r"(?i)time|date|일시|시각", c)]
-    marks = [c for c in plain if (ENTITY_NAME.search(c) or ID_NAME.search(c)) and by_name[c]["n_unique"] > 20]
+    plain = [c for c in inputs if by_name[c]["role"] != "date" and not named_like(_WHEN_NAME, c)]
+    marks = [c for c in plain if (named_like(ENTITY_NAME, c) or named_like(ID_NAME, c)) and by_name[c]["n_unique"] > 20]
     if len(marks) < 2 or len(marks) != len(plain):
         return False
     r.find(2, "only_ids", "caution", f"예측에 쓸 열이 대상 번호뿐입니다({names_of(marks)}).", columns=marks)

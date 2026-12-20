@@ -106,7 +106,7 @@ def known_03():
     return d, "churn", passes
 
 
-@case("04", "깨끗한 설문(리커트 8문항·지역·나이) → 막는 질문 0")
+@case("04", "깨끗한 설문(리커트 8문항·지역·나이) → 문항의 뜻만 묻기")
 def known_04():
     g = np.random.default_rng(3)
     n = 1500
@@ -117,7 +117,7 @@ def known_04():
     d["region"] = g.choice(["서울", "부산", "대구", "광주"], n)
     d["age"] = g.integers(19, 75, n)
     d["재구매"] = (f + g.normal(0, 1, n) > 0).astype(int)
-    return d, "재구매", lambda r: not blocking(r)
+    return d, "재구매", lambda r: set(blocking(r)) == {f"meaning:q{i}" for i in range(1, 9)}
 
 
 @case("05", "깨끗한 회귀(지점 코드·카테고리가 많은 자료) → 막는 질문 0")

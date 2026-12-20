@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import has_decimals, is_date, is_number
+from pipelines.tabular_ml.diagnosis.column_names import named_like
 from pipelines.tabular_ml.diagnosis.copy_checks import column_codes, row_codes
 from pipelines.tabular_ml.diagnosis.leak_checks import (
     FORMULA,
@@ -69,7 +70,7 @@ def guess_target(columns: list[dict[str, Any]], usable: list[str]) -> str | None
     """이름만으로 확실한 타깃이 하나일 때만 고른다. 애매하면 사람에게 묻는다."""
     names = [c["name"] for c in columns if c["name"] in usable]
     for pattern in (_TARGET_EXACT, _TARGET_HINT):
-        hits = [n for n in names if pattern.search(n)]
+        hits = [n for n in names if named_like(pattern, n)]
         if len(hits) == 1:
             return hits[0]
     return None
@@ -241,6 +242,10 @@ def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[st
     encoded = {c: encode(ds[c]) for c in inputs}
     scores = {c: round(_score(encoded[c], ds[c], ys, kind), 3) for c in inputs}
     out["scores"] = dict(sorted(scores.items(), key=lambda kv: -kv[1])[:30])
+    # 적혀 있는지만 봐도 답이 보이는 열은 결과가 나온 뒤에 적은 것일 때가 많다
+    empty = {c: round(predict_score(encoded[c][:, -1:], ys, kind), 3) for c in out["scores"]
+             if scores[c] >= NOTABLE and 0.05 <= ds[c].isna().mean() <= 0.95}  # fmt: skip
+    out["blank_scores"] = {c: s for c, s in empty.items() if s >= NOTABLE and s >= 0.5 * scores[c]}
     suspects = []
     for c in inputs:
         value = giveaway(*_even_rows(d[c], y)) if kind == "classification" else None

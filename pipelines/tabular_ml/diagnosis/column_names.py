@@ -1,0 +1,115 @@
+"""열 이름의 뜻 — 이름만으로 무슨 값인지 알 수 없는 열을 찾고, 사람이 알려 준 뜻을 이름 대신 읽는다.
+
+열 이름 자체는 절대 바꾸지 않는다(답·계획·개인정보 가리기가 모두 이름으로 이어져 있다).
+이름으로 짐작하는 곳은 모두 ``named_like`` 를 거치고, 사람이 뜻을 적은 열은 그 뜻으로 짐작한다.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+from ada.security.pii_masking import mask_text
+
+MAX_MEANING = 60  # 뜻으로 받는 글자 수
+_meanings: ContextVar[dict[str, str] | None] = ContextVar("column_meanings", default=None)
+
+_GENERIC = re.compile(  # 자리를 채운 이름: col_3, feature12, 열3, Unnamed: 2
+    r"(?i)^(?:(?:col|column|var|variable|attr|attribute|unnamed|열|변수|컬럼|필드)[\s:_.\-]*\d*|"
+    r"(?:feat|feature|field|input|param|value|data|item|항목|특성|값)[\s:_.\-]*\d+)$"
+)
+_LETTER_NUMBER = re.compile(r"^([A-Za-z]{1,2}|[가-힣])[\s_.\-]?\d{1,4}$")  # x0, V17, Q1, 가3
+_KNOWN_SHORT = set("y id no co2 o3 so2 no2 pm10 pm25 t3 t4 b12 h1 a1c".split())
+_YEAR = re.compile(r"^(?:19|20)\d\d$")
+_DONT_KNOW = re.compile(
+    r"(?i)^(?:모름|모른다|모릅니다|모르겠.*|몰라요?|없음|알\s*수\s*없.*|unknown|n/?a|none|[?？\-.\s]*)$"
+)
+
+
+@contextmanager
+def using_meanings(meanings: dict[str, str] | None) -> Iterator[None]:
+    """이 안에서는 사람이 적은 뜻으로 이름을 읽는다."""
+    token = _meanings.set(dict(meanings or {}))
+    try:
+        yield
+    finally:
+        _meanings.reset(token)
+
+
+def meaning_of(name: str) -> str | None:
+    """사람이 적은 뜻. 없으면 None."""
+    return (_meanings.get() or {}).get(name)
+
+
+def said(name: str) -> str:
+    """이름으로 짐작할 때 읽을 말 — 사람이 적은 뜻이 있으면 그 뜻."""
+    return meaning_of(name) or name
+
+
+def shown(name: str) -> str:
+    """사람에게 보일 이름. 뜻을 알면 함께 적는다."""
+    meaning = meaning_of(name)
+    return f"{name}({meaning})" if meaning and meaning != name else name
+
+
+def show_meanings(text: str) -> str:
+    """글 속의 '열 이름' 뒤에 사람이 적은 뜻을 붙인다."""
+    known = {n: m for n, m in (_meanings.get() or {}).items() if m != n}
+    if not known or "'" not in text:
+        return text
+    names = "|".join(re.escape(n) for n in sorted(known, key=len, reverse=True))
+    return re.sub(rf"'({names})'", lambda m: f"'{shown(m[1])}'", text)
+
+
+def named_like(pattern: re.Pattern[str], name: str) -> bool:
+    """이름(사람이 뜻을 적었으면 그 뜻)이 이 모양인지."""
+    meaning = meaning_of(name)
+    return any(pattern.search(word) for word in (_ways_to_say(meaning) if meaning else (name,)))
+
+
+def plain_meaning(meaning: str) -> str:
+    """괄호 속 설명과 '입니다' 를 뗀 뜻."""
+    short = re.sub(r"\s*[(\[].*?[)\]]", "", meaning).strip()
+    return re.sub(r"\s*(?:입니다|이에요|예요|(?<![네책게모타레직])임|이다)\.?$", "", short).strip()
+
+
+def _ways_to_say(meaning: str) -> list[str]:
+    """사람은 열 이름처럼 짧게 적지 않는다: '환자의 나이 (세)' → 나이, 'age of patient' → age."""
+    ways = [meaning]
+    short = plain_meaning(meaning)
+    ways.append(short)
+    if re.search(r"[가-힣]", short):
+        ways.append(short.split(" ")[-1])  # 우리말은 맨 뒤 낱말이 무엇인지를 말한다
+    else:
+        ways.append(re.split(r"(?i)\s+(?:of|in)\s+", short)[0])
+    return [w for w in dict.fromkeys(ways) if w]
+
+
+def clean_meaning(text: object) -> str | None:
+    """사람이 적은 글을 한 줄로 다듬는다. 비었거나 '모름'이면 None. 개인정보는 가린다."""
+    line = re.sub(r"[\x00-\x1f\x7f`]+", " ", str(text or ""))
+    line = mask_text(re.sub(r"\s+", " ", line).strip())[:MAX_MEANING].strip()
+    return None if _DONT_KNOW.match(line) else line
+
+
+def find_nameless(names: Iterable[str]) -> list[str]:
+    """이름만 보고는 무슨 값인지 알 수 없는 열."""
+    names = [str(n) for n in names]
+    families: dict[str, int] = {}
+    for n in names:
+        m = _LETTER_NUMBER.match(n)
+        if m:
+            families[m[1].lower()] = families.get(m[1].lower(), 0) + 1
+    out = []
+    for n in names:
+        axis = n.lower() == "y" and {"x", "z"} <= {x.lower() for x in names}  # 맞힐 값 y 가 아니라 세 방향의 하나
+        if n.lower() in _KNOWN_SHORT and not axis:
+            continue
+        m = _LETTER_NUMBER.match(n)
+        placeholder = bool(_GENERIC.match(n)) or bool(m) and families[m[1].lower()] >= 2
+        number = bool(re.fullmatch(r"[\d.\-]+", n)) and not _YEAR.match(n)
+        if placeholder or number or re.fullmatch(r"[^가-힣]", n):
+            out.append(n)
+    return out

@@ -6,7 +6,8 @@ from typing import Any
 
 import pandas as pd
 
-from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.column_names import find_nameless, meaning_of, shown
+from pipelines.tabular_ml.diagnosis.diagnosis_report import ASK_PERSON, UNKNOWN, DiagnosisReport, names_of
 from pipelines.tabular_ml.diagnosis.leak_checks import FORMULA
 from pipelines.tabular_ml.diagnosis.target_checks import check_target, look_for_leak
 
@@ -20,15 +21,24 @@ def ask_leaks(
     kind: str,
     memo: dict[Any, dict[str, Any]] | None,
     late: dict[str, str],
-) -> tuple[list[str], set[str], dict[str, Any]]:
-    """정답이 새는 열을 찾아 열마다 묻는다. (남는 입력 열, 뺄 열, 타깃 점검 결과)."""
+    all_at_once: bool = False,
+) -> tuple[list[str], set[str], dict[str, Any], dict[str, str], set[str]]:
+    """정답이 새는 열을 찾아 열마다 묻는다. (남는 입력 열, 뺄 열, 타깃 점검 결과, 약하게 의심한 열과 이유, 물은 열).
+
+    all_at_once: 모든 열을 한 쪽에서 확인받을 차례다 — 약한 의심은 따로 묻지 않고 그 쪽에 이유만 적는다.
+    """
     later = r.answers.get("future_cols") if isinstance(r.answers.get("future_cols"), list) else []
     gone = {c for c in later if c in inputs}  # 사람이 이미 빼기로 한 열은 다시 묻지 않는다
     drop = set(gone)
     asked = set()
+    hints: dict[str, str] = {}
 
     def ask(column: str, reason: str, *, sure: bool) -> None:
         asked.add(column)
+        if all_at_once and not sure and f"leak:{column}" not in r.answers:
+            hints[column] = reason
+            return
+        hints.pop(column, None)
         if _ask_leak(r, column, reason, sure=sure) in ("later", UNKNOWN):
             drop.add(column)
 
@@ -41,7 +51,9 @@ def ask_leaks(
         seen = f"(이 열만으로 맞힌 정도 {score:.0%})"
         if c in late:
             # 우연히 나올 만한 점수면 급히 물을 일이 아니다 — 마지막 확인에서 함께 보여 준다
-            ask(c, f"AI 가 본 이유: {late[c]} {seen}", sure=score >= _score_by_chance(work[target], kind))
+            # 모든 열을 한 쪽에서 확인받을 때는 계산으로도 새는 것이 분명한 열만 따로 묻는다
+            clear = bool(found and found["sure"]) if all_at_once else score >= _score_by_chance(work[target], kind)
+            ask(c, f"AI 가 본 이유: {late[c]} {seen}", sure=clear)
             r.find(7, "leak_by_meaning", "strong", f"AI 의견: '{c}' 은(는) 결과가 나온 뒤에 적는 값일 수 있습니다. "
                    f"{late[c]}", "예측하는 시점에 알 수 있는 값인지 확인해 주세요.", [c])  # fmt: skip
         else:
@@ -58,11 +70,12 @@ def ask_leaks(
         for s in fresh:
             ask(s["column"], f"{s['why']} (이 열만으로 맞힌 정도 {s['score']:.0%}).", sure=s["sure"])
         formula = out.get("formula")
-        parts = [c for c in formula["columns"] if c not in asked] if formula else []
+        # 약하게 의심해 둔 열이라도 계산식을 이루면 따로 묻는다
+        parts = [c for c in formula["columns"] if c not in asked or c in hints] if formula else []
         for c in parts:
             ask(c, f"{_formula_text(target, formula)} 함께 정해지는 값이면 예측이 아니라 계산이 됩니다.", sure=True)
         for c in out.get("pair") or []:
-            if c not in asked:
+            if c not in asked or c in hints:
                 ask(c, f"{names_of(out['pair'])} 을(를) 함께 보면 답이 정해집니다.", sure=True)
         if not drop & set(kept):
             break
@@ -83,7 +96,7 @@ def ask_leaks(
         text = f"{_formula_text(target, out['formula'])} (설명되는 정도 {out['formula']['fit']:.1%})"
         r.find(7, "formula", "strong", text, "예측하는 시점에 이 열들을 이미 아는지 확인해 주세요.",
                out["formula"]["columns"])  # fmt: skip
-    return kept, drop, out
+    return kept, drop, out, hints, asked - set(hints)
 
 
 def _score_by_chance(y: pd.Series, kind: str) -> float:
@@ -104,8 +117,10 @@ def _ask_leak(r: DiagnosisReport, column: str, reason: str, *, sure: bool) -> An
          (UNKNOWN, "모름 — 뺍니다")],
         blocking=sure, default=None if sure else "known",
         unknown_ok="예측 시점을 확인할 때까지 이 열을 빼고 진행합니다.",
+        safe=ASK_PERSON,  # 정답을 거의 맞히는 열이라 넣고 빼는 데 따라 결과가 통째로 달라진다
+        hard_to_know=bool(find_nameless([column])) and not meaning_of(column),
         assumed=f"'{column}' 은(는) 예측하기 전에 이미 아는 값으로 보았습니다.",
-        group="leak", column=column, reason=reason, by_target=True,
+        group="leak", column=shown(column), reason=reason, by_target=True,
     )  # fmt: skip
 
 

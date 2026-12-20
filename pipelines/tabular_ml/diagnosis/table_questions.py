@@ -7,16 +7,20 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ada.security.pii_masking import mask_text
+from ada.security.pii_masking import mask_text, pii_kind
 from pipelines.tabular_ml.diagnosis import row_checks
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_rows
+from pipelines.tabular_ml.diagnosis.column_names import said, shown
 from pipelines.tabular_ml.diagnosis.copy_checks import find_copies
 from pipelines.tabular_ml.diagnosis.diagnosis_format import Plan
 from pipelines.tabular_ml.diagnosis.diagnosis_report import PURPOSE, TABLE, UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.meaning_questions import looks_personal, names_what
 from pipelines.tabular_ml.diagnosis.target_checks import MIN_ROWS
 from pipelines.tabular_ml.diagnosis.working_table import WorkingTable
 
-MANY_COPIES = 0.05  # 복사된 행이 이보다 많으면 어떻게 할지 꼭 묻는다
+MANY_COPIES = 0.01  # 복사된 행이 이보다 많으면 어떻게 할지 꼭 묻는다
+_PLAIN_WORDS = ("가나다", "라마바", "사아자", "abc def")  # 이름만 보고도 개인정보인지 가릴 때 넣어 보는 값
+HOLD_COPIES = 0.05  # 이보다 많으면 모르는 채로 넘어가지 않는다
 
 
 def ask_table(r: DiagnosisReport, info: dict[str, Any]) -> None:
@@ -33,19 +37,31 @@ def ask_table(r: DiagnosisReport, info: dict[str, Any]) -> None:
 
 
 def ask_names(r: DiagnosisReport, df: pd.DataFrame, pii: dict[str, str]) -> dict[str, str]:
-    """몇 가지 값만 반복되는 '이름·주소' 열은 분류 값일 수도 있다 — 기본은 가리고 빼되, 사람이 되돌릴 수 있게 한다."""
+    """몇 가지 값만 반복되는 '이름·주소' 열은 분류 값일 수도 있다 — 기본은 가리고 빼되, 되돌릴 수 있게 한다.
+
+    AI 는 값을 보지 못하므로, 값의 모양까지 개인정보 같으면 AI 가 풀지 못하고 사람만 풀 수 있다.
+    """
     kept = {}
     for name, kind in pii.items():
-        distinct = df[name].nunique() if kind in ("이름", "주소") and name in df.columns else 0
+        column = df[name].dropna() if name in df.columns and kind in ("이름", "주소") else pd.Series(dtype=object)
+        values, distinct = column.head(20_000).unique()[:500], column.nunique()
+        # 값의 모양까지 보고 개인정보로 짐작했거나, 사람의 이름이라고 적혀 있다 — 묻지 않고 빼 둔다
+        by_values = (
+            pii_kind("", values) == kind
+            or (pii_kind(said(name), values) == kind and pii_kind(said(name), _PLAIN_WORDS) != kind)
+            or looks_personal(name, kind, values)
+        )
+        sure = names_what(name) == "person" or by_values
+        few = distinct <= 50 and distinct * 3 <= len(df)
         # 번호·이메일이 섞인 열은 되돌릴 수 없다
-        mixed = 0 < distinct <= 50 and any(mask_text(v) != v for v in map(str, df[name].dropna().unique()))
-        if 0 < distinct <= 50 and distinct * 3 <= len(df) and not mixed:
+        if distinct and (few or not sure) and not any(mask_text(v) != v for v in map(str, column.unique()[:5000])):
+            seen = f"값 {distinct:,}가지가 {'반복됩니다' if few else '적혀 있습니다'}"
             answer = r.ask(
                 f"pii:{name}", f"'{name}' 은(는) 개인의 {kind}인가요?",
-                f"값 {distinct}가지가 반복됩니다. {kind}처럼 보여 "
-                "가리고 분석에서 뺐습니다. 직급·지역 같은 분류 값이면 알려 주세요.",
+                f"{seen}. {kind}처럼 보여 가리고 분석에서 뺐습니다. 직급·지역·상품 같은 분류 값이면 알려 주세요.",
                 [("personal", "네, 개인정보입니다(뺍니다)"), ("keep", "아니요, 분류 값입니다(분석에 씁니다)")],
-                blocking=False, default="personal",
+                blocking=not sure, default="personal" if sure else None, group="pii", column=shown(name),
+                reason=f"{kind} · 값 {distinct:,}가지", safe="personal",
             )  # fmt: skip
             if answer == "keep":
                 continue
@@ -64,7 +80,7 @@ def ask_totals(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any], plan:
         answer = r.ask(
             "total_rows", "합계로 보이는 행을 뺄까요?",
             f"합계·소계·평균으로 보이는 행이 {len(total)}개 있습니다. 섞여 있으면 같은 값을 두 번 세게 됩니다.",
-            options, blocking=True, default="drop",
+            options, blocking=True, default="drop", safe="drop",
         )  # fmt: skip
         plan["drop_totals"] = answer != "keep"
         r.find(
@@ -75,7 +91,7 @@ def ask_totals(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any], plan:
         answer = r.ask(
             "hidden_totals", "이름표 없는 합계 행이 맞나요?",
             f"바로 앞 행들을 더한 값과 똑같은 행이 {len(hidden)}개 있습니다.",
-            options, blocking=True, default="drop",
+            options, blocking=True, default="drop", safe="drop",
         )  # fmt: skip
         plan["drop_hidden_totals"] = answer != "keep"
         r.find(2, "hidden_totals", "info", f"앞 행들의 합과 같은 행이 {len(hidden)}개 있습니다.")
@@ -126,7 +142,7 @@ def ask_copies(r: DiagnosisReport, t: WorkingTable) -> np.ndarray:
     else:
         what = "똑같거나 소수점 아래만 조금 다른 행"
     r.find(
-        2, "copies", "strong" if extra >= MANY_COPIES * n else "caution",
+        2, "copies", "strong" if extra >= HOLD_COPIES * n else "caution",
         f"{what}이 {extra:,}개 더 있습니다(전체 {n:,}행의 {extra / n:.1%}).",
     )  # fmt: skip
     choice = r.ask(
@@ -137,6 +153,8 @@ def ask_copies(r: DiagnosisReport, t: WorkingTable) -> np.ndarray:
          ("dedupe", "아니요, 하나만 남기고 분석합니다"),
          (UNKNOWN, "모름")],
         blocking=extra >= MANY_COPIES * n, default=None if extra >= MANY_COPIES * n else "keep",
+        unknown_ok=None if extra >= HOLD_COPIES * n else "그대로 두고 진행합니다.",
+        for_person="복사된 행이면 분석할 수 없을 만큼 자료가 적어지는 일이라" if n - extra < MIN_ROWS else "",
         assumed="같은 내용의 행은 따로 일어난 일로 보고 그대로 두었습니다.",
     )  # fmt: skip
     t.plan["dedupe"], t.plan["copy_ignore"] = choice == "dedupe", skip
