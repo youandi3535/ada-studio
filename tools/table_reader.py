@@ -35,6 +35,7 @@ from tools.table_finder import (
     Part,
     drop_repeated_headers,
     has_second_header,
+    has_titled_section,
     looks_like_data,
     pick_table,
     split_grid,
@@ -462,7 +463,9 @@ def _split_text(text: str, style: dict[str, Any], raw: Any, info: dict[str, Any]
     import pandas as pd
 
     empty = any(str(c).startswith("Unnamed: ") and (raw.iloc[:, j] == "").all() for j, c in enumerate(raw.columns))
-    if len(text) > 100_000_000 or not (info.get("ragged_rows") or empty or has_second_header(raw)):
+    if len(text) > 100_000_000 or not (
+        info.get("ragged_rows") or empty or has_second_header(raw) or has_titled_section(raw)
+    ):
         return []
     rows = list(csv.reader(io.StringIO(text), delimiter=info["delimiter"], **style))
     width = max(map(len, rows))

@@ -125,13 +125,16 @@ def check_chosen_target(
     late: dict[str, str],
     ask_when: bool = False,
     guesses: dict[str, str] | None = None,
+    computed: list[dict[str, Any]] | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     """⑦ 타깃 점검과 누수 질문. (답을 반영한 입력 열, 결과).
 
     ask_when: AI 조사까지 끝났다 — 나머지 열도 미리 아는 값인지 꼭 정하고 넘어간다. guesses: AI 가 짐작한 열의 뜻.
     """
     ids = [c["name"] for c in columns if c["role"] == "id" and c["name"] != target]
-    kept, drop, out, hints, asked = ask_leaks(r, work, target, inputs, ids, kind, memo, late, all_at_once=ask_when)
+    kept, drop, out, hints, asked = ask_leaks(
+        r, work, target, inputs, ids, kind, memo, late, all_at_once=ask_when, made=computed
+    )
     out.pop("rare_all", None)
     out["doubts"] = {c: hints[c] for c in inputs if c in hints}
     if inputs:

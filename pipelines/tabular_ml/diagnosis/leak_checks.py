@@ -59,7 +59,10 @@ def value_groups(x: pd.Series) -> tuple[pd.Series, str | None]:
         return x.where(x.notna(), "빈 값"), None
     key = pd.Series(np.where(x.isna(), "빈 값", "값 있음"), index=x.index)
     counts = x.value_counts()
-    if not is_number(x) or len(counts) < 3 or counts.iloc[0] < 0.3 * len(x):
+    if not is_number(x) or len(counts) < 3:
+        return key, None
+    # 잦은 값: 30% 이상이거나, 30행 넘게 나오며 그다음으로 잦은 값보다 다섯 배 넘게 많다(다 갚은 대출의 잔액 0)
+    if counts.iloc[0] < 0.3 * len(x) and not (counts.iloc[0] >= 30 and counts.iloc[0] >= 5 * counts.iloc[1]):
         return key, None
     common = f"{counts.index[0]:g}"
     key[(x == counts.index[0]).to_numpy()] = common
@@ -94,6 +97,42 @@ def giveaway(x: pd.Series, y: pd.Series) -> str | None:
         if 50 <= len(written) <= 0.95 * len(y) and sizes[c] <= 0.8 * len(y) and (written == c).mean() >= 0.995:
             return "값 있음"
     return None
+
+
+def filled_up(d: pd.DataFrame, y: pd.Series, columns: list[str]) -> list[tuple[str, str, str]]:
+    """[(쌓인 열, 한도 열, 그 종류)]. 어떤 결과인 줄에서만 쌓인 값이 한도에 다 찬다(다 갚음 → 갚은 원금 = 대출액).
+
+    한쪽이 늘 다른 쪽 이하이고, 둘이 같은 줄은 드물며, 그 줄의 98% 이상이 드문 결과 하나다.
+    결과가 나온 뒤에야 다 차는 값이라 정답이 새는 열이다.
+    """
+    numbers = [c for c in columns if is_number(d[c]) and d[c].nunique() > 2][:60]
+    if len(numbers) < 2 or len(y) < ENOUGH:
+        return []
+    if len(y) > 20_000:  # 짝이 많아도 1초 안팎에 끝나게 고르게 뽑아 본다
+        keep = np.sort(np.random.default_rng(0).choice(len(y), 20_000, replace=False))
+        d, y = d.iloc[keep], y.iloc[keep]
+    sizes = y.value_counts()
+    values = {c: d[c].astype(float).to_numpy() for c in numbers}
+    out: list[tuple[str, str, str]] = []
+    for a, b in combinations(numbers, 2):
+        x, z = values[a], values[b]
+        both = ~np.isnan(x) & ~np.isnan(z)
+        if both.sum() < ENOUGH:
+            continue
+        # 한도가 0 이거나 가장 작은 값인 줄은 둘 다 비어 있을 뿐 다 찬 것이 아니다(활동 0 = 활동 0)
+        low = np.nanmin(np.minimum(x, z)[both])
+        same = both & (np.abs(x - z) <= 1e-6 * np.maximum(1.0, np.abs(z))) & (z != 0) & (z > low)
+        if not 30 <= same.sum() <= 0.5 * both.sum():
+            continue
+        below = float((x[both] <= z[both] + 1e-6 * np.maximum(1.0, np.abs(z[both]))).mean())
+        above = float((x[both] >= z[both] - 1e-6 * np.maximum(1.0, np.abs(z[both]))).mean())
+        if max(below, above) < 0.99:
+            continue
+        counts = y[same].value_counts()
+        c = counts.index[0]
+        if counts.iloc[0] >= 0.98 * same.sum() and counts.iloc[0] >= 0.2 * sizes[c] and sizes[c] < sizes.max():
+            out.append((a, b, str(c)) if below >= above else (b, a, str(c)))
+    return out
 
 
 def decides_by_kind(x: pd.Series) -> bool:

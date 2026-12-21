@@ -475,3 +475,35 @@ def test_dates_above_a_table_whose_title_comes_again_on_every_page():
     pages = [line for k in range(0, 120, 40) for line in (names, *rows[k : k + 40])]
     df = read_table("\n".join(["조회기간,2024-01-01,2024-12-31,,", *pages]).encode(), "csv")[0]
     assert list(df.columns) == names.split(",") and len(df) == 120
+
+
+def test_short_tables_with_their_own_title_after_a_blank_line_are_split_off():
+    """회의 내역 아래에 제목 한 줄과 다른 열 이름으로 시작하는 짧은 표(출장·접대)가 붙어 있으면 따로 뗀다."""
+    rows = ["Meetings,,,,", "Minister,Date,Organisation,Purpose,"]
+    rows += [f"Minister {i % 3},Oct-14,Org {i},Talk {i}," for i in range(20)]
+    rows += [",,,,", "Overseas Travel,,,,", "Minister,Date of trip,Destination,Purpose,Cost"]
+    rows += ["Minister 1,12 October 2014,Cairo,Conference,3271.41", ",,,,", "Hospitality,,,,"]
+    rows += ["Minister,Date,Offered by,Type,", "Minister 2,Nil return,,,"]
+    df, info = read_table(_csv(rows), "csv")
+    assert list(df.columns) == ["Minister", "Date", "Organisation", "Purpose"] and len(df) == 20
+    assert len(info["tables"]) == 3
+
+
+def test_group_name_lines_between_blank_lines_do_not_split_a_table():
+    """빈 줄 뒤의 한 칸짜리 부서 이름 아래에 같은 모양의 자료가 이어지면 한 표다."""
+    rows = ["이름,부서,도시"]
+    for team in ("영업", "생산", "연구"):
+        rows += [",,", f"{team},,"] + [f"사람{team}{i},{team},{'서울' if i % 2 else '부산'}" for i in range(6)]
+    df, info = read_table(_csv(rows), "csv")
+    assert list(df.columns) == ["이름", "부서", "도시"] and not info["tables"]
+    rows = ["이름,직급,담당,비고"]  # 비고가 빈 자료 줄은 칸 수가 제목과 다르다
+    people = iter("김철수 이영희 박민수 최지우 정하나 강도윤 조은비 윤서준 장미래 임하늘 한결 오세훈".split())
+    for team, work in (
+        ("영업", "기획 판매 관리 상담"),
+        ("생산", "조립 검사 포장 운반"),
+        ("연구", "설계 시험 분석 보고"),
+    ):
+        rank = ["과장", "대리", "사원", "부장"]
+        rows += [",,,", f"{team},,,"] + [f"{next(people)},{rank[i]},{w}," for i, w in enumerate(work.split())]
+    df, info = read_table(_csv(rows), "csv")
+    assert list(df.columns) == ["이름", "직급", "담당", "비고"] and len(df) == 15 and not info["tables"]

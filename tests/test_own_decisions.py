@@ -419,3 +419,28 @@ def test_a_watched_period_with_an_event_is_pointed_out_when_another_column_was_c
     )
     assert any("'status'" in x for x in target_doubts(diagnose(df, {}, target="몸무게")))
     assert not target_doubts(diagnose(df, {}, target="status"))
+
+
+async def test_a_target_whose_meaning_was_only_guessed_two_ways_is_asked():
+    """'활동 점수 또는 활동 지수' 처럼 두 뜻을 짐작한 열은 묻는다. 두 값을 적은 '합격 또는 불합격' 은 고른다."""
+    rng = np.random.default_rng(9)
+    df = pd.DataFrame({"나이": rng.integers(20, 60, 300), "active": rng.integers(0, 30, 300),
+                       "판정": rng.choice(["합격", "불합격"], 300)})  # fmt: skip
+    report = diagnose(df, {})
+    q = next(q for q in report["questions"] if q["id"] == "target")
+    roles = {"나이": "given", "active": "outcome", "판정": "outcome"}
+    report["understood"] = {"columns": {"active": {"meaning": "활동 점수 또는 활동 지수", "state": "guess"},
+                                        "판정": {"meaning": "합격 또는 불합격 판정", "state": "guess"}}}  # fmt: skip
+    said = (await decide(_says_roles(roles, "active", []), report, [q], Masker({}), ""))["target"]
+    assert said["value"] is None and "활동 점수 또는 활동 지수" in said["why"]
+    assert (await decide(_says_roles(roles, "판정", []), report, [q], Masker({}), ""))["target"]["value"] == "판정"
+    report["understood"]["columns"]["active"]["meaning"] = "활동 단계(1 또는 2 등)"  # 값을 적었을 뿐이다
+    assert (await decide(_says_roles(roles, "active", []), report, [q], Masker({}), ""))["target"]["value"] == "active"
+    report["understood"]["columns"]["active"]["meaning"] = "활동 점수 또는 활동 지수"
+    report["understood"]["columns"]["active"].update(state="sure", basis="name")  # AI 가 이름만 보고 확신해도 묻는다
+    assert (await decide(_says_roles(roles, "active", []), report, [q], Masker({}), ""))["target"]["value"] is None
+    report["understood"]["columns"]["active"].update(state="sure", basis="notes")  # 사람이 적어 준 뜻이면 고른다
+    assert (await decide(_says_roles(roles, "active", []), report, [q], Masker({}), ""))["target"]["value"] == "active"
+    report["understood"]["columns"]["active"].update(state="guess", basis="guess")
+    report["plan"]["meanings"] = {"active": "활동 점수"}  # 사람이 알려 준 뜻이면 고른 대로 간다
+    assert (await decide(_says_roles(roles, "active", []), report, [q], Masker({}), ""))["target"]["value"] == "active"

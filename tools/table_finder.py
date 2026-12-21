@@ -169,6 +169,7 @@ def _stacked(texts: np.ndarray, numbers: np.ndarray, filled: np.ndarray) -> list
     blank = ~filled.any(axis=1)
     full = [(a, b) for a, b in _runs(~blank)]
     starts: list[int] = []
+    small: set[int] = set()  # 짧아도 따로 떼는 표 — 제목 한 줄과 다른 열 이름으로 시작한다
     begin = full[0][0] if full else 0
     head = _first_header(texts, numbers, filled, begin, n)
     for a, b in full:
@@ -177,18 +178,38 @@ def _stacked(texts: np.ndarray, numbers: np.ndarray, filled: np.ndarray) -> list
             if row is not None and _starts_new_table(texts, numbers, filled, head, row, begin):
                 starts.append(a)
                 begin, head = a, row
+            elif row is not None and _titled_section(texts, filled, head, row, a, b):
+                starts.append(a)
+                small.add(a)
+                begin, head = a, row
         for row in _odd_rows(numbers, filled, (head + 1) if head is not None else a, b):
             if row > (head if head is not None else a) and _starts_new_table(texts, numbers, filled, head, row, begin):
                 starts.append(row)
                 begin, head = row, row
     edges = [0, *starts, n]
     blocks = [np.arange(a, b) for a, b in zip(edges, edges[1:], strict=False)]
-    big = [b for b in blocks if int((filled[b].sum(axis=1) >= _MIN_COLS).sum()) > _MIN_ROWS]
+    big = [b for b in blocks if int((filled[b].sum(axis=1) >= _MIN_COLS).sum()) > _MIN_ROWS or b[0] in small]
     if not big or len(blocks) == 1:
         return [np.arange(n)]
     first = next(i for i, b in enumerate(blocks) if b is big[0])
     big[0] = np.concatenate(blocks[: first + 1])  # 앞의 작은 덩어리는 표 위의 설명 줄이다
     return big
+
+
+def _titled_section(texts: np.ndarray, filled: np.ndarray, head: int | None, row: int, a: int, b: int) -> bool:
+    """빈 줄 뒤에 '제목 한 칸' 줄과 앞 표와 너비가 다른 열 이름 줄로 시작하는 짧은 표인지(회의 · 출장 · 접대 내역).
+
+    부서 이름 줄 아래의 자료와 헷갈리지 않게, 열 이름 줄의 칸 수가 앞 표 제목과 다르고 아래에 자료가 있어야 한다.
+    """
+    if head is None or row != a + 1 or int(filled[a].sum()) != 1 or row + 1 >= b:
+        return False
+    if _same_names(texts[head], texts[row]):
+        return False
+    # 열 이름이면 앞 표의 자료나 바로 아래 자료의 같은 열에 같은 글자가 다시 나오지 않는다(부서 아래 '과장')
+    again = any((texts[head + 1 : b, j] == texts[row, j]).sum() > 1 for j in np.flatnonzero(filled[row]))
+    if again or looks_like_data(texts[row], texts[row + 1 : b]):
+        return False
+    return int(filled[row].sum()) != int(filled[head].sum())
 
 
 def _first_header(texts: np.ndarray, numbers: np.ndarray, filled: np.ndarray, a: int, b: int) -> int | None:
@@ -319,6 +340,14 @@ def drop_repeated_headers(raw: pd.DataFrame, info: dict[str, Any]) -> pd.DataFra
             return raw
     info["repeated_headers"] = int(hit.sum())
     return raw[~hit].reset_index(drop=True)
+
+
+def has_titled_section(raw: pd.DataFrame) -> bool:
+    """빈 줄 다음에 한 칸뿐인 줄과 두 칸 넘게 찬 줄이 이어지는지 — 짧은 표가 제목을 달고 뒤에 붙었을 낌새."""
+    if len(raw) > 200_000 or len(raw) < 3:
+        return False
+    count = (raw.notna() & (raw.astype(str).apply(lambda c: c.str.strip()) != "")).sum(axis=1).to_numpy()
+    return bool(((count[:-2] == 0) & (count[1:-1] == 1) & (count[2:] >= _MIN_COLS)).any())
 
 
 def has_second_header(raw: pd.DataFrame) -> bool:

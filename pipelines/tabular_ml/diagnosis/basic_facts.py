@@ -19,7 +19,7 @@ from pipelines.tabular_ml.diagnosis.diagnosis_report import DiagnosisReport, nam
 
 Facts = dict[str, Any]
 
-_MOST_NUMBERS = 30  # 서로 견줄 숫자 열의 수
+_MOST_NUMBERS = 60  # 서로 견줄 숫자 열의 수. 60개라도 400줄만 보아 1초 안에 끝난다
 _FITS = 0.95  # 이만큼의 줄에서 맞으면 그 식으로 만든 열이다
 _BIRTH = re.compile(  # 자료를 모은 때가 아니라 그 대상이 생긴 때
     r"(?i)생년|생일|출생|birth|dob|(?:제조|생산|건축|준공|설립|개업|창업|연식|모델)\s*(?:일|연도|년도|년|월)"

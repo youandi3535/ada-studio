@@ -17,6 +17,7 @@ from pipelines.tabular_ml.diagnosis.leak_checks import (
     ENOUGH,
     FORMULA,
     decides_by_kind,
+    filled_up,
     find_formula,
     find_pair,
     giveaway,
@@ -285,6 +286,14 @@ def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[st
     for c in inputs:
         value = giveaway(*_even_rows(d[c], y)) if kind == "classification" else None
         suspects.append(suspect(c, target, scores[c], value))
+    if kind == "classification":
+        weak = [c for c, s in zip(inputs, suspects, strict=True) if not s or not s["sure"]]
+        for grown, cap, label in filled_up(d, y, weak):
+            at = inputs.index(grown)
+            if not (suspects[at] or {}).get("sure"):
+                why = f"결과가 '{label}' 인 줄에서만 '{grown}' 이(가) '{cap}' 에 다 찹니다(결과가 나온 뒤에 채워진 값)"
+                suspects[at] = {"column": grown, "score": scores[grown], "value": label, "code": "value",
+                                "why": why, "sure": True}  # fmt: skip
     # 색·모양처럼 나눠 적은 열 여럿이 저마다 답을 가르면, 새는 열이 아니라 원래 잘 갈리는 자료다(독버섯).
     # 다만 하나로 완전히 맞히는 열은 정답을 옮겨 적은 것이라 그대로 묻는다
     kinds = [s for s in suspects if s and s["code"] in ("value", "copy") and decides_by_kind(d[s["column"]])]
