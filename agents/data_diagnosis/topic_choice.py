@@ -10,7 +10,7 @@ import re
 from typing import Any
 
 from ada.security.pii_masking import Masker, mask_text
-from agents.data_diagnosis.investigation_prompt import describe_table
+from agents.data_diagnosis.investigation_prompt import describe_table, outcome_options, short_list
 from agents.data_diagnosis.own_decisions import JUDGE_RULES, AskModel
 from agents.data_diagnosis.read_once import with_table
 from pipelines.tabular_ml.diagnosis.column_names import plain_meaning
@@ -18,14 +18,13 @@ from tools.person_notes import PersonNotes, clean_note
 
 HOW_MANY = 3
 MAX_TITLE = 40  # 보고서 표지의 제목 칸에 들어가는 글자 수
-_SHOWN_TARGETS = 40
 
 Topic = dict[str, Any]  # {"title", "target", "why", "by": ai | person | computed}
 
 SUGGEST_TASK = """[할 일] 이 자료로 할 분석의 주제를 세 가지 권합니다.
 사람이 하나를 골라 보고서의 제목으로 씁니다.
 - 열 하나(target)를 나머지 열로 미리 알아내거나, 그 값이 무엇에 따라 달라지는지 밝히는 주제만 적습니다.
-- 첫째는 사람이 적은 '알고 싶은 것'에 가장 가까운 주제입니다. 적은 것이 없으면 가장 쓸모 있는 주제입니다.
+- 첫째는 '이미 확인을 마친 열'을 맞히는 주제입니다. 사람이 적은 '알고 싶은 것'이 있으면 그 말에 가깝게 적습니다.
 - 세 주제는 서로 다른 물음이어야 합니다. 말만 바꾼 것은 안 됩니다.
 - title: 처음 보는 사람도 아는 우리말 제목(10~30자). 열 이름 대신 뜻을 쓰고, 자료에 없는 것을 약속하지 않습니다.
 - why: 왜 권하는지 한 문장(짧게).
@@ -51,10 +50,10 @@ async def suggest_topics(
     fixed: 맞힐 열을 사람이 정했다 — 다른 열은 권하지 않는다.
     """
     now = report["plan"]["target"]
-    options = [now] if fixed else [now, *(c for c in report["target_options"] if c != now)][:_SHOWN_TARGETS]
+    options = [now] if fixed else [now, *(c for c in outcome_options(report, notes.text) if c != now)]
     text = with_table(
         describe_table(report, masker, notes.text),
-        f"{SUGGEST_TASK}\n\n이미 확인을 마친 열: '{now}'\ntarget 으로 쓸 수 있는 열: {options}",
+        f"{SUGGEST_TASK}\n\n이미 확인을 마친 열: '{now}'\ntarget 으로 쓸 수 있는 열: {short_list(options, report)}",
     )
     try:
         said = (await ask(JUDGE_RULES, text, 600)).get("topics")
@@ -69,6 +68,10 @@ async def suggest_topics(
         out.append({"title": title, "target": target, "why": mask_text(str(t.get("why") or ""))[:160], "by": "ai"})
         if len(out) == HOW_MANY:
             break
+    # 맞힐 값으로 정한 열의 주제가 맨 앞이다 — 애써 정한 열이 주제를 고르는 사이에 바뀌지 않게 한다
+    out.sort(key=lambda t: t["target"] != now)
+    if out and out[0]["target"] != now:
+        out = [plain_topics(report)[0], *out][:HOW_MANY]
     return fill_topics(out, report)
 
 
@@ -108,7 +111,7 @@ async def read_topic(
     text = with_table(
         describe_table(report, masker, notes.text),
         f"{READ_TASK}\n\n사람이 적은 주제: {title}\n"
-        f"지금 정해 둔 열: '{now}'\ntarget 으로 쓸 수 있는 열: {options[:_SHOWN_TARGETS]}",
+        f"지금 정해 둔 열: '{now}'\ntarget 으로 쓸 수 있는 열: {short_list(options, report)}",
     )
     answer = await ask(JUDGE_RULES, text, 300)
     target = answer.get("target")

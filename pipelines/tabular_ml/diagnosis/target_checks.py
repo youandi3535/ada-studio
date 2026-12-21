@@ -11,9 +11,10 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import has_decimals, is_date, is_number
-from pipelines.tabular_ml.diagnosis.column_names import named_like
+from pipelines.tabular_ml.diagnosis.column_names import find_places, named_like
 from pipelines.tabular_ml.diagnosis.copy_checks import column_codes, row_codes
 from pipelines.tabular_ml.diagnosis.leak_checks import (
+    ENOUGH,
     FORMULA,
     decides_by_kind,
     find_formula,
@@ -25,7 +26,7 @@ from pipelines.tabular_ml.diagnosis.leak_checks import (
 from pipelines.tabular_ml.diagnosis.target_meaning import MIN_PER_CLASS
 from pipelines.tabular_ml.diagnosis.time_checks import find_time_order
 
-MIN_ROWS = 100
+MIN_ROWS = ENOUGH  # 이보다 적으면 나눠서 확인할 수조차 없다. 500행이 안 되면 결과가 흔들린다고 따로 알린다
 NOTABLE = 0.1  # 열 하나로 이만큼 맞히면 사람과 AI 에게 따로 보여 준다(0=찍기, 1=완벽)
 TOO_GOOD = 0.99  # 열을 모두 합쳐 이만큼 맞히면(1=완벽) 정답이 섞여 들었는지 의심한다
 _SAMPLE = 4000
@@ -33,7 +34,7 @@ _LARGEST = 1e37  # 나무 모델은 이보다 큰 수를 받지 못한다. 값�
 
 _TARGET_EXACT = re.compile(r"(?i)^(?:target|label|class|y|outcome|result|타깃|타겟|정답|라벨|결과)$")
 _TARGET_HINT = re.compile(
-    r"(?i)(?:여부$|이탈|해지|불량|고장|합격|재구매|churn|survived|default|fraud|target|label|is_)"
+    r"(?i)(?:여부$|이탈|해지|불량|고장|합격|재구매|churn|survived|default|fraud|target|label|(?<![a-z])is_)"
 )
 
 
@@ -67,9 +68,16 @@ def target_problem(y: pd.Series, kind: str | None = None) -> str | None:
     return None
 
 
+def may_be_outcome(name: str, y: pd.Series) -> bool:
+    """이름이 결과를 말하고 값이 몇 종류뿐인지(당뇨여부·고장·합격)."""
+    plain = re.sub(r"(?i)^is_", "", name)  # is_ 는 예/아니오라는 말일 뿐이다(is_weekend)
+    return y.nunique() <= 20 and any(named_like(p, plain) for p in (_TARGET_EXACT, _TARGET_HINT))
+
+
 def guess_target(columns: list[dict[str, Any]], usable: list[str]) -> str | None:
     """이름만으로 확실한 타깃이 하나일 때만 고른다. 애매하면 사람에게 묻는다."""
-    names = [c["name"] for c in columns if c["name"] in usable]
+    places = find_places(c["name"] for c in columns)
+    names = [c["name"] for c in columns if c["name"] in usable and c["name"] not in places]
     for pattern in (_TARGET_EXACT, _TARGET_HINT):
         hits = [n for n in names if named_like(pattern, n)]
         if len(hits) == 1:

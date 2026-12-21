@@ -23,6 +23,7 @@ class Plan(TypedDict, total=False):
     as_number: list[str]  # 글자가 몇 건 섞였지만 숫자로 읽을 열
     missing_codes: dict[str, list[Any]]  # 열 → 빈 값으로 볼 값들. 날짜는 '1900-01-01' 처럼 적는다
     unit_scale: dict[str, dict[str, Any]]  # 열 → {"side": above|below, "at"} 쪽 값에 times 를 곱하고 plus 를 더한다
+    unit_by: list[dict[str, Any]]  # 통화 열에 따라 단위가 다른 금액 열 [{"by", "columns", "values"}]
     target_unknown: dict[str, Any]  # 정답 열의 모르는 값 {"column", "codes", "range"}. 원래 빈칸과 구별해 둔다
     valid_range: dict[str, list[float | None]]  # 열 → [가장 작은 값, 가장 큰 값]. 벗어나면 빈 값, None 은 끝이 없음
     odd_dates: dict[str, Any]  # 빈 값으로 둘 날짜 {"future": [열], "reversed": [[먼저인 열, 나중인 열]]}
@@ -95,6 +96,7 @@ class Diagnosis(TypedDict, total=False):
 
     verdict: dict[str, Any]  # level(pass | caution | hold | reject), label, reasons
     stopped_by_answer: bool
+    beyond: bool  # 자료는 파악했지만, 지금 기능으로는 예측할 수 없다
     waiting_table: bool
     table: dict[str, Any]
     columns: list[ColumnFact]
@@ -106,6 +108,7 @@ class Diagnosis(TypedDict, total=False):
     pii: dict[str, str]
     answers: dict[str, Any]  # 사람의 답만
     assumptions: list[str]
+    facts: dict[str, Any]  # 기본 사실 (basic_facts.collect_facts)
     plan: Plan
 
     agent: dict[str, Any] | None

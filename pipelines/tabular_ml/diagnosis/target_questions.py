@@ -17,6 +17,7 @@ from pipelines.tabular_ml.diagnosis.target_checks import (
     MIN_PER_CLASS,
     NOTABLE,
     guess_target,
+    may_be_outcome,
     target_problem,
     target_type,
 )
@@ -84,7 +85,8 @@ def ask_target(
     if none:
         r.stop(
             "맞힐 열이 없는 분석(비슷한 것끼리 묶기·이상한 것 찾기)은 아직 할 수 없습니다. "
-            "맞힐 값이 든 열을 고르거나, 정답을 적은 열을 넣어 다시 올려 주세요."
+            "맞힐 값이 든 열을 고르거나, 정답을 적은 열을 넣어 다시 올려 주세요.",
+            beyond=True,
         )
     return picked
 
@@ -149,6 +151,10 @@ def check_chosen_target(
         return kept, out
     notice_target(r, work[target], target, kind)
     _note_amounts(r, target, kind, out)
+    others = [c for c in kept if c != target and may_be_outcome(c, work[c])]
+    if others and may_be_outcome(target, work[target]):
+        r.find(7, "other_outcomes", "info", f"'{target}' 말고 결과일 수 있는 열이 더 있습니다: {names_of(others)}. "
+               "한 번에 하나씩 맞힙니다.", "맞힐 값과 함께 정해지는 값이면 빼고 보아야 합니다.", others)  # fmt: skip
     _note_order(r, work, target, plan, out["order"])
     _note_signal(r, target, out)
     if plan.get("group_column") or out["order"]["ordered"]:

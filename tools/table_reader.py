@@ -16,15 +16,26 @@ import json
 import math
 import re
 import zipfile
+from collections.abc import Callable
 from typing import Any
 
-from tools.number_spelling import european_amounts, lengthened, plain_spelling, points_are_thousands, signs_first
+from tools.number_spelling import (
+    MONEY,
+    european_amounts,
+    lengthened,
+    limit_in,
+    plain_spelling,
+    plus_is_a_grade,
+    points_are_thousands,
+    signs_first,
+)
 from tools.table_finder import (
     STATUS_WORD,
     UNDER,
     Part,
     drop_repeated_headers,
     has_second_header,
+    looks_like_data,
     pick_table,
     split_grid,
 )
@@ -43,12 +54,16 @@ _MAYBE_BLANK_TOKENS = {
 
 _UNITS = (
     "억원|만원|천원|원|억|만|천|달러|usd|krw|유로|엔|%|퍼센트|kg|mg|g|톤|t|km/h|mph|km|cm|mm|m2|m|㎡|평|℃|°c|도|"
-    "세|살|개월|개|명|건|회|시간|분|초|일|년|층|ml|l|lbs|lb|oz|in|ft"
+    "세|살|개월|개|명|건|회|시간|분|초|일|년|층|ml|l|lbs|lb|oz|in|ft|"
+    f"eur|gbp|jpy|cny|inr|파운드|위안|{MONEY}"
 )
 _PLAIN = r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?(?:[eE][-+]?\d+)?|[-+]?\.\d+(?:[eE][-+]?\d+)?"
 _NUM = re.compile(rf"(?:{_PLAIN})\Z")
 _PAREN_NUM = re.compile(r"\((\d[\d,]*(?:\.\d+)?)\)\Z")
-_UNIT_NUM = re.compile(rf"(?P<pre>[₩$€¥]?)\s*(?P<num>{_PLAIN})\s*(?P<suf>(?:{_UNITS})?)\Z", re.I)
+_UNIT_NUM = re.compile(
+    rf"(?P<pre>(?:[A-Z]{{0,2}}{MONEY}|(?:usd|eur|gbp|krw|jpy|cny|inr)(?=\s))?)\s*(?P<num>{_PLAIN})\s*(?P<suf>(?:{_UNITS})?)\Z",
+    re.I,
+)
 _KOREAN_AMOUNT = re.compile(r"\d[\d,]*\s*(?:조|억|만|천)\s*\d[\d,]*\s*(?:억|만|천)?\s*원?\Z")  # 12억 3,000만
 _DECIMAL_COMMA = re.compile(r"[-+]?\d+(?:,\d+)?\Z")
 
@@ -102,6 +117,15 @@ def _newlines(text: str) -> str:
 
 def _is_number(text: str) -> bool:
     return bool(_NUM.match(text))
+
+
+def _is_amount(text: str) -> bool:
+    """숫자이거나, 돈·단위 표시가 붙은 숫자인지."""
+    return _is_number(text) or bool(_UNIT_NUM.match(text))
+
+
+def _is_money(text: str) -> bool:
+    return bool(re.search(MONEY, text)) and _is_amount(text)
 
 
 def _is_blank(text: str) -> bool:
@@ -217,6 +241,21 @@ def _first_row_is_header(cells: list[list[str]], numeric: list[int], info: dict[
     return header
 
 
+def _title_below(
+    cells: list[list[str]], top: int, full: Callable[[list[str]], bool], body: list[list[str]]
+) -> int | None:
+    """자료처럼 생긴 줄(조회기간, 2024-01-01, 2024-12-31) 아래에 진짜 제목이 따로 있으면 그 위치. 없으면 None.
+
+    제목은 모든 칸이 차 있고, 자료처럼 생기지 않았고, 그 이름들이 아래 자료에 값으로 다시 나오지 않는 줄이다.
+    """
+    for i in range(top + 1, min(top + 6, len(cells) - 1)):
+        if full(cells[i]) and not looks_like_data(cells[i], body) and looks_like_data(cells[i + 1], body):
+            rest = [r for r in body if r != cells[i]]  # 쪽마다 되풀이한 제목 줄은 자료가 아니다
+            again = any(cells[i][j] == r[j] for r in rest for j in range(len(r)))
+            return None if again else i
+    return None
+
+
 def _find_header(rows: list[list[str]], width: int, info: dict[str, Any] | None = None) -> int | None:
     """제목 줄의 위치. 제목 줄이 없으면 None.
 
@@ -225,6 +264,9 @@ def _find_header(rows: list[list[str]], width: int, info: dict[str, Any] | None 
     if not rows:
         return None
     cells = [[str(c).strip() for c in (r + [""] * width)[:width]] for r in rows]
+    # 엑셀에서 내보낸 표에는 처음부터 끝까지 빈 열이 오른쪽에 딸려 온다 — 이름이 없다고 제목 줄을 놓치지 않게 빼고 본다
+    used = [j for j in range(width) if any(r[j] for r in cells[:30])]
+    cells, width = [[r[j] for j in used] for r in cells], len(used)
     body = cells[min(10, len(cells) // 2) :]
     numeric = []
     for j in range(width):
@@ -235,10 +277,22 @@ def _find_header(rows: list[list[str]], width: int, info: dict[str, Any] | None 
     def full(r: list[str]) -> bool:
         return all(r) and len(set(r)) == width
 
+    sizes = sorted(sum(map(bool, r)) for r in body)
+    usual = sizes[len(sizes) // 2] if sizes else 1  # 자료 한 줄에 보통 채워진 칸 수
+    data = next(  # 날짜·번호가 시작되는 줄. '조회일, 2024-12-01' 처럼 표 위에 적은 설명은 칸이 적다
+        (i for i, r in enumerate(cells[:30]) if sum(map(bool, r)) >= 0.6 * usual and looks_like_data(r, body)), None
+    )
+    title = None if data is None else _title_below(cells, data, full, body)
     if numeric:
         first = next(
             (i for i, r in enumerate(cells[:30]) if sum(_is_number(r[j]) for j in numeric) / len(numeric) >= 0.5), None
         )
+        if data is not None and (first is None or data < first):  # 숫자 열의 앞쪽이 비어 있는 자료다
+            if title is not None:
+                return title
+            first = data
+            if first == 0:
+                return None
         if first is None:
             return 0
         if first == 0:
@@ -251,11 +305,31 @@ def _find_header(rows: list[list[str]], width: int, info: dict[str, Any] | None 
         best = max(counts)
         return max(i for i, n in enumerate(counts) if n == best)
     # 글자만 있는 표 — 첫 줄의 값이 아래에서도 반복되면 제목이 아니라 자료다
-    start = next((i for i, r in enumerate(cells[:30]) if full(r)), 0)
+    if title is not None:
+        return title
+    if data == 0:
+        return None
+    start = next((i for i, r in enumerate(cells[:30]) if full(r)), None)
+    if start is None:  # 이름이 빈 칸이 있는 제목 — 아래 줄들만큼 채워졌고 서로 다른 첫 줄
+        start = next(
+            (
+                i
+                for i, r in enumerate(cells[:30])
+                if sum(map(bool, r)) >= max(2, usual) and len({c for c in r if c}) == sum(map(bool, r))
+            ),
+            0,
+        )
+    if data is not None and data <= start:  # 제목보다 위에서 이미 자료가 시작됐다
+        return max(range(data), key=lambda i: sum(map(bool, cells[i])))
     below = cells[start + 1 :]
-    if len(below) >= 5:
-        repeated = sum(any(r[j] == cells[start][j] for r in below) for j in range(width))
-        if repeated >= max(1, (width + 1) // 2):
+    named = [j for j in range(width) if cells[start][j]]
+    # 쪽이 바뀌며 제목 줄이 드물게 다시 나왔다 — 그 이름들이 다른 줄에는 한 번도 값으로 나오지 않는다
+    other = [r for r in below if sum(r[j] == cells[start][j] for j in named) < 2]
+    if len(below) - len(other) <= 0.05 * len(below) and not any(r[j] == cells[start][j] for r in other for j in named):
+        below = other
+    if len(below) >= 5 and named:
+        repeated = sum(any(r[j] == cells[start][j] for r in below) for j in named)
+        if repeated >= max(1, (len(named) + 1) // 2):
             return None
     return start
 
@@ -282,7 +356,9 @@ def _two_row_names(rows: list[list[str]], width: int) -> tuple[int, list[str]] |
     for i in range(min(6, len(cells) - 2)):
         top, sub = cells[i], cells[i + 1]
         groups = {c for c in top if c}
-        if len(groups) < 2 or any(_is_number(c) for c in sub if c):
+        if len(groups) < 2 or any(_is_number(c) or _is_blank(c) or _is_money(c) for c in sub if c):
+            continue
+        if looks_like_data(sub, cells[i + 2 :]):
             continue
         if all(sub) and len(set(sub)) == width:  # 아랫줄만으로 이름이 된다
             continue
@@ -293,7 +369,8 @@ def _two_row_names(rows: list[list[str]], width: int) -> tuple[int, list[str]] |
         if not all(names) or len(set(names)) != width or sum(not a for a in top) + sum(not b for b in sub) == 0:
             continue
         below = cells[i + 2 :]
-        numeric = [j for j in range(width) if sum(_is_number(r[j]) for r in below) > 0.8 * len(below)]
+        filled = [[r[j] for r in below if not _is_blank(r[j])] for j in range(width)]
+        numeric = [j for j, v in enumerate(filled) if len(v) >= 2 and sum(map(_is_amount, v)) > 0.8 * len(v)]
         if numeric and sum(bool(sub[j]) for j in numeric) >= 0.5 * len(numeric):
             return i + 1, names
     return None
@@ -380,14 +457,14 @@ def _read_html(text: str, info: dict[str, Any]) -> Any:
     return _grid_to_table(pd.DataFrame(max(tables, key=lambda rows: sum(map(len, rows)))), info)
 
 
-def _split_text(text: str, raw: Any, info: dict[str, Any]) -> list[Part]:
+def _split_text(text: str, style: dict[str, Any], raw: Any, info: dict[str, Any]) -> list[Part]:
     """쉼표로 나눈 파일 하나에 표가 여럿이면 나눈다. 그럴 낌새(칸 수가 다름·빈 열·중간의 제목 줄)가 있을 때만 본다."""
     import pandas as pd
 
     empty = any(str(c).startswith("Unnamed: ") and (raw.iloc[:, j] == "").all() for j, c in enumerate(raw.columns))
     if len(text) > 100_000_000 or not (info.get("ragged_rows") or empty or has_second_header(raw)):
         return []
-    rows = list(csv.reader(io.StringIO(text), delimiter=info["delimiter"]))
+    rows = list(csv.reader(io.StringIO(text), delimiter=info["delimiter"], **style))
     width = max(map(len, rows))
     if width > 5000:
         return []
@@ -412,9 +489,15 @@ def _grids_to_parts(blocks: list[Any], name: str, kind: str, base: dict[str, Any
     return parts if len(parts) > 1 else []
 
 
+_JSON_START = re.compile(r"\s*(?:\{\s*[\"}]|\[\s*[\[{])")
+
+
 def _text_parts(body: bytes, info: dict[str, Any]) -> list[Part]:
+    if _JSON_START.match(_decode(body)[0][:2000]):  # 이름만 CSV 이고 속은 JSON 인 파일
+        info["format"] = "json"
+        return _json_parts(body, info)
     raw = _read_text(body, info)
-    parts = _split_text(info.pop("text"), raw, info) if "text" in info else []
+    parts = _split_text(info.pop("text"), info.pop("style"), raw, info) if "text" in info else []
     return parts or [Part("", "file", drop_repeated_headers(raw, info), info)]
 
 
@@ -441,6 +524,26 @@ def _reject_settings(text: str) -> None:
         raise TableReadError("표가 아니라 설정을 적은 파일로 보입니다. 행과 열로 된 자료를 올려 주세요.")
 
 
+def _first_lines(head: str, sep: str, style: dict[str, Any]) -> list[tuple[int, list[str]]]:
+    """이 구분 기호로 나눠 본 앞쪽 줄들 [(파일의 몇째 줄인지, 칸들)]. 나눌 수 없으면 빈 목록."""
+    reader, rows, prev = csv.reader(io.StringIO(head), delimiter=sep, **style), [], 0
+    try:
+        for r in reader:
+            if any(c.strip() for c in r):
+                rows.append((prev, r))
+            prev = reader.line_num
+            if len(rows) >= 400:
+                break
+    except csv.Error:
+        return []
+    return rows
+
+
+def _all_fit(rows: list[tuple[int, list[str]]], width: int) -> bool:
+    """제목 줄과 거의 모든 줄의 칸 수가 같은지."""
+    return len(rows[0][1]) == width and sum(len(r) == width for _, r in rows) >= 0.95 * len(rows)
+
+
 def _read_text(body: bytes, info: dict[str, Any]) -> Any:
     import pandas as pd
 
@@ -450,9 +553,6 @@ def _read_text(body: bytes, info: dict[str, Any]) -> Any:
     if re.match(r"\s*<(?:!doctype|!--|html|head|meta|body|table|\?xml)", text[:200], re.I):
         return _read_html(text, info)
 
-    if re.match(r"\s*(?:\{\s*[\"}]|\[\s*[\[{])", text[:2000]):  # 이름만 CSV 이고 속은 JSON 인 파일
-        info["format"] = "json"
-        return _write_out_nested(_read_json(body, info))
     _reject_settings(text)
     if "\\N" in text:  # 데이터베이스가 빈 값으로 내보낸 \N — 역슬래시를 먼저 풀면 글자 'N'이 되어 버린다
         text = _DATABASE_BLANK.sub("", text)
@@ -462,31 +562,31 @@ def _read_text(body: bytes, info: dict[str, Any]) -> Any:
         head = head[: head.rfind("\n") + 1] or head
     csv.field_size_limit(10_000_000)
     best: tuple[float, str, int, list[tuple[int, list[str]]]] | None = None
-    escape: dict[str, str] = {}
+    escape: dict[str, Any] = {}
     # 따옴표를 \\" 로 적은 파일인지는, 그렇게 읽을 때 줄마다 칸 수가 더 잘 맞는지로 안다
-    styles: tuple[dict[str, str], ...] = ({}, {"escapechar": "\\"}) if '\\"' in head else ({},)
+    styles: list[dict[str, Any]] = [{}]
+    if '\\"' in head:
+        styles.append({"escapechar": "\\"})
+    if re.search(r'[,;\t|] +"', head):  # 구분 기호 뒤에 빈칸을 두고 따옴표를 연 파일
+        styles.append({"skipinitialspace": True})
+    if re.search(r"(?m)(?:^|[,;\t|])'[^'\n]*'(?=[,;\t|]|\r?$)", head):  # 작은따옴표로 묶은 파일
+        styles.append({"quotechar": "'"})
     for sep, style in ((s, k) for s in ",;\t|" for k in styles):
-        reader = csv.reader(io.StringIO(head), delimiter=sep, **style)
-        rows: list[tuple[int, list[str]]] = []
-        prev = 0
-        try:
-            for r in reader:
-                if any(c.strip() for c in r):
-                    rows.append((prev, r))
-                prev = reader.line_num
-                if len(rows) >= 400:
-                    break
-        except csv.Error:
-            continue
+        rows = _first_lines(head, sep, style)
         if not rows:
             continue
         sizes = [len(r) for _, r in rows]
         width = max(set(sizes), key=lambda w: (sizes.count(w), w))
         score = (sizes.count(width) / len(sizes)) * (1 + width**0.5) if width > 1 else 0.0
-        fits = sizes[0] == width and sizes.count(width) >= 0.95 * len(sizes)  # 제목 줄과 자료의 칸 수가 같다
-        better = bool(style) and fits and best is not None and best[1] == sep and len(best[3][0][1]) != best[2]
+        fits = width > 1 and _all_fit(rows, width)
+        better = bool(style) and fits and best is not None and best[1] == sep and not _all_fit(best[3], best[2])
         if best is None or score > best[0] or better:
             best, escape = (score, sep, width, rows), style
+    if best is None or sum(len(r) == best[2] for _, r in best[3]) < 0.6 * len(best[3]):
+        # 줄마다 칸 수가 제각각이다 — 문장 속 쉼표를 구분 기호로 잘못 본 것이고, 빈칸으로 나눈 파일일 수 있다
+        spaced = _first_lines(head, " ", {"skipinitialspace": True})
+        if spaced and len(spaced[0][1]) > 2 and _all_fit(spaced, len(spaced[0][1])):
+            best, escape = (0.0, " ", len(spaced[0][1]), spaced), {"skipinitialspace": True}
     if best is None or best[2] < 2:
         tabbed = _tabs_for_spaces(text)
         if tabbed:
@@ -514,7 +614,8 @@ def _read_text(body: bytes, info: dict[str, Any]) -> Any:
                 break
             pos = nxt + 1
         body_text = body_text[pos:]
-    if (body_text.replace('\\"', "") if escape else body_text).count('"') % 2:
+    mark = escape.get("quotechar", '"')
+    if (body_text.replace('\\"', "") if "escapechar" in escape else body_text).count(mark) % 2 and mark == '"':
         info["truncated"] = "따옴표가 닫히지 않은 채 끝나, 파일이 중간에 잘렸을 수 있습니다."
     try:
         raw = pd.read_csv(
@@ -544,7 +645,7 @@ def _read_text(body: bytes, info: dict[str, Any]) -> Any:
             fixed.append((r + [""] * width)[:width])
         raw = pd.DataFrame(fixed, columns=names, dtype=str)
         info["ragged_rows"] = ragged
-    info["text"] = text
+    info["text"], info["style"] = text, escape
     return raw.fillna("") if raw.isna().any(axis=None) else raw  # 칸이 모자란 줄
 
 
@@ -679,9 +780,35 @@ def _whole(digits: str) -> int | str:
     return digits if len(digits.lstrip("-")) >= 16 else int(digits)
 
 
-def _read_json(body: bytes, info: dict[str, Any]) -> Any:
-    import pandas as pd
+_DEEPEST = 6  # JSON 안으로 들어가 보는 겹 수
 
+
+def _record_lists(obj: dict[str, Any]) -> dict[str, list[Any]]:
+    """{이름: 줄 목록}. 몇 겹 안쪽(``{"response": {"body": {"items": [...]}}}``)에 있어도 찾는다."""
+    out: dict[str, list[Any]] = {}
+    inside = [("", obj, 0)]
+    while inside:
+        path, box, deep = inside.pop(0)
+        for name, v in box.items():
+            where = f"{path}{name}"
+            if isinstance(v, dict) and deep < _DEEPEST:
+                inside.append((f"{where}.", v, deep + 1))
+            elif isinstance(v, list) and any(isinstance(x, dict) for x in v[:50]):
+                out[where] = [x for x in v if isinstance(x, dict)]
+    return out
+
+
+def _keyed_rows(obj: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """번호마다 한 줄인 모양(``{"A001": {...}, "A002": {...}}``)이면 줄 목록. 아니면 None."""
+    rows = list(obj.values())
+    if len(rows) < 10 or not all(isinstance(v, dict) and v for v in rows) or len(rows) <= len(rows[0]):
+        return None
+    alike = sum(v.keys() == rows[0].keys() for v in rows) >= 0.5 * len(rows)
+    return [{"key": k, **v} for k, v in obj.items()] if alike else None
+
+
+def _json_parts(body: bytes, info: dict[str, Any]) -> list[Part]:
+    """JSON 안의 모든 표. 목록이 여럿이면 하나만 조용히 고르지 않고 모두 내놓는다."""
     text, info["encoding"] = _decode(body)
     try:
         obj = json.loads(text, parse_int=_whole)
@@ -690,9 +817,16 @@ def _read_json(body: bytes, info: dict[str, Any]) -> Any:
             obj = [json.loads(line, parse_int=_whole) for line in text.splitlines() if line.strip()]
         except json.JSONDecodeError as e:
             raise TableReadError("JSON 형식이 깨져 있어 읽을 수 없습니다.") from e
-    if isinstance(obj, dict):
-        lists = [v for v in obj.values() if isinstance(v, list) and v and isinstance(v[0], dict)]
-        obj = max(lists, key=len) if lists else obj
+    obj = (_keyed_rows(obj) or obj) if isinstance(obj, dict) else obj
+    lists = _record_lists(obj) if isinstance(obj, dict) else {}
+    if len(lists) > 1:
+        return [Part(name, "part", _records_to_table(rows, own := dict(info)), own) for name, rows in lists.items()]
+    return [Part("", "file", _records_to_table(next(iter(lists.values()), obj), info), info)]
+
+
+def _records_to_table(obj: Any, info: dict[str, Any]) -> Any:
+    import pandas as pd
+
     try:
         if isinstance(obj, list) and obj and all(isinstance(r, dict) for r in obj):
             df = pd.json_normalize(obj)
@@ -702,7 +836,7 @@ def _read_json(body: bytes, info: dict[str, Any]) -> Any:
         raise TableReadError("JSON 안에서 표 모양의 자료를 찾지 못했습니다.") from e
     df = df.reset_index(drop=True)
     df.columns, info["renamed_columns"] = _unique_names([str(c) for c in df.columns])
-    return df
+    return _write_out_nested(df)
 
 
 _TABLE_FILES = (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".json", ".parquet")
@@ -776,7 +910,7 @@ def _find_parts(body: bytes, fmt: str) -> list[Part]:
     if fmt in ("xlsx", "xls"):
         return _excel_parts(body, info)
     if fmt == "json":
-        raw = _write_out_nested(_read_json(body, info))
+        return _json_parts(body, info)
     elif fmt == "parquet":
         try:
             raw = pd.read_parquet(io.BytesIO(body))
@@ -888,6 +1022,19 @@ def _convert_text(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]]:
             plain = plain | dc
             cleaned = [v.replace(",", ".") if d else c for v, d, c in zip(vals, dc, cleaned, strict=False)]
             note["decimal_comma"] = True
+
+    limits = [None if p or not r else limit_in(v) for v, p, r in zip(vals, plain, real, strict=True)]
+    ends = np.array([x is not None for x in limits], dtype=bool)
+    # 숫자 사이에 낀 '<0.1'·'10+' 는 빈 값이 아니라 그만큼 작거나 크다는 값이다. 모두 20+·30+ 이면 분류다
+    if ends.any() and plus_is_a_grade([v for v, r in zip(vals, real, strict=True) if r]):
+        return as_text()
+    if ends.any() and share(plain) >= 0.5 and share(plain | ends) >= _MIN_NUMERIC_SHARE:
+        note["limits"] = {
+            "count": int(counts[ends].sum()),
+            "examples": [v for v, e in zip(vals, ends, strict=True) if e][:5],
+        }
+        cleaned = [x if x is not None else c for x, c in zip(limits, cleaned, strict=True)]
+        plain = plain | ends
 
     if share(plain) < _MIN_NUMERIC_SHARE:
         units = [m if (m := _UNIT_NUM.match(v)) else None for v in vals]

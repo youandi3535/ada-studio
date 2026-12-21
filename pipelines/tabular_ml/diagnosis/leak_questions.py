@@ -9,7 +9,7 @@ import pandas as pd
 from pipelines.tabular_ml.diagnosis.column_names import find_nameless, meaning_of, shown
 from pipelines.tabular_ml.diagnosis.diagnosis_report import ASK_PERSON, UNKNOWN, DiagnosisReport, names_of
 from pipelines.tabular_ml.diagnosis.leak_checks import FORMULA
-from pipelines.tabular_ml.diagnosis.target_checks import check_target, look_for_leak
+from pipelines.tabular_ml.diagnosis.target_checks import NOTABLE, check_target, look_for_leak
 
 
 def ask_leaks(
@@ -54,8 +54,12 @@ def ask_leaks(
             # 모든 열을 한 쪽에서 확인받을 때는 계산으로도 새는 것이 분명한 열만 따로 묻는다
             clear = bool(found and found["sure"]) if all_at_once else score >= _score_by_chance(work[target], kind)
             ask(c, f"AI 가 본 이유: {late[c]} {seen}", sure=clear)
-            r.find(7, "leak_by_meaning", "strong", f"AI 의견: '{c}' 은(는) 결과가 나온 뒤에 적는 값일 수 있습니다. "
-                   f"{late[c]}", "예측하는 시점에 알 수 있는 값인지 확인해 주세요.", [c])  # fmt: skip
+            # 정답을 거의 맞히지 못하는 열이면 새더라도 결과를 바꾸지 않는다 — 조심할 점으로만 적는다
+            r.find(
+                7, "leak_by_meaning", "strong" if score >= NOTABLE else "caution",
+                f"AI 의견: '{c}' 은(는) 결과가 나온 뒤에 적는 값일 수 있습니다. {late[c]}",
+                "예측하는 시점에 알 수 있는 값인지 확인해 주세요.", [c],
+            )  # fmt: skip
         else:
             ask(
                 c,

@@ -274,6 +274,7 @@ def verdict_scene(report: dict[str, Any]) -> Scene:
         "ready": "진단이 끝났어요. 바로 분석할 수 있는 자료예요!",
         "fixable": "진단이 끝났어요. 조금 고치면 분석할 수 있는 자료예요!",
         "ask": "거의 다 봤어요. 몇 가지만 확인해 주세요.",
+        "known": "자료 파악은 끝났어요. 다만 지금 기능으로는 예측할 수 없는 자료예요.",
         "unfit": "아쉽지만 이 자료로는 분석할 수 없어요.",
     }[d["ready"]]
     label, watch = d["ready_label"], d["watch"]
@@ -284,12 +285,16 @@ def verdict_scene(report: dict[str, Any]) -> Scene:
     if stopped:
         title, label = "AI 가 살펴보지 못해서 진단을 마치지 못했어요.", "진단을 마치지 못함"
     reasons = [str(x) for x in report["verdict"]["reasons"]]
-    note = reasons[0] if d["ready"] in ("ask", "unfit") and reasons else "살펴본 내용은 모두 다음 단계로 넘길게요."
+    note = (
+        reasons[0]
+        if d["ready"] in ("ask", "known", "unfit") and reasons
+        else "살펴본 내용은 모두 다음 단계로 넘길게요."
+    )
     return scene(
         "verdict", VERDICT, title, note, "판정하는 중", "verdict",
         {"ready": d["ready"], "label": label, "reasons": reasons[:6], "fix": d["fix"][:6], "watch": watch[:4],
          "explore": d["explore"][:6], "what": d["what"], "row": d["row"], "rows": d["rows"], "cols": d["cols"],
-         "target": d["target"], "counts": d["counts"]},
+         "target": d["target"], "counts": d["counts"], "facts": d["facts"][:4]},
     )  # fmt: skip
 
 

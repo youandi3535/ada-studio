@@ -12,10 +12,13 @@ from pipelines.tabular_ml.diagnosis.column_names import named_like
 from pipelines.tabular_ml.diagnosis.date_spelling import short_years, spelled_months, without_zone
 
 ID_NAME = re.compile(
-    r"(?i:(?:^|[_\s-])(?:id|no|key|uuid|code|idx|index)$|번호$|아이디$|순번$|코드$)|[a-z](?:Id|ID|No|Key|Code)$"
+    r"(?i:(?:^|[_\s-])(?:id|no|key|uuid|code|idx|index|row_?names?|row_?num(?:ber)?)$|번호$|아이디$|순번$|코드$|^사번$|^학번$|^군번$|[가-힣](?:id|no)$"
+    r"|^(?:user|cust|customer|client|member|emp|employee|patient|student|acct|account|order|device)(?:id|no)$)"
+    r"|[a-z](?:Id|ID|No|Key|Code)$"
 )
 ENTITY_NAME = re.compile(
-    r"(?i:(?:^|[_\s-])(?:id|no|nbr|uuid)$|번호$|아이디$"
+    r"(?i:(?:^|[_\s-])(?:id|no|nbr|uuid)$|번호$|아이디$|^사번$|^학번$|^군번$|[가-힣](?:id|no)$"
+    r"|^(?:user|cust|customer|client|member|emp|employee|patient|student|acct|account|device)(?:id|no)$"
     r"|(?:patient|customer|client|member|user|subject|student|employee|machine|device)[_\s-]?(?:num|number|code|key)$"
     r"|^(?:환자|고객|회원|사용자|학생|직원|작업자|설비|장비|기계|차량|patient|customer|user|subject|machine|device|vehicle)$)"
     r"|[a-z](?:Id|ID|No)$"

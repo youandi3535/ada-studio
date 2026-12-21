@@ -319,3 +319,159 @@ def test_lists_inside_json_cells_become_text():
     df, _ = read_table(json.dumps(rows).encode(), "json")
     assert df["tags"].tolist()[1] == "a, b" and df["tags"].isna().sum() == 20
     assert df["more"].tolist()[0] == '[{"k": 0}]' and df["more"].nunique() == 40
+
+
+def test_every_list_inside_a_json_file_is_offered():
+    """목록이 여럿이면 하나만 조용히 읽지 않고, 나머지도 고를 수 있게 알린다."""
+    orders = [{"id": i, "금액": i * 3} for i in range(80)]
+    body = {"meta": {"v": 1}, "orders": orders, "customers": [{"id": i, "이름": f"손{i}"} for i in range(70)]}
+    df, info = read_table(json.dumps(body).encode(), "json")
+    assert len(info["tables"]) >= 2 and len(df) in (70, 80)
+    inner = {"result": {"items": orders}}
+    assert len(read_table(json.dumps(inner).encode(), "json")[0]) == 80
+    assert len(read_table(json.dumps(inner).encode(), "csv")[0]) == 80  # 이름만 csv 인 파일
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        lambda rows: {"response": {"header": {"code": "00"}, "body": {"items": {"item": rows}, "total": len(rows)}}},
+        lambda rows: {"list": [None, *rows]},
+        lambda rows: {f"A{i:03d}": r for i, r in enumerate(rows)},
+    ],
+)
+def test_json_records_are_found_wherever_they_are(shape):
+    rows = [{"지역": f"구{i % 5}", "농도": i * 1.5} for i in range(40)]
+    df, _ = read_table(json.dumps(shape(rows), ensure_ascii=False).encode(), "json")
+    assert len(df) == 40 and {"지역", "농도"} <= {str(c).split(".")[-1] for c in df.columns}
+
+
+# ---------------------------------------------------------------------------
+# 줄 하나가 망가져도 나머지는 그대로 읽는다
+# ---------------------------------------------------------------------------
+def _orders(rows: int = 60) -> list[str]:
+    return [f"{i % 28 + 1:02d}/01/2024,0{i % 9}:30,{i % 5},K-{1000 + i},$4{i % 7}.50,신발 {i % 6}" for i in range(rows)]
+
+
+@pytest.mark.parametrize("at", [0, 1, 2, 11, 30, 59])
+@pytest.mark.parametrize("broken", ["less", "more", "quote", "other"])
+def test_one_broken_line_does_not_cut_the_table(at, broken):
+    lines = _orders()
+    cells = lines[at].split(",")
+    lines[at] = {
+        "less": ",".join(cells[:2]) + cells[2] + "," + ",".join(cells[3:]),
+        "more": ",".join([*cells[:3], "", *cells[3:]]),
+        "quote": ",".join([cells[0], f'"{cells[1]}"x', *cells[2:]]),
+        "other": ";".join(cells),
+    }[broken]
+    names = ["날짜", "시각", "수량", "상품번호", "단가", "상품"]
+    df, info = read_table("\n".join([",".join(names), *lines]).encode(), "csv")
+    assert list(df.columns) == names and len(df) == 60 and info["header_row"] == 1
+
+
+def test_data_that_starts_with_blanks_is_not_a_header():
+    """제목 없는 기록의 앞쪽이 NaN 이면, 값이 나오기 바로 전 줄을 제목으로 잘못 보았다."""
+    lines = [f"2/{d}/2008,{h}:00:00,{'NaN' if d == 1 else 50 + h}" for d in range(1, 9) for h in range(10, 24)]
+    df, info = read_table("\n".join(lines).encode(), "csv")
+    assert info["header_row"] is None and len(df) == len(lines)
+
+
+def test_two_row_header_with_money_below():
+    top = "제목,,,,,,\n,,,,,,\n날짜,행선지,목적,교통비,,기타,합계\n,,,항공,철도,,\n"
+    body = "\n".join(f"0{i % 9 + 1}/04/2014,도시{i},회의,,£{i}.60,,£{i}.60" for i in range(60))
+    df, _ = read_table((top + body).encode(), "csv")
+    assert list(df.columns)[:5] == ["날짜", "행선지", "목적", "교통비 항공", "교통비 철도"] and len(df) == 60
+
+
+@pytest.mark.parametrize("sep, mark", [(", ", '"'), (",", "'")])
+def test_quotes_after_a_space_and_single_quotes(sep, mark):
+    body = [["이름", "설명", "점수"], *([f"a{i}", f"{mark}좋음, 빠름 {i}{mark}", str(i % 9)] for i in range(60))]
+    df, _ = read_table("\n".join(sep.join(r) for r in body).encode(), "csv")
+    assert list(df.columns) == ["이름", "설명", "점수"] and df["설명"][3] == "좋음, 빠름 3"
+
+
+def test_two_different_tables_are_still_split():
+    a = [f"0{i % 9 + 1}/01/2024,{i}" for i in range(30)]
+    b = [f"0{i % 9 + 1}/01/2024,{i * 7}" for i in range(40)]
+    df, info = read_table("\n".join(["날짜,판매", *a, "", "일자,방문", *b]).encode(), "csv")
+    assert len(info["tables"]) >= 2 and len(df) == 40
+
+
+def test_a_date_written_above_the_table_is_not_data():
+    top = "조회일,2024-12-01,,\n번호,일자,수량,금액\n"
+    body = "\n".join(f"{i},2024-01-{i % 28 + 1:02d},{i % 7},{i * 10}" for i in range(1, 61))
+    df, info = read_table((top + body).encode(), "csv")
+    assert list(df.columns) == ["번호", "일자", "수량", "금액"] and info["header_row"] == 2
+
+
+@pytest.mark.parametrize("note", ["", ","])
+@pytest.mark.parametrize("gap", [2, 0])
+def test_stacked_tables_with_an_unnamed_index_are_split(note, gap):
+    a = [f",판매,재고{note and ',비고'}", *(f"{i},{i * 3},{i % 7}{note}" for i in range(30))]
+    b = [f",방문,체류{note and ',비고'}", *(f"{i},{i * 5},{i % 9}{note}" for i in range(40))]
+    df, info = read_table("\n".join([*a, *[f",,{note}"] * gap, *b]).encode(), "csv")
+    assert len(info["tables"]) >= 2 and len(df) == 40 and "방문" in df.columns
+
+
+def test_the_first_price_is_not_part_of_the_name():
+    body = "\n".join(f"물건{i},$4{i % 10}0,{'할인' if i % 20 == 5 else ''}" for i in range(60))
+    df, _ = read_table(f'상품,가격,비고\n가방,"$1,250",\n{body}'.encode(), "csv")
+    assert list(df.columns) == ["상품", "가격", "비고"] and len(df) == 61
+
+
+@pytest.mark.parametrize(
+    "top, names, line",
+    [
+        ("조회기간,2024-01-01,2024-12-31,,", "번호,일자,품목,수량,금액", "{i},2024-01-{d:02d},사과{k},{k},{i}00"),
+        ("조회일,2024-12-01,", "지점,일자,매출", "지점{k},2024-01-{d:02d},{i}00"),
+        ("조회기간,2024-01-01,2024-12-31", "지점,일자,담당", "지점{k},2024-01-{d:02d},담당{k}"),
+        ("조회기간,2024-01-01,2024-12-31\n\n", "지점,일자,매출", "지점{k},2024-01-{d:02d},{i}00"),
+    ],
+)
+def test_dates_written_above_a_narrow_table_are_not_its_first_row(top, names, line):
+    """열이 적으면 표 위에 적은 조회 기간도 자료 한 줄만큼 칸이 찬다."""
+    lines = [line.format(i=i, d=i % 28 + 1, k=i % 7) for i in range(1, 80)]
+    df = read_table("\n".join([top, names, *lines]).encode(), "csv")[0]
+    assert list(df.columns) == names.split(",") and len(df) == 79
+
+
+def test_a_table_without_names_is_not_given_one_of_its_rows():
+    """날짜를 비운 줄이 섞여 있어도, 이름 없는 표의 자료 줄을 제목으로 삼지 않는다."""
+    lines = [f"지점{i % 7},{'미정' if i == 2 else f'2024-01-{i % 28 + 1:02d}'},담당{i % 5}" for i in range(80)]
+    df = read_table("\n".join(lines).encode(), "csv")[0]
+    assert len(df) == 80 and "미정" not in df.columns
+
+
+def test_columns_that_are_always_empty_do_not_hide_the_title():
+    """엑셀에서 내보낸 문서에는 오른쪽에 늘 빈 열이 딸려 오고, 같은 칸은 첫 줄에만 적는 일이 많다."""
+    lines = [
+        f"{'김담당,10월' if i % 4 == 0 else ','},기관{i},{'교육 논의' if i % 4 == 0 else ''},,," for i in range(60)
+    ]
+    df = read_table("\n".join(["회의 목록,,,,,,", "담당,날짜,만난 곳,목적,,,", *lines]).encode(), "csv")[0]
+    assert list(df.columns)[:4] == ["담당", "날짜", "만난 곳", "목적"] and len(df) == 60
+
+
+def test_title_that_comes_again_in_a_table_of_words_is_still_a_title():
+    """글자만 있는 표에서 제목 줄이 중간에 한 번 더 나와도 제목이다. 값이 자주 되풀이되면 제목이 아니다."""
+    rows = [f"담당{i % 9},기관{i},목적{i % 13}" for i in range(80)]
+    df = read_table("\n".join(["담당,만난 곳,목적", *rows[:40], "담당,만난 곳,목적", *rows[40:]]).encode(), "csv")[0]
+    assert list(df.columns) == ["담당", "만난 곳", "목적"]
+    plain = [f"{'가나다'[i % 3]},{'남여'[i % 2]},{'상중하'[i % 3]}" for i in range(80)]
+    assert len(read_table("\n".join(plain).encode(), "csv")[0]) == 80
+
+
+def test_places_that_share_a_city_are_not_taken_for_repeated_titles():
+    """이름 없는 주소 자료 — 시와 구가 첫 줄과 같은 줄이 드물게 있어도, 첫 줄은 제목이 아니라 자료다."""
+    rows = [
+        f"서울특별시,{'가나다라마바사아자차카타파하거너더러머버서어저처커'[i % 25]}구,동{i % 60},식당{i}"
+        for i in range(400)
+    ]
+    assert len(read_table("\n".join(rows).encode(), "csv")[0]) == 400
+
+
+def test_dates_above_a_table_whose_title_comes_again_on_every_page():
+    names = "번호,일자,품목,수량,금액"
+    rows = [f"{i},2024-01-{i % 28 + 1:02d},사과{i % 5},{i % 7},{i}00" for i in range(1, 121)]
+    pages = [line for k in range(0, 120, 40) for line in (names, *rows[k : k + 40])]
+    df = read_table("\n".join(["조회기간,2024-01-01,2024-12-31,,", *pages]).encode(), "csv")[0]
+    assert list(df.columns) == names.split(",") and len(df) == 120

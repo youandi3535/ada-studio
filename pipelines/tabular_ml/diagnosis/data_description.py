@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from ada.security.pii_masking import Masker
+from pipelines.tabular_ml.diagnosis.basic_facts import fact_lines
 from pipelines.tabular_ml.diagnosis.column_checks import FAR_MOST, FAR_TIMES, is_number
 
 _MAX_NUMBERS = 400  # 튀는 값을 찾은 열이 이만큼이면 그만 센다
@@ -20,6 +21,7 @@ READY = {
     "ready": "바로 분석할 수 있음",
     "fixable": "고치면 분석할 수 있음",
     "ask": "확인이 필요해요",
+    "known": "파악은 끝났지만 지금은 예측할 수 없음",
     "unfit": "분석할 수 없음",
 }
 
@@ -30,7 +32,8 @@ def describe_data(report: dict[str, Any], odd: list[dict[str, Any]] | None = Non
     columns = describe_every_column(report)
     target, level = report["target"] or {}, report["verdict"]["level"]
     fix = things_to_fix(report)
-    ready = "unfit" if level == "reject" else "ask" if level == "hold" else "fixable" if fix else "ready"
+    waiting = "known" if report.get("beyond") else "ask"
+    ready = "unfit" if level == "reject" else waiting if level == "hold" else "fixable" if fix else "ready"
     known = {c["name"]: c for c in columns}.get(target.get("name"), {})
     return {
         "what": about.get("what", ""), "domain": about.get("domain", ""), "row": about.get("row", ""),
@@ -39,11 +42,23 @@ def describe_data(report: dict[str, Any], odd: list[dict[str, Any]] | None = Non
         "ready": ready, "ready_label": READY[ready],
         "target": {"name": target["name"], "type": target.get("type"), "meaning": known.get("meaning", "")}
         if target.get("name") else None,
+        "facts": fact_lines(report.get("facts") or {}), "kinds": kinds_of(report),
         "columns": columns,
         "counts": count_known(columns),
         "watch": [f["text"] for f in report["findings"] if f["level"] == "strong"],
         "fix": fix, "explore": things_to_explore(report, odd or [], columns),
     }  # fmt: skip
+
+
+def kinds_of(report: dict[str, Any]) -> list[str]:
+    """어떤 모양의 자료인지. 여럿일 수 있고, 분석할 수 있는지를 가르지 않는다."""
+    facts, codes = report.get("facts") or {}, {f["code"] for f in report["findings"]}
+    marks = {
+        "한 대상을 여러 번 적은 자료": facts.get("repeats"),
+        "때를 함께 적은 자료": facts.get("period") or report["plan"].get("time_column"),
+        "결과로 보이는 열이 여럿인 자료": "other_outcomes" in codes or facts.get("split_answer"),
+    }
+    return [k for k, v in marks.items() if v] or ["한 줄이 한 대상인 자료"]
 
 
 def said_wrong(report: dict[str, Any]) -> bool:
@@ -127,6 +142,15 @@ def things_to_fix(report: dict[str, Any]) -> list[str]:
         out.append("섞인 단위 맞추기: " + _names(list(plan["unit_scale"])))
     if plan.get("point_thousands"):
         out.append("천 단위 표시로 쓴 점 바로 읽기: " + _names(list(plan["point_thousands"])))
+    facts = report.get("facts") or {}
+    if facts.get("units"):
+        out.append("단위를 하나로 맞추기: " + _names(facts["units"][0]["columns"]))
+    if (facts.get("key") or {}).get("twice"):
+        out.append("겹친 번호 확인하기: " + _names(facts["key"]["columns"]))
+    wrong = [f"{x['low']} > {x['high']}" for x in facts.get("upside_down") or []]
+    wrong += [x["text"] for x in facts.get("computed") or [] if x["off"]]
+    if wrong:
+        out.append("서로 맞지 않는 값 확인하기: " + _names(wrong))
     if plan.get("as_number"):
         out.append("글자가 섞인 숫자 열 바로잡기: " + _names(plan["as_number"]))
     spelled = [c["name"] for c in columns.values() if c["name"] in used and "label_variants" in _issues(c)]

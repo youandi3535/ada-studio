@@ -1248,7 +1248,7 @@ function askDone(){
 }
 function askQuick(q, v){ return v===q.default||v==='unknown'||v==='__none__'; }   // 긴 목록을 펼치지 않고 바로 누를 답
 function askOptions(q, k, d){
-  if(q.kind==='text') return '<input class="dgtext" type="text" maxlength="60" data-k="t'+k+'" aria-label="'+attrEsc(q.title)+'" placeholder="예: 나이, 결제 금액 (모르면 비워 두세요)" oninput="askType('+k+',this.value)" onchange="saveState()">';
+  if(q.kind==='text') return '<input class="dgtext" type="text" maxlength="'+(q.id==='about_data'?300:60)+'" data-k="t'+k+'" aria-label="'+attrEsc(q.title)+'" placeholder="'+(q.id==='about_data'?'예: 공장 설비 점검 기록이고, 고장을 미리 알고 싶어요 (모르면 비워 두세요)':'예: 나이, 결제 금액 (모르면 비워 두세요)')+'" oninput="askType('+k+',this.value)" onchange="saveState()">';
   const picked=diagPicked(q,d), isOn=function(v){ return q.kind==='multi' ? (picked||[]).indexOf(v)>=0 : picked===v; };
   const label=function(o){ return esc(o.label)+(q.blocking&&q.default!=null&&o.value===q.default?' · 추천':''); };
   const button=function(o,j){

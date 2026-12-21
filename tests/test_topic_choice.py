@@ -54,6 +54,17 @@ async def test_stage_one_always_waits_for_a_topic(monkeypatch, put):  # noqa: F8
     assert sum("주제를 세 가지" in t for t in agent.understanding) == 1
 
 
+async def test_the_first_topic_is_about_the_settled_column(monkeypatch, put):  # noqa: F811
+    """다른 열의 주제만 권해도, 맞힐 값으로 정한 열의 주제가 맨 앞에 온다."""
+    for topics, first in ((THREE[1:], "computed"), ([THREE[2], THREE[0], THREE[1]], "ai")):
+        _, _, out = await _finished(monkeypatch, put, topics=topics)
+        shown = saved_diagnosis(out)["topics"]
+        assert [t["target"] for t in shown] == (
+            ["churn", "spend", "fee"] if first == "computed" else ["churn", "fee", "spend"]
+        )
+        assert shown[0]["by"] == first and len(shown) == 3
+
+
 async def test_picked_topic_goes_on_without_looking_again(monkeypatch, put):  # noqa: F811
     agent, prompts, out = await _finished(monkeypatch, put)
     out = await agent(_reply(out, {}, topic={"pick": 1}))
@@ -222,7 +233,7 @@ async def test_question_comes_before_the_topic_and_refusal_has_none(monkeypatch,
     assert _open(out) == ["leak:close_code"] and not d.get("waiting_topic") and not d.get("topics")
     out = await agent(_reply(out, {"leak:close_code": "later"}))
     assert saved_diagnosis(out)["waiting_topic"]
-    out = await agent(_table(put, _frame(60)))
+    out = await agent(_table(put, _frame(40)))
     d = saved_diagnosis(out)
     assert d["verdict"]["level"] == "reject" and not d.get("waiting_topic") and d["description"]["ready"] == "unfit"
 

@@ -14,7 +14,13 @@ from agents.data_diagnosis.ai_report import NO_END, read_ranges
 from agents.data_diagnosis.column_meanings import ABOUT_TASK, COLUMNS_TASK, REVISE_TASK, SHORT_TASK
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
 from agents.data_diagnosis.investigation_prompt import RANGE_RULES
-from agents.data_diagnosis.own_decisions import HOW, JUDGE_RULES, TARGET_TASK, WHEN_TASK
+from agents.data_diagnosis.own_decisions import (
+    HOW,
+    JUDGE_RULES,
+    RECHECK_TASK,
+    TARGET_TASK,
+    WHEN_TASK,
+)
 from agents.data_diagnosis.saved_diagnosis import saved_diagnosis
 from agents.data_diagnosis.topic_choice import READ_TASK, SUGGEST_TASK
 from agents.handlers.table_and_chart_io import load_dataframe_from_state
@@ -70,7 +76,7 @@ def _state(fid, **kw):
 def _say_when(text, late=()):
     """언제 적히는 값인지 묻는 질문의 답. late 에 적은 열만 나중에 적힌다."""
     asked = re.findall(r"^(\d+)\) '(.+?)' — ", text.split("[따질 열]\n")[-1], re.M)
-    return {i: {"written": "해지 뒤에 적는다", "when": "after" if c in late else "start"} for i, c in asked}
+    return {i: {"fixed": "해지 뒤에 적는다", "when": "after" if c in late else "before"} for i, c in asked}
 
 
 ABOUT = {"domain": "통신", "what": "고객별 해지 기록", "row": "고객 한 명", "who": None, "purpose": None}
@@ -98,7 +104,7 @@ _PicksFirstTopic.__name__ = "DataDiagnosisAgent"
 
 def _agent(
     monkeypatch, replies=None, ranges=None, *, target="churn", late=(), picks=None,
-    about=None, meanings=None, revised=None, topics=None, read=None, pick_topic=True,
+    about=None, meanings=None, revised=None, topics=None, read=None, pick_topic=True, recheck=None,
 ):  # fmt: skip
     """replies=None 이면 LLM 이 연결되지 않은 상태. replies 는 조사하는 차례의 답만 적는다.
 
@@ -156,6 +162,8 @@ def _agent(
         agent.decisions.append(text)
         if TARGET_TASK in text:
             said = {"why": "해지가 결과다", "target": in_turn("target", target)}
+        elif RECHECK_TASK in text:
+            said = {"why": "다시 보니", **(recheck or {})}
         elif WHEN_TASK in text:
             said = _say_when(text, late)
         else:
@@ -403,7 +411,7 @@ async def test_unreadable_target_is_offered_as_numbers_before_the_ai(monkeypatch
 async def test_unfit_table_is_refused_at_once_without_the_ai(monkeypatch, put):
     words = pd.Series(range(300)).map(lambda i: f"{i}번째 손님이 남긴 긴 이야기입니다. " * 4)
     unfit = {
-        "few_rows": _frame().head(60),
+        "few_rows": _frame().head(40),
         "no_target": pd.DataFrame({"a": [1] * 300, "b": ["x"] * 300}),
         "no_inputs": pd.DataFrame({"id": [f"K{i:05d}" for i in range(300)], "y": [0, 1] * 150}),
         "only_text": pd.DataFrame({"memo": words, "y": [0, 1] * 150}),
@@ -793,14 +801,14 @@ async def test_an_answer_that_stops_the_analysis_does_not_start_the_agent(monkey
 
 async def test_rejected_table_lets_the_person_pick_another(monkeypatch, put):
     df = _frame().drop(columns=["close_code"])
-    small = pd.DataFrame({"a": [f"k{i}" for i in range(60)], "b": range(60), "c": range(60), "d": range(60),
-                          "e": range(60), "f": range(60), "g": range(60)})  # fmt: skip
+    small = pd.DataFrame({"a": [f"k{i}" for i in range(40)], "b": range(40), "c": range(40), "d": range(40),
+                          "e": range(40), "f": range(40), "g": range(40)})  # fmt: skip
     body = (df.head(150).iloc[:, :3].to_csv(index=False) + "\n" + small.to_csv(index=False)).encode()
     agent, _ = _agent(monkeypatch, [])
     out = await agent(_state(put(body)))
     out = await agent(_reply(out, {"sheet": "표 2"}))
     d = saved_diagnosis(out)
-    assert d["verdict"]["level"] == "hold" and _ids(out) == ["sheet"] and "60개뿐" in d["questions"][0]["why"]
+    assert d["verdict"]["level"] == "hold" and _ids(out) == ["sheet"] and "40개뿐" in d["questions"][0]["why"]
 
 
 async def test_meaning_of_the_old_target_is_not_used_for_a_new_one(monkeypatch, put):
@@ -1051,6 +1059,23 @@ async def test_target_never_voted_on_is_still_voted_on_after_a_cut(monkeypatch, 
     assert d["decided"]["target"]["value"] == "spend" and d["plan"]["target"] == "spend"
 
 
+async def test_a_table_with_nothing_to_predict_asks_before_looking(monkeypatch, put):
+    """맞힐 결과가 없는 자료는 몇 분 조사하기 전에 묻고, 사람이 고르면 그 열로 조사한다."""
+    agent, prompts = _agent(monkeypatch, [LOOK, FINISH], picks={"close_code": "나중에"})
+    say = agent._call_llm
+
+    async def no_outcome(**kw):
+        return '{"target": null, "why": "기록"}' if TARGET_TASK in kw["user_prompt"] else await say(**kw)
+
+    monkeypatch.setattr(agent, "_call_llm", no_outcome)
+    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    d = saved_diagnosis(out)
+    assert out.current_gate == "G1" and "target" in _open(out) and not prompts and d["plan"]["target"] is None
+    assert "결과 열을 찾지 못했습니다" in _question(out, "target")["ai_why"]
+    out = await agent(_reply(out, {"target": "churn"}))
+    assert saved_diagnosis(out)["plan"]["target"] == "churn" and prompts
+
+
 @pytest.mark.parametrize(("looked", "target"), [("churn", "churn"), ("tenure", None)])
 async def test_vote_split_after_the_investigation_counts_what_it_chose(monkeypatch, put, looked, target):
     """조사 뒤에 처음 정하다 엇갈리면 조사에서 고른 열을 세 번째 표로 센다. 두 후보에 없으면 사람에게 묻는다."""
@@ -1172,8 +1197,8 @@ async def test_odd_digits_in_an_answer_are_unread_not_an_error(monkeypatch, put)
 
 
 async def test_ai_does_not_decide_when_copies_would_leave_too_few_rows(monkeypatch, put):
-    """복사된 행을 빼면 100행이 안 되는 자료는, AI 가 '따로 일어난 일'이라고 해도 사람에게 묻는다."""
-    df = pd.concat([_frame(90).drop(columns="close_code")] * 5, ignore_index=True)
+    """복사된 행을 빼면 50행이 안 되는 자료는, AI 가 '따로 일어난 일'이라고 해도 사람에게 묻는다."""
+    df = pd.concat([_frame(45).drop(columns="close_code")] * 10, ignore_index=True)
     agent, _ = _agent(monkeypatch, [LOOK, FINISH], picks={"실제로 따로": "모두 따로"})
     out = await agent(_state(put(df.to_csv(index=False).encode()), target_column="churn"))
     assert out.current_gate == "G1" and "copies" in _open(out)
@@ -1229,7 +1254,7 @@ async def test_target_settled_by_looking_never_stops_the_analysis(monkeypatch, p
 
 async def test_tables_that_cannot_be_analyzed_are_not_offered_to_the_ai(monkeypatch, put):
     df = _frame(300).drop(columns=["close_code", "customer_name"])
-    small = pd.DataFrame({c: range(i, 90 + i) for i, c in enumerate(("설비", "온도", "압력", "속도", "전류"))})
+    small = pd.DataFrame({c: range(i, 49 + i) for i, c in enumerate(("설비", "온도", "압력", "속도", "전류"))})
     agent, _ = _agent(monkeypatch, [LOOK, FINISH])
     out = await agent(_state(put((small.to_csv(index=False) + "\n" + df.to_csv(index=False)).encode())))
     d = saved_diagnosis(out)
@@ -1243,9 +1268,9 @@ def test_every_question_has_a_way_for_the_ai_to_judge():
 
     enough = {  # 질문에 적힌 이유와 보기만으로 판단한다
         "agent", "comma", "datemixed", "datenumber", "fill", "first_row", "future", "grid", "header_row",
-        "hidden_totals", "independent", "long_table", "merged_numbers", "only_ids", "rare", "reversed", "scale",
-        "side_by_side", "survival", "target_blank", "target_kind", "target_many", "target_tags", "total_rows", "unit",
-        "wide_series",
+        "hidden_totals", "independent", "long_table", "merged_numbers", "only_ids", "only_time", "rare", "reversed",
+        "scale", "side_by_side", "survival", "target_blank", "target_kind", "target_many", "target_tags", "total_rows",
+        "unit", "wide_series",
     }  # fmt: skip
     own_way = {"sheet", "target", "future_cols", "meaning", "nameless"}
     not_must = {"understanding", "collection", "blank_words", "target_spelling"}  # 기본값으로 두는 것
@@ -1262,3 +1287,87 @@ def test_safe_answer_must_be_one_of_the_choices():
 
     with pytest.raises(ValueError, match="안전한 답"):
         DiagnosisReport({}).ask("x", "x", "x", [("a", "A")], blocking=True, safe="b")
+
+
+def _no_names(n=500):
+    """이름도 값도 뜻을 말해 주지 않는 표."""
+    rng = np.random.default_rng(5)
+    df = pd.DataFrame(rng.normal(size=(n, 6)).round(2), columns=[f"열{i}" for i in range(1, 7)])
+    return df.assign(열7=(df["열1"] + rng.normal(size=n) > 0).astype(int))
+
+
+async def test_a_table_that_says_nothing_is_asked_about_with_one_question(monkeypatch, put):
+    """실마리가 없으면 조사를 시작하기 전에 '어떤 자료인가요?' 하나만 묻고, 답을 들으면 그 글로 처음부터 다시 본다."""
+    look, done = _look("열1", "열7"), {**FINISH, "finish": {**FINISH["finish"], "target": "열7"}}
+    agent, prompts = _agent(monkeypatch, [look, done], target="열7", meanings={})
+    out = await agent(_state(put(_no_names().to_csv(index=False).encode())))
+    assert (
+        _open(out) == ["about_data"]
+        and saved_diagnosis(out)["verdict"]["reasons"] == ["어떤 자료인가요?"]
+        and not prompts
+        and "target" not in saved_diagnosis(out)["decided"]  # 답을 듣기 전에는 맞힐 열을 짐작하지 않는다
+        and saved_diagnosis(out)["before_ai"]
+    )
+    told = "설비 점검 기록이고 열7 은 고장 여부입니다. " + "설비마다 온도와 압력을 적었습니다. " * 4
+    agent.understanding.clear()
+    out = await agent(_reply(out, {"about_data": told}))
+    d = saved_diagnosis(out)
+    assert out.error is None and d["target"]["name"] == "열7" and "about_data" not in _open(out)
+    assert all("설비 점검 기록이고 열7" in x for x in agent.understanding) and prompts
+    assert d["notes"]["about"].startswith("설비 점검 기록") and d["answers"]["about_data"].startswith("설비 점검 기록")
+    agent.understanding.clear()
+    again = await agent(_reply(out, d["answers"]))  # 같은 답이 또 와도 처음부터 다시 보지 않는다
+    assert again.error is None and not any(COLUMNS_TASK in x for x in agent.understanding)
+
+
+async def test_not_knowing_what_the_table_is_does_not_block(monkeypatch, put):
+    look, done = _look("열1", "열7"), {**FINISH, "finish": {**FINISH["finish"], "target": "열7"}}
+    agent, prompts = _agent(monkeypatch, [look, done], target="열7", meanings={})
+    out = await agent(_state(put(_no_names().to_csv(index=False).encode())))
+    out = await agent(_reply(out, {"about_data": "unknown"}))
+    assert prompts and saved_diagnosis(out)["target"]["name"] == "열7" and "about_data" not in _open(out)
+
+
+async def test_readable_tables_are_never_asked_what_they_are(monkeypatch, put):
+    df = _no_names().assign(열7=lambda d: np.where(d["열7"] == 1, "합격", "탈락"))  # 맞힐 값이 스스로 말해 준다
+    done = {**FINISH, "finish": {**FINISH["finish"], "target": "열7"}}
+    agent, _ = _agent(monkeypatch, [_look("열1", "열7"), done], target="열7", meanings={})
+    assert "about_data" not in _open(await agent(_state(put(df.to_csv(index=False).encode()))))
+
+
+async def test_a_computed_target_is_weighed_once_more(monkeypatch, put):
+    rng = np.random.default_rng(6)
+    df = pd.DataFrame(
+        {"수량": rng.integers(1, 9, 600), "단가": rng.integers(10, 99, 600) * 100, "할인": rng.normal(size=600)}
+    )
+    df = df.assign(금액=df["수량"] * df["단가"], 재구매=(df["할인"] + rng.normal(size=600) > 0).astype(int))
+    done = {**FINISH, "finish": {**FINISH["finish"], "target": "재구매"}}
+    agent, prompts = _agent(
+        monkeypatch, [_look("수량", "재구매"), done], target="금액", meanings={}, recheck={"target": "재구매"}
+    )
+    out = await agent(_state(put(df.to_csv(index=False).encode())))
+    d = saved_diagnosis(out)
+    assert d["target"]["name"] == "재구매" and sum(RECHECK_TASK in x for x in agent.decisions) == 1
+    assert "'재구매' (으)로 정해졌습니다" in prompts[0]
+    agent, _ = _agent(monkeypatch, [_look("수량"), done], target="금액", meanings={}, recheck={"target": None})
+    out = await agent(_state(put(df.to_csv(index=False).encode())))
+    assert "target" in _open(out)  # 맞힐 값이 없다고 보면 사람에게 묻는다
+
+
+async def test_dates_alone_are_known_but_cannot_be_predicted_yet(monkeypatch, put):
+    """날짜와 값뿐인 자료 — 파악은 끝내고, 왜 예측할 수 없는지와 바꾸는 방법을 알린다. 사람이 바꿀 수 있다."""
+    rng = np.random.default_rng(7)
+    df = pd.DataFrame(
+        {"날짜": pd.date_range("2023-01-01", periods=500), "매출": rng.normal(90_000, 9_000, 500).round()}
+    )
+    done = {**FINISH, "finish": {**FINISH["finish"], "target": "매출"}}
+    agent, _ = _agent(monkeypatch, [_look("매출"), done, _look("매출"), done], target="매출", meanings={})
+    out = await agent(_state(put(df.to_csv(index=False).encode())))
+    assert _open(out) == ["only_time"]
+    stopped = await agent(_reply(out, {"only_time": "stop"}))
+    d = saved_diagnosis(stopped)
+    assert d["beyond"] and d["description"]["ready"] == "known" and "더해 다시 올리면" in d["verdict"]["reasons"][0]
+    end = next(s for s in d["scenes"] if s["id"] == "verdict")
+    assert "파악은 끝났어요" in end["title"] and any("하루 간격" in x for x in end["data"]["facts"])
+    go = saved_diagnosis(await agent(_reply(stopped, {"only_time": "go"})))
+    assert not go["beyond"] and not go["stopped_by_answer"]

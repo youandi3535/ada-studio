@@ -10,6 +10,7 @@ import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Any
 
 from ada.security.pii_masking import mask_text
 
@@ -22,6 +23,8 @@ _GENERIC = re.compile(  # 자리를 채운 이름: col_3, feature12, 열3, Unnam
 )
 _LETTER_NUMBER = re.compile(r"^([A-Za-z]{1,2}|[가-힣])[\s_.\-]?\d{1,4}$")  # x0, V17, Q1, 가3
 _KNOWN_SHORT = set("y id no co2 o3 so2 no2 pm10 pm25 t3 t4 b12 h1 a1c".split())
+FAMILY = 6  # 이름이 번호만 다른 열이 이만큼이면 한 묶음으로 본다
+NAMELESS_FAMILY = 41  # 이름이 번호뿐인 열(열1 … 열28)은 저마다 다른 값일 수 있어, 아주 많을 때만 묶는다
 _YEAR = re.compile(r"^(?:19|20)\d\d$")
 _DONT_KNOW = re.compile(
     r"(?i)^(?:모름|모른다|모릅니다|모르겠.*|몰라요?|없음|알\s*수\s*없.*|unknown|n/?a|none|[?？\-.\s]*)$"
@@ -87,11 +90,15 @@ def _ways_to_say(meaning: str) -> list[str]:
     return [w for w in dict.fromkeys(ways) if w]
 
 
-def clean_meaning(text: object) -> str | None:
+def clean_meaning(text: object, limit: int = MAX_MEANING) -> str | None:
     """사람이 적은 글을 한 줄로 다듬는다. 비었거나 '모름'이면 None. 개인정보는 가린다."""
     line = re.sub(r"[\x00-\x1f\x7f`]+", " ", str(text or ""))
-    line = mask_text(re.sub(r"\s+", " ", line).strip())[:MAX_MEANING].strip()
+    line = mask_text(re.sub(r"\s+", " ", line).strip())[:limit].strip()
     return None if _DONT_KNOW.match(line) else line
+
+
+_LATITUDE = re.compile(r"(?i)^위도$|(?:^|_)(?:lat|latitude)$")
+_LONGITUDE = re.compile(r"(?i)^경도$|(?:^|_)(?:lon|lng|long|longitude)$")
 
 
 def find_nameless(names: Iterable[str]) -> list[str]:
@@ -113,6 +120,49 @@ def find_nameless(names: Iterable[str]) -> list[str]:
         if placeholder or number or re.fullmatch(r"[^가-힣]", n):
             out.append(n)
     return out
+
+
+def find_places(names: Iterable[str]) -> set[str]:
+    """있는 곳을 적은 열(x·y, 위도·경도). 다른 열로 맞힐 결과가 아니다.
+
+    열이 몇 개뿐인 표의 y 는 맞힐 값일 때가 많으므로 x 만 뺀다.
+    """
+    names = [str(n) for n in names]
+    low = {n.lower(): n for n in names}
+    out = {low["x"], *([low["y"]] if len(names) >= 6 else [])} if {"x", "y"} <= set(low) else set()
+    lat, lon = ([n for n in names if p.search(n)] for p in (_LATITUDE, _LONGITUDE))
+    return out | ({*lat, *lon} if lat and lon else set())
+
+
+def find_silent(columns: Iterable[dict[str, Any]]) -> list[str]:
+    """이름도 값도 뜻을 말해 주지 않는 열 — '열7' 에 숫자만 들었다. 뜻을 물으면 지어낼 수밖에 없다."""
+    facts = {c["name"]: c for c in columns}
+
+    def speaks(c: dict[str, Any]) -> bool:
+        words = [v for v, _ in c.get("top") or [] if re.search(r"[가-힣]{2}|[A-Za-z]{3}", str(v))]
+        return c["kind"] == "date" or bool(c.get("pii")) or c["kind"] in ("category", "text") and len(words) >= 2
+
+    return [n for n in find_nameless(facts) if not speaks(facts[n])]
+
+
+def group_alike(names: list[str], facts: dict[str, dict[str, Any]]) -> list[list[str]]:
+    """이름이 번호만 다르고 값의 종류도 같은 열(sensor_1 … sensor_28, Q1_1 … Q9_5)은 한 묶음으로 본다."""
+    nameless = set(find_nameless(names))
+    families: dict[tuple[str, str], list[str]] = {}
+    for c in names:
+        plain = re.sub(r"\d+", "#", c.lower())
+        families.setdefault((plain, facts[c]["kind"]) if "#" in plain else (f"\0{c}", ""), []).append(c)
+    out: list[list[str]] = []
+    for members in families.values():
+        enough = NAMELESS_FAMILY if members[0] in nameless else FAMILY
+        out += [members] if len(members) >= enough else [[c] for c in members]
+    at = {c: i for i, c in enumerate(names)}
+    return sorted(out, key=lambda item: at[item[0]])
+
+
+def family_name(item: list[str]) -> str:
+    """묶음을 부르는 말."""
+    return f"'{item[0]}'" if len(item) == 1 else f"'{item[0]}' … '{item[-1]}' ({len(item)}개가 번호만 다름)"
 
 
 def says_nothing(name: str) -> bool:

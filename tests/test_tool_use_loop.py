@@ -117,3 +117,12 @@ async def test_tools_over_the_limit_are_reported():
     many = {"thought": "t", "actions": [{"tool": "add", "args": {"a": i, "b": 0}} for i in range(6)]}
     agent, _ = await _run([many, {"finish": {"answer": 1}}])
     assert "뒤의 2개는 실행하지 않았습니다" in agent.prompts[1]
+
+
+async def test_out_of_time_from_the_start_looks_first_and_asks_only_once():
+    """시작할 때 이미 시간이 다 됐으면 정해 둔 것을 먼저 보고, 결론만 한 번 듣는다. 넉넉하면 스스로 고르게 한다."""
+    first = [{"tool": "add", "args": {"a": 20, "b": 22}}]
+    agent, got = await _run([{"finish": {"answer": 42}}], hurry=lambda: True, first_look=first)
+    assert got.status == "done" and got.calls == 1 and "[add] 42" in agent.prompts[0]
+    agent, _ = await _run([{"finish": {"answer": 1}}], first_look=first)
+    assert "[add] 42" not in agent.prompts[0]

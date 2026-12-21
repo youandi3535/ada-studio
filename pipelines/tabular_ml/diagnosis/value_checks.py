@@ -175,6 +175,7 @@ _PERCENT = "비율"
 FAR_OFF = "동떨어진 값"
 BY_MEANING = "열의 뜻에 맞는 값"
 MISREAD = 0.9  # 이보다 많이 벗어나면 값이 아니라 우리가 열을 잘못 읽은 것이다
+DOUBTFUL = 0.2  # 벗어난 값이 0·999 같은 표시 하나가 아니라 여러 가지이고 이보다 많으면, 뜻을 잘못 짐작했기 쉽다
 # (이름, 가장 작은 값, 가장 큰 값, 쉬운 말, 물리적으로 있을 수 없는지)
 _RULES: tuple[tuple[re.Pattern[str], float, float, str, bool], ...] = (
     (re.compile(r"(?i)(?<!average)(?<!mean)(?:^|_|\b)age$|^나이$|연령$|^만\s?나이$"), 0, 120, "나이", True),
@@ -312,7 +313,7 @@ def outside(c: Counted, low: float, high: float) -> dict[str, Any] | None:
         return None
     seen = c.values[bad][np.argsort(-c.times[bad], kind="stable")][:3]
     return {"low": low, "high": high, "count": count, "share": count / c.total, "what": BY_MEANING, "sure": False,
-            "seen": [float(v) for v in seen]}  # fmt: skip
+            "spread": bool(c.times[bad].max() < 0.5 * count), "seen": [float(v) for v in seen]}  # fmt: skip
 
 
 def find_far_off(c: Counted) -> dict[str, Any] | None:

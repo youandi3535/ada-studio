@@ -17,7 +17,7 @@ from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import rows_for_diagnos
 from pipelines.tabular_ml.diagnosis.column_checks import describe_columns, is_date, is_number
 from pipelines.tabular_ml.diagnosis.column_names import meaning_of
 from pipelines.tabular_ml.diagnosis.column_questions import DOUBTS
-from pipelines.tabular_ml.diagnosis.leak_checks import find_formula, value_groups
+from pipelines.tabular_ml.diagnosis.leak_checks import ENOUGH, find_formula, value_groups
 from pipelines.tabular_ml.diagnosis.target_checks import check_target, column_score, target_type
 from pipelines.tabular_ml.diagnosis.target_meaning import apply_target_rule
 from pipelines.tabular_ml.diagnosis.value_questions import values_in
@@ -257,8 +257,8 @@ class DiagnosisTools:
         d = self.work[[target, *columns]].dropna(subset=[target]).head(5000)
         if not all(is_number(d[c]) for c in d):
             raise ValueError("숫자 열로만 확인할 수 있습니다.")
-        if len(columns) < 2 or len(d) < 100:
-            raise ValueError("열 2개 이상, 값이 있는 행 100개 이상이어야 확인할 수 있습니다.")
+        if len(columns) < 2 or len(d) < ENOUGH:
+            raise ValueError(f"열 2개 이상, 값이 있는 행 {ENOUGH}개 이상이어야 확인할 수 있습니다.")
         found = find_formula(d, d[target], columns)
         if not found:
             return {"계산식": "이 열들을 더하거나 곱한 값으로는 설명되지 않습니다."}

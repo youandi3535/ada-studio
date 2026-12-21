@@ -32,11 +32,14 @@ _LATE_WORD = set(
 )
 _EARLY_NAME = re.compile(
     r"(?i)(?:이전|과거|기존|직전|최근|지난|(?:신청|방문|내원|문의|가입|접수|상담|입원)_?\s*사유|"
-    r"prev|prior|past|hist|last_|before|(?:^|_)(?:pre|old)(?:_|$)|^poutcome$)"
+    r"prev|prior|past|hist|last_|before|(?:^|_)(?:pre|old)(?:_|$))"
 )
 _RESULT_NAME = re.compile(
     r"(?i)(?:여부$|불량|고장|결함|이탈|합격|defect|fail|fault|fraud|churn|default|target|label|(?:^|_)(?:is|has)_)"
 )
+
+
+ENOUGH = 50  # 값이 이만큼은 있어야 식이나 순서를 확인한다. 분석을 받는 가장 적은 행 수(MIN_ROWS)와 같다
 
 
 def same_order(x: pd.Series, y: pd.Series) -> float:
@@ -44,7 +47,7 @@ def same_order(x: pd.Series, y: pd.Series) -> float:
     if not is_number(x) or not is_number(y):
         return 0.0
     both = x.notna() & y.notna()
-    if both.sum() < 100 or x[both].nunique() < 3:
+    if both.sum() < ENOUGH or x[both].nunique() < 3:
         return 0.0
     r = x[both].rank().corr(y[both].rank())
     return 0.0 if pd.isna(r) else float(r * r)
@@ -213,7 +216,7 @@ def _parts_of(parts: dict[tuple[str, ...], pd.Series], goal: pd.Series, how: str
     """남은 차이를 가장 잘 설명하는 재료를 하나씩 더하고, 없어도 되는 것은 뺀다."""
     y = goal.to_numpy(dtype=float)
     names = [k for k, v in parts.items() if v.notna().mean() >= 0.7 and v.std() > 0]
-    if np.isfinite(y).sum() < max(100, 0.7 * len(y)) or not names:
+    if np.isfinite(y).sum() < max(ENOUGH, 0.7 * len(y)) or not names:
         return None
     X = np.column_stack([((parts[k] - parts[k].mean()) / parts[k].std()).to_numpy(dtype=float) for k in names])
     filled = np.nan_to_num(X)
@@ -241,7 +244,7 @@ def _fit(X: np.ndarray, y: np.ndarray) -> tuple[float, np.ndarray]:
     """(설명되는 정도, 남은 차이). 빈 값이 있는 행과, 잘못 적힌 극단값일 수 있는 가장 안 맞는 2%는 뺀다."""
     use = np.isfinite(y) & np.isfinite(X).all(axis=1)
     rest = np.zeros(len(y))
-    if use.sum() < max(100, 0.5 * len(y)):
+    if use.sum() < max(ENOUGH, 0.5 * len(y)):
         return 0.0, rest
     table, fit = np.c_[X, np.ones(len(X))], 0.0
     for _ in range(3):

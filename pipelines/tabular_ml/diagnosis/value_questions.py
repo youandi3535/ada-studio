@@ -15,6 +15,7 @@ import pandas as pd
 
 from pipelines.tabular_ml.diagnosis import value_checks as checks
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_values
+from pipelines.tabular_ml.diagnosis.basic_facts import find_unit_column, split_by_unit
 from pipelines.tabular_ml.diagnosis.column_checks import is_date, is_number
 from pipelines.tabular_ml.diagnosis.column_names import shown as shown_name
 from pipelines.tabular_ml.diagnosis.date_checks import (
@@ -83,6 +84,7 @@ def ask_values(
         if answer == "missing":
             _blank(t, aim, [word])
     open_columns = [c for c in t.columns if c["name"] not in pii]
+    amounts = _by_unit(t, open_columns)
     mixed: dict[str, dict[str, Any]] = {}
     rest: dict[str, checks.Counted] = {}
     for c in open_columns:
@@ -90,6 +92,8 @@ def ask_values(
         if c["role"] == "date":
             _ask_dates(r, t, name, aim)
         if c["role"] != "input" or c["kind"] != "number":
+            continue
+        if name in amounts:  # 단위마다 크기가 다르다 — 한 잣대로 튀는 값이나 섞인 단위를 찾을 수 없다
             continue
         counted = t.count(name)
         rest[name] = counted.without(_ask_codes(r, t, name, counted, aim))
@@ -124,6 +128,17 @@ def ask_values(
     plan, odd = t.plan, t.plan["odd_dates"]
     dates = [*odd["future"], *(c for pair in odd["reversed"] for c in pair)]
     return list(dict.fromkeys([*plan["missing_codes"], *plan["unit_scale"], *plan["valid_range"], *infinite, *dates]))
+
+
+def _by_unit(t: WorkingTable, columns: list[dict[str, Any]]) -> set[str]:
+    """단위를 적은 열에 따라 크기가 다른 숫자 열. 계획에 적어 다음 단계도 알게 한다."""
+    by = find_unit_column(t.work, columns)
+    numbers = [c["name"] for c in columns if c["role"] == "input" and c["kind"] == "number"]
+    found = split_by_unit(t.work, by, numbers) if by else []
+    if found:
+        values = [str(v) for v in t.work[by].value_counts().index[:5]]
+        t.plan["unit_by"] = [{"by": by, "columns": found, "values": values}]
+    return set(found)
 
 
 # ---------------------------------------------------------------------------
@@ -337,12 +352,15 @@ def _ask_one_range(
         text = f"'{name}' 에 {bad['what']}(으)로 볼 수 없는 값이 {bad['count']:,}건 있습니다."
     r.find(5, "impossible", "caution", text, columns=[name])
     default, must = "missing" if bad["sure"] else "real", not bad.get("natural") and (not bad["sure"] or name == aim)
+    # 멀쩡한 값을 AI 의 짐작만으로 지우지 않는다 — 그대로 두고 화면에 보여, 사람이 바꿀 수 있게 한다
+    doubtful = bad["what"] == checks.BY_MEANING and bad["spread"] and bad["share"] > checks.DOUBTFUL
+    must = must and not doubtful
     why = f"{limit}이 {bad['count']:,}건({bad['share']:.1%}) 있습니다(예: {seen})."
     if far_off:
         why += " 자릿수를 잘못 적은 값이면 빈 값으로 두는 것이 낫습니다."
     elif bad["what"] == checks.BY_MEANING:
         why += " AI 는 이 열의 뜻을 보고 있을 수 없는 값이라고 보았습니다."
-        if bad["share"] > 0.3:
+        if doubtful or bad["share"] > 0.3:
             why += " 다만 벗어난 값이 많아, AI 가 뜻이나 단위를 잘못 짐작했을 수도 있습니다."
     elif not bad["sure"]:
         negative = bad["what"].startswith("음수") or bad["seen"][0] < 0

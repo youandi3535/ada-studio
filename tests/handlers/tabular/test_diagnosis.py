@@ -42,7 +42,8 @@ def test_good_table_passes():
 
 
 def test_too_few_rows_is_rejected():
-    assert diagnose(_table(99), {}, target="churn")["verdict"]["level"] == "reject"
+    assert diagnose(_table(49), {}, target="churn")["verdict"]["level"] == "reject"
+    assert diagnose(_table(80), {}, target="churn")["verdict"]["level"] != "reject", "적어도 나눠서 확인할 수 있다"
 
 
 def test_no_usable_target_is_rejected():
@@ -103,7 +104,7 @@ def test_agent_notes_can_only_make_it_stricter():
     )
     assert base in ("pass", "caution") and r["verdict"]["level"] == "caution"
     short = diagnose(
-        _table(99), {}, target="churn", extra_cautions=[{"text": "괜찮음", "columns": [], "level": "info"}]
+        _table(49), {}, target="churn", extra_cautions=[{"text": "괜찮음", "columns": [], "level": "info"}]
     )
     assert short["verdict"]["level"] == "reject"
 
@@ -293,13 +294,13 @@ def test_first_row_that_may_be_titles_is_shown_to_the_person():
 # ---------------------------------------------------------------------------
 def _copied(times=5):
     g = np.random.default_rng(0)
-    one = pd.DataFrame({"나이": g.integers(20, 70, 80), "금액": g.normal(50, 9, 80), "해지": g.integers(0, 2, 80)})
+    one = pd.DataFrame({"나이": g.integers(20, 70, 40), "금액": g.normal(50, 9, 40), "해지": g.integers(0, 2, 40)})
     return pd.concat([one] * times, ignore_index=True)
 
 
 def test_answer_that_leaves_too_few_rows_can_be_changed():
     r = diagnose(_copied(), {}, target="해지", answers={"copies": "dedupe"})
-    assert r["verdict"]["level"] == "hold" and r["stopped_by_answer"] and "80개뿐" in r["verdict"]["reasons"][0]
+    assert r["verdict"]["level"] == "hold" and r["stopped_by_answer"] and "40개뿐" in r["verdict"]["reasons"][0]
     assert not [f for f in r["findings"] if f["level"] == "reject"]
     assert not diagnose(_copied(), {}, target="해지", answers={"copies": "keep"})["stopped_by_answer"]
 

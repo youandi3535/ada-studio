@@ -109,6 +109,7 @@ class ToolUsingAgent(BaseAgent):
         news: Callable[[], str] | None = None,
         shared: tuple[str, str] | None = None,
         hurry: Callable[[], bool] = lambda: False,
+        first_look: Sequence[dict[str, Any]] = (),
     ) -> Investigation:
         """goal 을 이룰 때까지 도구를 골라 쓴다.
 
@@ -120,6 +121,7 @@ class ToolUsingAgent(BaseAgent):
         shared: (지시, 자료) — 다른 질문과 똑같은 글로 시작해, 모델이 이미 읽은 자료를 다시 읽지 않게 한다.
 
         hurry: 참이면 다음 차례를 마지막으로 삼는다(시간이 다 됐다). 도구를 한 번은 쓴 뒤에만 따른다.
+        first_look: 시작할 때 이미 시간이 다 됐으면 무엇을 볼지 묻지 않고 이 도구들을 먼저 쓴다(actions 와 같은 모양).
 
         한 번 주고받은 말은 고치지 않고 뒤에 잇기만 한다. 그래야 차례마다 새로 온 것만 읽는다.
         """
@@ -147,6 +149,14 @@ class ToolUsingAgent(BaseAgent):
 
         async def ask(prompt: str) -> str:
             return await self._ask_once(system, prompt, max_tokens=2000, earlier=talk)
+
+        if first_look and hurry():
+            record = {"step": 0, "thought": "시간이 넉넉하지 않아 꼭 볼 것부터 확인합니다.", "actions": []}
+            seen = [await self._use(action, by_name, done, record) for action in first_look]
+            message += "\n\n[먼저 확인한 것]\n" + _short("\n".join(seen), _MAX_TURN_CHARS)
+            out.trace.append(record)
+            if on_step:
+                on_step(record)
 
         for step in range(1, steps + 2):  # 마지막 차례라고 했는데도 도구를 썼으면 결론만 한 번 더 듣는다
             last = step >= steps or bool(done) and hurry()

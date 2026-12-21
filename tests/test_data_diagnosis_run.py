@@ -182,7 +182,7 @@ async def test_table_the_ai_can_settle_reaches_stage_two_by_itself(redis):
 
 
 async def test_rejected_table_waits_at_stage_one(redis):
-    gate, progress = await _start(redis, _upload(_frame(50), "e2e2"))
+    gate, progress = await _start(redis, _upload(_frame(40), "e2e2"))
     assert gate["gate"] == "G1" and gate["diagnosis"]["verdict"]["level"] == "reject"
     assert progress["status"] == "awaiting_user"
 

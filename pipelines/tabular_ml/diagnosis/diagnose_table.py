@@ -20,9 +20,12 @@ import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import (
     ask_only_ids,
+    ask_only_time,
     ask_purpose,
     ask_wide_series,
+    find_follow_up,
     find_odd_inputs,
+    note_survival,
 )
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import (
     clean_rows,
@@ -32,6 +35,7 @@ from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import (
     read_numbers,
     read_points,
 )
+from pipelines.tabular_ml.diagnosis.basic_facts import collect_facts, find_computed, note_facts
 from pipelines.tabular_ml.diagnosis.column_names import using_meanings
 from pipelines.tabular_ml.diagnosis.column_questions import (
     ask_agent_doubt,
@@ -42,7 +46,13 @@ from pipelines.tabular_ml.diagnosis.column_questions import (
 )
 from pipelines.tabular_ml.diagnosis.diagnosis_format import Diagnosis
 from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING, UNKNOWN, DiagnosisReport, names_of
-from pipelines.tabular_ml.diagnosis.meaning_questions import ask_meanings, meanings_in, pii_by_meaning
+from pipelines.tabular_ml.diagnosis.meaning_questions import (
+    ABOUT_DATA,
+    ask_about_data,
+    ask_meanings,
+    meanings_in,
+    pii_by_meaning,
+)
 from pipelines.tabular_ml.diagnosis.reading_notes import note_reading
 from pipelines.tabular_ml.diagnosis.reading_questions import ask_blank_words, ask_reading
 from pipelines.tabular_ml.diagnosis.row_unit_questions import ask_row_unit
@@ -68,6 +78,7 @@ from pipelines.tabular_ml.diagnosis.working_table import WorkingTable
 MANY_OPTIONS = 8  # 거절하기 전에, 질문마다 바꿔 볼 답의 수
 MAX_RETRIES = 20  # 거절하기 전에 다시 진단해 보는 횟수의 상한 — 큰 표에서 오래 걸리지 않게
 ASK_AT_ONCE = 3  # 그중 살릴 수 있는 질문을 이만큼 찾으면 먼저 묻는다
+BEYOND_LABEL = "파악은 끝났지만 지금은 예측할 수 없음"
 VERDICT_LABEL = {"pass": "통과", "caution": "주의", "hold": "보류", "reject": "거절"}
 
 
@@ -92,6 +103,7 @@ def diagnose(
     unsure: Iterable[str] = (),
     guesses: dict[str, str] | None = None,
     ask_when: bool = False,
+    unclear: bool = False,
 ) -> Diagnosis:
     """표 하나를 8단계로 진단한다. 같은 입력이면 항상 같은 결과를 낸다(난수 고정).
 
@@ -104,6 +116,7 @@ def diagnose(
     what_if: 답을 바꿔 보는 시험 진단(다시 그 안에서 답을 바꿔 보지 않는다).
     purpose: 사용자가 적은 분석 목적. analysis: 에이전트가 본 분석 종류(``OTHER_ANALYSIS`` 의 키 또는 predict).
     unsure: 에이전트가 조사하고도 뜻을 모르겠다고 한 열. guesses: 에이전트가 짐작한 열의 뜻(질문에 함께 보인다).
+    unclear: 무슨 자료인지 알 실마리가 없다 — 사람에게 묻는다.
     ask_when: 조사까지 끝난 마지막 판정 — 나머지 열이 예측 시점에 이미 아는 값인지 꼭 확인받는다.
     """
     given = dict(answers or {})
@@ -114,7 +127,7 @@ def diagnose(
             extra_questions=list(extra_questions),
             extra_cautions=extra_cautions, understanding=understanding, purpose=purpose, analysis=analysis,
             agent_done=agent_done, today=today, memo=memo, what_if=what_if, unsure=list(unsure),
-            guesses=guesses or {}, ask_when=ask_when, meanings=meanings,
+            guesses=guesses or {}, ask_when=ask_when, meanings=meanings, unclear=unclear,
         )  # fmt: skip
 
 
@@ -140,6 +153,7 @@ def _diagnose(
     guesses: dict[str, str],
     ask_when: bool,
     meanings: dict[str, str],
+    unclear: bool,
 ) -> Diagnosis:
     """적어 준 뜻으로 이름을 읽으며 차례대로 진단한다."""
     r = DiagnosisReport(answers, decided)
@@ -147,6 +161,8 @@ def _diagnose(
     ask_table(r, info)
     if r.holds:  # 어느 표인지 정해지기 전에는 나머지를 봐도 소용이 없다
         return _waiting_for_table(r, df, info)
+    if unclear or ABOUT_DATA in r.answers:
+        ask_about_data(r)
     puzzles = [q["column"] for q in extra_questions if q.get("doubt") == "meaning"]
     all_pii = pii_by_meaning(df, meanings, given_pii)
     ask_meanings(r, df, given_pii, [*puzzles, *unsure], hide=all_pii)
@@ -190,9 +206,11 @@ def _diagnose(
 
     plan["exclude"] = sorted({*plan["exclude"], *(c for c in pii if c != chosen and c in t.by_name)})
     # ② 한 행의 뜻, ⑤ 품질, ⑦ 예측할 열 점검
+    computed = find_computed(t.work, [c for c in t.columns if c["name"] not in pii])
     only_ids = bool(chosen) and ask_only_ids(r, t.columns, inputs)
-    if not only_ids or r.answers.get("only_ids") == "go":
-        ask_row_unit(r, basis, t.columns, chosen, plan)
+    only_time = bool(chosen) and not only_ids and ask_only_time(r, t.work, t.columns, inputs)
+    if not only_ids and not only_time or "go" in (r.answers.get("only_ids"), r.answers.get("only_time")):
+        ask_row_unit(r, basis, t.columns, chosen, plan, computed={x["column"] for x in computed})
     find_odd_inputs(r, t.work, t.columns, inputs)
     note_quality(r, t.columns)
     note_same_columns(r, t.work, t.columns, chosen)
@@ -201,6 +219,13 @@ def _diagnose(
         inputs, result = check_chosen_target(
             r, t.work, t.columns, chosen, kind, inputs, plan, memo, late, ask_when=ask_when, guesses=guesses
         )
+    facts = {} if what_if else collect_facts(t.work, t.columns, plan, pii, computed)
+    if not what_if and (pair := find_follow_up(t.work, t.columns)):
+        facts["followed"] = list(pair)  # 무엇을 맞힐 자료인지 알려 주는 큰 실마리다
+    note_facts(r, facts, chosen)
+    if not chosen:
+        note_survival(r, t.work, t.columns)
+        _advise_gathering(r)
     if n >= MIN_ROWS:
         _note_size(r, n, len(inputs), regression=bool(result and result["type"] == "regression"))
 
@@ -211,6 +236,8 @@ def _diagnose(
     if not agent_done:
         r.holds.append("AI 진단을 마치지 못했습니다. 1단계는 AI 진단을 꼭 거쳐야 합니다.")
 
+    if r.waiting(ABOUT_DATA):  # 무슨 자료인지 들으면 나머지를 모두 다시 본다 — 그때까지 다른 것은 묻지 않는다
+        r.ask_only(ABOUT_DATA)
     if r.rejects and not what_if:
         if len(df) >= MIN_ROWS:  # 원래 행이 모자라면 무슨 답을 해도 살릴 수 없다
             retry = partial(
@@ -224,9 +251,12 @@ def _diagnose(
     plan["exclude"] = sorted(set(plan["exclude"]))
     _hide_personal_values(t, pii)
     level = _level(r)
+    beyond = r.beyond and level == "hold"
     return {
-        "verdict": {"level": level, "label": VERDICT_LABEL[level], "reasons": r.rejects or r.holds},
+        "verdict": {"level": level, "label": BEYOND_LABEL if beyond else VERDICT_LABEL[level],
+                    "reasons": r.rejects or r.holds},
         "stopped_by_answer": bool(r.stops) and level == "hold",
+        "beyond": beyond,
         "table": _table_facts(info, n, len(t.columns), len(df)),
         "columns": t.columns,
         "target": result or ({"name": chosen} if chosen else None),
@@ -237,6 +267,7 @@ def _diagnose(
         "pii": pii,
         "answers": {q["id"]: q["answer"] for q in r.questions if q["by"] == "person"},
         "assumptions": r.assumptions,
+        "facts": facts,
         "plan": plan,
     }  # fmt: skip
 
@@ -337,6 +368,17 @@ def _reject_if_empty(r: DiagnosisReport, n: int, inputs: list[str], usable: list
         )
 
 
+def _advise_gathering(r: DiagnosisReport) -> None:
+    """맞힐 열이 없는 거래·접속 기록은, 대상마다 모으면 예측할 수 있는 표가 된다."""
+    again = next((f["columns"][0] for f in r.findings if f["code"] == "entity" and f["columns"]), None)
+    if again:
+        r.find(
+            8, "gather", "info",
+            f"한 가지 일을 한 줄씩 적은 기록입니다. 대상('{again}')마다 한 줄로 모으고 맞힐 값을 붙이면 예측할 수 "
+            "있습니다.", "예: 지난 석 달의 횟수·금액을 열로, 다음 달에 일어난 일을 맞힐 값으로 적습니다.", [again],
+        )  # fmt: skip
+
+
 def _note_size(r: DiagnosisReport, n: int, inputs: int, *, regression: bool) -> None:
     """⑧ 행 수가 넉넉한지."""
     if n < 500:
@@ -433,6 +475,7 @@ def _offer_other_table(r: DiagnosisReport, info: dict[str, Any]) -> None:
     r.holds[:] = [reason]
     r.rejects.clear()
     r.stops.clear()
+    r.beyond = False
 
 
 # ---------------------------------------------------------------------------
@@ -452,7 +495,7 @@ def _waiting_for_table(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any
         "verdict": {"level": "hold", "label": VERDICT_LABEL["hold"], "reasons": r.holds},
         "stopped_by_answer": False, "waiting_table": True, "table": _table_facts(info, len(df), df.shape[1], len(df)),
         "columns": [], "target": None, "target_options": [], "inputs": [], "findings": r.findings,
-        "questions": r.questions, "pii": {}, "answers": {}, "assumptions": [],
+        "questions": r.questions, "pii": {}, "answers": {}, "assumptions": [], "facts": {},
         "plan": {"sheet": info.get("sheet"), "target": None, "exclude": [], "id_columns": []},
     }  # fmt: skip
 
