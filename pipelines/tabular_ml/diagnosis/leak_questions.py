@@ -22,10 +22,12 @@ def ask_leaks(
     memo: dict[Any, dict[str, Any]] | None,
     late: dict[str, str],
     all_at_once: bool = False,
+    made: list[dict[str, Any]] | None = None,
 ) -> tuple[list[str], set[str], dict[str, Any], dict[str, str], set[str]]:
     """정답이 새는 열을 찾아 열마다 묻는다. (남는 입력 열, 뺄 열, 타깃 점검 결과, 약하게 의심한 열과 이유, 물은 열).
 
     all_at_once: 모든 열을 한 쪽에서 확인받을 차례다 — 약한 의심은 따로 묻지 않고 그 쪽에 이유만 적는다.
+    made: 다른 열로 계산해 적은 열들(``find_computed``). 새는 열을 재료로 만든 열도 함께 묻는다.
     """
     later = r.answers.get("future_cols") if isinstance(r.answers.get("future_cols"), list) else []
     gone = {c for c in later if c in inputs}  # 사람이 이미 빼기로 한 열은 다시 묻지 않는다
@@ -70,7 +72,8 @@ def ask_leaks(
     for _ in range(4):  # 열을 빼면 다른 계산식이 드러날 수 있다
         kept = [c for c in inputs if c not in drop]
         out = check_target(work, target, kept, ids, kind=kind, memo=memo)
-        fresh = [s for s in out.get("leaks") or [] if s["column"] not in asked]
+        # 약하게만 물어 둔 열이라도 계산으로 분명해지면 따로 묻는다
+        fresh = [s for s in out.get("leaks") or [] if s["column"] not in asked or s["sure"] and s["column"] in hints]
         for s in fresh:
             ask(s["column"], f"{s['why']} (이 열만으로 맞힌 정도 {s['score']:.0%}).", sure=s["sure"])
         formula = out.get("formula")
@@ -81,6 +84,13 @@ def ask_leaks(
         for c in out.get("pair") or []:
             if c not in asked or c in hints:
                 ask(c, f"{names_of(out['pair'])} 을(를) 함께 보면 답이 정해집니다.", sure=True)
+        leaky = drop | {s["column"] for s in out.get("leaks") or [] if s["sure"]}
+        for x in made or []:
+            used = set(x["parts"]) & leaky
+            # 재료가 모두 새는 열이면 처음 값을 나눠 적은 것일 수 있다(대출액 = 잔액 + 갚은 원금)
+            if x["column"] in kept and x["column"] not in asked and used and not set(x["parts"]) <= leaky:
+                ask(x["column"], f"새는 열로 의심되는 {names_of(sorted(used))} 을(를) 재료로 만든 값입니다"
+                                 f"({x['text']}).", sure=True)  # fmt: skip
         if not drop & set(kept):
             break
     for s in out.get("leaks") or []:

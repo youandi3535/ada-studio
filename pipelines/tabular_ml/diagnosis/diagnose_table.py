@@ -217,8 +217,9 @@ def _diagnose(
     result = None
     if kind:
         inputs, result = check_chosen_target(
-            r, t.work, t.columns, chosen, kind, inputs, plan, memo, late, ask_when=ask_when, guesses=guesses
-        )
+            r, t.work, t.columns, chosen, kind, inputs, plan, memo, late,
+            ask_when=ask_when, guesses=guesses, computed=computed,
+        )  # fmt: skip
     facts = {} if what_if else collect_facts(t.work, t.columns, plan, pii, computed)
     if not what_if and (pair := find_follow_up(t.work, t.columns)):
         facts["followed"] = list(pair)  # 무엇을 맞힐 자료인지 알려 주는 큰 실마리다

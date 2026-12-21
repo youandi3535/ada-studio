@@ -14,6 +14,7 @@ value 가 None 이면 사람에게 넘긴 것이다.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -79,6 +80,8 @@ outcome 가운데 자료를 올린 사람이 가장 미리 알고 싶어 할 열
  "target": "열 이름 그대로 또는 null"}}"""
 NO_OUTCOME = "있었던 일이나 가진 것을 적어 둔 기록으로 보여, 미리 맞혀 볼 만한 결과 열을 찾지 못했습니다."
 NOT_AN_OUTCOME = "가장 가까운 열은 '{}' 이지만, 뜻이 짐작일 뿐이고 결과라고 하기도 어려워 정하지 못했습니다."
+TWO_MEANINGS = "가장 가까운 열은 '{}' 이지만, 그 뜻을 '{}' 처럼 둘 중 하나로만 짐작해 맞힐 결과인지 정하지 못했습니다."
+_EITHER = re.compile(r"\S\s+(?:또는|혹은)\s+\S|\S\s+or\s+\S", re.I)
 _SOME_ZERO = 0.2  # 양을 적은 열에 0 이 이만큼 많으면, 어떤 일이 있었을 때만 생기는 양일 수 있다
 SHORTLIST_TASK = f"""[할 일] 열이 많아 나눠 봅니다. 한 줄이 무슨 일을 적은 것인지 먼저 떠올리고,
 [열] 가운데 outcome 을 찾습니다:
@@ -389,6 +392,34 @@ def _both(first: tuple[Any, str], second: tuple[Any, str]) -> str:
 
 
 async def _choose_target(ask: AskModel, report: dict[str, Any], masker: Masker, asked: str) -> dict[str, Any]:
+    """무엇을 예측할지. 고른 열의 뜻을 둘 중 하나로만 짐작했으면 정하지 않고 사람에게 묻는다."""
+    out = await _vote_target(ask, report, masker, asked)
+    column = out.get("value")
+    meaning = _two_meanings(report, column) if column else ""
+    return {"value": None, "why": TWO_MEANINGS.format(column, meaning)} if meaning else out
+
+
+def _two_meanings(report: dict[str, Any], column: str) -> str:
+    """사람이 알려 주지 않았고, AI 가 'A 또는 B' 처럼 두 뜻을 적어 둔 열이면 그 뜻. 아니면 ''.
+
+    '합격 또는 불합격', 'setosa, versicolor 또는 virginica' 처럼 열의 값을 늘어놓은 것은 해당하지 않는다.
+    """
+    if column in _meanings(report):
+        return ""
+    known = ((report.get("understood") or {}).get("columns") or {}).get(column) or {}
+    fact = next((c for c in report["columns"] if c["name"] == column), {})
+    said = str(known.get("meaning") or "")
+    # 사람이 알려 준 뜻만 믿는다 — AI 가 '이름만 봐도 안다'고 한 뜻이라도 두 갈래로 적었다면 확신이 없는 것이다
+    if known.get("basis") in ("person", "notes") or fact.get("n_unique", 0) <= 2 or not _EITHER.search(said):
+        return ""
+    if re.search(r"\d\s*(?:또는|혹은|or)\s*\d", said, re.I):  # '1 또는 2' 는 값을 적은 것이다
+        return ""
+    words = set(re.findall(r"[\w.]+", said.lower()))
+    listed = any(str(v).strip().lower() in words for v, _ in fact.get("top") or [])
+    return "" if listed else said[:40]
+
+
+async def _vote_target(ask: AskModel, report: dict[str, Any], masker: Masker, asked: str) -> dict[str, Any]:
     """무엇을 예측할지 — 열마다 맡은 구실을 가린 뒤 결과 가운데 하나.
 
     뜻을 확실히 아는 열이고 결과가 그것뿐이면 그것으로 정한다. 아니면 열의 차례를 뒤집어 한 번 더 묻는다.

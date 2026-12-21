@@ -9,6 +9,7 @@ import pytest
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
 from pipelines.tabular_ml.diagnosis.leak_checks import (
+    filled_up,
     find_formula,
     find_pair,
     giveaway,
@@ -270,3 +271,51 @@ def test_part_of_a_total_is_asked_even_when_it_was_only_weakly_suspected():
     r = diagnose(df, {}, target="total", ask_when=True)
     asked = {q["id"] for q in r["questions"] if q["blocking"]}
     assert {"leak:members", "leak:guests"} <= asked
+
+
+def _loans(n: int = 3000, seed: int = 0) -> pd.DataFrame:
+    """다 갚은 대출만 갚은 원금이 대출액에 다 차고 잔액이 0 이 된다. 갚은 총액은 원금과 이자를 더한 값이다."""
+    g = np.random.default_rng(seed)
+    amount = g.integers(10, 400, n) * 100.0
+    status = g.choice(["Current", "Fully Paid", "Late"], n, p=[0.88, 0.07, 0.05])
+    share = np.where(status == "Fully Paid", 1.0, g.uniform(0.01, 0.6, n))
+    principal = (amount * share).round(2)
+    interest = (principal * g.uniform(0.02, 0.2, n)).round(2)
+    return pd.DataFrame({"loan_amount": amount, "income": g.normal(5e4, 1e4, n).round(), "paid_principal": principal,
+                         "balance": (amount - principal).round(2), "paid_interest": interest,
+                         "paid_total": (principal + interest).round(2), "loan_status": status})  # fmt: skip
+
+
+def test_amounts_that_fill_up_only_after_the_result_are_asked():
+    r = diagnose(_loans(), {}, target="loan_status", pii={})
+    asked = {q["id"] for q in r["questions"]}
+    assert {"leak:paid_principal", "leak:balance", "leak:paid_total"} <= asked
+    assert not {"leak:loan_amount", "leak:income"} & asked  # 재료가 모두 새는 열인 대출액은 묻지 않는다
+
+
+def test_two_counts_that_are_both_zero_have_not_filled_up():
+    """떠난 고객은 30일·90일 접속이 둘 다 0 인 일이 많다 — 미리 아는 활동 기록이지 다 찬 값이 아니다."""
+    g = np.random.default_rng(3)
+    churn = g.random(3000) < 0.1
+    d90 = np.where(churn & (g.random(3000) < 0.5), 0, g.integers(5, 90, 3000))
+    d30 = np.where(d90 == 0, 0, (d90 * g.uniform(0.1, 0.9, 3000)).astype(int))
+    df = pd.DataFrame({"logins_30d": d30, "logins_90d": d90, "churn": churn.astype(int)})
+    assert not filled_up(df, df["churn"], ["logins_30d", "logins_90d"])
+
+
+def test_a_value_is_outstanding_only_when_it_is_far_more_common_than_the_next():
+    g = np.random.default_rng(1)
+    y = pd.Series(g.choice(["a", "b"], 2000, p=[0.95, 0.05]))
+    zero_when_b = pd.Series(np.where(y == "b", 0.0, g.uniform(1, 100, 2000).round(1)))
+    assert giveaway(zero_when_b, y) == "0"
+    spread = pd.Series(g.integers(0, 60, 2000).astype(float))  # 가장 잦은 값도 다른 값과 비슷하게 나온다
+    assert giveaway(spread, y) is None
+
+
+def test_a_column_the_ai_called_late_is_asked_on_its_own_once_the_numbers_make_it_clear():
+    """AI 가 '나중 값일 수 있다'고만 해 마지막 확인에 넣은 열도, 계산으로 분명해지면 따로 묻는다."""
+    late = [{"column": "paid_principal", "doubt": "late", "why": "다 갚았을 때만 원금이 다 찹니다"}]
+    d = _loans().drop(columns=["balance", "paid_total"])  # 계산으로 이어진 다른 열 없이 이 열만 본다
+    r = diagnose(d, {}, target="loan_status", pii={}, extra_questions=late, ask_when=True)
+    q = _question(r, "leak:paid_principal")
+    assert q is not None and q["blocking"]
