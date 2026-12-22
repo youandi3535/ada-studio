@@ -16,6 +16,7 @@ from pipelines.tabular_ml.diagnosis.copy_checks import column_codes, row_codes
 from pipelines.tabular_ml.diagnosis.leak_checks import (
     ENOUGH,
     FORMULA,
+    STRONG,
     decides_by_kind,
     filled_up,
     find_formula,
@@ -300,8 +301,14 @@ def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[st
     if sum(s["code"] == "value" for s in kinds) >= 2:
         for s in kinds:
             s["sure"] = s["score"] >= FORMULA
+    # 혼자서 답을 많이 맞히는 열이 하나뿐이면 결과가 그 열을 넣고 빼는 데 달려 있다 — 답을 듣기 전에는 넘어가지 않는다.
+    # 여럿이면 원래 잘 갈리는 자료일 수 있어 가볍게 묻는다
+    strong = [s for s in suspects if s and s["score"] >= STRONG]
+    if len(strong) == 1 and strong[0]["code"] == "strong":
+        strong[0].update(sure=True, why="이 열 하나만 혼자서 답을 많이 맞힙니다", alone=True)
     out["leaks"] = sorted((s for s in suspects if s), key=lambda s: (not s["sure"], -s["score"]))
-    sure = {s["column"] for s in out["leaks"] if s["sure"]}
+    # 정답을 옮겨 적은 열은 계산식을 찾을 때 뺀다. 혼자 잘 맞힐 뿐인 열은 남긴다 — 다른 열과 더해 정답이 되기도 한다
+    sure = {s["column"] for s in out["leaks"] if s["sure"] and not s.get("alone")}
     if inputs:
         rest = [c for c in inputs if c not in sure]
         out["formula"] = find_formula(ds, ys, rest) if kind == "regression" else None

@@ -31,7 +31,6 @@ from agents.data_diagnosis.read_once import with_table
 from agents.data_diagnosis.time_plan import ONE_LOOK, OUT_OF_TIME, WRAP_UP, Clock
 from pipelines.tabular_ml.diagnosis.column_names import family_name, find_nameless, group_alike
 from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING, PURPOSE, UNKNOWN
-from pipelines.tabular_ml.diagnosis.leak_checks import COPY
 from pipelines.tabular_ml.diagnosis.meaning_questions import ABOUT_DATA
 from pipelines.tabular_ml.diagnosis.target_checks import MIN_ROWS, NOTABLE
 from pipelines.tabular_ml.diagnosis.target_questions import NO_TARGET
@@ -49,6 +48,11 @@ HALF = 0.5  # 답이 엇갈린 열은, 혼자서 정답을 이만큼 맞힐 때�
 MAX_CHECKED = 12  # 언제 적히는 값인지 따지는 열의 수 — 정답을 잘 맞히는 것부터
 _TOO_MANY = "비슷한 질문이 많아, 맞힐 값과 관계가 깊은 열부터 따지고 이 열은 안전한 쪽으로 두었습니다."
 SPLIT = "AI 가 거듭 따져 보았지만 하나로 정하지 못했습니다."
+RELEASED = (
+    "계산으로는 정답이 새는 열로 보이는데 AI 는 예측하기 전에 아는 값이라고 보았습니다({}). "
+    "의심을 거두는 것은 사람이 확인합니다 — 예측하기 전에 아는 값인가요?"
+)
+FLIPPED = "조사할 때는 결과가 나온 뒤에 적는 값이라고 보았다가 이번에는 미리 안다고 했습니다."
 _UNKNOWABLE = "__owner__"
 _OWNER = "자료와 상식으로는 가릴 수 없다 — 자료를 만든 사람만 안다"
 
@@ -247,24 +251,28 @@ async def decide(
                 batch = must
             if batch:
                 said = await _choose(ask, report, family, batch, masker, asked, clock)
-                out.update(_doubt_known(said, report) if family == "leak" else said)
+                out.update(_doubt_known(said, batch, report) if family == "leak" else said)
             done += len(group[i : i + TOGETHER])
         out.update({q["id"]: _like_the_others(q, group, out) for q in left[family]})
     return out
 
 
-def _doubt_known(said: Decisions, report: dict[str, Any]) -> Decisions:
-    """정답을 거의 그대로 알려 주는 열은, 뜻이 분명할 때만 '미리 안다'는 AI 의 말을 따르고 아니면 사람에게 묻는다.
+def _doubt_known(said: Decisions, questions: list[dict[str, Any]], report: dict[str, Any]) -> Decisions:
+    """계산이 확실히 의심한 열(답을 듣기 전에는 넘어가지 않는 질문)을 AI 가 '미리 안다'며 풀어 주면 사람에게 묻는다.
 
-    뜻을 잘못 짐작했으면 정답이 새고, 그렇다고 빼면 가장 좋은 열을 잃는다. 어느 쪽이든 결과가 통째로 달라진다.
+    AI 는 기준을 더 엄격하게만 바꾼다 — 빼자는 답은 따르고, 의심을 거두는 답은 사람이 확인한다.
+    뜻을 안다고 예측하는 때를 아는 것은 아니다. 잘못 풀어 주면 정답이 새고, 그렇다고 빼면 가장 좋은 열을 잃는다.
+    이름만 보고 한 의심(구매회수 · 해지와 비슷한 이름)은 이름을 더 잘 읽는 AI 가 거둘 수 있다.
     """
-    scores = (report["target"] or {}).get("scores") or {}
-    why = "이 열 하나로 정답이 거의 정해지는데, AI 는 이 열의 뜻을 짐작만 했습니다. 예측하기 전에 아는 값인가요?"
+    found = report["target"] or {}
+    named = {s["column"] for s in found.get("leaks") or [] if s["code"] in ("name", "sibling")}
+    counted = {*((found.get("formula") or {}).get("columns") or []), *(found.get("pair") or [])}
+    by_name = {f"leak:{c}" for c in named - counted}
+    firm = {q["id"] for q in questions if q["blocking"] and q["id"] not in by_name}
     out = {}
     for key, d in said.items():
-        c = key.partition(":")[2]
-        doubtful = d["value"] == "known" and scores.get(c, 0.0) >= COPY and not _surely_known(report, c)
-        out[key] = {**d, "value": None, "why": why} if doubtful else d
+        doubtful = d["value"] == "known" and key in firm
+        out[key] = {**d, "value": None, "why": RELEASED.format(d.get("why") or "")} if doubtful else d
     return out
 
 
@@ -672,6 +680,10 @@ async def _choose_late(
         ties = await _break_ties(ask, table, how, sides)
         out.update({k: d for k, d in ties.items() if d["value"] == "later"})
         torn = [c for c in torn if ties[f"leak:{c}"]["value"] is None]
+    # 조사에서는 나중 값이라고 의심한 열을 이번에는 미리 안다고 했다 — AI 의 말이 엇갈렸고 결과가 이 열에 달려 있다
+    flipped = [c for c in columns if c in doubts and agreed.get(c) == "before" and alone[c] >= HALF]
+    torn += [c for c in flipped if c not in torn]
+    why.update({c: f"{FLIPPED} {why[c]}".strip() for c in flipped})
     text = " / ".join(f"'{c}' {why[c]}".strip() for c in torn[:4])
     out["future_cols"] = {"value": None, "why": f"{SPLIT} {text}", "seen": torn} if torn else none
     return out
