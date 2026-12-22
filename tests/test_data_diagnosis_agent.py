@@ -1371,3 +1371,70 @@ async def test_dates_alone_are_known_but_cannot_be_predicted_yet(monkeypatch, pu
     assert "파악은 끝났어요" in end["title"] and any("하루 간격" in x for x in end["data"]["facts"])
     go = saved_diagnosis(await agent(_reply(stopped, {"only_time": "go"})))
     assert not go["beyond"] and not go["stopped_by_answer"]
+
+
+def _status_copy(n=500):
+    """'계정상태' 가 정답(해지여부)을 5% 만 어긋나게 다시 적은 열이다."""
+    rng = np.random.default_rng(3)
+    y = rng.integers(0, 2, n)
+    status = np.where((y == 1) ^ (rng.random(n) < 0.05), "해지", "정상")
+    return pd.DataFrame({"나이": rng.integers(20, 70, n), "월요금": rng.normal(50, 10, n).round(1),
+                         "가입개월": rng.integers(1, 60, n), "계정상태": status, "해지여부": y})  # fmt: skip
+
+
+def _plain_names(text):
+    """이름이 그대로 뜻인 열 — '확인됨' 이 되어도 정답이 새는지는 따로 확인해야 한다."""
+    asked = re.findall(r"^(\d+)\) '(.+?)'", text.split("\n[열]\n")[-1], re.M)
+    kinds = {"계정상태": "category", "해지여부": "yesno"}
+    return {
+        i: {"meaning": c.replace("상태", " 상태"), "type": kinds.get(c, "amount"), "from": "name"} for i, c in asked
+    }
+
+
+async def test_a_column_that_nearly_repeats_the_answer_is_not_let_go_by_the_ai(monkeypatch, put):
+    """뜻이 분명한 열이라도, 혼자서 정답을 거의 맞히면 AI 가 '미리 안다'고 해서 넘어가지 않는다 — 사람에게 묻는다."""
+    check = {"thought": "타깃부터", "actions": [{"tool": "check_target", "args": {"name": "해지여부"}}]}
+    finish = {**FINISH, "finish": {**FINISH["finish"], "target": "해지여부"}}
+    agent, _ = _agent(monkeypatch, [check, finish], target="해지여부", meanings=_plain_names,
+                      picks={"예측하기 전에": "미리 압니다"}, pick_topic=False)  # fmt: skip
+    out = await agent(_state(put(_status_copy().to_csv(index=False).encode())))
+    d = saved_diagnosis(out)
+    assert d["understood"]["columns"]["계정상태"]["state"] == "sure"
+    assert d["verdict"]["level"] == "hold" and "leak:계정상태" in _open(out)
+
+
+_ABOUT_NOTE = "병원 퇴원 환자의 30일 안 재입원 기록입니다"
+_TOLD = {"열1": "입원 일수", "열2": "나이", "열3": "이전 입원 횟수", "열4": "당화혈색소", "열5": "30일 안 재입원 여부"}
+
+
+def _readmissions(n=600):
+    rng = np.random.default_rng(5)
+    days, age, before = rng.integers(1, 20, n), rng.integers(20, 90, n), rng.integers(0, 6, n)
+    y = (0.15 * days + 0.6 * before + rng.normal(0, 1.5, n) > 3).astype(int)
+    return pd.DataFrame({"a": days, "b": age, "c": before, "d": rng.normal(7, 1, n).round(1), "e": y})
+
+
+async def test_a_note_written_during_the_run_fills_the_columns_that_had_no_name(monkeypatch, put):
+    """제목 줄이 없는 표 — 처음에는 실마리가 없어 묻지 않은 열도, 진단 중에 적어 준 글로 다시 파악한다."""
+    import agents.data_diagnosis.data_diagnosis_agent as module
+    from tools.person_notes import PersonNotes
+
+    def meanings(text):
+        asked = re.findall(r"^(\d+)\) '(.+?)'", text.split("\n[열]\n")[-1], re.M)
+        return {i: {"meaning": _TOLD[c] if _ABOUT_NOTE in text else None, "type": "amount", "from": "values"}
+                for i, c in asked}  # fmt: skip
+
+    check = {"thought": "타깃부터", "actions": [{"tool": "check_target", "args": {"name": "열5"}}]}
+    finish = {**FINISH, "finish": {**FINISH["finish"], "target": "열5"}}
+    agent, _ = _agent(monkeypatch, [check, finish], target="열5", meanings=meanings, pick_topic=False)
+    heard = []
+
+    def load(job):  # 시작할 때와 뜻을 파악할 때는 아직 글이 없다 — 그 뒤에 도착한다
+        heard.append(job)
+        return PersonNotes(_ABOUT_NOTE, "", 5) if len(heard) > 2 else PersonNotes()
+
+    monkeypatch.setattr(module, "load_notes", load)
+    out = await agent(_state(put(_readmissions().to_csv(index=False, header=False).encode())))
+    d = saved_diagnosis(out)
+    assert {c: k["meaning"] for c, k in d["understood"]["columns"].items()} == _TOLD
+    assert d["plan"]["target"] == "열5" and d["verdict"]["level"] != "hold"

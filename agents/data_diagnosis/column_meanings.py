@@ -2,8 +2,8 @@
 
 열의 뜻을 먼저 모으고, 그것을 근거로 무슨 자료인지 정한다. 자료부터 짐작하면 그 짐작에 맞춰 열의 뜻을 지어낸다.
 열을 빠뜨리지 않도록 몇 개씩 나눠 묻고, 답이 잘리면 반으로 나눠 다시 묻고, 답이 없는 열은 한 번 더 묻는다.
-AI 가 스스로 매긴 확신은 믿지 않는다. 이름이 뜻을 말해 주고 값의 종류도 맞을 때만 '확인됨'으로 적고,
-나머지는 '추정'이나 '모름'으로 남긴다.
+AI 가 스스로 매긴 확신은 믿지 않는다. 사람이 적어 준 글에 있거나, 이름이 줄임말 없이 뜻을 말해 주고(코드가 이름의
+모양으로 가린다) 값의 종류도 맞을 때만 '확인됨'으로 적고, 나머지는 '추정'이나 '모름'으로 남긴다.
 """
 
 from __future__ import annotations
@@ -80,6 +80,14 @@ _SAYS_NOTHING = re.compile(
 _NUMBERED = re.compile(r"(?:제\s*)?\d+\s*번째?\s*(?:의\s*)?|첫\s*번째\s*|(?<=질문)\s*\d+|(?<=문항)\s*\d+")
 _IN_YEARS = re.compile(r"^(?:만\s*)?(?:살|세|년생|years?(?: old)?)$", re.I)
 _WORD = re.compile(r"[가-힣]{2,}|[A-Za-z]{3,}")
+_HANGUL = re.compile(r"[가-힣]+")
+# 홀소리 없이 이어진 닿소리 — 여러 말의 머리글자를 붙인 것(trestbps)
+_CLUSTER = re.compile(r"[bcdfghjklmnpqrstvwxz]{5,}")
+# 무엇의 값인지는 말하지 않는 낱말 하나(status → 무엇의 상태?). 이런 이름은 이름만으로 뜻을 안다고 하지 않는다
+_VAGUE = frozenset(
+    "status state result type kind class category flag code value score level grade group label target outcome "
+    "rank stage mark 상태 결과 유형 종류 구분 분류 코드 값 점수 등급 단계 그룹 표시 여부".split()
+)
 
 
 async def understand(
@@ -208,7 +216,7 @@ async def revise(
     for name, said in (answer.get("columns") or {}).items() if isinstance(answer.get("columns"), dict) else ():
         meaning = _line(said.get("meaning") if isinstance(said, dict) else said, 120)
         if name in facts and meaning and out["columns"].get(name, {}).get("basis") != "person":
-            told = _told(name, meaning, notes, clear=_is_clear(name, nameless))
+            told = _told(name, meaning, notes, clear=_is_clear(name, nameless, meaning))
             before = out["columns"].get(name) or {}
             out["columns"][name] = {
                 **before,
@@ -218,6 +226,34 @@ async def revise(
                 "basis": "notes" if told else "guess",
             }
     return out
+
+
+async def relearn(
+    ask: AskModel,
+    report: dict[str, Any],
+    masker: Masker,
+    hear: Callable[[], PersonNotes],
+    known: Understanding,
+    clock: Clock | None = None,
+) -> Understanding:
+    """사람이 새로 적은 글에 맞춰 고치고, 뜻을 몰랐던 열은 그 글과 함께 다시 묻는다.
+
+    처음에는 실마리가 없어 묻지 않았거나 답을 얻지 못한 열도, 무슨 자료인지 알면 풀리는 일이 많다.
+    고치다 연결이 끊기면 오류를 그대로 올린다. 다시 묻다 끊기면 고친 것까지만 남는다.
+    """
+    notes, clock = hear(), clock or Clock()
+    out = await revise(ask, report, masker, notes, known)
+    again = {c for c, k in out["columns"].items() if k["state"] == "unknown" and k["why"] == NO_ANSWER}
+    # 한 번만 다시 묻는다 — 글을 고칠 때마다 물으면 실행마다 흔들리고 시간을 넘긴다
+    if not notes.text or not again or known.get("asked_again") or clock.past(MEANINGS_BRIEFLY):
+        return out
+    rest = {**out, "columns": {c: k for c, k in out["columns"].items() if c not in again}}
+    if len(again) > len(out["columns"]) / 2:  # 대부분 몰랐다 — 무슨 자료인지도 그 글로 다시 정한다
+        rest["about"] = {}
+    filled = await understand(ask, report, masker, hear, rest, clock=clock)
+    if filled.get("error"):
+        return {**out, "asked_again": True}
+    return {**filled, "notes": notes.version, "asked_again": True}
 
 
 def is_complete(known: Understanding | None, names: list[str]) -> bool:
@@ -301,7 +337,7 @@ def _read_item(
     for c in item:
         fact = facts[c]
         fits = fits_values(kind, fact)
-        clear = _is_clear(c, nameless) and not _repeats_name(c, meaning)
+        clear = _is_clear(c, nameless, meaning) and not _repeats_name(c, meaning)
         told = source == "person" and _told(c, meaning, notes, clear=clear)
         unit = _line(said.get("unit"), 20)
         if kind in ("amount", "rate") and unit and _only_zero_one(fact) and not told:
@@ -349,11 +385,21 @@ def fits_values(kind: str, fact: dict[str, Any]) -> bool:
     return kind in ("name", "text") and fact["kind"] in ("category", "text")
 
 
-def _is_clear(name: str, nameless: set[str]) -> bool:
-    """이름만 보고도 뜻을 알 수 있는 열인지. 줄임말이 끼어 있으면(F.Undergrad · trestbps_cp) 짐작일 뿐이다."""
-    short = (p.lower() for p in _PART.findall(name))
+def _is_clear(name: str, nameless: set[str], meaning: str) -> bool:
+    """이름만 보고도 뜻을 알 수 있는 열인지 — AI 가 '이름이 말해 준다'고 한 말이 아니라 이름의 모양으로 가린다.
+
+    줄임말이 끼어 있거나(F.Undergrad · trestbps_cp), 무엇의 값인지 말하지 않는 낱말 하나(status · 결과)이면
+    짐작일 뿐이다.
+    한글 이름은 뜻에 그 이름이 그대로 들어 있어야 한다(연체일수 → '연체 일수'). 줄임말을 풀어 쓴 뜻(수신평잔 → '평균
+    수신 잔액')은 AI 가 풀어 본 짐작이다.
+    """
+    short = [p.lower() for p in _PART.findall(name)]
     cut = any((len(p) <= 2 or len(p) == 3 and not re.search("[aeiouy]", p)) and p not in _EVERYDAY for p in short)
-    return name not in nameless and not says_nothing(name) and not cut
+    cut = cut or any(_CLUSTER.search(p) for p in short)
+    vague = re.sub(r"[\W\d_]+", "", name).lower() in _VAGUE
+    hangul = "".join(_HANGUL.findall(name))
+    spelled = not hangul or hangul in re.sub(r"\s+", "", meaning)
+    return name not in nameless and not says_nothing(name) and not cut and not vague and spelled
 
 
 def _repeats_name(name: str, meaning: str) -> bool:

@@ -19,6 +19,7 @@ from agents.data_diagnosis.column_meanings import (
     correct,
     fits_values,
     is_complete,
+    relearn,
     revise,
     understand,
 )
@@ -407,3 +408,39 @@ async def test_a_yes_or_no_column_is_never_called_a_length():
     ask = _ai(first | {"ht": _say("고혈압 여부", "yesno", "guess")})
     known = await understand(ask, report, masker, lambda: NO_NOTES)
     assert known["columns"]["ht"]["meaning"] == "고혈압 여부"
+
+
+async def test_korean_short_forms_and_vague_single_words_are_not_called_confirmed():
+    """'확인됨'은 AI 가 '이름이 말해 준다'고 한 말이 아니라 이름의 모양으로 가린다.
+
+    한글 이름은 뜻에 그 이름이 그대로 있어야 하고(연체일수 → 연체 일수), 줄임말을 풀어 쓴 뜻은 짐작이다.
+    무엇의 값인지 말하지 않는 낱말 하나(status · 결과)도 짐작이다.
+    """
+    n = np.arange(300)
+    report, masker = _report(_table(수신평잔=n * 1.5, 연체일수=n % 30, 당월이탈=n % 2, status=n % 3, trestbps=n % 90))
+    said = {"수신평잔": _say("평균 수신 잔액"), "연체일수": _say("연체 일수", "count"),
+            "당월이탈": _say("이번 달 이탈 여부", "yesno"), "status": _say("계정 상태", "category"),
+            "trestbps": _say("안정 시 혈압")}  # fmt: skip
+    known = (await understand(_ai(said), report, masker, lambda: NO_NOTES))["columns"]
+    assert {c: known[c]["state"] for c in said} == {
+        "수신평잔": "guess", "연체일수": "sure", "당월이탈": "guess", "status": "guess", "trestbps": "guess"
+    }  # fmt: skip
+
+
+async def test_a_late_note_fills_the_columns_that_had_no_clue():
+    """실마리가 없어 묻지 않은 열도, 무슨 자료인지 적어 주면 그 글과 함께 다시 묻는다. 아는 열은 다시 묻지 않는다."""
+    report, masker = _report(_table())
+    said = {
+        "age": _say("나이"),
+        "grade": _say("등급", "category"),
+        "churn": _say("해지", "yesno"),
+        "name": _say("이름", "name"),
+    }
+    known = await understand(_ai(said), report, masker, lambda: NO_NOTES)
+    assert known["columns"]["x7"]["state"] == "unknown"
+    notes = PersonNotes(about="헬스장 회원 기록", version=9)
+    ai = _ai({**said, "x7": _say("체감 만족도", source="values")})
+    new = await relearn(ai, report, masker, lambda: notes, known)
+    assert new["columns"]["x7"]["meaning"] == "체감 만족도" and new["notes"] == 9
+    assert all("x7" in t for t in ai.texts if "[열]" in t)  # 뜻을 아는 열은 다시 묻지 않는다
+    assert {c: new["columns"][c] for c in said} == {c: known["columns"][c] for c in said}

@@ -41,7 +41,7 @@ from agents.data_diagnosis.ai_report import (
     understanding_text,
     with_understanding,
 )
-from agents.data_diagnosis.column_meanings import correct, is_complete, revise, understand
+from agents.data_diagnosis.column_meanings import correct, is_complete, relearn, understand
 from agents.data_diagnosis.diagnosis_tools import TOOL_LABEL, DiagnosisTools
 from agents.data_diagnosis.investigation_prompt import (
     FINISH,
@@ -425,7 +425,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
             if again["value"] not in (None, run.info.get("sheet")):
                 raise OtherTableError(again, now)
         if run.known:
-            run.known = await revise(self._ask_model, run.report, run.masker(), now, run.known)
+            run.known = await relearn(self._ask_model, run.report, run.masker(), run.hear, run.known, self._clock)
             self._show_meanings(run)
         run.notes = now
         if not run.target:  # 사람이 고른 열은 글이 바꾸지 못한다

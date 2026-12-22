@@ -10,6 +10,7 @@ import pandas as pd
 from ada.security.pii_masking import Masker
 from agents.data_diagnosis.investigation_prompt import outcome_options
 from agents.data_diagnosis.own_decisions import (
+    FLIPPED,
     MAX_ASKED,
     NO_OUTCOME,
     SHORTLIST_TASK,
@@ -367,7 +368,8 @@ def test_places_are_not_offered_to_the_ai_as_an_outcome():
     assert outcome_options({"columns": [{"name": n} for n in few], "target_options": few}, "") == ["y", "group"]
 
 
-async def test_a_column_that_gives_the_answer_away_stays_only_when_its_meaning_is_clear():
+async def test_a_column_that_gives_the_answer_away_is_not_let_go_by_the_ai_even_when_its_meaning_is_clear():
+    """뜻을 안다고 예측하는 때를 아는 것은 아니다(몸무게로 저체중 여부를 맞힌다). 의심을 거두는 것은 사람이 한다."""
     rng = np.random.default_rng(3)
     grams = rng.normal(2900, 600, 400).round()
     df = pd.DataFrame({"나이": rng.integers(18, 45, 400), "bwt": grams, "low": (grams < 2500).astype(int)})
@@ -382,7 +384,7 @@ async def test_a_column_that_gives_the_answer_away_stays_only_when_its_meaning_i
     report["understood"] = guessed
     assert (await decide(ask, report, [q], Masker({}), ""))["leak:bwt"]["value"] is None  # 사람에게 묻는다
     guessed["columns"]["bwt"]["state"] = "sure"
-    assert (await decide(ask, report, [q], Masker({}), ""))["leak:bwt"]["value"] == "known"
+    assert (await decide(ask, report, [q], Masker({}), ""))["leak:bwt"]["value"] is None
 
 
 async def test_a_column_the_ai_itself_does_not_call_an_outcome_is_not_settled_on():
@@ -444,3 +446,60 @@ async def test_a_target_whose_meaning_was_only_guessed_two_ways_is_asked():
     report["understood"]["columns"]["active"].update(state="guess", basis="guess")
     report["plan"]["meanings"] = {"active": "활동 점수"}  # 사람이 알려 준 뜻이면 고른 대로 간다
     assert (await decide(_says_roles(roles, "active", []), report, [q], Masker({}), ""))["target"]["value"] == "active"
+
+
+def _status_copy(n=500, noise=0.05):
+    """'계정상태' 가 정답(해지여부)을 5% 만 어긋나게 다시 적은 열이다 — 정답을 옮겨 적었다고 할 만큼 같지는 않다."""
+    rng = np.random.default_rng(3)
+    y = rng.integers(0, 2, n)
+    status = np.where((y == 1) ^ (rng.random(n) < noise), "해지", "정상")
+    return pd.DataFrame(
+        {"나이": rng.integers(20, 70, n), "월요금": rng.normal(50, 10, n), "계정상태": status, "해지여부": y}
+    )
+
+
+async def test_the_ai_may_drop_a_leaking_column_but_not_take_back_the_doubt():
+    """AI 는 기준을 더 엄격하게만 바꾼다 — 빼자는 답은 따르고, '미리 안다'며 의심을 거두면 사람에게 묻는다."""
+    report = diagnose(_status_copy(), {}, target="해지여부", ask_when=True)
+    q = next(q for q in report["questions"] if q["id"] == "leak:계정상태")
+    assert q["blocking"]
+    kept = await decide(_ai("미리 압니다", []), report, [q], Masker({}), "")
+    dropped = await decide(_ai("나중에 적습니다", []), report, [q], Masker({}), "")
+    assert kept["leak:계정상태"]["value"] is None and "사람이 확인" in kept["leak:계정상태"]["why"]
+    assert dropped["leak:계정상태"]["value"] == "later"
+
+
+async def test_a_column_the_ai_first_called_late_goes_to_a_person_when_it_changes_its_mind():
+    """조사에서는 나중 값이라고 의심한 열을, 따로 물을 때는 두 번 다 미리 안다고 했다.
+
+    정답을 절반 넘게 맞히는 열이면 사람에게 묻는다.
+    """
+    rng = np.random.default_rng(9)
+    y = rng.integers(0, 2, 800)
+    df = pd.DataFrame({"접속일수": y + rng.normal(0, 1.6, 800), "문의횟수": y + rng.normal(0, 0.45, 800), "합격": y})
+    late = [{"column": "문의횟수", "doubt": "late", "why": "해지 뒤에 문의가 는다"}]
+    report = diagnose(df, {}, target="합격", ask_when=True, extra_questions=late)
+    assert 0.5 < report["target"]["scores"]["문의횟수"] < 0.8
+    q = next(q for q in report["questions"] if q["id"] == "future_cols")
+
+    async def ask(rules, text, limit):
+        return {str(i): {"fixed": "가입할 때", "when": "before"} for i in range(1, 9)}
+
+    out = await decide(ask, report, [q], Masker({}), "")
+    assert out["future_cols"]["value"] is None and out["future_cols"]["seen"] == ["문의횟수"]
+    assert FLIPPED in out["future_cols"]["why"]
+
+
+async def test_a_doubt_that_comes_only_from_the_name_can_be_taken_back_by_the_ai():
+    """'환불액' 처럼 이름만 결과 뒤의 값 같고 계산으로는 정답을 옮긴 것이 아니면 AI 가 거둘 수 있다.
+
+    이름은 AI 가 더 잘 읽는다.
+    """
+    rng = np.random.default_rng(9)
+    y = rng.integers(0, 2, 800)
+    df = pd.DataFrame({"나이": rng.integers(20, 70, 800), "환불액": y + rng.normal(0, 0.45, 800), "합격": y})
+    report = diagnose(df, {}, target="합격", ask_when=True)
+    q = next(q for q in report["questions"] if q["id"] == "leak:환불액")
+    assert q["blocking"] and {s["code"] for s in report["target"]["leaks"]} == {"name"}
+    out = await decide(_ai("미리 압니다", []), report, [q], Masker({}), "")
+    assert out["leak:환불액"]["value"] == "known"

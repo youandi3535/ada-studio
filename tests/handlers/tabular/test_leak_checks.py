@@ -319,3 +319,17 @@ def test_a_column_the_ai_called_late_is_asked_on_its_own_once_the_numbers_make_i
     r = diagnose(d, {}, target="loan_status", pii={}, extra_questions=late, ask_when=True)
     q = _question(r, "leak:paid_principal")
     assert q is not None and q["blocking"]
+
+
+def test_one_column_that_alone_tells_the_answer_is_a_firm_doubt_but_several_are_not():
+    """혼자서 답을 많이 맞히는 열이 하나뿐이면 결과가 그 열에 달려 있어 확실히 묻는다.
+
+    여럿이면 원래 잘 갈리는 자료다.
+    """
+    g = np.random.default_rng(9)
+    y = g.integers(0, 2, 800)
+    one = pd.DataFrame({"a": y + g.normal(0, 0.3, 800), "c": g.normal(size=800), "합격": y})
+    two = one.assign(b=y + g.normal(0, 0.3, 800))
+    firm = {s["column"]: s["sure"] for s in diagnose(one, {}, target="합격")["target"]["leaks"]}
+    light = {s["column"]: s["sure"] for s in diagnose(two, {}, target="합격")["target"]["leaks"]}
+    assert firm == {"a": True} and light == {"a": False, "b": False}
