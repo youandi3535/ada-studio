@@ -65,6 +65,7 @@ from agents.data_diagnosis.live_scenes import (
 )
 from agents.data_diagnosis.own_decisions import (
     JUDGE_RULES,
+    KEPT,
     Decisions,
     choose_table,
     decide,
@@ -151,7 +152,7 @@ class Checkup:
     decided: Decisions = field(default_factory=dict)
     looked_for: str | None = None  # AI 가 조사할 때의 맞힐 열
     told: str = ""  # '어떤 자료인가요?' 라는 질문에 적어 준 답
-    unclear: bool = False  # 무슨 자료인지 알 실마리가 없다
+    unclear: bool | list[str] = False  # 무슨 자료인지 알 실마리가 없다. 글 목록이면 AI 가 짐작한 자료들
     doubted: set[str] = field(default_factory=set)  # 계산과 어긋나 한 번 더 따진 맞힐 열
     voted_again: bool = False  # 적어 준 글 때문에 맞힐 열을 다시 골랐다
     report: dict[str, Any] = field(default_factory=dict)
@@ -204,6 +205,9 @@ class Checkup:
 
     async def judge_now(self) -> None:
         self.report = await asyncio.to_thread(self.judge, self.target, self.agent_part, self.decided)
+
+
+_RANGE_SKIPPED = "시간이 모자라거나 AI 답을 받지 못해, 열의 뜻에 비추어 있을 수 없는 값인지는 따져 보지 못했습니다."
 
 
 class DataDiagnosisAgent(ToolUsingAgent):
@@ -479,6 +483,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
     async def _settle_and_investigate(self, run: Checkup, earlier: dict[str, Any] | None) -> bool:
         """조사 전에 정할 것을 정하고 조사한다. 사람의 답부터 받아야 하면 거짓."""
         await self._ask_what_it_is(run, every=True)
+        if isinstance(run.unclear, list):  # 무슨 자료인지부터 확인받는다 — 짐작한 분야로 조사하면 헛걸음이다
+            return False
         if run.unclear and _must_ask_first(run.report, run.decided):
             return False
         await self._settle(run, before=True)
@@ -513,18 +519,23 @@ class DataDiagnosisAgent(ToolUsingAgent):
             run.screen.say("맞힐 값을 한 번 더 따져 보는 중")
             try:
                 new = await recheck_target(self._ask_model, run.report, run.masker(), run.notes.text, doubts)
-            except Exception as e:  # noqa: BLE001 — 다시 따지지 못하면 앞의 결정을 둔다
+            except Exception as e:  # noqa: BLE001 — 다시 따지지 못하면 계산의 의심이 남은 채로 두지 않고 사람에게 묻는다
                 self.logger.warning("diagnosis_decisions_failed", error=f"{type(e).__name__}: {e}"[:200])
-                break
-            if new is None:
-                break
+                new = {"value": None, "why": KEPT.format(vote, doubts[0]), "seen": [vote], "close": True}
             run.decided = {**still_decided(_as_previous(run), run.answers, target_changed=True), "target": new}
             await run.judge_now()
             await self._settle(run, before=True)
 
     async def _ask_what_it_is(self, run: Checkup, *, every: bool = False) -> None:
         """실마리가 없는 자료면 무슨 자료인지 묻게 한다. every: 모든 열이 그렇다 — 맞힐 열을 고르게 할 것도 없다."""
-        if run.unclear or not _no_clue(run):
+        if run.unclear:
+            return
+        guessed = (run.known or {}).get("guessed") or []
+        if guessed and not run.target and not run.notes.text and ABOUT_DATA not in run.answers:
+            run.unclear = list(guessed)  # 짐작한 분야를 보기로 보이고 묻는다
+            await run.judge_now()
+            return
+        if not _no_clue(run):
             return
         if every and len(find_silent(run.report["columns"])) < len(run.report["columns"]):
             return
@@ -641,8 +652,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 told=bool(run.notes.about),
             )  # fmt: skip
             found.result["possible_range"] = await self._ask_ranges(run)
-            if self._clock.past(ONE_LOOK) and not found.result["possible_range"]:
-                kit.add_caution("5분 안에 마치려고, 열의 뜻에 비추어 있을 수 없는 값인지는 따져 보지 못했습니다.", [])
+            if not found.result["possible_range"] and write_range_question(run.report, meanings_of(run.known)):
+                kit.add_caution(_RANGE_SKIPPED, [])  # 못 따진 것은 따졌다고 넘기지 않는다
         self._run_payload_extra["diagnosis"] = {"status": found.status, "steps": len(found.trace), "calls": found.calls}
         return build_agent_part(found.status, list(run.steps), found.result, kit, report)
 

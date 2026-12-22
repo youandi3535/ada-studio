@@ -111,9 +111,20 @@ def parse_dates(s: pd.Series, order: str | None = None) -> tuple[pd.Series | Non
     return pd.to_datetime(s.map(lookup), errors="coerce"), issue
 
 
+_ID_SHARE = 0.8  # 이름이 번호인 열은 값이 이만큼 서로 다르면 겹쳐도 번호로 본다
+
+
 def _is_identifier(s: pd.Series, name: str) -> bool:
     values = s.dropna()
-    if values.empty or is_date(s) or values.nunique() / len(values) < 0.99:
+    if values.empty or is_date(s):
+        return False
+    share = values.nunique() / len(values)
+    # 같은 대상이 몇 번 나오는 번호(환자 ID 가 시료마다)도 번호다 — 이름이 번호라고 말할 때만
+    # 대상 번호라고 이름에 적힌 열만(ID · patient_id · 번호). code · index · key 는 값일 수도 있다
+    # (zip_code, credit_index)
+    if _ID_SHARE <= share < 0.99 and named_like(ENTITY_NAME, name) and not (is_number(s) and has_decimals(s)):
+        return True
+    if share < 0.99:
         return False
     if is_number(s):
         if has_decimals(s):

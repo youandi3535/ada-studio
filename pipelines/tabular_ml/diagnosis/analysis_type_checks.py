@@ -91,6 +91,9 @@ def ask_purpose(r: DiagnosisReport, purpose: str, analysis: str, target_by_perso
 # ---------------------------------------------------------------------------
 # 생존 자료
 # ---------------------------------------------------------------------------
+_EVENT_VALUES = (2, 3)  # 일어남·안 일어남, 또는 1 그 일로 끝남·2 살아 있음·3 다른 까닭으로 끝남
+
+
 def _survival_columns(
     df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None
 ) -> tuple[list[str], list[str]]:
@@ -101,13 +104,14 @@ def _survival_columns(
         return is_number(df[name]) and by_name[name]["n_unique"] > 20
 
     lengths = [n for n in by_name if amount(n) and named_like(_FOLLOW_NAME, n)]
-    if not lengths and any(c["n_unique"] == 2 and named_like(_PLAIN_EVENT, n) for n, c in by_name.items()):
+    if not lengths and any(c["n_unique"] in _EVENT_VALUES and named_like(_PLAIN_EVENT, n) for n, c in by_name.items()):
         lengths = [n for n in by_name if amount(n) and named_like(_PLAIN_LENGTH, n)]
     if not lengths and target and amount(target) and named_like(_LENGTH_NAME, target):
         lengths = [target]
     events = [
         n for n, c in by_name.items()
-        if n not in lengths and c["n_unique"] == 2 and c["role"] in ("input", "id") and named_like(_EVENT_NAME, n)
+        if n not in lengths and c["n_unique"] in _EVENT_VALUES and c["role"] in ("input", "id")
+        and named_like(_EVENT_NAME, n)
     ]  # fmt: skip
     return lengths, events
 

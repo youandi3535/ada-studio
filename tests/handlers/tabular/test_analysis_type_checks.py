@@ -282,3 +282,12 @@ def test_records_without_an_answer_say_how_to_make_one():
     report = diagnose(df, {}, answers={"target": "__none__"})
     assert report["beyond"] == (report["verdict"]["level"] == "hold")
     assert any("한 줄로 모으고 맞힐 값을 붙이면" in f["text"] for f in report["findings"])
+
+
+def test_status_with_three_values_and_time_is_survival_too():
+    """1 끝남 · 2 살아 있음 · 3 다른 까닭으로 끝남 처럼 상태가 세 가지여도 기간과 함께면 생존 자료다."""
+    rng = np.random.default_rng(3)
+    df = pd.DataFrame(
+        {"time": rng.integers(1, 900, 300), "status": rng.integers(0, 3, 300), "age": rng.integers(30, 80, 300)}
+    )
+    assert "survival" in {q["id"] for q in _run(df, "status")["questions"]}

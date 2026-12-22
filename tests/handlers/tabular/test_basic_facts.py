@@ -176,3 +176,51 @@ def test_how_long_it_was_watched_and_whether_it_happened_are_told_together():
     assert not any("지켜본 기간" in x for x in fact_lines(diagnose(d.drop(columns="time"), {})["facts"]))
     sick = d.assign(heart_failure=(d.index % 3 == 0).astype(int))  # 처음부터 있던 병력이 사건처럼 보인다
     assert not any("지켜본 기간" in x for x in fact_lines(diagnose(sick, {})["facts"]))
+
+
+def test_row_numbers_do_not_hide_a_repeated_id():
+    """행 번호(1, 2, 3 …)가 붙은 표에서도, 같은 대상이 몇 번 나오는 진짜 번호 열을 번호로 본다."""
+    r = _rng()
+    ids = np.concatenate([np.arange(1000, 1000 + 360), r.integers(1000, 1360, 40)])
+    df = pd.DataFrame(
+        {"rownames": np.arange(1, N + 1), "ID": ids, "V1": r.integers(1, 11, N), "class": r.integers(0, 2, N)}
+    )
+    report = diagnose(df, {}, target="class")
+    role = {c["name"]: c["role"] for c in report["columns"]}
+    assert report["facts"]["key"]["columns"] == ["ID"] and role["ID"] == "id"
+
+
+def test_one_value_written_two_ways_is_a_pair():
+    """임금과 로그 임금처럼 순서가 같은 두 열은 한 값을 달리 적은 쌍이다. 같은 대상의 반복으로 보지 않는다."""
+    r = _rng()
+    wage = r.lognormal(3, 0.5, N)
+    df = pd.DataFrame({"나이": r.integers(20, 60, N), "임금": wage.round(2), "로그임금": np.log(wage).round(4)})
+    report = diagnose(df, {}, target="임금")
+    assert ["임금", "로그임금"] in report["facts"]["same_order"]
+    assert not any(q["id"] in ("hidden_entity", "entity") for q in report["questions"])
+
+
+def test_a_chosen_target_still_shows_how_it_is_computed():
+    """맞힐 열로 고른 열도 다른 열로 계산되는지 찾는다(할인 뒤 가격 = 가격 - 할인)."""
+    r = _rng()
+    price = r.choice(np.round(np.arange(1.59, 2.3, 0.1), 2), N)
+    disc = r.choice([0.0, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5], N)
+    df = pd.DataFrame({"가격": price, "할인": disc, "할인뒤가격": (price - disc).round(2), "구매": r.integers(0, 2, N)})
+    report = diagnose(df, {}, target="할인뒤가격")
+    assert any("할인뒤가격" in (x["column"], *x["parts"]) for x in report["facts"].get("computed") or [])
+
+
+def test_a_numbered_customer_id_is_still_the_key_and_a_code_is_not_an_id():
+    """차례대로 매긴 customer_id(1, 2, 3 …)도 번호 열이다. zip_code · credit_index 처럼 값일 수도 있는 이름은
+    몇 번 겹친다고 번호로 보지 않는다."""
+    r = _rng()
+    df = pd.DataFrame(
+        {"customer_id": np.arange(1, N + 1), "zip_code": r.choice(np.arange(5000), N, replace=False),
+         "credit_index": r.integers(300, 850, N), "y": r.integers(0, 2, N)}
+    )  # fmt: skip
+    df["credit_index"] = np.concatenate([r.choice(np.arange(300, 850), 340, replace=False), np.full(60, 555)])
+    report = diagnose(df, {}, target="y")
+    role = {c["name"]: c["role"] for c in report["columns"]}
+    assert report["facts"]["key"]["columns"] == ["customer_id"] and "key_twice" not in _codes(report)
+    share = df["credit_index"].nunique() / N
+    assert 0.8 <= share < 0.99 and role["credit_index"] == "input"

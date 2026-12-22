@@ -48,6 +48,13 @@ HALF = 0.5  # 답이 엇갈린 열은, 혼자서 정답을 이만큼 맞힐 때�
 MAX_CHECKED = 12  # 언제 적히는 값인지 따지는 열의 수 — 정답을 잘 맞히는 것부터
 _TOO_MANY = "비슷한 질문이 많아, 맞힐 값과 관계가 깊은 열부터 따지고 이 열은 안전한 쪽으로 두었습니다."
 SPLIT = "AI 가 거듭 따져 보았지만 하나로 정하지 못했습니다."
+CLOSE = (
+    "AI 는 '{}' 을(를) 골랐지만 '{}' 도 두 번 다 결과로 보았습니다. "
+    "뜻이 짐작이라 어느 쪽이 알고 싶은 값인지 정하지 못했습니다."
+)
+KEPT = "AI 는 '{}' 을(를) 그대로 예측하자고 했지만 계산으로는 걸리는 점이 있습니다: {} 무엇을 예측할지 골라 주세요."
+GUESSED_LATE = "뜻을 '{}'(으)로 짐작했을 뿐이라, 나중에 적는 값인지는 사람이 확인합니다."
+_SAME_ANSWER = 0.9  # 고른 열을 혼자서 이만큼 맞히는 열은 같은 결과를 달리 적은 것이다(임금과 로그 임금)
 RELEASED = (
     "계산으로는 정답이 새는 열로 보이는데 AI 는 예측하기 전에 아는 값이라고 보았습니다({}). "
     "의심을 거두는 것은 사람이 확인합니다 — 예측하기 전에 아는 값인가요?"
@@ -402,7 +409,7 @@ def _both(first: tuple[Any, str], second: tuple[Any, str]) -> str:
 async def _choose_target(ask: AskModel, report: dict[str, Any], masker: Masker, asked: str) -> dict[str, Any]:
     """무엇을 예측할지. 고른 열의 뜻을 둘 중 하나로만 짐작했으면 정하지 않고 사람에게 묻는다."""
     out = await _vote_target(ask, report, masker, asked)
-    column = out.get("value")
+    column = out.get("value") or (out["seen"][0] if out.get("close") else None)
     meaning = _two_meanings(report, column) if column else ""
     return {"value": None, "why": TWO_MEANINGS.format(column, meaning)} if meaning else out
 
@@ -446,6 +453,7 @@ async def _vote_target(ask: AskModel, report: dict[str, Any], masker: Masker, as
     rejected: set[str] = set()  # 결과라고 골랐지만 계산해 보니 적은 것을 곱했을 뿐인 열
     firm: list[bool] = []  # 고른 열을 스스로도 결과로 가렸는지
     nothing = denied = 0  # 결과가 없다고 한 횟수, 고른 열을 스스로 결과가 아니라고 한 횟수
+    votes: list[dict[str, str]] = []  # 차례마다 열이 맡은 구실
     for flip in (False, True):
         listed = (names[::-1] if flip else names)[:LISTED]  # 추리지 못해 길면 앞쪽과 뒤쪽을 한 번씩 본다
         lines = [f"{i}) {_with_meaning(report, c)}" for i, c in enumerate(listed, 1)]
@@ -454,6 +462,7 @@ async def _vote_target(ask: AskModel, report: dict[str, Any], masker: Masker, as
         picked = answer.get("target")
         reason = str(answer.get("why") or "")[:240]
         roles = {c: _role(answer.get(str(i), answer.get(c))) for i, c in enumerate(listed, 1)}
+        votes.append(roles)
         if picked in options and GOAL_LABEL not in asked and _only_multiplied(picked, roles, report):
             rejected.add(picked)
             rest = [c for c in names if roles.get(c) == "outcome" and not _only_multiplied(c, roles, report)]
@@ -476,6 +485,10 @@ async def _vote_target(ask: AskModel, report: dict[str, Any], masker: Masker, as
     if seen[0] is not None and seen[0] == seen[1]:
         if shaky and not _surely_known(report, seen[0]):
             return {"value": None, "why": NOT_AN_OUTCOME.format(seen[0]), "nothing": True}
+        sure = GOAL_LABEL in asked or _surely_known(report, seen[0])
+        rival = None if sure else _rival(report, seen[0], votes)
+        if rival:  # 두 번 다 같은 열을 골랐어도, 다른 결과 열이 있으면 짐작한 뜻만으로 정하지 않는다
+            return {"value": None, "why": CLOSE.format(seen[0], rival), "seen": [seen[0], rival], "close": True}
         return {"value": seen[0], "why": why}
     if nothing == 2 or nothing and shaky or rejected and not any(seen):
         return {"value": None, "why": NO_OUTCOME, "nothing": True}
@@ -485,6 +498,31 @@ async def _vote_target(ask: AskModel, report: dict[str, Any], masker: Masker, as
     if looked.get("target") in options and looked["target"] in seen:
         return {"value": looked["target"], "why": looked.get("target_reason") or why}
     return {"value": None, "why": SPLIT, "seen": [c for c in seen if c]}
+
+
+def _rival(report: dict[str, Any], picked: str, votes: list[dict[str, str]]) -> str | None:
+    """고른 열 말고도 두 번 다 결과로 가린 열.
+
+    고른 열을 달리 적은 것(같은 묶음, 계산으로 이어짐, 순서가 같음, 혼자 거의 맞힘)은 뺀다.
+    """
+    if len(votes) < 2:
+        return None
+    both = [c for c in votes[0] if c != picked and votes[0][c] == "outcome" and votes[1].get(c) == "outcome"]
+    found = report.get("target") or {}
+    scores = found.get("scores") or {} if found.get("name") == picked else {}
+    facts = report.get("facts") or {}
+    linked = {p for x in facts.get("computed") or [] if picked in (x["column"], *x["parts"])
+              for p in (x["column"], *x["parts"])}  # fmt: skip
+    linked |= {c for pair in facts.get("same_order") or [] if picked in pair for c in pair}
+    family = next(
+        (g for g in group_alike(list(votes[0]), {c["name"]: c for c in report["columns"]}) if picked in g), []
+    )
+    rest = [
+        c for c in both
+        if c not in linked and c not in family and scores.get(c, 0.0) < _SAME_ANSWER
+        and not _only_multiplied(c, votes[0], report)
+    ]  # fmt: skip
+    return rest[0] if rest else None
 
 
 def _with_meaning(report: dict[str, Any], column: str) -> str:
@@ -581,20 +619,23 @@ def target_doubts(report: dict[str, Any]) -> list[str]:
 
 async def recheck_target(
     ask: AskModel, report: dict[str, Any], masker: Masker, asked: str, doubts: list[str]
-) -> dict[str, Any] | None:
-    """계산과 어긋나는 예측할 열을 한 번 더 따진다. 그대로 두면 None, 바꾸면 새 결정(값이 None 이면 사람에게 묻는다)."""
+) -> dict[str, Any]:
+    """계산과 어긋나는 예측할 열을 한 번 더 따진다. 바꾸면 새 결정(값이 None 이면 사람에게 묻는다).
+
+    계산이 의심한 열을 AI 가 그대로 두자고 하거나 답하지 못하면, 의심은 AI 혼자 풀지 않고 사람에게 묻는다.
+    """
     now, options = report["target"]["name"], outcome_options(report, asked)
     text = "\n".join(
         [RECHECK_TASK, "", f"고른 열: '{now}'", "걸리는 점:", *(f"- {x}" for x in doubts), "",
          f"예측할 값으로 쓸 수 있는 열: {short_list(options, report)}"]
     )  # fmt: skip
     answer = await ask(JUDGE_RULES, with_table(describe_table(report, masker, asked), text), 300)
-    if "target" not in answer or answer["target"] == now:
-        return None
-    picked, why = answer["target"], str(answer.get("why") or "")[:240]
-    if picked in options:
+    picked, why = answer.get("target"), str(answer.get("why") or "")[:240]
+    if picked in options and picked != now:
         return {"value": picked, "why": why}
-    return {"value": None, "why": why or SPLIT, "seen": [now]} if picked in (None, "null", "") else None
+    if picked in (None, "null", "") and "target" in answer:
+        return {"value": None, "why": why or SPLIT, "seen": [now]}
+    return {"value": None, "why": KEPT.format(now, doubts[0]), "seen": [now], "close": True}
 
 
 def settle_target(decided: Decisions, report: dict[str, Any], agent_report: dict[str, Any]) -> Decisions:
@@ -604,6 +645,8 @@ def settle_target(decided: Decisions, report: dict[str, Any], agent_report: dict
     """
     was, picked = decided.get("target"), agent_report.get("target")
     if not was or was["value"] is not None or picked not in was.get("seen", []) or picked == NO_TARGET:
+        return {}
+    if was.get("close"):  # 두 결과 가운데 무엇을 알고 싶은지는 조사로 정할 일이 아니다 — 사람이 고른다
         return {}
     return {"target": {"value": picked, "why": agent_report.get("target_reason") or ""}}
 
@@ -657,10 +700,11 @@ async def _choose_late(
     if len(rounds) == 2:
         unsettled = {c for c in names if rounds[1].get(c, ("",))[0] != rounds[0].get(c, (None,))[0]}
     agreed = {c: rounds[0][c][0] for c in columns if c in rounds[0] and c not in unsettled}
-    out: Decisions = {
-        f"leak:{c}": {"value": "later", "why": why[c]}
-        for c in columns if agreed.get(c) == "after" and c not in weak
-    }  # fmt: skip
+    late = [c for c in columns if agreed.get(c) == "after" and c not in weak]
+    # 뜻을 짐작했을 뿐이고 계산도 의심하지 않은 열은, 짐작한 뜻으로 '나중 값'이라 한 AI 의 말만으로 빼지 않는다
+    guessed = [c for c in late if c not in doubts and not _surely_known(report, c)]
+    out: Decisions = {f"leak:{c}": {"value": "later", "why": why[c]} for c in late if c not in guessed}
+    why.update({c: f"{GUESSED_LATE.format(_meaning_of(report, c))} {why[c]}".strip() for c in guessed})
     spared = [c for c in weak if agreed.get(c) != "before"]
     if spared:
         names = ", ".join(f"'{c}'" for c in spared[:4])
@@ -684,6 +728,7 @@ async def _choose_late(
     flipped = [c for c in columns if c in doubts and agreed.get(c) == "before" and alone[c] >= HALF]
     torn += [c for c in flipped if c not in torn]
     why.update({c: f"{FLIPPED} {why[c]}".strip() for c in flipped})
+    torn += [c for c in guessed if c not in torn]
     text = " / ".join(f"'{c}' {why[c]}".strip() for c in torn[:4])
     out["future_cols"] = {"value": None, "why": f"{SPLIT} {text}", "seen": torn} if torn else none
     return out
@@ -692,6 +737,11 @@ async def _choose_late(
 def _ask_again(said: tuple[str, str] | None, matters: bool) -> bool:
     """언제 정해지는 값인지 한 번 더 물을 열인지 — 답을 읽지 못했거나, '나중'이라고 했거나, 놓치면 손해가 큰 열."""
     return said is None or said[0] == "after" or matters
+
+
+def _meaning_of(report: dict[str, Any], column: str) -> str:
+    known = ((report.get("understood") or {}).get("columns") or {}).get(column) or {}
+    return str(_meanings(report).get(column) or known.get("meaning") or "알 수 없음")[:60]
 
 
 def _meanings(report: dict[str, Any]) -> dict[str, str]:

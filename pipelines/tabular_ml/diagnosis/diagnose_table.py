@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date
 from functools import partial
 from typing import Any
@@ -103,7 +103,7 @@ def diagnose(
     unsure: Iterable[str] = (),
     guesses: dict[str, str] | None = None,
     ask_when: bool = False,
-    unclear: bool = False,
+    unclear: bool | Sequence[str] = False,
 ) -> Diagnosis:
     """표 하나를 8단계로 진단한다. 같은 입력이면 항상 같은 결과를 낸다(난수 고정).
 
@@ -116,7 +116,7 @@ def diagnose(
     what_if: 답을 바꿔 보는 시험 진단(다시 그 안에서 답을 바꿔 보지 않는다).
     purpose: 사용자가 적은 분석 목적. analysis: 에이전트가 본 분석 종류(``OTHER_ANALYSIS`` 의 키 또는 predict).
     unsure: 에이전트가 조사하고도 뜻을 모르겠다고 한 열. guesses: 에이전트가 짐작한 열의 뜻(질문에 함께 보인다).
-    unclear: 무슨 자료인지 알 실마리가 없다 — 사람에게 묻는다.
+    unclear: 무슨 자료인지 알 실마리가 없다 — 사람에게 묻는다. 글 목록이면 AI 가 짐작한 자료들(보기로 보인다).
     ask_when: 조사까지 끝난 마지막 판정 — 나머지 열이 예측 시점에 이미 아는 값인지 꼭 확인받는다.
     """
     given = dict(answers or {})
@@ -153,7 +153,7 @@ def _diagnose(
     guesses: dict[str, str],
     ask_when: bool,
     meanings: dict[str, str],
-    unclear: bool,
+    unclear: bool | Sequence[str],
 ) -> Diagnosis:
     """적어 준 뜻으로 이름을 읽으며 차례대로 진단한다."""
     r = DiagnosisReport(answers, decided)
@@ -162,7 +162,7 @@ def _diagnose(
     if r.holds:  # 어느 표인지 정해지기 전에는 나머지를 봐도 소용이 없다
         return _waiting_for_table(r, df, info)
     if unclear or ABOUT_DATA in r.answers:
-        ask_about_data(r)
+        ask_about_data(r, [] if isinstance(unclear, bool) else list(unclear))
     puzzles = [q["column"] for q in extra_questions if q.get("doubt") == "meaning"]
     all_pii = pii_by_meaning(df, meanings, given_pii)
     ask_meanings(r, df, given_pii, [*puzzles, *unsure], hide=all_pii)
@@ -211,6 +211,7 @@ def _diagnose(
     only_time = bool(chosen) and not only_ids and ask_only_time(r, t.work, t.columns, inputs)
     if not only_ids and not only_time or "go" in (r.answers.get("only_ids"), r.answers.get("only_time")):
         ask_row_unit(r, basis, t.columns, chosen, plan, computed={x["column"] for x in computed})
+        inputs = [c for c in inputs if c not in plan["exclude"]]  # 처음 보는 대상의 번호처럼 여기서 뺀 열
     find_odd_inputs(r, t.work, t.columns, inputs)
     note_quality(r, t.columns)
     note_same_columns(r, t.work, t.columns, chosen)

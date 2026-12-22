@@ -18,6 +18,7 @@ from agents.data_diagnosis.own_decisions import (
     _when,
     decide,
     recheck_target,
+    settle_target,
     target_doubts,
 )
 from agents.data_diagnosis.time_plan import ONE_LOOK, OUT_OF_TIME, Clock
@@ -131,9 +132,9 @@ async def test_a_computed_column_is_questioned_once_more_before_it_is_the_target
 
         return recheck_target(ask, report, Masker({}), "", doubts)
 
-    assert (
-        await says({"target": "금액"}) is None and await says({}) is None and await says({"target": "없는 열"}) is None
-    )
+    for kept in ({"target": "금액"}, {}, {"target": "없는 열"}):  # 의심을 AI 혼자 풀지 못한다 — 사람에게 묻는다
+        out = await says(kept)
+        assert out["value"] is None and out["close"] and "수량 × 단가" in out["why"]
     assert (await says({"target": "재방문", "why": "w"})) == {"value": "재방문", "why": "w"}
     assert (await says({"target": None, "why": "w"}))["value"] is None
 
@@ -290,6 +291,10 @@ async def test_a_column_the_ai_calls_late_stays_when_it_hardly_tells_the_answer(
     async def ask(rules, text, limit):
         return {str(i): {"fixed": "끝난 뒤", "when": "after"} for i in range(1, 9)}
 
+    guessed = await decide(ask, report, [q], Masker({}), "")  # 뜻을 모르는 열은 AI 말만으로 빼지 않고 묻는다
+    assert "leak:처리값" not in guessed and guessed["future_cols"]["value"] is None
+    assert "처리값" in guessed["future_cols"]["seen"] and "사람이 확인합니다" in guessed["future_cols"]["why"]
+    report["plan"]["meanings"] = {"처리값": "처리 결과 점수", "메모길이": "메모 글자 수"}
     out = await decide(ask, report, [q], Masker({}), "")
     assert (
         out["leak:처리값"]["value"] == "later"
@@ -332,6 +337,7 @@ async def test_late_columns_are_asked_about_once_when_time_is_short():
         asked.append(text)
         return {str(i): {"fixed": "x", "when": "after"} for i in (1, 2)}
 
+    report["plan"]["meanings"] = {"접속일수": "접속한 날 수", "문의횟수": "문의한 횟수"}
     out = await decide(ask, report, [q], Masker({}), "", clock=Clock(spent=ONE_LOOK))
     assert len(asked) == 1 and out["leak:문의횟수"]["value"] == "later" and "leak:접속일수" not in out
     assert "'접속일수'" in out["future_cols"]["why"]
@@ -435,17 +441,42 @@ async def test_a_target_whose_meaning_was_only_guessed_two_ways_is_asked():
                                         "판정": {"meaning": "합격 또는 불합격 판정", "state": "guess"}}}  # fmt: skip
     said = (await decide(_says_roles(roles, "active", []), report, [q], Masker({}), ""))["target"]
     assert said["value"] is None and "활동 점수 또는 활동 지수" in said["why"]
-    assert (await decide(_says_roles(roles, "판정", []), report, [q], Masker({}), ""))["target"]["value"] == "판정"
+    alone = {**roles, "active": "given"}  # 다른 결과 열이 없을 때 — 다른 결과 열이 있으면 따로 묻는다(아래 시험)
+    assert (await decide(_says_roles(alone, "판정", []), report, [q], Masker({}), ""))["target"]["value"] == "판정"
+    solo = {**roles, "판정": "given"}
     report["understood"]["columns"]["active"]["meaning"] = "활동 단계(1 또는 2 등)"  # 값을 적었을 뿐이다
-    assert (await decide(_says_roles(roles, "active", []), report, [q], Masker({}), ""))["target"]["value"] == "active"
+    assert (await decide(_says_roles(solo, "active", []), report, [q], Masker({}), ""))["target"]["value"] == "active"
     report["understood"]["columns"]["active"]["meaning"] = "활동 점수 또는 활동 지수"
     report["understood"]["columns"]["active"].update(state="sure", basis="name")  # AI 가 이름만 보고 확신해도 묻는다
-    assert (await decide(_says_roles(roles, "active", []), report, [q], Masker({}), ""))["target"]["value"] is None
+    assert (await decide(_says_roles(solo, "active", []), report, [q], Masker({}), ""))["target"]["value"] is None
     report["understood"]["columns"]["active"].update(state="sure", basis="notes")  # 사람이 적어 준 뜻이면 고른다
-    assert (await decide(_says_roles(roles, "active", []), report, [q], Masker({}), ""))["target"]["value"] == "active"
+    assert (await decide(_says_roles(solo, "active", []), report, [q], Masker({}), ""))["target"]["value"] == "active"
     report["understood"]["columns"]["active"].update(state="guess", basis="guess")
     report["plan"]["meanings"] = {"active": "활동 점수"}  # 사람이 알려 준 뜻이면 고른 대로 간다
-    assert (await decide(_says_roles(roles, "active", []), report, [q], Masker({}), ""))["target"]["value"] == "active"
+    assert (await decide(_says_roles(solo, "active", []), report, [q], Masker({}), ""))["target"]["value"] == "active"
+
+
+async def test_another_outcome_seen_both_times_is_asked_not_dropped():
+    """두 번 다 같은 열을 골랐어도 다른 결과 열이 두 번 다 보이면 사람에게 묻는다(만족도 대신 혼외 관계 횟수).
+
+    고른 열을 달리 적은 열(로그 임금처럼 혼자 거의 맞히는 열)은 다른 결과로 치지 않는다.
+    """
+    rng = np.random.default_rng(12)
+    df = pd.DataFrame({"나이": rng.integers(20, 60, 300), "만족도": rng.integers(1, 6, 300),
+                       "횟수": rng.poisson(1, 300)})  # fmt: skip
+    report = diagnose(df, {})
+    q = next(q for q in report["questions"] if q["id"] == "target")
+    roles = {"나이": "given", "만족도": "outcome", "횟수": "outcome"}
+    said = (await decide(_says_roles(roles, "만족도", []), report, [q], Masker({}), ""))["target"]
+    assert said["value"] is None and said.get("close") and set(said["seen"]) == {"만족도", "횟수"}
+    assert settle_target({"target": said}, report, {"target": "만족도"}) == {}, "조사로 정하지 않고 사람이 고른다"
+    assert q["options"] and {"만족도", "횟수"} <= {o["value"] for o in q["options"]}, "두 열 모두 보기에 있다"
+    wage = rng.lognormal(3, 0.5, 300)
+    same = pd.DataFrame({"나이": rng.integers(20, 60, 300), "임금": wage, "로그임금": np.log(wage)})
+    report = diagnose(same, {})
+    q = next(q for q in report["questions"] if q["id"] == "target")
+    both = {"나이": "given", "임금": "outcome", "로그임금": "outcome"}
+    assert (await decide(_says_roles(both, "임금", []), report, [q], Masker({}), ""))["target"]["value"] == "임금"
 
 
 def _status_copy(n=500, noise=0.05):

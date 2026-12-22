@@ -66,8 +66,28 @@ def collect_facts(
         "whole": find_whole(work, open_columns),
         "nested": find_nested(work, open_columns),
         "units": plan.get("unit_by") or None,
+        "same_order": find_same_order(work, open_columns),
     }
     return {k: v for k, v in found.items() if v}
+
+
+SAME_ORDER = 0.98  # 두 열의 순서가 이만큼 같으면 한 값을 달리 적은 것이다(임금과 로그 임금, 섭씨와 화씨)
+_ORDER_COLUMNS, _ORDER_ROWS = 200, 5000
+
+
+def find_same_order(work: pd.DataFrame, columns: list[ColumnFact]) -> list[list[str]]:
+    """값의 순서가 거의 같은 숫자 열 쌍. 하나가 결과이면 다른 하나는 같은 결과를 달리 적은 것이다."""
+    names = [c["name"] for c in columns if c["kind"] == "number" and c["n_unique"] > 2][:_ORDER_COLUMNS]
+    if len(names) < 2:
+        return []
+    ranks = work[names].head(_ORDER_ROWS).apply(pd.to_numeric, errors="coerce").rank()
+    ranks = ranks.loc[:, ranks.notna().mean() > 0.5]
+    if ranks.shape[1] < 2:
+        return []
+    rho = ranks.fillna(ranks.mean()).corr().abs().to_numpy()
+    cols = list(ranks.columns)
+    pairs = [[cols[i], cols[j]] for i in range(len(cols)) for j in range(i + 1, len(cols)) if rho[i, j] >= SAME_ORDER]
+    return pairs[:50]
 
 
 # ---------------------------------------------------------------------------
@@ -82,6 +102,9 @@ def find_key(work: pd.DataFrame, columns: list[ColumnFact], plan: Plan) -> dict[
         and (c["role"] == "id" or named_like(ENTITY_NAME, c["name"]) or named_like(ID_NAME, c["name"]))
         and not (c["kind"] == "number" and has_decimals(work[c["name"]]))
     ]  # fmt: skip
+    if len(marks) > 1:  # 행 번호(rownames · index 의 1, 2, 3 …)는 진짜 번호 열이 있으면 그 열에 자리를 내준다
+        # 대상 번호라고 이름에 적힌 열(customer_id 1, 2, 3 …)은 차례대로 매겼어도 행 번호가 아니다
+        marks = [c for c in marks if named_like(ENTITY_NAME, c["name"]) or not _row_numbers(work[c["name"]])] or marks
     if marks:
         best = max(marks, key=lambda c: (named_like(ENTITY_NAME, c["name"]) or named_like(ID_NAME, c["name"]),
                                          c["n_unique"]))  # fmt: skip
@@ -94,6 +117,13 @@ def find_key(work: pd.DataFrame, columns: list[ColumnFact], plan: Plan) -> dict[
     again = known.duplicated(names)
     clash = int((again & ~known.duplicated()).sum()) if again.any() else 0
     return {"columns": names, "twice": int(again.sum()), "clash": clash}
+
+
+def _row_numbers(s: pd.Series) -> bool:
+    """행 번호처럼 1씩 늘어나는 정수인지."""
+    if not is_number(s) or has_decimals(s) or len(s) < 3:
+        return False
+    return bool((s.diff().dropna() == 1).mean() >= 0.99)
 
 
 def find_period(work: pd.DataFrame, columns: list[ColumnFact], plan: Plan) -> dict[str, Any] | None:

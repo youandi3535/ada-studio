@@ -172,3 +172,17 @@ def test_drift_names_the_moved_column_and_not_the_season():
     assert moved["금리"] is False
     assert moved.get("기온", True) is True
     assert "나이" not in moved
+
+
+def test_the_number_of_a_new_subject_is_not_an_input():
+    """처음 보는 대상을 예측한다고 답하면, 대상 번호는 배운 적 없는 값이라 입력에서 뺀다. 이미 아는 대상이면 둔다."""
+    rng = np.random.default_rng(1)
+    pid = np.repeat(np.arange(300), 2)
+    df = pd.DataFrame(
+        {"patient_id": pid, "age": np.repeat(rng.integers(30, 80, 300), 2), "dose": rng.normal(5, 1, 600).round(2),
+         "y": rng.integers(0, 2, 600)}
+    )  # fmt: skip
+    new = diagnose(df, {}, target="y", answers={"entity:patient_id": "new"})
+    same = diagnose(df, {}, target="y", answers={"entity:patient_id": "same"})
+    assert "patient_id" in new["plan"]["exclude"] and "patient_id" not in same["plan"]["exclude"]
+    assert "patient_id" not in new["inputs"] and "patient_id" in same["inputs"]

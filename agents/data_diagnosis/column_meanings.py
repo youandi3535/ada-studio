@@ -44,7 +44,8 @@ ABOUT_TASK = """[할 일] 무슨 자료인지 파악합니다. 열 이름과 값
 답: {"evidence": ["열 이름"],
  "domain": "분야(짧게. 예: 통신, 의료)", "what": "무슨 자료인지 이름처럼 짧게. 예: 통신사 고객별 이용 기록",
  "row": "한 줄이 가리키는 것(짧게). 예: 고객 한 명", "who": "누구에게서 또는 어디서 모았는지. 모르면 null",
- "purpose": "보통 무엇을 알려고 모으는 자료인지 한 구절. 모르면 null"}"""
+ "purpose": "보통 무엇을 알려고 모으는 자료인지 한 구절. 모르면 null",
+ "other": "열 이름만으로는 달리 볼 수도 있으면 그 다른 자료를 이름처럼 짧게. 없으면 null"}"""
 COLUMNS_TASK = """[할 일] 아래 열마다 무엇을 적은 열인지 적습니다. 하나도 빠뜨리지 않습니다.
 표의 다른 열들과 함께 보아 어느 분야의 자료인지 떠올리고, 그 분야에서 이 이름과 값이 무엇인지 적습니다.
 - set: 먼저, 줄임말 열들이 어느 분야에서 함께 쓰는 지표 묶음인지 그 이름. 줄임말이 없거나 모르면 null
@@ -68,7 +69,13 @@ REVISE_TASK = """[할 일] 사람이 자료에 대해 새로 알려 주었습니
  "columns": {"열 이름": {"meaning": "고친 뜻", "unit": null}}}"""
 
 ENOUGH = 3  # 대부분의 열에 실마리가 없을 때, 뜻을 아는 열이 이만큼은 있어야 무슨 자료인지 말할 수 있다
-_ABOUT = {"domain": 40, "what": 120, "row": 80, "who": 120, "purpose": 160}
+_ABOUT = {"domain": 40, "what": 120, "row": 80, "who": 120, "purpose": 160, "other": 120}
+# 무슨 자료인지는 열 이름이 말해 줄 때만 안다. 이름만 보고 뜻이 분명한 열이 이보다 적으면 AI 의 짐작일 뿐이다
+PLAIN_ENOUGH, PLAIN_SHARE = 3, 0.4
+DOMAIN_FIRST = (
+    "이 자료는 '{}' 로 보입니다(아직 짐작). 그 분야에서 쓰는 말로 열을 해석하되, 값의 모양이 맞지 않으면 "
+    "이 짐작을 따르지 않습니다."
+)
 _PART = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
 # cp·tp·hdl 같은 줄임말이 낀 이름은 이름만으로 뜻을 안다고 하지 않는다. 아래는 누구나 아는 짧은 말이다
 _EVERYDAY = frozenset("id no of in to is on by at or per ph tv kg km cm mm hr am pm day yy mm dd".split())
@@ -125,6 +132,17 @@ async def understand(
             out["columns"][c] = unknown(TOO_MANY)
         waiting = waiting[:MAX_ITEMS]
         together = ""  # 줄임말 열들이 함께 쓰이는 곳 — 낱낱으로는 모를 이름도 이것을 알면 풀린다
+        early = (
+            first
+            and not notes.text
+            and not hidden
+            and bool(waiting)
+            and not _names_tell([c for item in waiting for c in item], nameless)
+        )
+        if early:  # 무슨 자료인지부터 짐작한다 — 헷갈리는 열도 그 분야의 말로 읽을 수 있다
+            text = _prompt(report, masker, notes, ABOUT_TASK + calculated(report))
+            out["about"] = read_about(await ask(JUDGE_RULES, text, 450))
+            _tell(show, out)
         for again in (False, True):  # 빠뜨린 열은 한 번 더 묻는다
             missed: list[list[str]] = []
             batches = _batches(waiting)
@@ -138,7 +156,8 @@ async def understand(
                 short = len(batch) > TOGETHER
                 notes = hear()
                 task = SHORT_TASK if short else COLUMNS_TASK
-                more = f"{_used_in(together)}\n\n{_list_columns(batch, facts, masker)}".strip()
+                frame = DOMAIN_FIRST.format(out["about"]["what"]) if early and out["about"].get("what") else ""
+                more = f"{frame}{_used_in(together)}\n\n{_list_columns(batch, facts, masker)}".strip()
                 text = _prompt(report, masker, notes, task, more)
                 answer = await ask(JUDGE_RULES, text, (40 if short else 150) * len(batch) + 350)
                 cut = not answer or "meaning" in answer  # 답이 길어 잘렸다 — 남은 안쪽 조각만 읽혔다
@@ -158,12 +177,13 @@ async def understand(
             waiting = missed
             if not waiting:
                 break
-        if not out["about"].get("what") and not (hidden and len(facts) - len(silent) < ENOUGH):
+        if (early or not out["about"].get("what")) and not (hidden and len(facts) - len(silent) < ENOUGH):
             notes = hear()
             text = _prompt(
                 {**report, "understood": out}, masker, notes, ABOUT_TASK + calculated(report) + _used_in(together)
             )
             out["about"] = read_about(await ask(JUDGE_RULES, text, 450))
+            out["guessed"] = [] if notes.text else domain_guesses(out, facts, nameless)
             _tell(show, out)
             vague = [
                 c
@@ -176,6 +196,35 @@ async def understand(
     except Exception as e:  # noqa: BLE001 — 안 것은 남기고, 남은 열은 다음에 이어서 묻는다
         out["error"] = f"{type(e).__name__}: {e}"[:200]
     return out
+
+
+def domain_guesses(out: Understanding, facts: dict[str, dict[str, Any]], nameless: set[str]) -> list[str]:
+    """무슨 자료인지가 AI 의 짐작일 뿐이면 그 짐작들(사람에게 보기로 보인다). 열 이름이 뒷받침하면 빈 목록.
+
+    이름의 모양만 보고 뜻이 분명한 열(lfp · MOSTYPE 같은 줄임말이 아닌 열)이 셋도 안 되거나 열의 40%가 안 되면
+    짐작이다. 번호만 다른 열(센서1 … 센서60), 번호 열, 한 값뿐인 열은 세지 않는다 — 무슨 자료인지 말해 주지 않는다.
+    """
+    about = out.get("about") or {}
+    if not about.get("what"):
+        return []
+    counted = [c for c, f in facts.items() if c not in nameless and f.get("role") not in ("id", "constant")]
+    if not counted or _names_tell(counted, nameless):
+        return []
+    return [g for g in dict.fromkeys([about["what"], about.get("other") or ""]) if g][:2]
+
+
+def _enough(plain: int, counted: int) -> bool:
+    return plain >= min(PLAIN_ENOUGH, counted) and plain >= PLAIN_SHARE * counted  # 열이 적은 표는 다 분명하면 된다
+
+
+def _names_tell(names: list[str], nameless: set[str]) -> bool:
+    """열 이름의 모양만으로 무슨 자료인지 드러나는지 — 줄임말(lfp · MOSTYPE)이 대부분이면 분야부터 짐작한다."""
+    plain = [c for c in names if _is_clear(c, nameless, c) and not _caps_code(c)]
+    return _enough(len(plain), len(names))
+
+
+def _caps_code(name: str) -> bool:
+    return name.isupper() and len(re.sub(r"[\W\d_]", "", name)) >= 4
 
 
 def _used_in(together: str) -> str:
@@ -348,8 +397,11 @@ def _read_item(
         sure = told or (source == "name" and fits and clear and len(item) == 1)
         seen = {str(v) for v, _ in fact.get("top") or []}
         number = "-".join(re.findall(r"\d+", c))
+        full = _line(said.get("full"), 80)
         out[c] = {
             "meaning": meaning if len(item) == 1 or not number else f"{meaning} — {number}번"[:120],
+            # 'MOSTYPE' 처럼 대문자로 줄인 이름을 풀어 쓴 것은 AI 의 짐작이다(Temp → 기온 같은 흔한 줄임은 아니다)
+            "spelled_out": bool(full) and _caps_code(c),
             "unit": _fitting_unit(unit, fact),
             "type": kind,
             "codes": {} if fact.get("pii") else {k: v for k, v in codes.items() if _same_code(k, seen)},

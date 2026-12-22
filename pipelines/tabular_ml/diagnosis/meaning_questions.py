@@ -88,14 +88,23 @@ def meanings_in(answers: dict[str, Any], columns: Iterable[str]) -> dict[str, st
     return {c: text for c, text in texts.items() if text}
 
 
-def ask_about_data(r: DiagnosisReport) -> None:
-    """이름도 값도 뜻을 말해 주지 않아 무엇을 맞힐지 정할 수 없을 때, 이것 하나만 묻는다."""
+def ask_about_data(r: DiagnosisReport, guesses: list[str] | None = None) -> None:
+    """무슨 자료인지 묻는다. 이름도 값도 실마리가 없을 때, 또는 AI 가 짐작했지만 열 이름이 뒷받침하지 않을 때.
+
+    guesses: AI 가 짐작한 자료들 — 누르면 그 글이 답이 되는 보기로 보인다. 직접 적어도 된다.
+    """
+    guesses = [g for g in guesses or [] if g]
+    why = (
+        f"AI 는 '{guesses[0]}' 로 짐작했지만, 열 이름이 대부분 줄임말이라 확신할 수 없습니다. 무슨 자료인지에 따라 "
+        "열의 뜻과 맞힐 값이 달라집니다. 맞는 것을 누르거나 직접 적어 주세요."
+        if guesses
+        else "열 이름과 값만으로는 무슨 자료인지 알 수 없습니다. 무엇을 모은 자료이고 무엇이 궁금한지 적어 주시면, "
+        "그에 맞춰 다시 봅니다."
+    )
     r.ask(
-        ABOUT_DATA, "어떤 자료인가요?",
-        "열 이름과 값만으로는 무슨 자료인지 알 수 없습니다. 무엇을 모은 자료이고 무엇이 궁금한지 적어 주시면, "
-        "그에 맞춰 다시 봅니다.", [],
+        ABOUT_DATA, "어떤 자료인가요?", why, [(g, g) for g in guesses],
         blocking=True, kind="text", unknown_ok="", phase=NAMES, longest=LONGEST_ABOUT,
-        for_person="이름과 값 어디에도 실마리가 없어",
+        for_person="열 이름이 대부분 줄임말이라" if guesses else "이름과 값 어디에도 실마리가 없어",
     )  # fmt: skip
 
 
