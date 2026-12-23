@@ -308,11 +308,12 @@ function topicTick(){
 }
 function topicShow(){
   const d=topicOf(); if(!d) return;
-  const bad=d.topic_problem; topic.open=true; topic.shown=true;
+  const bad=d.topic_problem, seen=(d.description||{}).what||''; topic.open=true; topic.shown=true;   // 무슨 자료로 보았는지
   if(bad&&bad.own){ topic.text=bad.title; topic.pick='own'; }
   else if(!topic.text&&notes.job===jobId&&notes.title){ topic.text=notes.title; topic.pick='own'; }   // 새로 고치기 전에 적던 것
   const el=popup('topicPop', true, d.waiting_topic?'진단이 끝났어요. 분석 주제를 정해 주세요':'분석 주제를 바꿀까요?',
     '<p class="lead">고른 주제에 맞춰 2단계부터 끝까지 분석하고, 보고서 제목으로도 써요.</p><div class="bad" id="topicErr" role="alert">'+(bad?esc('‘'+bad.title+'’ — '+bad.why)+(bad.can_keep?'<button class="keep" onclick="topicSend(true)">그래도 이 제목으로 진행하기</button>':''):'')+'</div>'
+    +(seen?'<div class="seen">AI 가 본 자료: <b>'+esc(seen)+'</b><button class="fix" onclick="topicFixAbout()">다르면 알려 주기</button></div>':'')   // 자료를 잘못 보았으면 여기서 바로잡는다
     +'<div class="halves"><div class="half"><h3>🤖 AI 추천</h3>'+d.topics.map(function(t,i){
       const c=((d.description||{}).columns||[]).find(function(c){ return c.name===t.target; })||{};
       return '<button class="tp" data-i="'+(i+1)+'"><b>'+(i+1)+'. '+esc(t.title)+(i===0?'<em>가장 추천</em>':'')+'</b><span>맞힐 값: '+esc(t.target)+(c.meaning?' ('+esc(c.meaning)+')':'')+'</span>'+(t.why?'<span>'+esc(t.why)+'</span>':'')+'</button>'; }).join('')
@@ -328,6 +329,7 @@ function topicShow(){
   text.value=topic.text; text.onfocus=function(){ topic.pick='own'; draw(); }; text.oninput=function(){ topic.text=text.value; topic.pick='own'; notes.title=text.value; notesSave(); draw(); };
   draw(); el.querySelector('.win').focus();
 }
+function topicFixAbout(){ if(topic.send) return; topicLater(); notesShow(); }   // 알려 준 글로 다시 보고 주제를 새로 권한다
 function topicLater(){ if(topic.send) return; topic.open=false; popupClose('topicPop'); render(); }
 async function topicSend(keep){
   if(topic.send) return;

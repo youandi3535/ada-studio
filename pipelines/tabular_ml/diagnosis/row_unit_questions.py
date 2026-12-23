@@ -171,6 +171,8 @@ def _ask_entity(
         )  # fmt: skip
     if answer in ("new", "same"):
         plan["group_column"], plan["group_purpose"] = name, answer
+    if answer == "new":  # 처음 보는 대상의 번호는 배운 적 없는 값이다 — 입력으로 쓰지 않는다
+        plan["exclude"] = sorted({*(plan.get("exclude") or []), name})
     elif answer == "group" and plan.get("group_column") == name:  # 시간 기록의 대상으로 보았지만 소속이라고 답했다
         plan["group_column"] = plan["group_purpose"] = None
     if answer == "new" and _too_few_entities(work, columns, target, name, count):

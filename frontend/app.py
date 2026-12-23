@@ -1247,7 +1247,14 @@ function askDone(){
   doResume();
 }
 function askQuick(q, v){ return v===q.default||v==='unknown'||v==='__none__'; }   // 긴 목록을 펼치지 않고 바로 누를 답
+function askSuggest(k, j){   // 글로 답하는 질문의 보기 — 누르면 그 글이 칸에 들어가고 답이 된다
+  const q=askQuestion(askPages[askAt].ids[k]); if(!q) return;
+  const box=document.querySelector('.dgtext[data-k="t'+k+'"]'), text=q.options[j].label;
+  if(box) box.value=text;
+  askType(k, text); saveState();
+}
 function askOptions(q, k, d){
+  if(q.kind==='text' && (q.options||[]).length) return '<div class="askopts">'+q.options.map(function(o,j){ return '<button class="dgopt" data-k="g'+k+'-'+j+'" onclick="askSuggest('+k+','+j+')">'+esc(o.label)+'</button>'; }).join('')+'</div>'+askOptions(Object.assign({}, q, {options: []}), k, d);
   if(q.kind==='text') return '<input class="dgtext" type="text" maxlength="'+(q.id==='about_data'?300:60)+'" data-k="t'+k+'" aria-label="'+attrEsc(q.title)+'" placeholder="'+(q.id==='about_data'?'예: 공장 설비 점검 기록이고, 고장을 미리 알고 싶어요 (모르면 비워 두세요)':'예: 나이, 결제 금액 (모르면 비워 두세요)')+'" oninput="askType('+k+',this.value)" onchange="saveState()">';
   const picked=diagPicked(q,d), isOn=function(v){ return q.kind==='multi' ? (picked||[]).indexOf(v)>=0 : picked===v; };
   const label=function(o){ return esc(o.label)+(q.blocking&&q.default!=null&&o.value===q.default?' · 추천':''); };

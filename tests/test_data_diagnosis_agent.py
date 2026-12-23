@@ -887,10 +887,20 @@ async def test_table_the_ai_can_settle_goes_on_without_stopping(monkeypatch, put
 
 
 async def test_column_the_ai_says_comes_later_is_left_out(monkeypatch, put):
-    agent, _ = _agent(monkeypatch, [LOOK, FINISH], late=("spend",), picks={"close_code": "나중에"})
+    said = {**MEANINGS, "spend": "이번 달 쓴 금액"}
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH], late=("spend",), picks={"close_code": "나중에"}, meanings=said)
     out = await agent(_state(put(_frame().to_csv(index=False).encode())))
     assert out.current_gate is None and "spend" in saved_diagnosis(out)["plan"]["exclude"]
     assert _question(out, "leak:spend")["by"] == "ai"
+
+
+async def test_a_column_whose_meaning_is_unknown_is_not_left_out_on_the_ai_word(monkeypatch, put):
+    """뜻을 모르는 열은 AI 가 '나중 값'이라고 해도 빼지 않고 사람에게 묻는다. 사람이 고른 대로 한다."""
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH, LOOK, FINISH], late=("spend",), picks={"close_code": "나중에"})
+    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    assert "future_cols" in _open(out) and "spend" not in saved_diagnosis(out)["plan"]["exclude"]
+    out = await agent(_reply(out, {"future_cols": ["spend"]}))
+    assert "spend" in saved_diagnosis(out)["plan"]["exclude"] and "future_cols" not in _open(out)
 
 
 async def test_split_answers_are_weighed_once_more(monkeypatch, put):
@@ -996,6 +1006,16 @@ def _failing(monkeypatch, *words):
 
     monkeypatch.setattr(DataDiagnosisAgent, "_call_llm", flaky)
     return down
+
+
+@pytest.mark.parametrize("task", [TARGET_TASK, WHEN_TASK, COLUMNS_TASK, ABOUT_TASK])
+async def test_a_step_the_ai_could_not_answer_never_passes_quietly(monkeypatch, put, task):
+    """어느 차례에서 AI 연결이 끊겨도 통과로 넘어가지 않는다 — 사람에게 묻거나, 왜 멈췄는지 적고 보류한다."""
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH], target=None)
+    _failing(monkeypatch, task[:30])
+    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    d = saved_diagnosis(out)
+    assert d["verdict"]["level"] == "hold" and (_open(out) or d["verdict"]["reasons"])
 
 
 async def test_order_of_dates_is_not_guessed(monkeypatch, put):
@@ -1320,6 +1340,35 @@ async def test_a_table_that_says_nothing_is_asked_about_with_one_question(monkey
     assert again.error is None and not any(COLUMNS_TASK in x for x in agent.understanding)
 
 
+async def test_a_field_guessed_only_from_short_names_is_asked_with_the_guesses(monkeypatch, put):
+    """lfp · k5 처럼 줄임말뿐이면, 짐작한 자료들을 보기로 보이고 조사 전에 묻는다. 고른 답으로 처음부터 다시 본다."""
+    rng = np.random.default_rng(4)
+    df = pd.DataFrame({"lfp": rng.integers(0, 2, 400), "k5": rng.integers(0, 3, 400), "wc": rng.integers(0, 2, 400),
+                       "lwg": rng.normal(1, 0.5, 400).round(3), "inc": rng.normal(20, 9, 400).round(2)})  # fmt: skip
+    about = {"domain": "의료", "what": "유전자 임상 자료", "row": "환자", "who": None, "other": "기혼 여성 노동 조사"}
+    done = {**FINISH, "finish": {**FINISH["finish"], "target": "lfp"}}
+    agent, prompts = _agent(monkeypatch, [_look("lfp"), done], target="lfp", about=about, meanings={})
+    out = await agent(_state(put(df.to_csv(index=False).encode())))
+    q = next(q for q in saved_diagnosis(out)["questions"] if q["id"] == "about_data")
+    assert _open(out) == ["about_data"] and not prompts, "조사하기 전에 묻는다"
+    assert [o["value"] for o in q["options"]] == ["유전자 임상 자료", "기혼 여성 노동 조사"]
+    agent.understanding.clear()
+    out = await agent(_reply(out, {"about_data": "기혼 여성 노동 조사"}))
+    d = saved_diagnosis(out)
+    assert out.error is None and "about_data" not in _open(out) and d["target"]["name"] == "lfp"
+    assert all("기혼 여성 노동 조사" in x for x in agent.understanding), "고른 답으로 열의 뜻을 다시 읽는다"
+
+
+async def test_ranges_that_could_not_be_weighed_are_said_so(monkeypatch, put):
+    """있을 수 있는 값의 범위를 AI 에게 듣지 못하면, 따져 보았다고 넘기지 않고 주의로 남긴다."""
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH], ranges={})
+    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    assert "따져 보지 못했습니다" in json.dumps(saved_diagnosis(out), ensure_ascii=False)
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH], ranges={"fee": "[0, 999]", "tenure": None})
+    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    assert "따져 보지 못했습니다" not in json.dumps(saved_diagnosis(out), ensure_ascii=False)
+
+
 async def test_not_knowing_what_the_table_is_does_not_block(monkeypatch, put):
     look, done = _look("열1", "열7"), {**FINISH, "finish": {**FINISH["finish"], "target": "열7"}}
     agent, prompts = _agent(monkeypatch, [look, done], target="열7", meanings={})
@@ -1352,6 +1401,12 @@ async def test_a_computed_target_is_weighed_once_more(monkeypatch, put):
     agent, _ = _agent(monkeypatch, [_look("수량"), done], target="금액", meanings={}, recheck={"target": None})
     out = await agent(_state(put(df.to_csv(index=False).encode())))
     assert "target" in _open(out)  # 맞힐 값이 없다고 보면 사람에게 묻는다
+    for kept in ({"target": "금액"}, None):  # 그대로 두자고 하거나, 다시 따지다 끊겨도 계산의 의심은 사람이 푼다
+        agent, _ = _agent(monkeypatch, [_look("수량"), done], target="금액", meanings={}, recheck=kept or {})
+        if kept is None:
+            _failing(monkeypatch, RECHECK_TASK[:30])
+        out = await agent(_state(put(df.to_csv(index=False).encode())))
+        assert "target" in _open(out) and saved_diagnosis(out)["verdict"]["level"] == "hold"
 
 
 async def test_dates_alone_are_known_but_cannot_be_predicted_yet(monkeypatch, put):

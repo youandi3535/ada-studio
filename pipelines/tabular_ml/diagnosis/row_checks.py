@@ -34,6 +34,8 @@ def find_entities(
             name in known or bool(named_like(ENTITY_NAME, name)) and said(name).lower() != "no"
         )  # 'no' 는 낱말일 수도 있다
         decimal = col["kind"] == "number" and has_decimals(df[name])
+        if decimal and not named:  # 잰 값이 우연히 겹친 것이다. 맞힐 열을 바꿔 적은 열이면 더욱 대상이 아니다
+            continue
         # 이름에 티가 나지 않는 정수도 대상 번호일 수 있다. 함께 고정된 숫자 속성이 있어야 그렇게 본다
         plain = not named and col["kind"] == "number" and not decimal
         numbered = plain and 20 <= k and _repeats_like_number(df[name])

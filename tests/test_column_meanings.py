@@ -12,6 +12,7 @@ from ada.security.pii_masking import Masker, find_pii_columns
 from agents.data_diagnosis.ai_report import meanings_of, unknown_columns
 from agents.data_diagnosis.column_meanings import (
     ABOUT_TASK,
+    DOMAIN_FIRST,
     MAX_ITEMS,
     ONLY_BRIEFLY,
     REVISE_TASK,
@@ -444,3 +445,42 @@ async def test_a_late_note_fills_the_columns_that_had_no_clue():
     assert new["columns"]["x7"]["meaning"] == "체감 만족도" and new["notes"] == 9
     assert all("x7" in t for t in ai.texts if "[열]" in t)  # 뜻을 아는 열은 다시 묻지 않는다
     assert {c: new["columns"][c] for c in said} == {c: known["columns"][c] for c in said}
+
+
+def _short_names(n=300):
+    """lfp · k5 처럼 줄임말뿐인 표 — 이름만으로는 무슨 자료인지 알 수 없다."""
+    rng = np.random.default_rng(4)
+    return pd.DataFrame({"lfp": rng.integers(0, 2, n), "k5": rng.integers(0, 3, n), "k618": rng.integers(0, 5, n),
+                         "age": rng.integers(30, 60, n), "wc": rng.integers(0, 2, n), "lwg": rng.normal(1, 0.5, n),
+                         "inc": rng.normal(20, 9, n)})  # fmt: skip
+
+
+async def test_a_field_guessed_from_short_names_is_offered_to_the_person():
+    """줄임말뿐인 표는 무슨 자료인지부터 짐작해 그 분야의 말로 열을 읽고, 짐작한 자료들을 사람에게 보기로 보인다."""
+    report, masker = _report(_short_names())
+    about = {"domain": "의료", "what": "유전자 임상 자료", "row": "환자", "who": None, "other": "기혼 여성 노동 조사"}
+    said = {c: _say(f"{c} 값", source="guess") for c in _short_names().columns}
+    ai = _ai(said, about)
+    out = await understand(ai, report, masker, lambda: NO_NOTES)
+    assert ABOUT_TASK in ai.texts[0], "열을 읽기 전에 무슨 자료인지부터 짐작한다"
+    assert DOMAIN_FIRST.format("유전자 임상 자료") in ai.texts[1]
+    assert out["guessed"] == ["유전자 임상 자료", "기혼 여성 노동 조사"]
+
+    report, masker = _report(_table())  # 이름이 무슨 자료인지 말해 주면 묻지 않는다
+    ai = _ai({c: _say(c) for c in _table().columns})
+    out = await understand(ai, report, masker, lambda: NO_NOTES)
+    assert ABOUT_TASK not in ai.texts[0] and out["guessed"] == []
+    notes = PersonNotes("기혼 여성 노동 조사예요", "", 1)  # 사람이 적어 주었으면 짐작이 아니다
+    out = await understand(_ai(said, about), *_report(_short_names()), lambda: notes)
+    assert out["guessed"] == []
+
+
+def test_the_guessed_fields_are_choices_and_the_answer_is_kept():
+    df = _short_names()
+    report = diagnose(df, {}, unclear=["유전자 임상 자료", "기혼 여성 노동 조사"])
+    q = next(q for q in report["questions"] if q["id"] == "about_data")
+    assert q["blocking"] and q["answer"] is None and "줄임말" in q["why"]
+    assert [o["value"] for o in q["options"]] == ["유전자 임상 자료", "기혼 여성 노동 조사"]
+    told = diagnose(df, {}, unclear=["유전자 임상 자료"], answers={"about_data": "기혼 여성 노동 조사"})
+    q = next(q for q in told["questions"] if q["id"] == "about_data")
+    assert q["answer"] == "기혼 여성 노동 조사"  # 답은 남고 다시 묻지 않는다
