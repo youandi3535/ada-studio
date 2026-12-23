@@ -99,7 +99,14 @@ from agents.data_diagnosis.saved_diagnosis import (
     with_diagnosis,
 )
 from agents.data_diagnosis.time_plan import ALREADY_KNOWN, LOOK_UNTIL, ONE_LOOK, TOPICS_UNTIL, Clock
-from agents.data_diagnosis.topic_choice import Topic, fill_topics, picked_topic, read_topic, suggest_topics
+from agents.data_diagnosis.topic_choice import (
+    Topic,
+    choice_topics,
+    fill_topics,
+    picked_topic,
+    read_topic,
+    suggest_topics,
+)
 from agents.tool_use_loop import Investigation, ToolUsingAgent
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan, clean_rows
 from pipelines.tabular_ml.diagnosis.column_names import clean_meaning, find_silent, using_meanings
@@ -159,6 +166,7 @@ class Checkup:
     steps: list[dict[str, Any]] = field(default_factory=list)  # 이번에 정하고 조사한 과정
     memo: dict[Any, dict[str, Any]] = field(default_factory=dict)  # 같은 점검을 두 번 계산하지 않는다
     picked: Topic | None = None  # 이번에 고른 주제
+    formers: list[str] = field(default_factory=list)  # 맞힐 열이었다가 바뀐 열들 — 결과와 함께 정해지는 값일 수 있다
 
     def hear(self) -> PersonNotes:
         """지금까지 적어 준 글. '없음'이라고 했으면 앞에서 알던 것을 지우지 않는다."""
@@ -199,6 +207,8 @@ class Checkup:
             guesses=said.get("column_meanings") or {},
             ask_when=looked_into(agent),
             unclear=self.unclear,
+            id_like=said.get("id_like") or (),
+            former_targets=self.formers,
         )
         report.update(agent=agent, understood=self.known)
         return report
@@ -294,6 +304,9 @@ class DataDiagnosisAgent(ToolUsingAgent):
         elif target is None and settled in (previous.get("target_options") or []) and not _left_to_ai(state, previous):
             target = settled  # 올릴 때 고른 타깃은, 뒤늦게 연결된 AI 가 바꾸지 못한다
         run.answers, run.target = answers, target
+        run.formers = [] if moved else list((previous.get("plan") or {}).get("former_targets") or [])
+        if target_changed and settled and settled != target and not moved:
+            run.formers = list(dict.fromkeys([*run.formers, settled]))
         if not opened:  # 이것을 알기 전에는 화면에 아무것도 내보내지 않는다
             run.pii = await asyncio.to_thread(find_pii_columns, run.df)
         if not moved:
@@ -348,6 +361,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
             if cut or not looked_into(run.agent_part) or not run.voted_again or now in (None, run.looked_for):
                 break
             target_changed, look = True, True  # 적어 준 글 때문에 맞힐 열이 바뀌었다 — 새 열로 다시 조사한다
+            if run.looked_for:  # 앞서 결과로 본 열은 새 맞힐 열과 함께 정해지는 값일 수 있다
+                run.formers = list(dict.fromkeys([*run.formers, run.looked_for]))
             run.voted_again = False
             run.screen.drop_target()
             vote = run.decided.get("target")
@@ -687,6 +702,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
         now, before = run.report["plan"]["target"], run.previous
         basis = {"target": now, "notes": run.notes.version}
         topics = before.get("topics") if before.get("topics_for") == basis else None
+        if topics:  # 지난번 '두 열 가운데 고르기' 보기 칸은 그 질문과 함께만 보인다 — 다시 쓸 때는 빼고 채운다
+            topics = fill_topics([t for t in topics if t.get("by") != "person"], run.report)
         if not topics:
             run.screen.say("할 만한 주제를 고르는 중")
             topics = (
@@ -712,16 +729,19 @@ class DataDiagnosisAgent(ToolUsingAgent):
 
         다룰 수 없는 주제면 까닭을 적고 주제를 다시 묻는다(주제가 None).
         """
-        now, problem, keep, unfit = run.report["plan"]["target"], "", False, None
+        now, problem, keep, unfit, choices = run.report["plan"]["target"], "", False, None, []
         if now is None:
             return picked, None
-        if picked["target"] is None and picked.pop("keep", False):
+        keep_asked = picked.pop("keep", False) if picked["target"] is None else False
+        # 두 열 가운데 골라야 할 때는 '그래도 진행'이 어느 열도 아닌 지금 열로 가지 않게 한다
+        if keep_asked and not (run.previous.get("topic_problem") or {}).get("choose"):
             picked["target"] = now
         if picked["target"] is None:
             run.screen.say("적어 주신 주제를 살펴보는 중")
             try:
                 said = await read_topic(self._ask_model, run.report, run.masker(), run.notes, picked["title"])
                 picked.update(target=said["target"], why=said["why"])
+                choices = said.get("choices") or []
                 problem, keep = ("" if said["target"] else said["why"] or "이 주제의 답이 될 열을 찾지 못했어요."), True
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("diagnosis_topic_failed", error=f"{type(e).__name__}: {e}"[:200])
@@ -731,8 +751,13 @@ class DataDiagnosisAgent(ToolUsingAgent):
             problem = f"이 주제는 ‘{unfit}’ 열을 맞혀야 하는데, 그 열로는 분석할 수 없어요."
         if problem:
             await self._offer_topics(run, unfit)
+            if choices:  # 두 열 가운데 고르는 보기를 맨 앞에 둔다 — 고르면 번호로 돌아와 그 열로 정해진다
+                run.report["topics"] = choice_topics(picked["title"], choices, run.report["topics"])
             own = picked["by"] == "person"
-            run.report["topic_problem"] = {"title": picked["title"], "why": problem, "can_keep": keep, "own": own}
+            run.report["topic_problem"] = {
+                "title": picked["title"], "why": problem, "can_keep": keep and not choices, "own": own,
+                "choose": bool(choices),
+            }  # fmt: skip
             return None, None
         if picked["target"] == now:
             return picked, None

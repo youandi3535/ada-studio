@@ -303,6 +303,23 @@ async def test_a_column_the_ai_calls_late_stays_when_it_hardly_tells_the_answer(
     )
 
 
+async def test_a_column_the_investigation_doubted_is_not_dropped_on_a_guessed_meaning():
+    rng = np.random.default_rng(4)
+    y = rng.integers(0, 2, 600)
+    df = pd.DataFrame({"기온": rng.normal(size=600), "re75": y + rng.normal(0, 0.4, 600), "합격": y})
+    report = diagnose(df, {}, target="합격", ask_when=True,
+                      extra_questions=[{"column": "re75", "doubt": "late", "why": "나중 소득"}])  # fmt: skip
+    q = next(q for q in report["questions"] if q["id"] == "future_cols")
+
+    async def ask(rules, text, limit):
+        return {str(i): {"fixed": "끝난 뒤", "when": "after"} for i in range(1, 9)}
+
+    out = await decide(ask, report, [q], Masker({}), "")  # 조사의 의심도 짐작한 뜻에서 나온 AI 의 말이다
+    assert "leak:re75" not in out and "re75" in out["future_cols"]["seen"]
+    report["plan"]["meanings"] = {"re75": "1975년 소득"}  # 뜻을 알면 AI 의 말대로 뺀다
+    assert (await decide(ask, report, [q], Masker({}), ""))["leak:re75"]["value"] == "later"
+
+
 async def test_a_split_answer_drops_a_column_only_when_it_tells_half_the_answer():
     rng = np.random.default_rng(9)
     y = rng.integers(0, 2, 800)

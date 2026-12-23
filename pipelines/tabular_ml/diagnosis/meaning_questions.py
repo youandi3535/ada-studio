@@ -179,6 +179,8 @@ def _may_be_names(column: str, values: Iterable[Any], *, by_person: bool) -> boo
         return True  # 이름이라고 적었으면 값의 모양을 보지 않는다
     if len(text) <= 2 or sum(bool(re.search(r"\d", v)) for v in text) >= 0.5 * len(text):
         return False  # '학생: 예/아니오'
+    if what == "person":  # 열 이름이 사람 이름이라고 분명히 말한다(first_name·성명) — 소문자로 적었어도 이름이다
+        return True
     return by_person or sum(bool(_LIKE_A_NAME.match(v)) for v in text) >= 0.6 * len(text)
 
 

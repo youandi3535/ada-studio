@@ -113,12 +113,18 @@ async def test_note_is_used_whenever_it_arrives(monkeypatch, table, redis, momen
 
 async def test_note_that_changes_the_target_is_investigated_again(monkeypatch, table, redis):
     agent, prompts = _agent(
-        monkeypatch, [LOOK, FINISH, LOOK, SPEND], target=["churn", "churn", "spend"], pick_topic=False
+        monkeypatch,
+        [LOOK, FINISH, LOOK, SPEND],
+        target=["churn", "churn", "spend"],
+        pick_topic=False,
+        picks={"'churn'": "나중에"},
     )
     _arrives_when(monkeypatch, redis, lambda kw: "[목표]" in kw["user_prompt"], goal="얼마나 쓸지 알고 싶어요")
     d = saved_diagnosis(await agent(table))
     assert d["plan"]["target"] == "spend" and d["looked_for"] == "spend" and len(prompts) == 4
     assert "이미 'spend'" in prompts[2] and d["verdict"]["level"] != "hold"
+    # 앞서 맞힐 열로 보았던 churn 은 새 맞힐 열과 함께 정해지는 값인지 짚어 묻고, AI 가 두 번 '나중'이라 하면 뺀다
+    assert "churn" in d["plan"]["exclude"] and next(q for q in d["questions"] if q["id"] == "leak:churn")["by"] == "ai"
 
 
 async def test_note_never_replaces_the_target_a_person_chose(monkeypatch, table, redis):

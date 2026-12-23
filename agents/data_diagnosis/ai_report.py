@@ -130,6 +130,17 @@ def meanings_of(known: dict[str, Any] | None) -> dict[str, str]:
     }
 
 
+_ID_WORDS = re.compile(r"(?:번호|식별자?|식별 ?값|아이디|ID|이름|명칭|성명)$")
+
+
+def id_like_columns(known: dict[str, Any] | None) -> list[str]:
+    """AI 가 하나를 가리키는 번호나 이름으로 본 열 — 열의 종류(id·name)나 뜻의 끝말('학구 번호')로."""
+    return [
+        c for c, v in ((known or {}).get("columns") or {}).items()
+        if v.get("type") in ("id", "name") or _ID_WORDS.search((v.get("meaning") or "").strip())
+    ]  # fmt: skip
+
+
 def unknown_columns(known: dict[str, Any] | None) -> list[str]:
     return [c for c, v in ((known or {}).get("columns") or {}).items() if v["state"] == "unknown"]
 
@@ -146,6 +157,7 @@ def with_understanding(agent: dict[str, Any] | None, understood: dict[str, Any] 
         "row_meaning": about.get("row") or "",
         "column_meanings": meanings_of(understood),
         "unsure_columns": unknown_columns(understood),
+        "id_like": id_like_columns(understood),
     }
     return {**agent, "report": {**(agent.get("report") or {}), **said}}
 

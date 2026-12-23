@@ -9,6 +9,7 @@ import pandas as pd
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import ask_survival
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import unknown_target
 from pipelines.tabular_ml.diagnosis.column_names import meaning_of, shown
+from pipelines.tabular_ml.diagnosis.column_periods import Period, period_of, periods_against
 from pipelines.tabular_ml.diagnosis.diagnosis_format import ColumnFact, Plan
 from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING, TARGET, UNKNOWN, DiagnosisReport, names_of
 from pipelines.tabular_ml.diagnosis.leak_questions import ask_leaks
@@ -126,20 +127,35 @@ def check_chosen_target(
     ask_when: bool = False,
     guesses: dict[str, str] | None = None,
     computed: list[dict[str, Any]] | None = None,
+    former: list[str] | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     """⑦ 타깃 점검과 누수 질문. (답을 반영한 입력 열, 결과).
 
     ask_when: AI 조사까지 끝났다 — 나머지 열도 미리 아는 값인지 꼭 정하고 넘어간다. guesses: AI 가 짐작한 열의 뜻.
+    former: 앞서 맞힐 열이었다가 바뀐 열 — 새 맞힐 열과 함께 정해지는 결과일 수 있어 꼭 묻는다.
     """
     ids = [c["name"] for c in columns if c["role"] == "id" and c["name"] != target]
+    periods = periods_against(target, work.columns)
+    relative = (period_of(target) or Period("")).kind != "absolute"
+    by_fact = [c for c, when in periods.items() if c in inputs and (when == "after" or when == "same" and relative)]
+    firm = {c: f"이름에 적힌 때가 맞힐 값 '{target}' 과(와) 같거나 그 뒤입니다." for c in by_fact}
+    # 앞서 맞힐 값으로 보았던 열은 꼭 따로 짚어 묻는다 — 다만 사실이 아니라 짐작이라 AI 가 두 번 같게 답하면 따른다
+    for c in former or []:
+        if c in inputs:
+            firm.setdefault(c, f"앞서 맞힐 값으로 보았던 열입니다. '{target}' 과(와) 함께 정해지는 결과일 수 있습니다.")
     kept, drop, out, hints, asked = ask_leaks(
-        r, work, target, inputs, ids, kind, memo, late, all_at_once=ask_when, made=computed
+        r, work, target, inputs, ids, kind, memo, late, all_at_once=ask_when, made=computed, firm=firm
     )
+    # 이름의 해가 맞힐 값과 같은 열(인구_2010 · 범죄_2010)은 따로따로 묻지 않고, 아래 한 질문에 의심 열로 묶는다
+    together = [c for c, when in periods.items() if when == "same" and not relative and c in inputs and c not in asked]
+    hints.update({c: f"이름에 적힌 때가 맞힐 값 '{target}' 과(와) 같습니다." for c in together if c not in hints})
     out.pop("rare_all", None)
     out["doubts"] = {c: hints[c] for c in inputs if c in hints}
+    out["periods"], out["firm"] = periods, sorted(by_fact)
     if inputs:
         rest = [c for c in inputs if c not in asked]  # 따로 물은 열은 또 묻지 않는다
-        _ask_when_known(r, rest, out, hints, guesses or {}, must=ask_when, more=len(rest) < len(inputs))
+        must = ask_when or bool(together)
+        _ask_when_known(r, rest, out, hints, guesses or {}, must=must, more=len(rest) < len(inputs))
     plan["exclude"] = [*plan["exclude"], *sorted(drop)]
     if drop:
         r.find(7, "excluded", "info", f"예측 시점에 알 수 없어 뺀 열: {names_of(sorted(drop))}", columns=sorted(drop))

@@ -40,6 +40,7 @@ from pipelines.tabular_ml.diagnosis.column_names import using_meanings
 from pipelines.tabular_ml.diagnosis.column_questions import (
     ask_agent_doubt,
     ask_columns,
+    ask_id_like,
     date_orders,
     note_quality,
     note_same_columns,
@@ -104,6 +105,8 @@ def diagnose(
     guesses: dict[str, str] | None = None,
     ask_when: bool = False,
     unclear: bool | Sequence[str] = False,
+    id_like: Sequence[str] = (),
+    former_targets: Sequence[str] = (),
 ) -> Diagnosis:
     """표 하나를 8단계로 진단한다. 같은 입력이면 항상 같은 결과를 낸다(난수 고정).
 
@@ -118,6 +121,7 @@ def diagnose(
     unsure: 에이전트가 조사하고도 뜻을 모르겠다고 한 열. guesses: 에이전트가 짐작한 열의 뜻(질문에 함께 보인다).
     unclear: 무슨 자료인지 알 실마리가 없다 — 사람에게 묻는다. 글 목록이면 AI 가 짐작한 자료들(보기로 보인다).
     ask_when: 조사까지 끝난 마지막 판정 — 나머지 열이 예측 시점에 이미 아는 값인지 꼭 확인받는다.
+    id_like: AI 가 하나를 가리키는 번호·이름으로 본 열. former_targets: 앞서 맞힐 열이었다가 바뀐 열(결과일 수 있다).
     """
     given = dict(answers or {})
     meanings = meanings_in(given, df.columns)
@@ -128,6 +132,7 @@ def diagnose(
             extra_cautions=extra_cautions, understanding=understanding, purpose=purpose, analysis=analysis,
             agent_done=agent_done, today=today, memo=memo, what_if=what_if, unsure=list(unsure),
             guesses=guesses or {}, ask_when=ask_when, meanings=meanings, unclear=unclear,
+            id_like=list(id_like), former_targets=list(former_targets),
         )  # fmt: skip
 
 
@@ -154,6 +159,8 @@ def _diagnose(
     ask_when: bool,
     meanings: dict[str, str],
     unclear: bool | Sequence[str],
+    id_like: list[str],
+    former_targets: list[str],
 ) -> Diagnosis:
     """적어 준 뜻으로 이름을 읽으며 차례대로 진단한다."""
     r = DiagnosisReport(answers, decided)
@@ -196,6 +203,8 @@ def _diagnose(
         basis = basis.assign(**{chosen: y.to_numpy()[rows]})
         t.work = t.work.assign(**{chosen: y})
     ask_wide_series(r, t.columns, chosen, plan)
+    ask_id_like(r, t.work, t.columns, id_like, chosen, plan)
+    plan["former_targets"] = [c for c in dict.fromkeys(former_targets) if c in t.by_name and c != chosen]
 
     inputs = [
         c["name"] for c in t.columns
@@ -219,7 +228,7 @@ def _diagnose(
     if kind:
         inputs, result = check_chosen_target(
             r, t.work, t.columns, chosen, kind, inputs, plan, memo, late,
-            ask_when=ask_when, guesses=guesses, computed=computed,
+            ask_when=ask_when, guesses=guesses, computed=computed, former=plan["former_targets"],
         )  # fmt: skip
     facts = {} if what_if else collect_facts(t.work, t.columns, plan, pii, computed)
     if not what_if and (pair := find_follow_up(t.work, t.columns)):
@@ -246,6 +255,7 @@ def _diagnose(
                 diagnose, df, info, target=target, suggested=suggested, pii=given_pii,
                 extra_questions=extra_questions, purpose=purpose,
                 analysis=analysis, today=today, memo=memo, what_if=True, unsure=unsure, guesses=guesses,
+                id_like=id_like, former_targets=former_targets,
             )  # fmt: skip
             _keep_answerable(r, lambda changed: retry(answers=changed), target_set=bool(wanted))
         _offer_other_table(r, info)

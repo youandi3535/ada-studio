@@ -169,13 +169,29 @@ def _ask_entity(
             f"'{target}' 값이 '{name}' 마다 하나로 "
             "정해져 있습니다. 실제 사례 수는 행 수보다 적습니다.", columns=[name],
         )  # fmt: skip
+    # r.answers 에는 AI 가 정한 답도 들어 있다 — AI 가 고른 답인지는 r.decided 로 본다
+    forced = answer == "same" and f"entity:{name}" in r.decided and _mostly_once(work, name)
+    # 대부분 한 번만 나오는 대상은 '이미 아는 대상'으로 배울 수 없다 — AI 의 답이 모순이라 안전한 쪽으로 둔다
+    if forced:
+        answer = "new"
+        r.find(
+            2, "entity_once", "info",
+            f"'{name}' 값의 절반 넘게가 한 번만 나와, 이미 아는 대상의 다른 기록을 예측할 수 없습니다. "
+            "처음 보는 대상을 예측하는 것으로 보고 번호를 입력에서 빼고, 대상마다 나눠 평가합니다.", columns=[name],
+        )  # fmt: skip
+    elif answer == "same" and _mostly_once(work, name):
+        r.find(
+            2, "entity_once", "caution",
+            f"'{name}' 값의 절반 넘게가 한 번만 나옵니다. 이미 아는 대상의 다른 기록을 예측하기에는 기록이 모자랍니다.",
+            columns=[name],
+        )  # fmt: skip
     if answer in ("new", "same"):
         plan["group_column"], plan["group_purpose"] = name, answer
     if answer == "new":  # 처음 보는 대상의 번호는 배운 적 없는 값이다 — 입력으로 쓰지 않는다
         plan["exclude"] = sorted({*(plan.get("exclude") or []), name})
     elif answer == "group" and plan.get("group_column") == name:  # 시간 기록의 대상으로 보았지만 소속이라고 답했다
         plan["group_column"] = plan["group_purpose"] = None
-    if answer == "new" and _too_few_entities(work, columns, target, name, count):
+    if answer == "new" and not forced and _too_few_entities(work, columns, target, name, count):
         text = f"서로 다른 '{name}' 이(가) {count:,}개라, 처음 보는 대상을 예측하기에 부족합니다."
         r.stop(text)
         r.find(
@@ -186,6 +202,14 @@ def _ask_entity(
             f"대상을 {MIN_ROWS}개 이상, 종류마다 {MIN_PER_CLASS}개 이상 모아 주세요.",
             [name],
         )
+
+
+ONCE_SHARE = 0.5  # 대상의 이만큼이 한 번만 나오면, 같은 대상의 다른 기록으로 배울 것이 거의 없다
+
+
+def _mostly_once(work: pd.DataFrame, name: str) -> bool:
+    counts = work[name].value_counts()
+    return bool(len(counts)) and float((counts == 1).mean()) >= ONCE_SHARE
 
 
 def _too_few_entities(work: pd.DataFrame, columns: list[ColumnFact], target: str | None, name: str, count: int) -> bool:

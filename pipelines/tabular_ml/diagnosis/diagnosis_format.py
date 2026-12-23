@@ -37,6 +37,7 @@ class Plan(TypedDict, total=False):
     target_rule: dict[str, Any] | None  # target_meaning 이 만든다
     group_column: str | None  # 여러 행에 걸쳐 되풀이되는 대상
     group_purpose: str | None  # new(처음 보는 대상) | same(이미 아는 대상)
+    former_targets: list[str]  # 맞힐 열이었다가 바뀐 열들 — 새 맞힐 열과 함께 정해지는 결과인지 꼭 묻는다
     time_column: str | None
     drop_classes: list[str]  # 예전 진단에만 있다
 

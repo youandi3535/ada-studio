@@ -88,6 +88,9 @@ _NUMBERED = re.compile(r"(?:제\s*)?\d+\s*번째?\s*(?:의\s*)?|첫\s*번째\s*|
 _IN_YEARS = re.compile(r"^(?:만\s*)?(?:살|세|년생|years?(?: old)?)$", re.I)
 _WORD = re.compile(r"[가-힣]{2,}|[A-Za-z]{3,}")
 _HANGUL = re.compile(r"[가-힣]+")
+# 문장 끝. '다·요' 하나로 끊으면 '회사마다 ' 처럼 문장 가운데서 끊긴다 — 흔한 맺음말 두 글자만 본다
+_SENTENCE = re.compile(r"[.!?。\n]+|(?<=니다|이다|었다|였다|한다|된다|있다|없다|어요|아요|해요|세요|예요)\s")
+_SHORT_WORD = re.compile(r"[A-Za-z]{1,4}")
 # 홀소리 없이 이어진 닿소리 — 여러 말의 머리글자를 붙인 것(trestbps)
 _CLUSTER = re.compile(r"[bcdfghjklmnpqrstvwxz]{5,}")
 # 무엇의 값인지는 말하지 않는 낱말 하나(status → 무엇의 상태?). 이런 이름은 이름만으로 뜻을 안다고 하지 않는다
@@ -394,7 +397,8 @@ def _read_item(
                 unknown()
             )  # 0과 1뿐인 열을 '키 m' 라고 했다 — 틀린 뜻을 남기지 않고, 무슨 자료인지 안 뒤에 다시 묻는다
             continue
-        sure = told or (source == "name" and fits and clear and len(item) == 1)
+        # 4글자 이하 영어 한 낱말(prio · paro)은 줄임인지 낱말인지 이름만으로 가릴 수 없다 — 글이 짚어 줄 때만 확인됨
+        sure = told or (source == "name" and fits and clear and len(item) == 1 and not _short_word(c))
         seen = {str(v) for v, _ in fact.get("top") or []}
         number = "-".join(re.findall(r"\d+", c))
         full = _line(said.get("full"), 80)
@@ -454,6 +458,16 @@ def _is_clear(name: str, nameless: set[str], meaning: str) -> bool:
     return name not in nameless and not says_nothing(name) and not cut and not vague and spelled
 
 
+# 어느 표에서나 그 뜻 그대로 쓰는 짧은 열 이름 — 줄임말과 헷갈리지 않는다
+_PLAIN_SHORT = frozenset("id age sex name year month day date time".split())
+
+
+def _short_word(name: str) -> bool:
+    """영어 한 낱말이고 4글자 이하인 이름(prio · educ). 어디서나 같은 뜻인 age · name 은 아니다."""
+    text = name.strip()
+    return bool(_SHORT_WORD.fullmatch(text)) and text.lower() not in _PLAIN_SHORT
+
+
 def _repeats_name(name: str, meaning: str) -> bool:
     """뜻이라면서 영어 이름을 그대로 옮겨 적었는지."""
     plain = re.sub(r"[\W_]+", "", meaning).lower()
@@ -482,7 +496,9 @@ def _told(column: str, meaning: str, notes: PersonNotes, *, clear: bool) -> bool
     named = len(name) >= 2 and re.search(rf"(?<![a-z0-9_]){re.escape(name)}(?![a-z0-9_])", text)
     if named and any(w in text for w in words if w != name):  # 이름이 스치기만 한 것은 뜻을 알려 준 것이 아니다
         return True
-    return clear and bool(words) and all(w in text for w in words)
+    # 글이 열 이름을 짚지 않았으면, 뜻의 낱말 둘 이상이 한 문장 안에 함께 있어야 한다.
+    # 낱말 하나('직원')나 글 여기저기 흩어진 흔한 말(매출 … 금액)은 그 열을 말한 것이 아닐 수 있다
+    return clear and len(set(words)) >= 2 and any(all(w in part for w in words) for part in _SENTENCE.split(text))
 
 
 def _same_code(code: str, seen: set[str]) -> bool:

@@ -6,6 +6,7 @@ from typing import Any
 
 import pandas as pd
 
+from pipelines.tabular_ml.diagnosis.column_checks import has_decimals, is_number
 from pipelines.tabular_ml.diagnosis.column_names import shown
 from pipelines.tabular_ml.diagnosis.copy_checks import find_same_columns
 from pipelines.tabular_ml.diagnosis.diagnosis_format import ColumnFact, Plan
@@ -183,3 +184,42 @@ def ask_agent_doubt(
     )  # fmt: skip
     if answer in ("exclude", UNKNOWN) and column not in plan["exclude"]:
         plan["exclude"].append(column)
+
+
+ID_LIKE_SHARE = 0.9  # AI 가 번호·이름이라고 본 열이 행마다 이만큼 다르면, 배울 것이 없는 이름표다
+
+
+def ask_id_like(
+    r: DiagnosisReport,
+    work: pd.DataFrame,
+    columns: list[ColumnFact],
+    id_like: list[str],
+    target: str | None,
+    plan: Plan,
+) -> None:
+    """AI 가 하나를 가리키는 번호·이름으로 본 열 가운데 값이 행마다 거의 다른 열을 뺀다(학구 번호, 학교 이름).
+
+    이름이나 값의 모양만으로는 번호인지 몰랐던 열이다(district · school). 처음 보는 행에는 새 값이 나오므로
+    입력으로 써도 배울 것이 없다. 사람이 쓰겠다고 하면 되돌린다 — 그래서 막지 않는 질문으로 남긴다.
+    """
+    roles = {c["name"]: c["role"] for c in columns}
+    for name in id_like:
+        if name == target or roles.get(name) != "input" or name in plan["exclude"] or name not in work:
+            continue
+        values = work[name].dropna()
+        if values.empty or values.nunique() < ID_LIKE_SHARE * len(values) or is_number(values) and has_decimals(values):
+            continue
+        share = values.nunique() / len(values)
+        answer = r.ask(
+            f"id_like:{name}", f"'{name}' 은(는) 하나하나를 가리키는 번호·이름인가요?",
+            f"AI 가 번호나 이름으로 보았고, 값이 행마다 거의 다릅니다({share:.0%}). 처음 보는 자료에는 새 값이 "
+            "나오므로 예측에 쓸 수 없어 뺐습니다. 크기나 종류를 나타내는 값이면 알려 주세요.",
+            [("exclude", "네, 번호·이름입니다 — 뺍니다"), ("keep", "아니요, 예측에 쓸 값입니다")],
+            blocking=False, default="exclude", group="id_like", column=shown(name),
+            assumed=f"'{name}' 은(는) 번호·이름으로 보고 뺐습니다.",
+        )  # fmt: skip
+        if answer == "keep":
+            continue
+        plan["exclude"] = sorted({*plan["exclude"], name})
+        text = f"'{name}' 은(는) 번호·이름으로 보여 예측에서 뺐습니다(값이 행마다 {share:.0%} 다름)."
+        r.find(2, "id_like", "info", text, columns=[name])

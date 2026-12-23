@@ -309,7 +309,7 @@ function topicTick(){
 function topicShow(){
   const d=topicOf(); if(!d) return;
   const bad=d.topic_problem, seen=(d.description||{}).what||''; topic.open=true; topic.shown=true;   // 무슨 자료로 보았는지
-  if(bad&&bad.own){ topic.text=bad.title; topic.pick='own'; }
+  if(bad&&bad.own){ topic.text=bad.title; topic.pick=bad.choose?null:'own'; }   // 두 열 가운데 고를 때는 같은 글을 다시 보내지 않게 보기를 고르게 한다
   else if(!topic.text&&notes.job===jobId&&notes.title){ topic.text=notes.title; topic.pick='own'; }   // 새로 고치기 전에 적던 것
   const el=popup('topicPop', true, d.waiting_topic?'진단이 끝났어요. 분석 주제를 정해 주세요':'분석 주제를 바꿀까요?',
     '<p class="lead">고른 주제에 맞춰 2단계부터 끝까지 분석하고, 보고서 제목으로도 써요.</p><div class="bad" id="topicErr" role="alert">'+(bad?esc('‘'+bad.title+'’ — '+bad.why)+(bad.can_keep?'<button class="keep" onclick="topicSend(true)">그래도 이 제목으로 진행하기</button>':''):'')+'</div>'
