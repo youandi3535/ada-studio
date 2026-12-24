@@ -90,7 +90,7 @@ def test_table_with_rows_and_columns_swapped():
 
 def test_normal_wide_tables_are_not_called_swapped():
     g = np.random.default_rng(0)
-    genes = pd.DataFrame(g.normal(size=(150, 400)).round(3), columns=[f"g{i}" for i in range(400)])
+    genes = pd.DataFrame(g.normal(size=(150, 95)).round(3), columns=[f"g{i}" for i in range(95)])  # 열은 100개까지
     genes.insert(0, "환자", [f"P{i}" for i in range(150)])
     genes["label"] = g.choice(["암", "정상"], 150)
     years = pd.DataFrame(

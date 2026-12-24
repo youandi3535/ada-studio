@@ -15,6 +15,7 @@ from ada.core.config import settings
 from ada.db.models import Upload
 from ada.db.session import get_db
 from api.schemas.upload import ProfileResponse, UploadResponse
+from tools import table_size
 from tools.file_store import get_store
 
 router = APIRouter()
@@ -70,6 +71,10 @@ async def upload_file(
         raise HTTPException(422, detail=_LOCKED_EXCEL if locked else _OLD_EXCEL)
     if not _check_magic(content, ext):
         raise HTTPException(422, detail="파일 내용이 확장자와 다릅니다. 원래 프로그램에서 다시 저장해 올려 주세요.")
+    try:  # 이 컴퓨터가 감당할 수 없는 표는 올리는 자리에서 이유와 함께 돌려보낸다(1단계가 읽기 전에 한 번 더 본다)
+        table_size.check_before_reading(content, ext, table_size.TableTooBigError)
+    except table_size.TableTooBigError as e:
+        raise HTTPException(413, detail=str(e)) from e
 
     sha = hashlib.sha256(content).hexdigest()
 

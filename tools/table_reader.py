@@ -19,6 +19,7 @@ import zipfile
 from collections.abc import Callable
 from typing import Any
 
+from tools import table_size
 from tools.number_spelling import (
     MONEY,
     european_amounts,
@@ -458,14 +459,21 @@ def _read_html(text: str, info: dict[str, Any]) -> Any:
     return _grid_to_table(pd.DataFrame(max(tables, key=lambda rows: sum(map(len, rows)))), info)
 
 
-def _split_text(text: str, style: dict[str, Any], raw: Any, info: dict[str, Any]) -> list[Part]:
+def _split_text(text: str, style: dict[str, Any], raw: Any, info: dict[str, Any], file_bytes: int) -> list[Part]:
     """쉼표로 나눈 파일 하나에 표가 여럿이면 나눈다. 그럴 낌새(칸 수가 다름·빈 열·중간의 제목 줄)가 있을 때만 본다."""
     import pandas as pd
 
     empty = any(str(c).startswith("Unnamed: ") and (raw.iloc[:, j] == "").all() for j, c in enumerate(raw.columns))
-    if len(text) > 100_000_000 or not (
-        info.get("ragged_rows") or empty or has_second_header(raw) or has_titled_section(raw)
-    ):
+    section = has_second_header(raw) or has_titled_section(raw)
+    if not (info.get("ragged_rows") or empty or section):
+        return []
+    if not table_size.can_split(len(raw), raw.shape[1], file_bytes):
+        # 나누려면 표 전체를 한 벌 더 만들어야 한다. 칸 수가 다른 줄·빈 열(줄 끝 쉼표)만으로는 섞인 표라 할 수 없다
+        if section:
+            raise TableReadError(
+                "한 파일에 표가 여러 개 섞여 있는 것 같지만, 파일이 커서 나눠 읽으면 메모리 범위를 넘습니다. "
+                "표마다 따로 저장해 다시 올려 주세요."
+            )
         return []
     rows = list(csv.reader(io.StringIO(text), delimiter=info["delimiter"], **style))
     width = max(map(len, rows))
@@ -500,7 +508,7 @@ def _text_parts(body: bytes, info: dict[str, Any]) -> list[Part]:
         info["format"] = "json"
         return _json_parts(body, info)
     raw = _read_text(body, info)
-    parts = _split_text(info.pop("text"), info.pop("style"), raw, info) if "text" in info else []
+    parts = _split_text(info.pop("text"), info.pop("style"), raw, info, len(body)) if "text" in info else []
     return parts or [Part("", "file", drop_repeated_headers(raw, info), info)]
 
 
@@ -870,11 +878,18 @@ def _zip_parts(body: bytes) -> list[Part]:
         parts: list[Part] = []
         problem: TableReadError | None = None
         skipped = [i.filename for i in members[len(read) :]]
+        used = 0
         for m in sorted(read, key=zf.infolist().index):
             base = m.filename.rsplit("/", 1)[-1]
             name = base if short.count(base) == 1 else m.filename
             try:
-                inner = _find_parts(zf.read(m), m.filename.rsplit(".", 1)[-1])
+                data, ext = zf.read(m), m.filename.rsplit(".", 1)[-1]
+                need = table_size.memory_before_reading(data, ext)
+                if parts and used + need > table_size.MAX_MEMORY:  # 함께 읽으면 메모리 범위를 넘는 표는 열지 않는다
+                    skipped.append(m.filename)
+                    continue
+                used += need
+                inner = _find_parts(data, ext)
             except (RuntimeError, zipfile.BadZipFile) as e:  # RuntimeError = 암호가 걸린 압축
                 raise TableReadError("압축 파일에 암호가 걸렸거나 깨져 있어 열 수 없습니다.") from e
             except TableReadError as e:
@@ -905,6 +920,7 @@ def _find_parts(body: bytes, fmt: str) -> list[Part]:
     info: dict[str, Any] = {"format": fmt, "sheets": [], "skipped_lines": [], "ragged_rows": 0, "truncated": None}
     if fmt == "zip":
         return _zip_parts(body)
+    table_size.check_before_reading(body, fmt, TableReadError)
     really_excel = body[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0")
     if really_excel and fmt in ("csv", "tsv", "txt", "html"):  # 이름만 바꾼 엑셀 파일
         fmt = "xlsx"
@@ -931,7 +947,14 @@ def _find_parts(body: bytes, fmt: str) -> list[Part]:
 
 def read_raw(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any, dict[str, Any]]:
     """파일 → (값을 바꾸지 않은 표, 읽은 내역). sheet 는 고른 표의 이름 — 없으면 가장 큰 표를 읽는다."""
-    return pick_table(_find_parts(body, fmt), sheet, TableReadError)
+    raw, info = pick_table(_find_parts(body, fmt), sheet, TableReadError)
+    per_cell = info.get("format") in ("xlsx", "xls", "parquet") or fmt.lower().lstrip(".") == "zip"
+    chosen = sheet is not None
+    later = table_size.check_after_reading(raw, info, len(body), TableReadError, chosen=chosen, excel=per_cell)
+    if later:  # 이 표는 열이 너무 많다 — 범위 안의 다른 표를 고르게 한다(고른 뒤 다시 본다)
+        info["table_question"] = {**(info.get("table_question") or {}), "must": True}
+        info["columns_unchecked"] = True
+    return raw, info
 
 
 # ---------------------------------------------------------------------------

@@ -119,6 +119,7 @@ from pipelines.tabular_ml.diagnosis.data_profile_and_card import (
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
 from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN
 from pipelines.tabular_ml.diagnosis.meaning_questions import ABOUT_DATA, LONGEST_ABOUT
+from tools import table_size
 from tools.file_store import load_raw_table
 from tools.person_notes import PersonNotes, clean_note, load_notes, read_notes
 from tools.table_reader import TableReadError
@@ -569,6 +570,11 @@ class DataDiagnosisAgent(ToolUsingAgent):
             by_ai = await self._pick_table(info, asked)
             if by_ai["value"] not in (None, info["sheet"]):
                 df, info = await asyncio.to_thread(load_raw_table, state, by_ai["value"])
+            elif by_ai["value"] is not None and info.get("columns_unchecked"):
+                try:  # AI 가 열이 너무 많은 표를 그대로 골랐다 — 사람에게 다른 표를 고르게 한다
+                    table_size.check_columns(df, TableReadError)
+                except TableReadError as e:
+                    by_ai = {"value": None, "why": str(e)}
         return df, info, by_ai
 
     async def _pick_table(self, info: dict[str, Any], asked: str) -> dict[str, Any]:
