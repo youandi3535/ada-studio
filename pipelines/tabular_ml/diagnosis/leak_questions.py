@@ -23,11 +23,13 @@ def ask_leaks(
     late: dict[str, str],
     all_at_once: bool = False,
     made: list[dict[str, Any]] | None = None,
+    firm: dict[str, str] | None = None,
 ) -> tuple[list[str], set[str], dict[str, Any], dict[str, str], set[str]]:
     """정답이 새는 열을 찾아 열마다 묻는다. (남는 입력 열, 뺄 열, 타깃 점검 결과, 약하게 의심한 열과 이유, 물은 열).
 
     all_at_once: 모든 열을 한 쪽에서 확인받을 차례다 — 약한 의심은 따로 묻지 않고 그 쪽에 이유만 적는다.
     made: 다른 열로 계산해 적은 열들(``find_computed``). 새는 열을 재료로 만든 열도 함께 묻는다.
+    firm: 계산이 아닌 사실로 의심한 열과 그 이유(이름의 때가 맞힐 값과 같다, 앞서 맞힐 값이었다) — 꼭 묻는다.
     """
     later = r.answers.get("future_cols") if isinstance(r.answers.get("future_cols"), list) else []
     gone = {c for c in later if c in inputs}  # 사람이 이미 빼기로 한 열은 다시 묻지 않는다
@@ -44,10 +46,14 @@ def ask_leaks(
         if _ask_leak(r, column, reason, sure=sure) in ("later", UNKNOWN):
             drop.add(column)
 
+    for c, why in (firm or {}).items():
+        if c in inputs and c not in gone:
+            ask(c, why, sure=True)
+
     # AI 가 의심한 열과 이미 답한 열 — 답이 있으면 점검하기 전에 먼저 뺀다
     answered = [k.removeprefix("leak:") for k in r.answers if k.startswith("leak:")]
     for c in dict.fromkeys([*late, *answered]):
-        if c not in inputs or c in gone:
+        if c not in inputs or c in gone or c in asked:
             continue
         score, found = look_for_leak(work, c, target, kind)
         seen = f"(이 열만으로 맞힌 정도 {score:.0%})"

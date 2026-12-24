@@ -107,9 +107,37 @@ async def test_topic_the_data_cannot_answer_is_explained_but_can_be_kept(monkeyp
     d = saved_diagnosis(out)
     assert out.current_gate == "G1" and d["waiting_topic"] and len(d["topics"]) == 3
     why = "그 답이 든 열이 없습니다"
-    assert d["topic_problem"] == {"title": "내일 날씨 예측", "why": why, "can_keep": True, "own": True}
+    assert d["topic_problem"] == {"title": "내일 날씨 예측", "why": why, "can_keep": True, "own": True, "choose": False}
     out = await agent(_reply(out, {}, topic={"text": "내일 날씨 예측", "keep": True}))
     assert out.current_gate is None and out.user_intent == "내일 날씨 예측" and out.target_column == "churn"
+
+
+async def test_named_column_that_the_ai_reads_otherwise_is_offered_as_a_choice(monkeypatch, put):  # noqa: F811
+    """주제에 적은 열(spend)과 AI 가 읽은 열(churn)이 다르면 두 열을 보기로 내고, 고르면 그 열로 정한다.
+
+    글을 다시 적게 하면 같은 글이 다시 와서 같은 물음이 끝없이 이어졌다.
+    """
+    agent, _, out = await _finished(monkeypatch, put, read={"target": "churn", "why": "해지를 묻는다"})
+    asked = _reply(out, {}, topic={"text": "spend 값을 미리 알아내기"})
+    d = saved_diagnosis(await agent(asked))
+    assert d["waiting_topic"] and "‘spend’" in d["topic_problem"]["why"] and d["plan"]["target"] == "churn"
+    assert [t["target"] for t in d["topics"]][:2] == ["spend", "churn"]
+    assert d["topics"][0]["title"] == "spend 값을 미리 알아내기"
+    assert d["topic_problem"]["choose"] is True and d["topic_problem"]["can_keep"] is False
+    # 주제 없이 다시 와도(질문에만 답함) 지난 보기 칸 두 개가 같은 제목으로 남지 않는다
+    again = saved_diagnosis(await agent(_reply(await agent(asked), {})))
+    titles = [t["title"] for t in again.get("topics") or []]
+    assert len(titles) == len(set(titles)) and all(t["by"] != "person" for t in again.get("topics") or [])
+    # '그래도 진행'이 와도 두 열 어느 쪽도 아닌 지금 열(churn)로 넘어가지 않고 다시 고르게 한다
+    kept = await agent(_reply(await agent(asked), {}, topic={"text": "spend 값을 미리 알아내기", "keep": True}))
+    assert kept.current_gate == "G1" and saved_diagnosis(kept)["waiting_topic"] and kept.target_column != "churn"
+    out = await agent(_reply(await agent(asked), {}, topic={"pick": 1}))
+    d = saved_diagnosis(out)
+    if out.current_gate == "G1" and not d.get("waiting_topic"):  # 새 열로 조사하다 물을 것이 생기면 먼저 답한다
+        answers = {q["id"]: _first_choice(q) for q in d["questions"] if q["id"] in _open(out)}
+        out = await agent(_reply(out, answers))
+    assert out.current_gate is None and out.target_column == "spend"
+    assert out.user_intent == "spend 값을 미리 알아내기"
 
 
 async def test_topic_needs_a_column_that_can_be_analysed(monkeypatch, put):  # noqa: F811

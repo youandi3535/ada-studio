@@ -105,7 +105,10 @@ def plain_topics(report: dict[str, Any]) -> list[Topic]:
 async def read_topic(
     ask: AskModel, report: dict[str, Any], masker: Masker, notes: PersonNotes, title: str
 ) -> dict[str, Any]:
-    """직접 적은 주제가 어느 열을 맞히는 일인지. {"target": 열 또는 None, "why"}. 연결이 끊기면 오류를 올린다."""
+    """직접 적은 주제가 어느 열을 맞히는 일인지. {"target": 열 또는 None, "why"}. 연결이 끊기면 오류를 올린다.
+
+    target 이 None 이면 다룰 수 없거나 무엇을 맞힐지 모르는 주제다 — 부른 쪽이 까닭(why)을 보이고 다시 묻는다.
+    """
     now = report["plan"]["target"]
     options = [now, *(c for c in report["target_options"] if c != now)]
     text = with_table(
@@ -114,8 +117,45 @@ async def read_topic(
         f"지금 정해 둔 열: '{now}'\ntarget 으로 쓸 수 있는 열: {short_list(options, report)}",
     )
     answer = await ask(JUDGE_RULES, text, 300)
-    target = answer.get("target")
-    return {"target": target if target in options else None, "why": mask_text(str(answer.get("why") or ""))[:200]}
+    target = answer.get("target") if answer.get("target") in options else None
+    why = mask_text(str(answer.get("why") or ""))[:200]
+    named = named_columns(title, options)
+    # 주제가 열 하나를 이름으로 적었는데 AI 는 다른 열로 읽었다. 적힌 열이 맞힐 값인지(prate 값 알아내기),
+    # 조건인지(age별 이탈 예측) 코드로는 가릴 수 없다 — 혼자 정하지 않고 두 열을 보기로 내어 사람이 고른다.
+    # 글을 다시 적게 하면 같은 글이 다시 와서 끝나지 않는다
+    if len(named) == 1 and target is not None and target != named[0]:
+        return {"target": None, "choices": [named[0], target],
+                "why": f"주제에 적힌 ‘{named[0]}’ 과(와) AI 가 읽은 ‘{target}’ 가운데 무엇을 맞힐지 정하지 못했어요. "
+                "AI 추천 맨 앞 두 주제 가운데 맞힐 값이 맞는 쪽을 골라 주세요."}  # fmt: skip
+    return {"target": target, "why": why}
+
+
+def choice_topics(title: str, choices: list[str], offered: list[Topic]) -> list[Topic]:
+    """같은 제목을 두 열 가운데 무엇을 맞히는 일로 볼지 고르는 보기. 나머지 자리는 권한 주제로 채운다."""
+    mine = [{"title": title, "target": c, "why": f"적어 주신 주제를 ‘{c}’ 을(를) 맞히는 일로 봅니다.", "by": "person"}
+            for c in choices]  # fmt: skip
+    return [*mine, *(t for t in offered if t["target"] not in choices)][: max(HOW_MANY, len(mine))]
+
+
+_PARTICLE = (
+    r"(?:(?:을|를|이|가|은|는|의|로|으로|에|와|과|도|만)(?![가-힣])|값)"  # 토씨 뒤에 낱말이 이어지면 토씨가 아니다
+)
+
+
+def named_columns(title: str, options: list[str]) -> list[str]:
+    """주제 글이 그대로 적은 열 이름. 다른 낱말의 일부(rate 안의 prate, 매출액 안의 매출)는 세지 않는다.
+
+    영어 이름 뒤에 바로 붙은 한글은 토씨로 보고(prate를), 한글 이름 뒤에는 토씨만 붙을 수 있다(매출을).
+    """
+    text, found = title.lower(), []
+    for c in dict.fromkeys(options):
+        name = str(c).strip().lower()
+        if len(name) < 2:
+            continue
+        after = rf"(?:{_PARTICLE}|(?![가-힣]))" if re.search(r"[가-힣]$", name) else ""
+        if re.search(rf"(?<![0-9a-z_가-힣]){re.escape(name)}{after}(?![0-9a-z_])", text):
+            found.append(c)
+    return found
 
 
 def picked_topic(choice: Any, previous: dict[str, Any]) -> Topic | None:

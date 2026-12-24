@@ -965,14 +965,18 @@ async def test_ai_picks_the_table_in_a_file(monkeypatch, put):
 
 
 async def test_new_target_drops_what_the_ai_settled_for_the_old_one(monkeypatch, put):
-    agent, _ = _agent(monkeypatch, [LOOK, FINISH], late=("fee",), picks={"close_code": "나중에"})
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    # 짧은 이름(fee)은 AI 가 이름으로 읽은 뜻이 짐작일 뿐이라 AI 혼자 빼지 않는다 — 뜻이 분명한 긴 이름으로 본다
+    said = {**MEANINGS, "monthly_fee": "매달 내는 이용 요금"}
+    body = _frame().rename(columns={"fee": "monthly_fee"}).to_csv(index=False).encode()
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH], late=("monthly_fee",), picks={"close_code": "나중에"}, meanings=said)
+    out = await agent(_state(put(body)))
+    assert "monthly_fee" in saved_diagnosis(out)["plan"]["exclude"]
     moved = {**FINISH, "finish": {**FINISH["finish"], "target": "spend"}}
-    agent, prompts = _agent(monkeypatch, [LOOK, moved])
+    agent, prompts = _agent(monkeypatch, [LOOK, moved], meanings=said)
     out = await agent(out.with_update(target_column="spend"))
     d = saved_diagnosis(out)
-    assert len(prompts) == 2 and d["plan"]["target"] == "spend" and "leak:fee" not in d["decided"]
-    assert "fee" not in d["plan"]["exclude"], "앞 열 때문에 뺀 것은 AI 가 새 열을 보고 다시 정한다"
+    assert len(prompts) == 2 and d["plan"]["target"] == "spend" and "leak:monthly_fee" not in d["decided"]
+    assert "monthly_fee" not in d["plan"]["exclude"], "앞 열 때문에 뺀 것은 AI 가 새 열을 보고 다시 정한다"
 
 
 async def test_ai_settled_things_are_marked_in_past_cases(monkeypatch, put):
@@ -1203,11 +1207,14 @@ async def test_few_subjects_with_one_answer_each_go_to_the_person(monkeypatch, p
 async def test_new_target_goes_on_when_nothing_was_removed(monkeypatch, put):
     """예측할 열을 사람이 골라도, 앞에서 뺀 열이 없으면 다시 확인받으려고 멈추지 않는다."""
     df = _frame().drop(columns="close_code")
-    agent, _ = _agent(monkeypatch, [LOOK, FINISH, LOOK, FINISH], target=["tenure", "fee"])
+    agent, _ = _agent(monkeypatch, [LOOK, FINISH, LOOK, FINISH], target=["tenure", "fee"], picks={"'churn'": "나중에"})
     out = await agent(_state(put(df.to_csv(index=False).encode())))
     assert "target" in _open(out)
     out = await agent(_reply(out, {"target": "spend"}))
     assert out.current_gate is None and saved_diagnosis(out)["plan"]["target"] == "spend"
+    # 앞서 맞힐 열로 보았던 churn 은 새 맞힐 열과 함께 정해지는 값인지 꼭 짚어 묻는다
+    # AI 가 두 번 같게 '나중'이라 하면 뺀다
+    assert _question(out, "leak:churn")["by"] == "ai" and "churn" in saved_diagnosis(out)["plan"]["exclude"]
 
 
 async def test_odd_digits_in_an_answer_are_unread_not_an_error(monkeypatch, put):
@@ -1241,10 +1248,12 @@ async def test_column_without_a_meaningful_name_is_not_judged_by_its_name(monkey
     agent, _ = _agent(monkeypatch, [_look("V1"), done], late=("V1", "V2"))
     out = await agent(_state(put(df.to_csv(index=False).encode())))
     d = saved_diagnosis(out)
-    assert out.current_gate is None and d["plan"]["exclude"] == []
+    assert d["plan"]["exclude"] == []
     asked = next(x for x in agent.decisions if WHEN_TASK in x).split("[따질 열]\n")[-1]
     assert "'spend'" in asked and "'V1'" not in asked
-    assert "뜻을 알 수 없는 열" in _question(out, "future_cols")["ai_why"]
+    # 정답을 잘 맞히는데 뜻을 몰라 따질 수 없는 열은 '없다'로 풀지 않고 사람에게 보인다 — 조용히 남기지 않는다
+    assert out.current_gate == "G1" and "future_cols" in _open(out)
+    assert "V1" in _question(out, "future_cols")["ai_why"]
 
 
 async def test_another_analysis_is_asked_about_even_when_the_ai_chose_the_target(monkeypatch, put):

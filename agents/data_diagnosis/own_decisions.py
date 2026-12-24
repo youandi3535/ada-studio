@@ -151,6 +151,8 @@ HOW = {
 인구·금액·수량처럼 세는 값이면 천 단위 표시, 길이·비율·농도처럼 재는 값이면 소수점입니다.""",
     "short_header": """열 이름마다 그 아래 값이 이름에 어울리는지 봅니다.
 지금 읽은 대로 이름과 값이 잘 맞으면 그대로가 맞습니다.""",
+    "id_like": """값이 행마다 거의 다르고 하나하나의 사람·가게·학교·물건을 가리키면 번호·이름입니다.
+크기나 종류를 나타내는 값(금액, 우편번호처럼 자리를 나타내는 값, 등급)이면 예측에 쓸 값입니다.""",
     "number": """나이·금액·길이처럼 크기를 비교하면 숫자입니다.
 번호·코드·주소·방 이름처럼 크기가 뜻이 없으면 글자입니다.""",
 }
@@ -261,20 +263,55 @@ async def decide(
                 out.update(_doubt_known(said, batch, report) if family == "leak" else said)
             done += len(group[i : i + TOGETHER])
         out.update({q["id"]: _like_the_others(q, group, out) for q in left[family]})
+    return _guard(out, questions, report)
+
+
+AGENT_DROP = (
+    "AI 의 판단만으로는 이 열을 뺄 근거가 계산에 없습니다. 쓸 열을 잘못 빼지 않도록 사람이 정합니다. AI 쪽 기록: {}"
+)
+NAME_EARLIER = (
+    "이름에 적힌 때로는 '{}' 보다 먼저 아는 값일 수 있는데 AI 는 나중 값이라고 보았습니다. 사람이 정합니다. "
+    "AI 가 본 이유: {}"
+)
+
+
+def _guard(out: Decisions, questions: list[dict[str, Any]], report: dict[str, Any]) -> Decisions:
+    """AI 가 열을 빼는 결정은 계산 사실이 받치거나, 사실과 어긋나지 않을 때만 따른다. 아니면 사람에게 넘긴다.
+
+    - 조사하다 짚은 열(agent:열)을 AI 가 빼자고 하거나 모른다고 하면(시간이 모자라 안전한 답으로 둔 것도) 빼는
+      근거가 계산에 없다 — 사람이 정한다.
+    - 이름에 적힌 때가 맞힐 값보다 앞서거나 가릴 수 없는 열(카드매출_202412 → 익년매출)을 AI 혼자 나중 값이라고 하면,
+      그 말만으로 빼지 않는다.
+    """
+    found = report.get("target") or {}
+    periods, target = found.get("periods") or {}, found.get("name") or ""
+    asked = {q["id"]: q for q in questions}
+    for key, d in list(out.items()):
+        if not d or d.get("value") is None:
+            continue
+        family, _, column = key.partition(":")
+        if family == "agent" and key in asked and d["value"] in ("exclude", UNKNOWN):
+            out[key] = {**d, "value": None, "why": AGENT_DROP.format(d.get("why") or "")}
+        elif family == "leak" and d["value"] == "later" and periods.get(column) in ("before", "unsure"):
+            out[key] = {**d, "value": None, "why": NAME_EARLIER.format(target, d.get("why") or "")}
     return out
 
 
 def _doubt_known(said: Decisions, questions: list[dict[str, Any]], report: dict[str, Any]) -> Decisions:
     """계산이 확실히 의심한 열(답을 듣기 전에는 넘어가지 않는 질문)을 AI 가 '미리 안다'며 풀어 주면 사람에게 묻는다.
 
-    AI 는 기준을 더 엄격하게만 바꾼다 — 빼자는 답은 따르고, 의심을 거두는 답은 사람이 확인한다.
+    AI 는 기준을 더 엄격하게만 바꾼다 — 빼자는 답은 따르고(사실과 어긋나는 빼기는 ``_guard`` 가 사람에게 넘긴다),
+    의심을 거두는 답은 사람이 확인한다.
     뜻을 안다고 예측하는 때를 아는 것은 아니다. 잘못 풀어 주면 정답이 새고, 그렇다고 빼면 가장 좋은 열을 잃는다.
     이름만 보고 한 의심(구매회수 · 해지와 비슷한 이름)은 이름을 더 잘 읽는 AI 가 거둘 수 있다.
     """
     found = report["target"] or {}
     named = {s["column"] for s in found.get("leaks") or [] if s["code"] in ("name", "sibling")}
     counted = {*((found.get("formula") or {}).get("columns") or []), *(found.get("pair") or [])}
-    by_name = {f"leak:{c}" for c in named - counted}
+    firm_facts = set(
+        found.get("firm") or []
+    )  # 이름의 때·앞 맞힐 열처럼 사실로 의심한 열은 이름이 비슷해도 AI 가 풀지 못한다
+    by_name = {f"leak:{c}" for c in named - counted - firm_facts}
     firm = {q["id"] for q in questions if q["blocking"] and q["id"] not in by_name}
     out = {}
     for key, d in said.items():
@@ -667,12 +704,17 @@ async def _choose_late(
     telling = [c for c in columns if c in doubts or scores.get(c, 0.0) >= NOTABLE]
     known = {**((report.get("agent") or {}).get("report") or {}).get("column_meanings", {}), **_meanings(report)}
     unnamed = {c for c in find_nameless(columns) if c not in known and c not in doubts}
+    periods = found.get("periods") or {}
+    # 계산이 의심했는데 뜻을 몰라 AI 가 따질 수 없는 열 — '없다'로 풀어 주지 않고 사람이 본다
+    blind = [c for c in telling if c in unnamed]
     columns = [c for c in telling if c not in unnamed][:MAX_CHECKED]
     none = {"value": [NOTHING], "why": "나머지 열은 예측하기 전에 이미 적혀 있는 값으로 보았습니다."}
-    if unnamed & set(telling):
-        none["why"] += " 이름만으로 뜻을 알 수 없는 열은 언제 적히는 값인지 가리지 못해 그대로 두었습니다."
-    if not columns:
+    if not columns and not blind:
         return {"future_cols": none}
+    if not columns:
+        text = f"{SPLIT} 정답을 잘 맞히지만 이름만으로 뜻을 알 수 없어 언제 적히는 값인지 가리지 못한 열: "
+        text += ", ".join(blind[:6])
+        return {"future_cols": {"value": None, "why": text, "seen": blind}}
     evidence = {c: _what_we_know(found, c) for c in columns}
     table = describe_table(report, masker, asked)
     rounds: list[dict[str, tuple[str, str]]] = []  # 열마다 (before | after, 언제 적히는지)
@@ -701,8 +743,9 @@ async def _choose_late(
         unsettled = {c for c in names if rounds[1].get(c, ("",))[0] != rounds[0].get(c, (None,))[0]}
     agreed = {c: rounds[0][c][0] for c in columns if c in rounds[0] and c not in unsettled}
     late = [c for c in columns if agreed.get(c) == "after" and c not in weak]
-    # 뜻을 짐작했을 뿐이고 계산도 의심하지 않은 열은, 짐작한 뜻으로 '나중 값'이라 한 AI 의 말만으로 빼지 않는다
-    guessed = [c for c in late if c not in doubts and not _surely_known(report, c)]
+    # 뜻을 짐작했을 뿐인 열은 '나중 값'이라 한 AI 의 말만으로 빼지 않는다. 조사의 의심도 같은 짐작에서 나온 AI 의
+    # 말이다 — 계산이 받치는 누출(정답을 거의 다 맞힘)은 따로 묻고 AI 가 풀지 못한다
+    guessed = [c for c in late if not _surely_known(report, c)]
     out: Decisions = {f"leak:{c}": {"value": "later", "why": why[c]} for c in late if c not in guessed}
     why.update({c: f"{GUESSED_LATE.format(_meaning_of(report, c))} {why[c]}".strip() for c in guessed})
     spared = [c for c in weak if agreed.get(c) != "before"]
@@ -729,7 +772,19 @@ async def _choose_late(
     torn += [c for c in flipped if c not in torn]
     why.update({c: f"{FLIPPED} {why[c]}".strip() for c in flipped})
     torn += [c for c in guessed if c not in torn]
-    text = " / ".join(f"'{c}' {why[c]}".strip() for c in torn[:4])
+    # 이름에 적힌 때가 맞힐 값보다 앞서는데 나중 값이라 했거나, 같은 때인데 미리 안다고 한 열 — 사실과 어긋난다
+    early = [
+        k.removeprefix("leak:") for k, d in out.items()
+        if periods.get(k.removeprefix("leak:")) in ("before", "unsure") and d.get("value") == "later"
+    ]  # fmt: skip
+    for c in early:
+        out.pop(f"leak:{c}")
+        why[c] = f"이름에 적힌 때로는 먼저 아는 값일 수 있습니다. {why.get(c, '')}".strip()
+    same = [c for c in columns if periods.get(c) in ("same", "after") and f"leak:{c}" not in out]
+    for c in same:
+        why[c] = f"이름에 적힌 때가 맞힐 값과 같은데 미리 안다고 보았습니다. {why.get(c, '')}".strip()
+    torn += [c for c in [*early, *same, *blind] if c not in torn]
+    text = " / ".join(f"'{c}' {why.get(c, '')}".strip() for c in torn[:4])
     out["future_cols"] = {"value": None, "why": f"{SPLIT} {text}", "seen": torn} if torn else none
     return out
 
