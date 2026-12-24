@@ -328,12 +328,12 @@ def known_16b():
     )
 
 
-@case("17", "열>행(150행x400열) → 열 과다 경고")
+@case("17", "열>행(150행x90열) → 열 과다 경고")  # 열은 100개까지 받는다(tools.table_size)
 def known_17():
     g = np.random.default_rng(16)
-    X = g.normal(size=(150, 400))
+    X = g.normal(size=(150, 90))
     y = (X[:, 0] + X[:, 1] + g.normal(0, 0.5, 150) > 0).astype(int)
-    d = pd.DataFrame(X.round(3), columns=[f"g{i}" for i in range(400)])
+    d = pd.DataFrame(X.round(3), columns=[f"g{i}" for i in range(90)])
     d["label"] = y
     return d, "label", lambda r: "wide" in codes(r)
 
