@@ -33,6 +33,8 @@ class Plan(TypedDict, total=False):
     dedupe: bool  # 복사된 행을 하나만 남긴다
     copy_ignore: list[str]  # 같은 행인지 볼 때 세지 않는 열(번호, 이어 붙인 시트 이름)
     exclude: list[str]
+    rename: dict[str, str]  # 원래 열 이름 → 영어 소문자·밑줄 이름. 1단계가 끝날 때 정하고 apply_plan 이 맨 끝에 바꾼다
+    value_calls: list[dict[str, Any]]  # 전처리가 값·행을 바꾸게 될 판정과 누가 정했는지 — 1단계는 기록만 한다
     target: str | None
     target_rule: dict[str, Any] | None  # target_meaning 이 만든다
     group_column: str | None  # 여러 행에 걸쳐 되풀이되는 대상

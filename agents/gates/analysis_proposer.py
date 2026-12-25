@@ -19,6 +19,7 @@ from ada.core.lang_guard import has_non_korean_options
 from ada.core.stage_records import records_before
 from ada.core.state import CATEGORIES, PipelineState
 from agents.gates._base_gate import BaseGate
+from pipelines.tabular_ml.diagnosis.column_rename import renamed
 
 # G1 단축 U — system_prompt 압축 (1500t → ~500t).
 # 핵심 규칙·enum·rationale 형식 모두 유지. 반복 강조·영어 중복 제거.
@@ -171,8 +172,8 @@ def _build_topic_fallback(data_profile: dict[str, Any] | None) -> list[dict[str,
     """
     dp = data_profile or {}
     domain_info = dp.get("domain_analysis") or {}
-    domain = str(domain_info.get("domain") or "").strip()
-    if not domain:
+    domain = str(domain_info.get("domain") or "").strip() if domain_info.get("domain_confirmed") else ""
+    if not domain:  # 사람이 확인하지 않은 분야는 주제 제목에 쓰지 않는다
         return [dict(t) for t in _TOPIC_FALLBACK_DEFAULTS]
 
     hints = _structure_hints_from_profile(dp)
@@ -349,16 +350,27 @@ def _learned_in_stage_one(state: PipelineState) -> dict[str, Any]:
     meanings = ((state.data_profile or {}).get("domain_analysis") or {}).get("column_meanings") or {}
     order = {"target": 0, "input": 1}
     columns = sorted(about.get("columns") or [], key=lambda c: order.get(c["use"], 2))
-    names = [c["name"] for c in columns if c["name"] in meanings] or list(meanings)
+    plan = (((state.category_extras or {}).get("tabular") or {}).get("diagnosis") or {}).get("plan") or {}
+    shown = [renamed(plan, c["name"]) for c in columns]  # 뜻은 1단계 끝에서 바꾼 영어 이름으로 적혀 있다
+    names = [n for n in shown if n in meanings] or list(meanings)
+    guess = "" if about.get("domain_confirmed") else "(추측) "  # 사람이 확인하지 않은 AI 의 짐작이라고 적어 넘긴다
     said = {
         "person_notes": (" / ".join(t for t in told if t) or state.user_question or "")[:600],
-        "one_row_is": about.get("row"),
-        "data_purpose": about.get("purpose"),
+        "one_row_is": f"{guess}{about['row']}" if about.get("row") else None,
+        "data_purpose": f"{guess}{about['purpose']}" if about.get("purpose") else None,
         "basic_facts": [*(about.get("kinds") or []), *(about.get("facts") or [])][:8],
-        "column_meanings": {n: str(meanings[n])[:60] for n in names[:25]},
+        "column_meanings": {n: _short(str(meanings[n]), 60) for n in names[:25]},
         "look_closer": (about.get("explore") or [])[:5],
     }
     return {k: v for k, v in said.items() if v}
+
+
+def _short(text: str, most: int) -> str:
+    """잘라도 끝의 '(추측)' 꼬리표는 남긴다."""
+    tag = " (추측)"
+    if len(text) <= most:
+        return text
+    return text[: most - len(tag)] + tag if text.endswith(tag) else text[:most]
 
 
 class AnalysisProposerAgent(BaseGate):
@@ -731,7 +743,10 @@ class AnalysisProposerAgent(BaseGate):
 
         # 1단계 진단이 예측할 수 있다고 확인한 열만 타깃으로 받는다(LLM 이 없는 열을 지어낼 수 있다)
         diagnosis = ((state.category_extras or {}).get("tabular") or {}).get("diagnosis") or {}
-        allowed = set(diagnosis.get("target_options") or (state.data_profile or {}).get("columns") or [])
+        plan = diagnosis.get("plan") or {}  # 1단계가 끝날 때 열 이름을 영어 소문자로 바꿨다 — 바뀐 이름으로 견준다
+        allowed = {renamed(plan, c) for c in diagnosis.get("target_options") or []} or set(
+            (state.data_profile or {}).get("columns") or []
+        )
 
         tgt = uc.get("target_column") or uc.get("target")
         if isinstance(tgt, str) and tgt in allowed:

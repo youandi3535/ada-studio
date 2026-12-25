@@ -16,6 +16,7 @@ from pipelines.tabular_ml.diagnosis.basic_facts import fact_lines
 from pipelines.tabular_ml.diagnosis.column_checks import FAR_MOST, FAR_TIMES, is_number
 
 _MAX_NUMBERS = 400  # 튀는 값을 찾은 열이 이만큼이면 그만 센다
+GUESSED = " (추측)"  # 사람이 확인하지 않은 AI 의 짐작에 붙인다 — 뒤 단계가 사실로 읽지 않게
 
 READY = {
     "ready": "바로 분석할 수 있음",
@@ -38,6 +39,7 @@ def describe_data(report: dict[str, Any], odd: list[dict[str, Any]] | None = Non
     return {
         "what": about.get("what", ""), "domain": about.get("domain", ""), "row": about.get("row", ""),
         "who": about.get("who", ""), "purpose": about.get("purpose", ""),
+        "domain_confirmed": domain_confirmed(report),
         "rows": report["table"].get("rows"), "cols": report["table"].get("cols"),
         "ready": ready, "ready_label": READY[ready],
         "target": {"name": target["name"], "type": target.get("type"), "meaning": known.get("meaning", "")}
@@ -59,6 +61,25 @@ def kinds_of(report: dict[str, Any]) -> list[str]:
         "결과로 보이는 열이 여럿인 자료": "other_outcomes" in codes or facts.get("split_answer"),
     }
     return [k for k, v in marks.items() if v] or ["한 줄이 한 대상인 자료"]
+
+
+def domain_confirmed(report: dict[str, Any]) -> bool:
+    """무슨 분야·자료인지를 사람이 확인했는지. AI 의 짐작에 아무 말도 안 한 것은 확인이 아니다.
+
+    확인: '이해한 내용이 맞나요?' 에 직접 '맞음', '어떤 자료인가요?' 에 직접 적음, 메모의 '어떤 자료인지' 칸,
+    주제 팝업에서 지금 분야에 '맞아요'(domain_ok 에 그 분야 글이 남는다 — 분야가 바뀌면 다시 확인).
+    업로드할 때 적은 요청(goal)은 목적이지 분야 확인이 아니다.
+    """
+    if said_wrong(report):
+        return False
+    answers = report.get("answers") or {}
+    told = answers.get("about_data")
+    if answers.get("understanding") == "right" or (isinstance(told, str) and told.strip() not in ("", "unknown")):
+        return True
+    if str((report.get("notes") or {}).get("about") or "").strip():
+        return True
+    domain = str(((report.get("understood") or {}).get("about") or {}).get("domain") or "").strip()
+    return bool(domain) and report.get("domain_ok") == domain
 
 
 def said_wrong(report: dict[str, Any]) -> bool:
@@ -153,6 +174,11 @@ def things_to_fix(report: dict[str, Any]) -> list[str]:
         out.append("서로 맞지 않는 값 확인하기: " + _names(wrong))
     if plan.get("as_number"):
         out.append("글자가 섞인 숫자 열 바로잡기: " + _names(plan["as_number"]))
+    ruled = [c for x in plan.get("value_calls") or [] if x["by"] == "rule" for c in x.get("columns") or []]
+    if ruled:
+        out.append(
+            "형식상 읽을 수 없어 빈 값으로 둔 값 확인하기(원본에 그대로 있음): " + _names(list(dict.fromkeys(ruled)))
+        )
     spelled = [c["name"] for c in columns.values() if c["name"] in used and "label_variants" in _issues(c)]
     if spelled:
         out.append("다르게 적은 같은 값 하나로 합치기: " + _names(spelled))

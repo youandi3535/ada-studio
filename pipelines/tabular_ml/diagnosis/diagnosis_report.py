@@ -76,6 +76,8 @@ class DiagnosisReport:
         for_person: str = "",
         hard_to_know: bool = False,
         longest: int = MAX_MEANING,
+        changes: tuple[Any, ...] = (),
+        backed: bool = False,
     ) -> Any:
         """질문을 등록하고 지금 답(없으면 기본값)을 돌려준다.
 
@@ -93,6 +95,8 @@ class DiagnosisReport:
             통과하는 질문에 적는다.
         hard_to_know: 값만 보아서는 알 수 없을 때가 많은 질문 — AI 가 처음부터 '가릴 수 없다'도 고를 수 있게 한다.
         longest: 직접 적는 답의 글자 수.
+        changes: 고르면 표의 값·행이 바뀌는 답. AI 가 정하지 못해 채운 답(안전한 답 등)이 여기 들면 사람에게 묻는다.
+        backed: 계산이 그 바꿈을 확실히 받친다 — 이때만 AI 가 직접 고른 바꾸는 답을 따른다.
         꼭 답해야 하는 질문(blocking)만 AI 가 정한다. 나머지는 기본값으로 두고 화면에서 바꿀 수 있게 한다.
         """
         values = [v for v, _ in options]
@@ -122,6 +126,7 @@ class DiagnosisReport:
                 "reason": show_meanings(reason),
                 "phase": phase, "safe": safe, "by": by, "ai_why": seen.get("why") or "",
                 "for_person": for_person, "hard_to_know": hard_to_know,
+                "changes": list(changes), "backed": backed,
             }
         )  # fmt: skip
         title = show_meanings(title)

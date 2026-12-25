@@ -297,44 +297,49 @@ async function notesApply(){   // 진단이 끝난 뒤에 보낸 글 — 그 글
 // ── ③ 분석 주제 ───────────────────────────────────────────────
 const TOPIC_MAX=40;
 let topic=null;
-function topicReset(){ popupClose('topicPop'); topic={key:null, since:0, open:false, pick:null, text:'', send:null}; }
+function topicReset(){ popupClose('topicPop'); topic={key:null, since:0, open:false, pick:null, text:'', send:null, domainOk:false}; }
 topicReset();
 function topicOf(){ if(notes.open||busy||cur!==0||!jobId) return null; const d=shownDiagnosis(); return d&&(d.topics||[]).length&&(d.waiting_topic||d.passed!=null)&&!notesLate(d)&&!notes.applying&&!diagChanged()?d:null; }   // 바꾼 답이 있으면 그것부터 반영한다
 function topicTick(){
   const d=topicOf(); if(!d||topic.open||!d.waiting_topic||!waitingDiagnosis()) return;
   const key=jobId+':'+d.round;
-  if(topic.key!==key){ topic.key=key; topic.since=Date.now(); topic.shown=false; topic.pick=null; }
+  if(topic.key!==key){ topic.key=key; topic.since=Date.now(); topic.shown=false; topic.pick=null; topic.domainOk=false; }
   if(!topic.shown && Date.now()-topic.since>=(d.topic_problem?0:2500)) topicShow();   // 판정을 잠깐 읽은 뒤에 띄운다
 }
 function topicShow(){
   const d=topicOf(); if(!d) return;
-  const bad=d.topic_problem, seen=(d.description||{}).what||''; topic.open=true; topic.shown=true;   // 무슨 자료로 보았는지
+  const bad=d.topic_problem, seen=(d.description||{}).what||'', dom=(d.description||{}).domain||'', sure=!!(d.description||{}).domain_confirmed; topic.open=true; topic.shown=true;   // 무슨 자료로 보았는지
   if(bad&&bad.own){ topic.text=bad.title; topic.pick=bad.choose?null:'own'; }   // 두 열 가운데 고를 때는 같은 글을 다시 보내지 않게 보기를 고르게 한다
   else if(!topic.text&&notes.job===jobId&&notes.title){ topic.text=notes.title; topic.pick='own'; }   // 새로 고치기 전에 적던 것
   const el=popup('topicPop', true, d.waiting_topic?'진단이 끝났어요. 분석 주제를 정해 주세요':'분석 주제를 바꿀까요?',
     '<p class="lead">고른 주제에 맞춰 2단계부터 끝까지 분석하고, 보고서 제목으로도 써요.</p><div class="bad" id="topicErr" role="alert">'+(bad?esc('‘'+bad.title+'’ — '+bad.why)+(bad.can_keep?'<button class="keep" onclick="topicSend(true)">그래도 이 제목으로 진행하기</button>':''):'')+'</div>'
     +(seen?'<div class="seen">AI 가 본 자료: <b>'+esc(seen)+'</b><button class="fix" onclick="topicFixAbout()">다르면 알려 주기</button></div>':'')   // 자료를 잘못 보았으면 여기서 바로잡는다
+    +(dom&&!sure?'<div class="seen">AI 가 짐작한 분야: <b>'+esc(dom)+'</b><button class="fix" id="domainOk" aria-pressed="false" onclick="topicDomainOk()">분야가 맞아요</button><span class="hint">누르지 않으면 보고서에 분야를 쓰지 않아요</span></div>':'')   // 미리 고르지 않는다 — 사람이 직접 눌러야 확인
     +'<div class="halves"><div class="half"><h3>🤖 AI 추천</h3>'+d.topics.map(function(t,i){
       const c=((d.description||{}).columns||[]).find(function(c){ return c.name===t.target; })||{};
-      return '<button class="tp" data-i="'+(i+1)+'"><b>'+(i+1)+'. '+esc(t.title)+(i===0?'<em>가장 추천</em>':'')+'</b><span>맞힐 값: '+esc(t.target)+(c.meaning?' ('+esc(c.meaning)+')':'')+'</span>'+(t.why?'<span>'+esc(t.why)+'</span>':'')+'</button>'; }).join('')
+      return '<button class="tp" data-i="'+(i+1)+'"><b>'+(i+1)+'. '+esc(t.title)+(i===0?'<em>가장 추천</em>':'')+'</b><span>맞힐 값(타겟): '+esc(t.target)+(c.meaning?' ('+esc(c.meaning)+')':'')+'</span>'+(t.why?'<span>'+esc(t.why)+'</span>':'')+'</button>'; }).join('')
     +'</div><div class="half"><h3>✏️ 직접 입력</h3><div class="own"><textarea id="topicText" maxlength="'+TOPIC_MAX+'" aria-label="분석 주제 직접 입력" placeholder="예) 어떤 승객이 살아남았는지 알아보기"></textarea><div class="cnt"><span>보고서 제목으로 그대로 들어가요</span><span id="topicCnt"></span></div></div></div></div>'
     +'<div class="feet"><button class="later" onclick="topicLater()">'+(d.waiting_topic?'결과 먼저 보기':'닫기')+'</button><button class="go" id="topicGo" onclick="topicSend()">이 주제로 시작 ▸</button></div>');
   const text=document.getElementById('topicText'), own=el.querySelector('.own');
   const draw=function(){
     el.querySelectorAll('.tp').forEach(function(b){ const on=topic.pick===+b.dataset.i; b.classList.toggle('on',on); b.setAttribute('aria-pressed',on); });
     own.classList.toggle('on',topic.pick==='own'); document.getElementById('topicCnt').textContent=text.value.length+' / '+TOPIC_MAX;
+    const ok=document.getElementById('domainOk'); if(ok){ ok.classList.toggle('on',topic.domainOk); ok.setAttribute('aria-pressed',topic.domainOk); ok.textContent=topic.domainOk?'분야 확인함 ✓':'분야가 맞아요'; }
     document.getElementById('topicGo').disabled=!!topic.send||!(topic.pick==='own'?topic.text.trim().length>1:topic.pick);
   };
   el.querySelectorAll('.tp').forEach(function(b){ b.onclick=function(){ topic.pick=+b.dataset.i; draw(); }; });
   text.value=topic.text; text.onfocus=function(){ topic.pick='own'; draw(); }; text.oninput=function(){ topic.text=text.value; topic.pick='own'; notes.title=text.value; notesSave(); draw(); };
-  draw(); el.querySelector('.win').focus();
+  topic.draw=draw; draw(); el.querySelector('.win').focus();
 }
+function topicDomainOk(){ if(topic.send) return; topic.domainOk=!topic.domainOk; if(topic.draw) topic.draw(); }   // 다시 누르면 취소
 function topicFixAbout(){ if(topic.send) return; topicLater(); notesShow(); }   // 알려 준 글로 다시 보고 주제를 새로 권한다
 function topicLater(){ if(topic.send) return; topic.open=false; popupClose('topicPop'); render(); }
 async function topicSend(keep){
   if(topic.send) return;
   const go=document.getElementById('topicGo'), err=document.getElementById('topicErr');
   topic.send=topic.pick==='own'||keep?{text:topic.text.trim(), keep:!!keep}:{pick:topic.pick};
+  const dg=shownDiagnosis(), dom=((dg||{}).description||{}).domain||'';
+  if(topic.domainOk&&dom) topic.send.domain_ok=dom;   // 확인한 분야 글 그대로 — 분야가 바뀌면 다시 확인받는다
   go.disabled=true; go.textContent='보내는 중…';
   await doResume();
   const failed=errMsg; topic.send=null;

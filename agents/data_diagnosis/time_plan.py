@@ -1,7 +1,9 @@
 """1단계를 5분 안에 마치기 위한 시간표(초).
 
 앞에서 오래 걸리면 뒤의 일을 줄인다. 빠뜨린 것은 숨기지 않고 '시간 안에 마치려고' 라고 적는다.
-자료가 보통 크기면 여기에 닿지 않는다.
+'흐른 시간'은 벽시계가 아니라 **AI 에게 보낸 글과 받은 답의 길이로 어림한 시간**이다 — 같은 표·같은 답이면
+어느 때 돌려도 같은 곳에서 일을 줄인다(기계가 바쁜지에 따라 결정이 달라지지 않는다).
+벽시계는 멈춘 것을 막는 안전장치로만 쓴다(HARD_STOP).
 """
 
 from __future__ import annotations
@@ -14,22 +16,52 @@ LOOK_UNTIL = 150  # 이때부터는 조사를 마무리한다 — 조사 한 차
 WRAP_UP = 180  # 이때부터는 덜 중요한 질문을 안전한 답으로 둔다
 ONE_LOOK = 225  # 이때부터는 같은 것을 두 번 묻지 않는다
 TOPICS_UNTIL = 265  # 이때를 넘기면 주제를 AI 에게 묻지 않고 정한 타겟으로 만든다
-ONE_ANSWER = 120  # 답 하나를 기다리는 시간. 보통 5~40초 걸리므로, 이보다 길면 멈춘 것으로 본다
-LAST_CALL = 255  # 이때까지는 모든 답을 받는다 — 그 뒤 계산과 마무리까지 5분 안에 끝나게 여유를 둔다
-SHORTEST = 10  # 시간이 다 돼 가도 답 하나에 이만큼은 준다
 ALREADY_KNOWN = 90  # 앞에서 파악한 것을 두고 다시 조사할 때, 이만큼은 이미 쓴 것으로 친다
+ONE_ANSWER = 120  # 답 하나를 기다리는 시간. 보통 5~40초 걸리므로, 이보다 길면 멈춘 것으로 본다
+HARD_STOP = 300  # 벽시계로 이만큼 지나면 더는 AI 에게 묻지 않는다 — 남은 질문은 안전한 답이나 사람에게
+SHORTEST = 10  # 강제로 멈춘 뒤에도 이미 보낸 답 하나에 주는 시간
 OUT_OF_TIME = "5분 안에 마치려고 자세히 보지 못했습니다."
+
+# 호출 하나의 어림 시간(초) = 3.23 + 0.00222 × 보낸 토큰 + 0.0592 × 받은 토큰 — 지난 진단 1,535번 호출에 맞춘 값.
+# 토큰은 글자로 어림한다(한글 한 자 ≈ 0.8, 그 밖의 글자 ≈ 0.28 토큰).
+_PER_CALL, _PER_TOKEN_IN, _PER_TOKEN_OUT = 3.23, 0.00222, 0.0592
+_HANGUL_TOKENS, _OTHER_TOKENS = 0.8, 0.28
+
+
+def tokens(text: str) -> float:
+    """글자 수로 어림한 토큰 수."""
+    hangul = sum(1 for ch in text if "\uac00" <= ch <= "\ud7a3")
+    return hangul * _HANGUL_TOKENS + (len(text) - hangul) * _OTHER_TOKENS
+
+
+def call_seconds(sent: str, answer: str = "") -> float:
+    """호출 하나의 어림 시간. 답이 없으면(실패) 보낸 쪽만 센다."""
+    return _PER_CALL + _PER_TOKEN_IN * tokens(sent) + (_PER_TOKEN_OUT * tokens(answer) if answer else 0.0)
 
 
 class Clock:
-    """진단을 시작한 뒤 흐른 시간."""
+    """진단을 시작한 뒤 쓴 시간 — 판단은 어림 시간(used)으로, 강제 멈춤만 벽시계로."""
 
     def __init__(self, spent: float = 0) -> None:
+        self.used = float(spent)
         self._from = time.monotonic() - spent
+        self.calls = 0
+        self.time_cut = False
+
+    def spend(self, sent: str, answer: str = "") -> None:
+        """AI 에게 한 번 물은 만큼 어림 시간을 더한다."""
+        self.calls += 1
+        self.used += call_seconds(sent, answer)
+
+    def stopped(self) -> bool:
+        """벽시계로 HARD_STOP 이 지났다 — 더는 AI 에게 묻지 않는다."""
+        if not self.time_cut and time.monotonic() - self._from >= HARD_STOP:
+            self.time_cut = True
+        return self.time_cut
 
     def past(self, seconds: float) -> bool:
-        return time.monotonic() - self._from >= seconds
+        return self.stopped() or self.used >= seconds
 
     def for_one_answer(self) -> float:
-        """답 하나를 기다려도 되는 시간."""
-        return max(SHORTEST, min(ONE_ANSWER, LAST_CALL - (time.monotonic() - self._from)))
+        """답 하나를 기다려도 되는 시간 — 늘 같다(줄이면 답이 잘려 결과가 흔들린다). 강제로 멈춘 뒤에만 짧다."""
+        return SHORTEST if self.stopped() else ONE_ANSWER

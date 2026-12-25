@@ -174,9 +174,12 @@ def _augment_domain(ctx: ReportContext, state: PipelineState) -> None:
         domain_card = (state.data_profile or {}).get("domain_analysis") or {}
         category_target = card.get("category_target") or {}
         column_meanings = domain_card.get("column_meanings") or {}
+        sure = bool(domain_card.get("domain_confirmed"))  # 사람이 확인하지 않은 분야·요약은 사실 문장에 쓰지 않는다
         ctx.domain = DomainContext(
-            inferred_industry=domain_card.get("domain") or None,
-            inferred_use_case=domain_card.get("dataset_summary") or category_target.get("reason") or None,
+            inferred_industry=(domain_card.get("domain") or None) if sure else None,
+            inferred_use_case=(
+                (domain_card.get("dataset_summary") if sure else None) or category_target.get("reason") or None
+            ),  # fmt: skip
             glossary={str(k): str(v) for k, v in column_meanings.items() if isinstance(v, str)},
             audience_inference=ctx.domain.audience_inference or AudienceInference(),
         )

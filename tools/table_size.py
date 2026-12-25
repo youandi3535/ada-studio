@@ -276,6 +276,14 @@ def check_before_reading(body: bytes, fmt: str, error: type[Exception]) -> None:
         )
 
 
+_JOIN_COPY = 1.35  # 여러 표를 읽어 합칠 때(모든 표 + 합친 표 한 벌). 실측 3가지 모양(맥): 추정 ≥ 실측 최고 메모리
+
+
+def bundle_memory(each: list[int]) -> int:
+    """함께 올린 파일들을 모두 읽어 합치는 데 드는 예상 메모리(바이트). each: 파일마다 ``memory_before_reading``."""
+    return int(_BASE + _JOIN_COPY * sum(each))
+
+
 def memory_before_reading(body: bytes, fmt: str) -> int:
     """읽기 전 메모리 어림에서 기본 몫을 뺀 것(바이트). 어림할 수 없으면 파일 크기만으로 본다."""
     rough = _rough(body, fmt)

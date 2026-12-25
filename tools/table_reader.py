@@ -20,6 +20,7 @@ from collections.abc import Callable
 from typing import Any
 
 from tools import table_size
+from tools.file_bundle import read_manifest
 from tools.number_spelling import (
     MONEY,
     european_amounts,
@@ -30,6 +31,16 @@ from tools.number_spelling import (
     points_are_thousands,
     signs_first,
 )
+from tools.table_combine import (
+    base_of,
+    combine_name,
+    join_one,
+    label_of,
+    offers_for,
+    parse_combine,
+    plain,
+    stack_gap,
+)
 from tools.table_finder import (
     STATUS_WORD,
     UNDER,
@@ -37,6 +48,7 @@ from tools.table_finder import (
     drop_repeated_headers,
     has_second_header,
     has_titled_section,
+    join_parts,
     looks_like_data,
     pick_table,
     split_grid,
@@ -860,6 +872,9 @@ def _zip_parts(body: bytes) -> list[Part]:
     except zipfile.BadZipFile as e:
         raise TableReadError("압축 파일이 깨져 있어 열 수 없습니다.") from e
     with zf:
+        manifest = read_manifest(zf)
+        if manifest is not None:  # 함께 올린 파일들 — 하나도 말없이 빼지 않는다
+            return _bundle_parts(zf, manifest)
         members = [
             i for i in zf.infolist()
             if i.filename.lower().endswith(_TABLE_FILES) and not i.filename.startswith("__MACOSX")
@@ -912,6 +927,40 @@ def _zip_parts(body: bytes) -> list[Part]:
     return parts
 
 
+def _bundle_parts(zf: zipfile.ZipFile, manifest: dict[str, Any]) -> list[Part]:
+    """함께 올린 파일 묶음 안의 모든 표. 읽을 수 없거나 범위를 넘는 파일이 있으면 이유와 함께 거절한다."""
+    names = [str(f.get("name")) for f in manifest["files"]]
+    have = set(zf.namelist())
+    lost = [n for n in names if n not in have]
+    if lost:
+        raise TableReadError(f"함께 올린 파일을 찾을 수 없습니다: {', '.join(lost[:5])}. 다시 올려 주세요.")
+    bodies, need = {}, []
+    for n in names:
+        bodies[n] = zf.read(n)
+        need.append(table_size.memory_before_reading(bodies[n], n.rsplit(".", 1)[-1]))
+    if table_size.bundle_memory(need) > table_size.MAX_MEMORY:
+        raise TableReadError(
+            "모든 파일을 읽어 합치려면 메모리가 약"
+            f" {table_size.bundle_memory(need) / table_size.GIB:.2f} GiB 들 것으로 계산되어"
+            f" 받을 수 있는 범위({table_size.MAX_MEMORY / table_size.GIB:.0f} GiB 이하)를 넘습니다."
+        )
+    parts: list[Part] = []
+    for n in names:
+        try:
+            inner = _find_parts(bodies.pop(n), n.rsplit(".", 1)[-1])
+        except TableReadError as e:
+            raise TableReadError(f"'{n}' 을(를) 읽을 수 없습니다: {e}") from e
+        for p in inner:
+            p.info["member"] = n
+            if len(inner) == 1:
+                p.inner, p.name, p.kind = p.name, n, "file"
+            else:
+                p.name = f"{n}{UNDER}{p.name}"
+            p.info["bundle"] = names
+        parts += inner
+    return parts
+
+
 def _find_parts(body: bytes, fmt: str) -> list[Part]:
     """파일 안의 모든 표(값을 바꾸지 않은 그대로)."""
     import pandas as pd
@@ -946,15 +995,133 @@ def _find_parts(body: bytes, fmt: str) -> list[Part]:
 
 
 def read_raw(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any, dict[str, Any]]:
-    """파일 → (값을 바꾸지 않은 표, 읽은 내역). sheet 는 고른 표의 이름 — 없으면 가장 큰 표를 읽는다."""
-    raw, info = pick_table(_find_parts(body, fmt), sheet, TableReadError)
+    """파일 → (값을 바꾸지 않은 표, 읽은 내역). sheet 는 고른 표의 이름 — 없으면 가장 큰 표를 읽는다.
+
+    함께 올린 파일 묶음이면 sheet 는 기준 표 이름이거나 합치는 법(``tools.table_combine``)이다.
+    """
+    parts = _find_parts(body, fmt)
+    if parts and parts[0].info.get("bundle"):
+        raw, info = _pick_in_bundle(parts, sheet)
+    else:
+        raw, info = pick_table(parts, sheet, TableReadError)
     per_cell = info.get("format") in ("xlsx", "xls", "parquet") or fmt.lower().lstrip(".") == "zip"
     chosen = sheet is not None
-    later = table_size.check_after_reading(raw, info, len(body), TableReadError, chosen=chosen, excel=per_cell)
+    try:
+        later = table_size.check_after_reading(raw, info, len(body), TableReadError, chosen=chosen, excel=per_cell)
+    except TableReadError as e:
+        if info.get("combined"):
+            text = str(e).replace(" 다시 올려 주세요.", " 다시 올리거나, 잇는 표를 줄여 주세요.")
+            raise TableReadError(f"표를 합치면 {text}") from e
+        raise
     if later:  # 이 표는 열이 너무 많다 — 범위 안의 다른 표를 고르게 한다(고른 뒤 다시 본다)
         info["table_question"] = {**(info.get("table_question") or {}), "must": True}
         info["columns_unchecked"] = True
     return raw, info
+
+
+def _not_tables(parts: list[Part], usable: list[Part]) -> list[str]:
+    """함께 올린 파일 안에서 표로 읽지 못한 시트·조각 — 말없이 빼지 않고 알린다."""
+    kept = {id(p) for p in usable}
+    out = [p.name for p in parts if id(p) not in kept]
+    inner: dict[str, list[str]] = {}
+    for p in parts:
+        inner.setdefault(str(p.info.get("member")), []).append(p.inner or p.name.split(UNDER, 1)[-1])
+    for member, names in inner.items():
+        sheets = next((p.info.get("sheets") or [] for p in parts if p.info.get("member") == member), [])
+        for sh in sheets:
+            n = str(sh.get("name"))
+            if not any(x == n or x.startswith(n + UNDER) for x in names):
+                out.append(f"{member}{UNDER}{n}")
+    return sorted(set(out))
+
+
+def _pick_in_bundle(parts: list[Part], sheet: str | None) -> tuple[Any, dict[str, Any]]:
+    """함께 올린 파일들에서 기준 표를 고르고, 다른 표를 어떻게 이을 수 있는지 적는다. 합치는 법이면 그대로 합친다.
+
+    AI 가 혼자 하는 것은 열 구성이 똑같은 표 이어 붙이기뿐이다. 다른 표를 잇는 것은 사람이 확인한다.
+    """
+    usable = [p for p in parts if p.raw.shape[1] >= 2 and len(p.raw)] or parts
+    groups: dict[frozenset[str], list[Part]] = {}
+    for p in usable:
+        groups.setdefault(frozenset(plain(c) for c in p.raw.columns), []).append(p)
+    # 같은 열인데 한쪽에서만 비어 있는 무리(평가용 파일의 맞힐 값)는 이어 붙인 표를 고를 거리로 내놓지 않는다 — 묻는다
+    stacks = [g for g in groups.values() if len(g) >= 2 and not any(stack_gap(g[0].raw, p.raw, p.name) for p in g[1:])]
+    tables = [
+        {"name": p.name, "label": p.name, "kind": p.kind, "rows": len(p.raw), "cols": p.raw.shape[1],
+         "hidden": p.hidden, "columns": [str(x)[:30] for x in p.raw.columns[:20]]}
+        for p in usable
+    ]  # fmt: skip
+    for g in stacks:
+        name = combine_name({"stack": [p.name for p in g]})
+        tables.append({"name": name, "label": label_of(name) + " (이어 붙임)", "kind": "joined",
+                       "rows": sum(len(p.raw) for p in g), "cols": g[0].raw.shape[1], "hidden": False,
+                       "columns": [str(x)[:30] for x in g[0].raw.columns[:20]]})  # fmt: skip
+    biggest = max(usable, key=lambda p: (not p.hidden, len(p.raw) * p.raw.shape[1]))
+    whole = next((g for g in stacks if len(g) == len(usable)), None)
+    if whole:  # 이어 붙이면 범위를 넘는다 — 묻지 않고 거절하지 말고, 하나를 고를 수 있게 한다(고른 표로 다시 본다)
+        rows, cols = sum(len(p.raw) for p in whole), whole[0].raw.shape[1] + 1  # 출처 열 하나가 더해진다
+        if rows > table_size.MAX_ROWS or rows * cols > table_size.MAX_CELLS:
+            whole = None
+    if sheet is None:  # 모든 파일의 열 구성이 똑같으면 묻지 않고 이어 붙인다
+        sheet_used = combine_name({"stack": [p.name for p in whole]}) if whole else biggest.name
+        must = whole is None
+    else:
+        sheet_used, must = sheet, False
+    recipe = parse_combine(sheet_used) or {"stack": [sheet_used], "join": []}
+    by_name = {p.name: p for p in parts}
+    missing = [n for n in [*recipe["stack"], *(j["part"] for j in recipe["join"])] if n not in by_name]
+    if missing:
+        raise TableReadError("앞에서 고른 표를 이 파일에서 찾을 수 없습니다. 파일을 다시 올려 주세요.")
+    mates = [by_name[n] for n in recipe["stack"]]
+    others = [p for p in usable if p.name not in recipe["stack"]]
+    if len(mates) > 1:
+        raw, info = join_parts(mates)
+    else:
+        raw, info = mates[0].raw, dict(mates[0].info)
+    totals = lambda df: sum(_find_total_and_note_rows(df)[:2], [])  # noqa: E731 — 붙는 표의 합계·설명 줄
+    offers = offers_for(raw, [(p.name, p.raw) for p in others], totals)
+    joined, undated = [], {}
+    for j in recipe["join"]:
+        offer = next(
+            (o for o in offers if o["part"] == j["part"] and o["kind"] == "join" and o["key"] == j["key"]), None
+        )
+        if offer is None:
+            raise TableReadError(
+                f"'{j['part']}' 표를 '{j['key']}' 열로 이을 수 없게 되었습니다. 파일을 다시 올려 주세요."
+            )
+        try:
+            raw, done = join_one(raw, by_name[j["part"]].raw, j["key"], j["part"], totals)
+        except ValueError as e:
+            raise TableReadError(str(e)) from e
+        joined.append(done)
+        if offer["undated"]:
+            undated.update(dict.fromkeys(done["columns"], j["part"]))
+    used = {*recipe["stack"], *(j["part"] for j in recipe["join"])}
+    for o in offers:
+        o["used"] = o["part"] in used
+    n = len({p.info.get("member") for p in parts})
+    info.update(
+        sheet=sheet_used if len(mates) > 1 or recipe["join"] else mates[0].name,
+        sheet_label=label_of(sheet_used),
+        tables=tables,
+        table_question={
+            "must": must,
+            "default": sheet_used,
+            "why": f"파일 {n}개를 받았습니다. 맞힐 값(타겟)이 든 표를 기준으로 고르면,"
+            " 나머지 표는 이을 수 있는지 하나씩"
+            " 확인합니다.",
+        },
+        combine_offers=offers,
+        combined={
+            "base": base_of(sheet_used),
+            "joined": joined,
+            "unused": sorted(p.name for p in others if p.name not in used),
+            "not_tables": _not_tables(parts, usable),  # 열이 하나뿐인 메모 시트 등
+        },
+        undated_columns=undated,
+        bundle=parts[0].info.get("bundle"),
+    )
+    return raw.reset_index(drop=True), info
 
 
 # ---------------------------------------------------------------------------

@@ -313,6 +313,11 @@ def test_impossible_values_far_from_the_rest_are_blanked_and_told(rng):
     df = table(rng, 나이=put(rng.integers(20, 70, N), [1, 2, 3], [455, 210, -3]))
     r = diagnose(df, {}, target="결과")
     assert any(f["code"] == "impossible" for f in r["findings"])
+    # 아무도 답하지 않으면 값을 바꾸지 않고 묻는다 — 빈 값으로 두는 것은 사람(또는 받침 있는 AI)이 정한다
+    asked = [q for q in r["questions"] if q["id"].startswith("range:나이")]
+    assert asked and all(q["blocking"] and q["backed"] for q in asked)
+    assert apply_plan(df, {}, r["plan"])["나이"].isna().sum() == 0
+    r = diagnose(df, {}, answers={q["id"]: "missing" for q in asked}, target="결과")
     assert apply_plan(df, {}, r["plan"])["나이"].isna().sum() == 3
 
 

@@ -79,6 +79,8 @@ def test_meaning_is_used_like_a_name_but_never_renames(df):
     r = run(df, {"meaning:x0": "고객의 나이 (세)"})
     q = ask(r, "range:x0")
     assert q and "300" in q["why"] and "나이" in q["title"]
+    assert q["blocking"] and r["plan"]["valid_range"].get("x0") is None  # 확실해도 누군가 판정하기 전에는 그대로 둔다
+    r = run(df, {"meaning:x0": "고객의 나이 (세)", "range:x0": "missing"})
     assert "x0" in r["inputs"] and r["plan"]["valid_range"]["x0"][1] < 300
     assert r["plan"]["meanings"] == {"x0": "고객의 나이 (세)"}
     cleaned = apply_plan(df, {}, r["plan"])
@@ -276,6 +278,7 @@ def test_column_the_ai_could_not_read_is_asked_and_kept_when_unknown(df):
 # ---------------------------------------------------------------------------
 KNOWN = {"meaning:x0": "나이", "meaning:x1": "요금", "meaning:x2": "고객 이름", "meaning:x3": "통화 시간"}
 KNOWN["pii:x2"] = "personal"
+KNOWN["range:x0"] = "missing"  # 나이 300 — 있을 수 없는 값을 판정해 넘긴다
 
 
 def test_late_columns_are_always_confirmed_after_the_investigation(df):

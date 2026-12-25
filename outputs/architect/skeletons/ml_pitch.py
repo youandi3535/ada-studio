@@ -300,8 +300,8 @@ def build(
         slide_count_target=20,
         sections=sections,
         narrative_thread=NarrativeThread(
-            setup=f"{ctx.domain.inferred_industry or ctx.meta.category} 산업의 "
-            f"{ctx.domain.inferred_use_case or ctx.meta.user_intent or '대상 과제'} 가 본 분석 출발점",
+            setup=(f"{ctx.domain.inferred_industry} 산업의 " if ctx.domain.inferred_industry else "업로드한 자료의 ")
+            + f"{ctx.domain.inferred_use_case or ctx.meta.user_intent or '대상 과제'} 가 본 분석 출발점",
             conflict="기존 룰·휴리스틱 방식의 한계로 정확도·운영 효율 모두 미흡",
             resolution=f"{(ctx.model_selection.chosen or {}).get('name', 'ML 모델')} 도입으로 "
             f"baseline 대비 우수한 결과 + ROI 확보",

@@ -90,7 +90,7 @@ def ask_blank_words(r: DiagnosisReport, info: dict[str, Any], plan: dict[str, An
         "blank_words", f"'{names_of(words, 3)}' 같은 글자는 빈 값인가요?",
         f"{names_of(found)} 에 적혀 있습니다. '해당 없음'처럼 뜻이 있으면 그대로 두는 것이 낫습니다.",
         [("keep", "뜻이 있는 값입니다 — 그대로 둡니다"), ("missing", "적지 않은 것입니다 — 빈 값으로 둡니다")],
-        blocking=False, default="keep",
+        blocking=False, default="keep", changes=("missing",),
     )  # fmt: skip
     if answer == "missing":
         for c, ws in found.items():
