@@ -195,4 +195,7 @@ def apply_plan(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFra
         y = out[target]
         if is_number(y) and not pd.api.types.is_integer_dtype(y.dtype) and len(y) and (y % 1 == 0).all():
             out = out.assign(**{target: y.astype("int64")})  # 빈 칸 때문에 1.0 이 된 정답을 1 로 되돌린다
+    rename = plan.get("rename") or {}
+    if rename:  # 1단계의 유일한 고침 — 모든 열 이름을 영어 소문자·밑줄로(모델 도구가 읽을 수 있게). 맨 마지막에
+        out = out.rename(columns={c: rename.get(str(c), c) for c in out.columns})
     return out

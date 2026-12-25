@@ -90,12 +90,14 @@ def plain_topics(report: dict[str, Any]) -> list[Topic]:
     """지금 정한 열로 늘 할 수 있는 주제."""
     target = report["plan"]["target"]
     known = ((report.get("understood") or {}).get("columns") or {}).get(target) or {}
-    said = (report["plan"].get("meanings") or {}).get(target) or known.get("meaning") or ""
+    sure = known.get("meaning") if known.get("state") == "sure" else ""  # 짐작한 뜻은 제목에 쓰지 않고 열 이름으로
+    said = (report["plan"].get("meanings") or {}).get(target) or sure or ""
     name = plain_meaning(said)[:22].rstrip() or target[:22]
+    chose = "사람이 고른" if (report.get("answers") or {}).get("target") == target else "AI 가 고른(사람 확인 전)"
     return [
         {"title": clean_title(title), "target": target, "why": why, "by": "computed"}
         for title, why in (
-            (f"{name} 미리 알아내기", "1단계에서 맞힐 값으로 확인한 열입니다."),
+            (f"{name} 미리 알아내기", f"1단계에서 {chose} 맞힐 값(타겟)입니다."),
             (f"{name}에 영향을 주는 요인 찾기", "어떤 열이 이 값과 관계가 깊은지 밝힙니다."),
             (f"{name}에 따라 달라지는 특징 비교", "값이 다른 대상끼리 무엇이 다른지 견줍니다."),
         )
@@ -167,12 +169,14 @@ def picked_topic(choice: Any, previous: dict[str, Any]) -> Topic | None:
     if not isinstance(said, dict):
         return None
     offered, at = previous.get("topics") or [], said.get("pick")
+    ok = said.get("domain_ok") if isinstance(said.get("domain_ok"), str) else ""  # '분야가 맞아요'를 누른 분야 글
     if isinstance(at, int) and not isinstance(at, bool) and 1 <= at <= len(offered):
-        return dict(offered[at - 1])
+        return {**offered[at - 1], **({"domain_ok": ok} if ok else {})}
     title = clean_title(said.get("text"))
     if not title:
         return None
-    return {"title": title, "target": None, "why": "", "by": "person", "keep": said.get("keep") is True}
+    topic: Topic = {"title": title, "target": None, "why": "", "by": "person", "keep": said.get("keep") is True}
+    return {**topic, **({"domain_ok": ok} if ok else {})}
 
 
 def clean_title(text: Any) -> str:

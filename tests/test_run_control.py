@@ -132,7 +132,9 @@ async def test_ai_answer_has_a_time_limit(monkeypatch):
 
     agent = DataDiagnosisAgent()
     assert agent._answer_limit_sec() == time_plan.ONE_ANSWER
-    agent._clock = time_plan.Clock(spent=time_plan.LAST_CALL)
+    agent._clock = time_plan.Clock(spent=time_plan.TOPICS_UNTIL)  # 어림 시간이 많이 흘러도 답을 기다리는 시간은 같다
+    assert agent._answer_limit_sec() == time_plan.ONE_ANSWER
+    agent._clock = time_plan.Clock(spent=time_plan.HARD_STOP)  # 벽시계로 다 쓰면 그때만 짧게
     assert agent._answer_limit_sec() == time_plan.SHORTEST
 
     async def silent(reader, writer):

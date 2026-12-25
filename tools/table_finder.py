@@ -587,7 +587,7 @@ def pick_table(parts: list[Part], wanted: str | None, error: type[ValueError]) -
 
     if chosen.part is None:
         question = _question(choices, first, mates, parts)
-        raw, info = _join(mates)
+        raw, info = join_parts(mates)
     else:
         question = _question(choices, first, mates, parts)
         raw, info = chosen.part.raw, dict(chosen.part.info)
@@ -621,7 +621,7 @@ def _same_shape(parts: list[Part]) -> list[Part]:
     return best
 
 
-def _join(mates: list[Part]) -> tuple[pd.DataFrame, dict[str, Any]]:
+def join_parts(mates: list[Part]) -> tuple[pd.DataFrame, dict[str, Any]]:
     """같은 모양의 표를 이어 붙인다. 어느 시트·파일에서 왔는지는 열로 남긴다(그 이름이 달이나 정답일 수 있다)."""
     label = {"sheet": "시트", "file": "파일"}.get(mates[0].kind, "표")
     names = {_plain(c): str(c) for p in reversed(mates) for c in p.raw.columns}

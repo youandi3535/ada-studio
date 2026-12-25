@@ -56,7 +56,10 @@ async def test_the_target_is_always_asked_and_like_marks_are_read_alike():
     asked, told = [], []
     out = await decide(_ai("무응답", asked), report, questions, Masker({}), "", lambda done, n: told.append((done, n)))
     assert "'만족도'" in asked[0] and len(asked) == 2 * MAX_ASKED / TOGETHER and told[0] == (0, MAX_ASKED)
-    assert set(out) == {q["id"] for q in questions} and {d["value"] for d in out.values()} == {"missing"}
+    assert set(out) == {q["id"] for q in questions}
+    # 맞힐 열의 값을 바꾸는 답은 AI 혼자 정하지 않는다 — 사람에게. 나머지 열은 같은 표시를 같게 본다
+    assert out["code:만족도=9"]["value"] is None
+    assert {d["value"] for k, d in out.items() if not k.startswith("code:만족도")} == {"missing"}
 
 
 async def test_the_most_telling_columns_are_asked_first():
@@ -81,12 +84,17 @@ async def test_out_of_time_takes_the_safe_answer_and_says_so():
         def past(self, seconds):
             return True
 
+        def stopped(self):
+            return False
+
     report = diagnose(_survey(8), {}, target="만족도")
     questions = [q for q in report["questions"] if q["id"].startswith("code:")]
     asked = []
     out = await decide(_ai("무응답", asked), report, questions, Masker({}), "", clock=_Late())
-    hurried = {i for i, d in out.items() if d["why"] == OUT_OF_TIME}
+    hurried = {i for i, d in out.items() if d.get("filled") == "time"}
     assert set(out) == {q["id"] for q in questions} and len(hurried) == 8
+    # 흔한 표시(건수가 많음)라 '모름'이면 실제 값으로 두는 질문 — 값을 바꾸지 않으므로 채운 답 그대로 둔다
+    assert all(out[i]["value"] == "unknown" and out[i]["why"] == OUT_OF_TIME for i in hurried)
     assert "code:만족도=9" not in hurried and asked and all("문항" not in x.split("[질문 1]")[1] for x in asked)
 
 

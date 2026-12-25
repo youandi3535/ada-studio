@@ -29,11 +29,81 @@ def ask_table(r: DiagnosisReport, info: dict[str, Any]) -> None:
     if len(tables) < 2:
         return
     options = [
-        (t["name"], f"{t['name']} ({t['rows']:,}행 x {t['cols']:,}열{', 숨긴 시트' if t.get('hidden') else ''})")
+        (
+            t["name"],
+            f"{t.get('label') or t['name']} ({t['rows']:,}행 x {t['cols']:,}열"
+            f"{', 숨긴 시트' if t.get('hidden') else ''})",
+        )
         for t in tables
     ]
     r.ask("sheet", "어느 표를 분석할까요?", question.get("why", ""), options, blocking=bool(question.get("must")),
           default=question.get("default"), phase=TABLE)  # fmt: skip
+
+
+def ask_combine(r: DiagnosisReport, info: dict[str, Any]) -> None:
+    """①-2 함께 올린 다른 파일마다: 이을지(사람이 확인), 이을 수 없으면 왜 분석에 들어가지 않는지 알린다.
+
+    잇기·이어 붙이기는 표의 모양을 바꾸므로 AI 가 혼자 정하지 않는다. 이을 수 없는 파일도 말없이 버리지 않고 알린다.
+    """
+    for o in info.get("combine_offers") or []:
+        part, qid = o["part"], f"combine:{o['part']}"
+        if o["kind"] == "join":
+            why = f"'{o['key']}' 값의 {o['match']:.0%} 가 '{part}' 에서 짝을 찾습니다."
+            why += f" 붙는 열: {names_of(o['columns'][:8])}"
+            why += f"{' 외' if len(o['columns']) > 8 else ''}."
+            if o.get("sample"):
+                why += " 예: " + " / ".join(mask_text(x) for x in o["sample"])
+            if o.get("blank_keys"):
+                why += f" 기준 표에서 '{o['key']}' 이(가) 빈 {o['blank_keys']:,}행은 짝을 찾을 수 없습니다."
+            if o["match"] < 0.9:
+                why += f" 짝이 없는 {1 - o['match']:.0%} 행은 붙는 열이 빈 값이 됩니다."
+            if o.get("serial"):
+                why += (
+                    f" 주의: 두 표 모두 '{o['key']}' 이(가) 1부터 차례로 매긴 번호입니다."
+                    " 행 번호라면 엉뚱한 행끼리 이어집니다"
+                    " — 같은 대상의 번호일 때만 이으세요."
+                )
+            if o.get("undated"):
+                why += (
+                    f" '{part}' 에는 날짜가 없어 언제 적힌 값인지 알 수 없습니다."
+                    " 결과가 나온 뒤에 바뀐 값(예: 지금의 등급)이면"
+                    " 정답이 샙니다 — 이으면 붙는 열마다 예측 시점에 아는 값인지 따로 확인합니다."
+                )
+            options = [
+                ("join", f"잇기 — 열 {len(o['columns'])}개를 붙입니다"),
+                ("skip", "잇지 않기 — 이 표 없이 분석합니다"),
+            ]
+            title = f"'{part}' 표를 '{o['key']}' 열로 이을까요?"
+        elif o["kind"] == "stack":
+            why = o["why"]
+            options = [
+                ("stack", "이어 붙이기 — 행을 아래에 더합니다"),
+                ("skip", "이어 붙이지 않기 — 이 표 없이 분석합니다"),
+            ]
+            title = f"'{part}' 표를 기준 표 아래에 이어 붙일까요?"
+        else:
+            why = o["why"] + " 이 파일 없이 분석합니다. 필요하면 피처 만들기 단계에서 씁니다."
+            options = [
+                ("skip", "알겠습니다 — 이 파일 없이 진행합니다"),
+                ("stop", "멈추기 — 파일을 고쳐 다시 올리겠습니다"),
+            ]
+            title = f"'{part}' 파일은 지금 분석에 들어가지 않습니다"
+        answer = r.ask(
+            qid, title, why, options, blocking=True, group="combine", column=part, phase=TABLE,
+            for_person="표를 잇거나 빼는 일은 분석할 자료 자체를 정하는 일이라 사람이 확인합니다.",
+        )  # fmt: skip
+        if answer == "stop":
+            r.stop(f"'{part}' 파일을 고쳐 다시 올리기로 했습니다.")
+        elif answer == UNKNOWN and o["kind"] in ("join", "stack"):
+            r.find(1, "combine_skipped", "info", f"'{part}' 표는 잇지 않고 분석합니다(답을 모름).")
+    unused = [o["part"] for o in info.get("combine_offers") or [] if not o.get("used")]
+    if unused:
+        r.find(1, "not_combined", "info", f"함께 올렸지만 이번 분석에 들어가지 않은 파일: {names_of(unused)}")
+    skipped = (info.get("combined") or {}).get("not_tables") or []
+    if skipped:
+        r.find(
+            1, "not_tables", "info", f"표로 읽을 수 없어(열이 하나뿐이거나 비어 있음) 쓰지 않은 것: {names_of(skipped)}"
+        )
 
 
 def ask_names(r: DiagnosisReport, df: pd.DataFrame, pii: dict[str, str]) -> dict[str, str]:
@@ -73,14 +143,14 @@ def ask_totals(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any], plan:
     options = [
         ("drop", "합계 행입니다 — 빼고 분석합니다"),
         ("keep", "실제 자료입니다 — 그대로 둡니다"),
-        (UNKNOWN, "모름"),
+        (UNKNOWN, "모름 — 합계 행으로 보고 뺍니다"),
     ]
     total = info.get("total_rows") or []
     if total:
         answer = r.ask(
             "total_rows", "합계로 보이는 행을 뺄까요?",
             f"합계·소계·평균으로 보이는 행이 {len(total)}개 있습니다. 섞여 있으면 같은 값을 두 번 세게 됩니다.",
-            options, blocking=True, default="drop", safe="drop",
+            options, blocking=True, default="drop", safe="drop", changes=("drop", UNKNOWN), backed=True,
         )  # fmt: skip
         plan["drop_totals"] = answer != "keep"
         r.find(
@@ -91,7 +161,7 @@ def ask_totals(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any], plan:
         answer = r.ask(
             "hidden_totals", "이름표 없는 합계 행이 맞나요?",
             f"바로 앞 행들을 더한 값과 똑같은 행이 {len(hidden)}개 있습니다.",
-            options, blocking=True, default="drop", safe="drop",
+            options, blocking=True, default="drop", safe="drop", changes=("drop", UNKNOWN), backed=True,
         )  # fmt: skip
         plan["drop_hidden_totals"] = answer != "keep"
         r.find(2, "hidden_totals", "info", f"앞 행들의 합과 같은 행이 {len(hidden)}개 있습니다.")
@@ -153,7 +223,7 @@ def ask_copies(r: DiagnosisReport, t: WorkingTable) -> np.ndarray:
          ("dedupe", "아니요, 하나만 남기고 분석합니다"),
          (UNKNOWN, "모름")],
         blocking=extra >= MANY_COPIES * n, default=None if extra >= MANY_COPIES * n else "keep",
-        unknown_ok=None if extra >= HOLD_COPIES * n else "그대로 두고 진행합니다.",
+        unknown_ok=None if extra >= HOLD_COPIES * n else "그대로 두고 진행합니다.", changes=("dedupe",),
         for_person="복사된 행이면 분석할 수 없을 만큼 자료가 적어지는 일이라" if n - extra < MIN_ROWS else "",
         assumed="같은 내용의 행은 따로 일어난 일로 보고 그대로 두었습니다.",
     )  # fmt: skip

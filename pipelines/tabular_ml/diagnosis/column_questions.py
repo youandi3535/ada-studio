@@ -82,7 +82,7 @@ def _ask_point(r: DiagnosisReport, c: ColumnFact, dots: str, plan: Plan) -> None
         "1.234 는 1보다 조금 큰 수일 수도, 천이백삼십사일 수도 있습니다(유럽식). 점 뒤가 모두 세 자리입니다."
         + (" 점이 없는 값은 모두 세 자리 이하입니다." if some else ""),
         [("point", "소수점입니다 (1.234 = 일점이삼사)"), ("thousand", "천 단위 표시입니다 (1.234 = 천이백삼십사)")],
-        blocking=True, safe=ASK_PERSON, hard_to_know=True,
+        blocking=True, safe=ASK_PERSON, hard_to_know=True, changes=("thousand",),
     )  # fmt: skip
     if answer == "thousand":
         plan["point_thousands"][name] = dots
@@ -95,11 +95,13 @@ def _ask_number(r: DiagnosisReport, c: ColumnFact, mixed: dict[str, int], plan: 
                ("text", "번호나 분류입니다 — 글자 그대로 둡니다")]  # fmt: skip
     mostly = mixed["number"] >= 0.85 * (mixed["number"] + texts)
     default = "number" if mixed.get("decimals") and mostly else "text"
+    then = dict(options)[default].split(" — ")[-1]
     answer = r.ask(
         f"number:{name}", f"'{name}' 은(는) 숫자 열인가요?",
         f"{mixed['number']:,}건은 숫자, {texts:,}건은 글자가 섞인 값입니다. 글자로 두면 크기를 비교하지 못합니다.",
-        [*options, (UNKNOWN, "모름")], blocking=True, default=default,
+        [*options, (UNKNOWN, f"모름 — {then}")], blocking=True, default=default,
         unknown_ok=dict(options)[default] + ".", group="number", column=shown(name),
+        changes=("number", UNKNOWN) if default == "number" else ("number",), backed=default == "number",
         reason=f"숫자 {mixed['number']:,}건, 글자가 섞인 값 {texts:,}건",
         safe=ASK_PERSON if name == target else None,  # 예측할 열이면 무엇을 맞히는 분석인지가 달라진다
     )  # fmt: skip

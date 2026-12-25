@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -188,16 +189,40 @@ def _ask_code(
 ) -> str | None:
     """표시 하나를 묻는다. missing | real | cap | None(아직 답하지 않음)."""
     label = shown_name(name)
-    why = f"{reason}. {what}인데 값으로 쓰면 평균과 관계가 틀어집니다."
+    why = f"{reason}. {what} 표시라면 값으로 쓸 때 평균과 관계가 틀어지고, 실제 값이라면 지우면 안 됩니다."
     if for_target:
         why += f" 예측할 열이라, {what}이면 그 행은 학습에서 뺍니다."
+    if_unknown = "실제 값으로 보고 그대로 둡니다." if keep_unknown else "빈 값으로 보고 진행합니다."
     answer = r.ask(
         f"code:{name}={shown}", f"'{name}' 의 {shown} 은(는) 실제 값인가요, '{what}' 표시인가요?", why,
-        [*options, (UNKNOWN, "모름")], blocking=True,
-        unknown_ok="실제 값으로 보고 그대로 둡니다." if keep_unknown else "빈 값으로 보고 진행합니다.",
+        [*options, (UNKNOWN, f"모름 — {if_unknown[:-1]}")], blocking=True, unknown_ok=if_unknown,
         group="code", column=f"{label} = {shown}", reason=reason, by_target=for_target,
+        changes=("missing",) if keep_unknown else ("missing", UNKNOWN),
+        backed=looks_like_marker(shown),  # 계산이 짚은 값이 흔한 무응답 표시 모양일 때만 AI 가 정한다
     )  # fmt: skip
     return ("real" if keep_unknown else "missing") if answer == UNKNOWN else answer
+
+
+def looks_like_marker(shown: str) -> bool:
+    """무응답 표시로 흔히 쓰는 모양인가 — 9·99·999·97·98·-1·-9·-99·888, 1900-01-01·9999-12-31·1970-01-01.
+
+    계산이 결측 표시로 본 값이라도 이 모양이 아니면(8·0·250 등) AI 혼자 지우지 않고 사람에게 묻는다.
+    """
+    day = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", shown)
+    if day:
+        year = int(day[1])
+        return year <= 1900 or year >= 2900 or shown == "1970-01-01"
+    try:
+        v = float(shown)
+    except ValueError:
+        return False
+    if v != int(v) or v == 0:
+        return False
+    digits = str(abs(int(v)))
+    if v < 0:
+        return abs(v) <= 9 or len(set(digits)) == 1
+    nines = set(digits) == {"9"} or (len(digits) >= 2 and set(digits[:-1]) == {"9"} and digits[-1] in "78")
+    return nines or (len(digits) >= 3 and len(set(digits)) == 1 and digits[0] in "78")
 
 
 def _ask_dates(r: DiagnosisReport, t: WorkingTable, name: str, aim: str | None) -> None:
@@ -230,7 +255,7 @@ def _ask_dates(r: DiagnosisReport, t: WorkingTable, name: str, aim: str | None) 
             f"진단한 날({t.plan['today']})보다 뒤의 날짜가 {odd['future']:,}건 있습니다.",
             [("real", "맞습니다 — 예정일처럼 앞날을 적는 열입니다"),
              ("missing", "잘못 적은 날짜입니다 — 빈 값으로 둡니다"), (UNKNOWN, "모름")],
-            blocking=True, unknown_ok="날짜를 그대로 두고 진행합니다.",
+            blocking=True, unknown_ok="날짜를 그대로 두고 진행합니다.", changes=("missing",),
         )  # fmt: skip
         if answer == "missing":
             t.plan["odd_dates"]["future"].append(name)
@@ -250,7 +275,7 @@ def _ask_reversed(r: DiagnosisReport, t: WorkingTable, first: str, then: str, co
         [("real", "네, 그럴 수 있습니다 — 그대로 둡니다"),
          ("missing", "아니요, 잘못 적은 것입니다 — 그 행의 두 날짜를 빈 값으로 둡니다"),
          (UNKNOWN, "모름")],
-        blocking=True, unknown_ok="날짜를 그대로 두고 진행합니다.",
+        blocking=True, unknown_ok="날짜를 그대로 두고 진행합니다.", changes=("missing",),
     )  # fmt: skip
     if answer == "missing":
         t.plan["odd_dates"]["reversed"].append([first, then])
@@ -351,10 +376,11 @@ def _ask_one_range(
     else:
         text = f"'{name}' 에 {bad['what']}(으)로 볼 수 없는 값이 {bad['count']:,}건 있습니다."
     r.find(5, "impossible", "caution", text, columns=[name])
-    default, must = "missing" if bad["sure"] else "real", not bad.get("natural") and (not bad["sure"] or name == aim)
     # 멀쩡한 값을 AI 의 짐작만으로 지우지 않는다 — 그대로 두고 화면에 보여, 사람이 바꿀 수 있게 한다
     doubtful = bad["what"] == checks.BY_MEANING and bad["spread"] and bad["share"] > checks.DOUBTFUL
-    must = must and not doubtful
+    must = not bad.get("natural") and not doubtful
+    # 아무도 답하지 않는 질문(must 가 아님)은 값을 바꾸지 않는다. 꼭 정할 질문에서 '모름'이면 확실할 때만 빈 값
+    default = "missing" if must and bad["sure"] else "real"
     why = f"{limit}이 {bad['count']:,}건({bad['share']:.1%}) 있습니다(예: {seen})."
     if far_off:
         why += " 자릿수를 잘못 적은 값이면 빈 값으로 두는 것이 낫습니다."
@@ -367,12 +393,14 @@ def _ask_one_range(
         why += f" {'환불·취소·정산처럼 ' if negative else ''}실제 값일 수도 있습니다."
     if name == aim:
         why += f" 예측할 열이라, 빈 값으로 두면 그 {bad['count']:,}행은 학습에서 뺍니다."
+    then = dict([BLANK, REAL])[default]
     answer = r.ask(
         number, f"'{name}' 에 있을 수 없어 보이는 값이 {more}있습니다. 어떻게 할까요?", why,
-        [BLANK, REAL, (UNKNOWN, "모름")], blocking=must, default=None if must else default,
-        unknown_ok=dict([BLANK, REAL])[default] + ".",
-        assumed=f"'{name}' 의 있을 수 없어 보이는 값: {dict([BLANK, REAL])[default]}.", by_target=name == aim,
+        [BLANK, REAL, (UNKNOWN, f"모름 — {then}")], blocking=must, default=None if must else default,
+        unknown_ok=then + ".",
+        assumed=f"'{name}' 의 있을 수 없어 보이는 값: {then}.", by_target=name == aim,
         group="range", column=shown_name(name), reason=why,
+        changes=("missing", UNKNOWN) if default == "missing" else ("missing",), backed=bool(bad["sure"]),
     )  # fmt: skip
     return (default if answer == UNKNOWN else answer) == "missing"
 
@@ -432,7 +460,7 @@ def _ask_unit(
         f"값이 {unit['cut']:,.4g} 을(를) 사이에 두고 {unit['small']:,}건과 {unit['large']:,}건으로 갈라지고, 두 무리가 "
         f"{unit['how']} 차이로 겹칩니다.",
         [*options, (UNKNOWN, "모름")], blocking=likely, unknown_ok="값을 그대로 두고 진행합니다.",
-        default=None if likely else "real", by_target=name == aim,
+        default=None if likely else "real", by_target=name == aim, changes=("convert",),
         assumed=f"'{name}' 의 두 무리는 단위가 아니라 원래 다른 종류로 보았습니다.",
     )  # fmt: skip
     if answer == "exclude":
@@ -476,7 +504,7 @@ def _ask_agent_values(
         f"agent:{name}", f"'{name}' 에 이상해 보이는 값이 있습니다. 어떻게 할까요?",
         f"AI 가 본 값: {shown}. 이유: {q.get('why') or ''}",
         [*options, (UNKNOWN, "모름 — 그 값만 빈 값으로 둡니다")], blocking=True, unknown_ok="그 값만 빈 값으로 둡니다.",
-        by_target=name == aim,
+        by_target=name == aim, changes=("missing", UNKNOWN),  # AI 가 짚은 값 — 계산이 받치지 않는다
     )  # fmt: skip
     if answer in ("missing", UNKNOWN):
         _blank(t, name, values)

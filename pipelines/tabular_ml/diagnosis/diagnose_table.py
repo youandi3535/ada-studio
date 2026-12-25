@@ -58,6 +58,7 @@ from pipelines.tabular_ml.diagnosis.reading_notes import note_reading
 from pipelines.tabular_ml.diagnosis.reading_questions import ask_blank_words, ask_reading
 from pipelines.tabular_ml.diagnosis.row_unit_questions import ask_row_unit
 from pipelines.tabular_ml.diagnosis.table_questions import (
+    ask_combine,
     ask_context,
     ask_copies,
     ask_fill_down,
@@ -75,6 +76,7 @@ from pipelines.tabular_ml.diagnosis.target_questions import (
 )
 from pipelines.tabular_ml.diagnosis.value_questions import ask_number_dates, ask_values
 from pipelines.tabular_ml.diagnosis.working_table import WorkingTable
+from tools.table_combine import base_of, label_of
 
 MANY_OPTIONS = 8  # 거절하기 전에, 질문마다 바꿔 볼 답의 수
 MAX_RETRIES = 20  # 거절하기 전에 다시 진단해 보는 횟수의 상한 — 큰 표에서 오래 걸리지 않게
@@ -168,6 +170,7 @@ def _diagnose(
     ask_table(r, info)
     if r.holds:  # 어느 표인지 정해지기 전에는 나머지를 봐도 소용이 없다
         return _waiting_for_table(r, df, info)
+    ask_combine(r, info)  # 함께 올린 다른 파일 — 기준 표를 진단하는 동안 이을지 묻는다
     if unclear or ABOUT_DATA in r.answers:
         ask_about_data(r, [] if isinstance(unclear, bool) else list(unclear))
     puzzles = [q["column"] for q in extra_questions if q.get("doubt") == "meaning"]
@@ -229,6 +232,7 @@ def _diagnose(
         inputs, result = check_chosen_target(
             r, t.work, t.columns, chosen, kind, inputs, plan, memo, late,
             ask_when=ask_when, guesses=guesses, computed=computed, former=plan["former_targets"],
+            undated=info.get("undated_columns"),
         )  # fmt: skip
     facts = {} if what_if else collect_facts(t.work, t.columns, plan, pii, computed)
     if not what_if and (pair := find_follow_up(t.work, t.columns)):
@@ -264,6 +268,7 @@ def _diagnose(
     _hide_personal_values(t, pii)
     level = _level(r)
     beyond = r.beyond and level == "hold"
+    plan["value_calls"] = value_calls(r)
     return {
         "verdict": {"level": level, "label": BEYOND_LABEL if beyond else VERDICT_LABEL[level],
                     "reasons": r.rejects or r.holds},
@@ -282,6 +287,27 @@ def _diagnose(
         "facts": facts,
         "plan": plan,
     }  # fmt: skip
+
+
+_BY_RULE = ("infinite", "unread_date", "mixed_values")  # 형식상 있을 수 없어 묻지 않고 빈 값으로 둔 것
+
+
+def value_calls(r: DiagnosisReport) -> list[dict[str, Any]]:
+    """전처리가 값·행을 바꾸게 될 판정과 누가 정했는지(person | ai | default | rule).
+
+    1단계는 원본을 고치지 않고 기록만 한다.
+    """
+    out = []
+    for q in r.questions:
+        if not q.get("changes"):
+            continue
+        answer = q["answer"] if q["answer"] is not None else (None if q["blocking"] else q["default"])
+        if answer in q["changes"]:
+            out.append({"id": q["id"], "answer": answer, "by": q["by"] or "default"})
+    for f in r.findings:
+        if f.get("code") in _BY_RULE:
+            out.append({"id": f["code"], "answer": "missing", "by": "rule", "columns": f.get("columns") or []})
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -476,12 +502,13 @@ def _basics(answers: dict[str, Any]) -> dict[str, Any]:
 
 def _offer_other_table(r: DiagnosisReport, info: dict[str, Any]) -> None:
     """고른 표는 분석할 수 없어도 파일에 다른 표가 있으면, 거절하지 않고 다시 고르게 한다."""
-    others = [t for t in info.get("tables") or [] if t["name"] != info.get("sheet") and t["rows"] >= MIN_ROWS]
+    base = base_of(info.get("sheet"))
+    others = [t for t in info.get("tables") or [] if t["name"] != base and t["rows"] >= MIN_ROWS]
     question = next((q for q in r.questions if q["id"] == "sheet"), None)
     if not r.rejects or not others or question is None:
         return
-    reason = f"'{info.get('sheet')}' 표로는 분석할 수 없습니다: {r.rejects[0]}"
-    default = question["default"] if question["default"] != info.get("sheet") else None
+    reason = f"'{label_of(info.get('sheet'))}' 표로는 분석할 수 없습니다: {r.rejects[0]}"
+    default = question["default"] if question["default"] != base else None
     question.update(answer=None, blocking=True, default=default, why=f"{reason} 다른 표를 골라 주세요.")
     r.questions[:] = [question]
     r.holds[:] = [reason]

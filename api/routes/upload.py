@@ -16,6 +16,7 @@ from ada.db.models import Upload
 from ada.db.session import get_db
 from api.schemas.upload import ProfileResponse, UploadResponse
 from tools import table_size
+from tools.file_bundle import BundleError, make_bundle
 from tools.file_store import get_store
 
 router = APIRouter()
@@ -46,15 +47,32 @@ def _check_magic(content: bytes, ext: str) -> bool:
 
 @router.post("", response_model=UploadResponse)
 async def upload_file(
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
     db: AsyncSession = Depends(get_db),
+    files: list[UploadFile] | None = File(None),
 ) -> UploadResponse:
+    # 함수를 직접 부르면 기본값(File(None))이 그대로 들어온다 — 실제로 받은 파일만 본다
+    file = file if isinstance(file, UploadFile) else None
+    many = [f for f in (files if isinstance(files, list) else []) if isinstance(f, UploadFile)]
+    if file is not None:
+        many = [file, *many] if many else []
+    max_bytes = settings.max_upload_size_mb * 1024 * 1024
+    if len(many) >= 2:  # 여러 파일 — 합계 기준으로 보고, 묶음 파일 하나로 저장한다(1단계 맨 앞에서 합친다)
+        try:
+            content, manifest = make_bundle([(f.filename or "", await f.read()) for f in many], max_bytes)
+        except BundleError as e:
+            raise HTTPException(413 if "범위" in str(e) else 422, detail=str(e)) from e
+        names = [x["name"] for x in manifest["files"]]
+        label = f"파일 {len(names)}개 — " + ", ".join(names)
+        return await _store(content, ".zip", label, "application/zip", db, filename=f"bundle-{len(names)}files.zip")
+    file = file or (many[0] if many else None)
+    if file is None:
+        raise HTTPException(422, detail="올린 파일이 없습니다.")
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(422, detail=f"지원하지 않는 확장자: {ext}")
 
     content = await file.read()
-    max_bytes = settings.max_upload_size_mb * 1024 * 1024
     if len(content) > max_bytes:
         actual_mb = len(content) / (1024 * 1024)
         raise HTTPException(
@@ -76,6 +94,13 @@ async def upload_file(
     except table_size.TableTooBigError as e:
         raise HTTPException(413, detail=str(e)) from e
 
+    return await _store(content, ext, file.filename or "", file.content_type, db)
+
+
+async def _store(
+    content: bytes, ext: str, shown: str, mime: str | None, db: AsyncSession, *, filename: str | None = None
+) -> UploadResponse:
+    """받은 내용을 저장하고 기록한다. 같은 내용(sha256)은 앞의 기록을 돌려준다."""
     sha = hashlib.sha256(content).hexdigest()
 
     # 중복 — sha256 기준
@@ -93,12 +118,12 @@ async def upload_file(
 
     file_id = str(uuid.uuid4())
     # 파일 이름에서 폴더 부분을 잘라 낸다 — "../" 경로 조작 차단(저장소도 루트 밖 키를 거부).
-    safe_name = Path((file.filename or "").replace("\\", "/")).name or f"upload{ext}"
+    safe_name = filename or Path(shown.replace("\\", "/")).name or f"upload{ext}"
     if len(safe_name.encode("utf-8")) > 150:  # 파일 시스템 이름 길이 한도(255바이트) 여유
         safe_name = f"upload-{file_id[:8]}{ext}"
     object_name = f"uploads/{file_id}/{safe_name}"
     store = get_store()
-    minio_path = store.upload_bytes(content, object_name, content_type=file.content_type or "application/octet-stream")
+    minio_path = store.upload_bytes(content, object_name, content_type=mime or "application/octet-stream")
 
     row = Upload(
         file_id=file_id,
@@ -106,7 +131,7 @@ async def upload_file(
         sha256=sha,
         size_bytes=len(content),
         minio_path=minio_path,
-        original_mime=file.content_type,
+        original_mime=mime,
         status="uploaded",
     )
     db.add(row)

@@ -7,9 +7,8 @@ from typing import Any
 
 from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import OTHER_ANALYSIS
-from pipelines.tabular_ml.diagnosis.data_description import said_wrong
+from pipelines.tabular_ml.diagnosis.data_description import GUESSED, domain_confirmed, said_wrong
 
-GUESSED = " (추측)"
 NO_END = 1e300  # 범위의 끝이 없다는 뜻. 무한대는 JSON 으로 저장할 수 없다
 
 
@@ -173,7 +172,10 @@ def trusted_report(report: dict[str, Any]) -> dict[str, Any]:
     said = (report.get("agent") or {}).get("report") or {}
     if said_wrong(report):
         said = {**said, "domain": "", "summary": "", "row_meaning": ""}
-    return {**said, "column_meanings": _with_doubt(said.get("column_meanings") or {}, report)}
+    return {
+        **said, "column_meanings": _with_doubt(said.get("column_meanings") or {}, report),
+        "domain_confirmed": domain_confirmed(report),  # 아니면 뒤 단계는 분야·요약을 사실 문장에 쓰지 않는다
+    }  # fmt: skip
 
 
 def _with_doubt(meanings: dict[str, str], report: dict[str, Any]) -> dict[str, str]:

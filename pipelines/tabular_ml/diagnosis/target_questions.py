@@ -128,6 +128,7 @@ def check_chosen_target(
     guesses: dict[str, str] | None = None,
     computed: list[dict[str, Any]] | None = None,
     former: list[str] | None = None,
+    undated: dict[str, str] | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     """⑦ 타깃 점검과 누수 질문. (답을 반영한 입력 열, 결과).
 
@@ -149,12 +150,16 @@ def check_chosen_target(
     # 이름의 해가 맞힐 값과 같은 열(인구_2010 · 범죄_2010)은 따로따로 묻지 않고, 아래 한 질문에 의심 열로 묶는다
     together = [c for c, when in periods.items() if when == "same" and not relative and c in inputs and c not in asked]
     hints.update({c: f"이름에 적힌 때가 맞힐 값 '{target}' 과(와) 같습니다." for c in together if c not in hints})
+    joined = [c for c in (undated or {}) if c in inputs and c not in asked]
+    hints.update(
+        {c: f"날짜가 없는 '{(undated or {})[c]}' 표에서 붙인 열이라 언제 적힌 값인지 알 수 없습니다." for c in joined}
+    )
     out.pop("rare_all", None)
     out["doubts"] = {c: hints[c] for c in inputs if c in hints}
     out["periods"], out["firm"] = periods, sorted(by_fact)
     if inputs:
         rest = [c for c in inputs if c not in asked]  # 따로 물은 열은 또 묻지 않는다
-        must = ask_when or bool(together)
+        must = ask_when or bool(together) or bool(joined)
         _ask_when_known(r, rest, out, hints, guesses or {}, must=must, more=len(rest) < len(inputs))
     plan["exclude"] = [*plan["exclude"], *sorted(drop)]
     if drop:

@@ -499,7 +499,7 @@ let cur=0, frontier=0, maxReached=0, paused=false, follow=true, busy=false, poll
 let navUnlocked=false;
 let diagAnswers={}, diagOpen={}, _diagSentRound=0;  // 1단계 — 고른 답, 펼친 칸, 답을 보낸 진단의 회차
 let _suppressG1Advance=false; // 사용자가 뒤로가기로 G1 으로 이동했을 때 자동 G1→G2 전환 억제
-let jobId=null, fileId=null, selectedFile=null, status={}, errMsg='';
+let jobId=null, fileId=null, selectedFile=null, selectedFiles=[], status={}, errMsg='';
 let filePreview=null;                  // {cols, columns} — 고른 파일의 열 이름 미리보기
 let gateData={}, selId=null, selGate=null, customText='', analyzeStart=null, animatedGate=null;
 // G2 Sub-1 (주제 선정 팝업) 상태 변수
@@ -726,7 +726,7 @@ function resetAll(){
   jobId=null; fileId=null; cur=0; frontier=0; maxReached=0;
   paused=false; navUnlocked=false; follow=true; busy=false; polling=false;
   if(pollTimer){ clearTimeout(pollTimer); pollTimer=null; }
-  status={}; gateData={}; selId=null; selectedFile=null;
+  status={}; gateData={}; selId=null; selectedFile=null; selectedFiles=[];
   errMsg=''; analyzeStart=null; animatedGate=null;
   gateCache={}; lastSubmittedGate=null; selGate=null; g5Checked={}; _g5ContinueChosen=false;
   diagAnswers={}; diagOpen={}; _diagSentRound=0; askKey=null; askOpen=false; _suppressG1Advance=false;
@@ -1446,7 +1446,8 @@ async function doUpload(){
   if(!selectedFile){ errMsg='먼저 파일을 선택하세요.'; render(); return; }
   errMsg=''; busy=true; startBusyTimer(); render();
   try{
-    const fd=new FormData(); fd.append('file', selectedFile);
+    // 여러 파일은 함께 보낸다 — 서버가 합계로 크기를 보고 묶음 하나로 저장한다(1단계 맨 앞에서 합친다)
+    const fd=new FormData(); if(selectedFiles.length>1){ selectedFiles.forEach(function(f){ fd.append('files', f); }); } else { fd.append('file', selectedFile); }
     const up=await api('/upload',{method:'POST',body:fd});
     fileId=up.file_id;
     const stt=await api('/pipeline/start',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -2814,7 +2815,8 @@ function content(i){
     if(_dg) return diagnosisScreen(_dg);
     if(jobId && !_suppressG1Advance) return '<div class="lv" id="live"></div>';   // updateLive() 가 장면을 그린다
     const has=!!selectedFile;
-    const t=has?('선택됨: '+esc(selectedFile.name)):'파일을 끌어다 놓거나 선택';
+    const _many=selectedFiles.length>1, _mb=selectedFiles.reduce(function(a,f){return a+f.size;},0)/1048576;
+    const t=has?('선택됨: '+esc(selectedFile.name)+(_many?(' 외 '+(selectedFiles.length-1)+'개 (합계 '+_mb.toFixed(1)+' MB)'):'')):'파일을 끌어다 놓거나 선택 (여러 개 가능)';
     let preview='';
     if(has && filePreview){
       preview='<div style="background:#f0fdf4;border-left:4px solid #10b981;padding:14px 18px;margin:10px 0;border-radius:6px;font-size:23px;overflow-wrap:anywhere">📊 열 <b>'+filePreview.cols+'개</b>'
@@ -2824,7 +2826,7 @@ function content(i){
       +'<div class="dz'+(has?' has':'')+'" id="dz"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 8.5a3.5 3.5 0 0 1 .5 6.96"/><path d="M12 19v-7"/><path d="m9 14 3-3 3 3"/></svg>'
       +'<div style="flex:1"><div class="t" id="dzt">'+t+'</div><div class="s">CSV · TSV · XLSX · XLS · JSON · PARQUET · ZIP</div></div>'
       +'<button class="browse" id="browseBtn">찾아보기</button></div>'
-      +'<input type="file" id="fileInput" style="display:none" accept=".csv,.tsv,.txt,.xlsx,.xls,.json,.parquet,.zip">'
+      +'<input type="file" id="fileInput" multiple style="display:none" accept=".csv,.tsv,.txt,.xlsx,.xls,.json,.parquet,.zip">'
       +preview;
   }
   if(i>=1 && i<=5) return diagNotice()+contentGate();
@@ -2949,8 +2951,8 @@ function render(){
     if(br&&fi) br.onclick=function(e){ e.stopPropagation(); fi.click(); };
     if(dz&&fi) dz.onclick=function(){ fi.click(); };
     // 고르는 즉시 열 이름을 미리 보인다
-    if(fi) fi.onchange=function(){ if(fi.files[0]){ selectedFile=fi.files[0]; render(); showPreview(fi.files[0]); } };
-    if(dz){ dz.ondragover=function(e){ e.preventDefault(); }; dz.ondrop=function(e){ e.preventDefault(); if(e.dataTransfer.files[0]){ selectedFile=e.dataTransfer.files[0]; render(); showPreview(e.dataTransfer.files[0]); } }; }
+    if(fi) fi.onchange=function(){ if(fi.files[0]){ selectedFiles=Array.from(fi.files); selectedFile=fi.files[0]; render(); showPreview(fi.files[0]); } };
+    if(dz){ dz.ondragover=function(e){ e.preventDefault(); }; dz.ondrop=function(e){ e.preventDefault(); if(e.dataTransfer.files[0]){ selectedFiles=Array.from(e.dataTransfer.files); selectedFile=e.dataTransfer.files[0]; render(); showPreview(e.dataTransfer.files[0]); } }; }
   }
   if(cur>=1 && cur<=5){
     // 산출물 재진행 버그 핵심 수정.

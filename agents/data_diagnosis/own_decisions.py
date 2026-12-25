@@ -256,8 +256,11 @@ async def decide(
             batch = group[i : i + TOGETHER]
             if clock.past(WRAP_UP):
                 must = [q for q in batch if _must_ask(q, report)]
-                out.update({q["id"]: {"value": q["safe"], "why": OUT_OF_TIME} for q in batch if q not in must})
+                out.update({q["id"]: _filled(q["safe"], OUT_OF_TIME, "time") for q in batch if q not in must})
                 batch = must
+            if clock.stopped():  # 벽시계로 시간을 다 썼다 — 꼭 물을 것도 더는 AI 에게 묻지 않고 사람에게
+                out.update({q["id"]: _filled(None, OUT_OF_TIME, "time") for q in batch})
+                batch = []
             if batch:
                 said = await _choose(ask, report, family, batch, masker, asked, clock)
                 out.update(_doubt_known(said, batch, report) if family == "leak" else said)
@@ -269,6 +272,7 @@ async def decide(
 AGENT_DROP = (
     "AI 의 판단만으로는 이 열을 뺄 근거가 계산에 없습니다. 쓸 열을 잘못 빼지 않도록 사람이 정합니다. AI 쪽 기록: {}"
 )
+CHANGES_VALUES = "표의 값을 바꾸는 답인데 {}이라, AI 혼자 바꾸지 않고 사람이 정합니다. AI 쪽 기록: {}"
 NAME_EARLIER = (
     "이름에 적힌 때로는 '{}' 보다 먼저 아는 값일 수 있는데 AI 는 나중 값이라고 보았습니다. 사람이 정합니다. "
     "AI 가 본 이유: {}"
@@ -277,6 +281,9 @@ NAME_EARLIER = (
 
 def _guard(out: Decisions, questions: list[dict[str, Any]], report: dict[str, Any]) -> Decisions:
     """AI 가 열을 빼는 결정은 계산 사실이 받치거나, 사실과 어긋나지 않을 때만 따른다. 아니면 사람에게 넘긴다.
+
+    - 표의 값·행을 바꾸는 답(질문의 changes)은 AI 가 직접 골랐고 계산이 확실히 받칠 때만(backed) 따른다. 채운 답
+      (시간·엇갈림·가릴 수 없음·질문이 많음)이거나, 받침이 없거나, 예측할 열의 값이면 사람이 정한다.
 
     - 조사하다 짚은 열(agent:열)을 AI 가 빼자고 하거나 모른다고 하면(시간이 모자라 안전한 답으로 둔 것도) 빼는
       근거가 계산에 없다 — 사람이 정한다.
@@ -290,7 +297,11 @@ def _guard(out: Decisions, questions: list[dict[str, Any]], report: dict[str, An
         if not d or d.get("value") is None:
             continue
         family, _, column = key.partition(":")
-        if family == "agent" and key in asked and d["value"] in ("exclude", UNKNOWN):
+        q = asked.get(key) or {}
+        if d["value"] in (q.get("changes") or ()) and (d.get("filled") or not q.get("backed") or q.get("by_target")):
+            how = "AI 가 직접 고르지 못해 채운 답" if d.get("filled") else "계산이 확실히 받치지 않는 AI 의 판단"
+            out[key] = {**d, "value": None, "why": CHANGES_VALUES.format(how, d.get("why") or "")}
+        elif family == "agent" and key in asked and d["value"] in ("exclude", UNKNOWN):
             out[key] = {**d, "value": None, "why": AGENT_DROP.format(d.get("why") or "")}
         elif family == "leak" and d["value"] == "later" and periods.get(column) in ("before", "unsure"):
             out[key] = {**d, "value": None, "why": NAME_EARLIER.format(target, d.get("why") or "")}
@@ -353,7 +364,7 @@ def _like_the_others(q: dict[str, Any], asked: list[dict[str, Any]], out: Decisi
     same = [out[a["id"]]["value"] for a in asked if mark is not None and a["id"].endswith(f"={mark}")]
     if len(same) >= 3 and len(set(same)) == 1 and same[0] in {o["value"] for o in q["options"]}:
         return {"value": same[0], "why": f"같은 '{mark}' 을(를) 다른 열 {len(same)}개에서 모두 같게 보아 따랐습니다."}
-    return {"value": q["safe"], "why": _TOO_MANY}
+    return _filled(q["safe"], _TOO_MANY, "too_many")
 
 
 async def _choose(
@@ -387,10 +398,10 @@ async def _choose(
     out = {q["id"]: _settle(a, b) for q, a, b in zip(questions, *rounds, strict=True)}
     for q in questions:
         if out[q["id"]] and out[q["id"]]["value"] == _UNKNOWABLE:
-            out[q["id"]]["value"] = q["safe"]
+            out[q["id"]] = _filled(q["safe"], out[q["id"]]["why"], "unknowable")
     torn = [(q, a, b) for q, a, b in zip(questions, *rounds, strict=True) if out[q["id"]] is None]
     if torn and clock.past(ONE_LOOK):
-        return {**out, **{q["id"]: {"value": q["safe"], "why": OUT_OF_TIME} for q, _, _ in torn}}
+        return {**out, **{q["id"]: _filled(q["safe"], OUT_OF_TIME, "time") for q, _, _ in torn}}
     return {**out, **await _break_ties(ask, table, how, torn)} if torn else out
 
 
@@ -410,8 +421,8 @@ async def _break_ties(ask: AskModel, table: str, how: str, torn: list[tuple[dict
     out: Decisions = {}
     for n, ((q, first, second), values) in enumerate(zip(torn, keys, strict=True), 1):
         value, why = _picked(_answer_to(answer, n), values)
-        out[q["id"]] = {"value": value, "why": why} if value is not None else {
-            "value": q["safe"], "why": _both(first, second)}  # fmt: skip
+        out[q["id"]] = {"value": value, "why": why} if value is not None else _filled(
+            q["safe"], _both(first, second), "tie")  # fmt: skip
     return out
 
 
@@ -437,6 +448,11 @@ def _settle(first: tuple[Any, str], second: tuple[Any, str]) -> dict[str, Any] |
     """두 답이 같으면 그것으로 정한다. 엇갈리면 None."""
     same = first[0] is not None and first[0] == second[0]
     return {"value": first[0], "why": first[1] or second[1]} if same else None
+
+
+def _filled(value: Any, why: str, how: str) -> dict[str, Any]:
+    """AI 가 직접 고르지 못해 채운 답. how: time | too_many | unknowable | tie — 값을 바꾸는 답이면 사람에게 넘긴다."""
+    return {"value": value, "why": why, "filled": how}
 
 
 def _both(first: tuple[Any, str], second: tuple[Any, str]) -> str:
