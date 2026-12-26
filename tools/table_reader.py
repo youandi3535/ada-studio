@@ -98,7 +98,11 @@ _EXCEL_ROW_LIMITS = (1_048_576, 65_536)
 
 
 class TableReadError(ValueError):
-    """표로 읽을 수 없는 파일. 메시지는 사용자에게 그대로 보여 준다."""
+    """표로 읽을 수 없는 파일. 메시지는 사용자에게 그대로 보여 준다. file: 여러 파일 가운데 문제인 파일."""
+
+    def __init__(self, message: str = "", file: str | None = None) -> None:
+        super().__init__(message)
+        self.file = file
 
 
 # ---------------------------------------------------------------------------
@@ -949,7 +953,7 @@ def _bundle_parts(zf: zipfile.ZipFile, manifest: dict[str, Any]) -> list[Part]:
         try:
             inner = _find_parts(bodies.pop(n), n.rsplit(".", 1)[-1])
         except TableReadError as e:
-            raise TableReadError(f"'{n}' 을(를) 읽을 수 없습니다: {e}") from e
+            raise TableReadError(f"'{n}' 을(를) 읽을 수 없습니다: {e}", file=n) from e
         for p in inner:
             p.info["member"] = n
             if len(inner) == 1:

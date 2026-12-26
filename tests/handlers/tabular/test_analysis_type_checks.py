@@ -54,11 +54,12 @@ def test_records_in_time_order_are_asked_once(how):
     else:
         df["월"] = [{"2024-03": f"2024-{m:02d}", "202403": f"2024{m:02d}", "3월": f"{m}월"}[how] for m in df["월"]]
     r = _run(df, "매출")
-    assert _blocking(r) == ["row_time"] and r["plan"]["group_column"] == "매장"
-    assert _blocking(_run(df, "매출", {"row_time": "same_time"})) == []
+    # 매장마다 이어진 기록 — 처음 보는 매장을 맞히는지도 묻는다(말없이 '이미 아는 매장'으로 두지 않는다)
+    assert _blocking(r) == ["row_time", "entity:매장"] and r["plan"]["group_column"] == "매장"
+    assert _blocking(_run(df, "매출", {"row_time": "same_time", "entity:매장": "same"})) == []
     r = _run(df, "매출", {"row_time": "future"})
     assert r["stopped_by_answer"] and r["verdict"]["level"] == "hold"
-    assert _run(df, "매출", {"row_time": "unknown"})["verdict"]["level"] != "hold"
+    assert _run(df, "매출", {"row_time": "unknown", "entity:매장": "same"})["verdict"]["level"] != "hold"
 
 
 def test_orders_with_dates_are_not_time_series():
@@ -200,8 +201,9 @@ def test_questions_come_one_stage_at_a_time():
     df = _stores().assign(비고="")
     df["등급"] = np.where(df["매출"] > 250, "Y", "")
     r = _run(df.assign(월=[f"2024-{m:02d}" for m in df["월"]]), "등급")
-    assert _first(r) == ["row_time"]
-    r = _run(df.assign(월=[f"2024-{m:02d}" for m in df["월"]]), "등급", {"row_time": "same_time"})
+    assert _first(r) == ["row_time", "entity:매장"]  # 같은 단계(S9 행 단위)의 질문
+    monthly = df.assign(월=[f"2024-{m:02d}" for m in df["월"]])
+    r = _run(monthly, "등급", {"row_time": "same_time", "entity:매장": "same"})
     assert _first(r) == ["target_blank"]
     assert _first(r, target_set=False) == ["target"]  # 예측할 열부터 정한다. 정답의 뜻은 그다음이다
 

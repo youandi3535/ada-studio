@@ -11,6 +11,7 @@ import pytest
 
 from ada.security.pii_masking import Masker
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
+from agents.data_diagnosis.time_plan import Clock
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.column_rename import ascii_name, build_rename, original, renamed
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
@@ -90,7 +91,7 @@ def test_the_agent_asks_ai_only_for_non_english_names_and_survives_a_failure():
         "columns": [{"name": "Visit Date"}, {"name": "외래환자수"}],
         "plan": {"meanings": {"외래환자수": "외래 환자 수"}},
     }
-    me = SimpleNamespace(_ask_model=ask, logger=SimpleNamespace(warning=lambda *a, **k: None))
+    me = SimpleNamespace(_ask_model=ask, logger=SimpleNamespace(warning=lambda *a, **k: None), _clock=Clock())
     out = asyncio.run(DataDiagnosisAgent._english_names(me, report))
     assert out == {"Visit Date": "visit_date", "외래환자수": "outpatient_count"}
     assert len(asked) == 1 and "외래환자수: 외래 환자 수" in asked[0] and "Visit Date" not in asked[0]

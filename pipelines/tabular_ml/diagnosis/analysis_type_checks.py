@@ -15,6 +15,7 @@ from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, ID_NAME, i
 from pipelines.tabular_ml.diagnosis.column_names import named_like, said
 from pipelines.tabular_ml.diagnosis.diagnosis_report import PURPOSE, TARGET, UNKNOWN, DiagnosisReport, names_of
 from pipelines.tabular_ml.diagnosis.time_checks import is_time_column
+from tools.person_notes import INTENTS
 
 # 이름 → 적힌 목적에서 찾는 낱말
 OTHER_ANALYSIS = {
@@ -86,6 +87,26 @@ def ask_purpose(r: DiagnosisReport, purpose: str, analysis: str, target_by_perso
     if answer == "other":
         r.stop(f"{label} 분석은 아직 할 수 없습니다. 맞힐 값이 든 열을 정해 예측으로 바꾸면 분석할 수 있습니다.",
                beyond=True)  # fmt: skip
+
+
+_INTENT_ASK = {  # 열쇠: (질문, 왜 묻나, 듣지 못했을 때 둔 가정)
+    "when": ("언제 예측하나요?", "예측하는 때에 이미 아는 열만 쓸 수 있습니다. 결과 뒤에 적는 값을 가리는 기준입니다.",
+             "언제 예측하는지 듣지 못해, 결과가 생기기 전에 미리 예측한다고 보고 결과 뒤 값을 가렸습니다."),
+    "horizon": ("얼마나 앞을 예측하나요?", "앞날을 맞힐수록 그 사이에 생기는 값은 쓸 수 없습니다.",
+                "얼마나 앞을 예측하는지 듣지 못했습니다. 기간은 2단계에서 자료의 날짜로 다시 봅니다."),
+    "success": ("어떤 결과면 성공인가요?", "놓치지 않기와 헛짚지 않기 가운데 무엇이 중요한지에 따라 평가 기준이 "
+                "달라집니다.",
+                "성공 기준을 듣지 못해, 전체를 고르게 맞히는 것을 기준으로 봅니다."),
+}  # fmt: skip
+
+
+def ask_intent(r: DiagnosisReport) -> None:
+    """S7 사용자 의도 — 예측하는 때·기간·성공 기준. 고정 보기라 AI 가 대신 정하지 않고, 듣지 못하면 가정을 적는다."""
+    for key, (title, why, assumed) in _INTENT_ASK.items():
+        r.ask(
+            f"intent_{key}", title, why, list(INTENTS[key][1].items()), blocking=False, default=None,
+            assumed=assumed, group="intent", phase=PURPOSE,
+        )  # fmt: skip
 
 
 # ---------------------------------------------------------------------------

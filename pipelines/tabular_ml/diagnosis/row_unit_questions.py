@@ -33,6 +33,11 @@ def ask_row_unit(
             if e["column"] not in timed and not (timed and (work.groupby(timed)[e["column"]].nunique() <= 1).all())
             or target and fixed_per(work, e["column"], target)
         ]  # fmt: skip
+    if timed and timed[0] not in {e["column"] for e in entities}:
+        # 시간 기록의 대상도 처음 보는 대상을 예측하는지는 따로 정한다 — 말없이 '이미 아는 대상'으로 두면
+        # 대상 번호가 입력에 남는다(설비 번호). 대상인 것은 확실하므로 '소속'·'보통 값'은 고르지 않게 된다
+        entities.append({"column": timed[0], "count": int(work[timed[0]].nunique()), "fixed": [], "named": True,
+                         "sure": True, "firm": True, "must": True, "looks_only": False})  # fmt: skip
     guessed = {e["column"] for e in entities if e["looks_only"]}
     if timed is None and guessed & set(row_checks.find_grid(work, columns, target) or ()):
         entities = [e for e in entities if not e["looks_only"]]  # 집계표의 항목이라 되풀이된다 — 집계표인지 묻는다
@@ -51,6 +56,7 @@ def ask_row_unit(
 
 _BIRTH = re.compile(r"(?i)생년|생일|출생|birth|dob")
 _FEW_CASES = "정답이 대상마다 하나뿐이라 실제 사례가 모자랄 수 있는 일이라"
+_STOPS = "반복 대상이라고 답하면 대상 수가 모자라 분석을 멈추게 되는 일이라"
 _SEASONS = 18 * 30  # 이보다 짧은 기간의 변화는 계절과 구별할 수 없다(일)
 
 
@@ -153,13 +159,16 @@ def _ask_entity(
             ("group", "소속이나 분류입니다 (지점·지역·제품군 등)"),
             ("new", "기록이 반복되는 대상이고, 처음 보는 대상을 예측합니다"),
             ("same", "기록이 반복되는 대상이고, 이미 아는 대상의 다른 기록을 예측합니다"),
+            ("none", "대상도 소속도 아닌 보통 값입니다 (금액·측정값처럼 우연히 같은 값)"),
             (UNKNOWN, "모름"),
         ],
         blocking=must, default=None if must else "group",
         unknown_ok=None if entity["firm"] else "소속이나 분류로 보고 진행합니다.",
-        safe="new" if entity["firm"] else None,  # 대상마다 나눠 평가하면 적어도 점수가 부풀지는 않는다
+        # 대상마다 나눠 평가하면 적어도 점수가 부풀지는 않는다. 단 그 답이 분석을 멈추게 하면 안전한 답이 아니다
+        safe="new" if entity["firm"] and not few else None,
         hard_to_know=entity["firm"] and few,  # 답에 자격이 달렸다
-        for_person=_FEW_CASES if entity["named"] and tied and few else "",
+        # 고르는 답에 따라 분석을 멈추게 된다 — 반복 대상인지는 AI 혼자 닫지 않는다
+        for_person=_FEW_CASES if entity["named"] and tied and few else _STOPS if few and must else "",
         assumed=f"'{name}' 은(는) 소속이나 분류로 보았습니다.",
         group="entity", column=shown(name), reason=f"{count:,}가지 값이 {len(work):,}행에 반복됩니다.",
     )  # fmt: skip
@@ -177,7 +186,8 @@ def _ask_entity(
         r.find(
             2, "entity_once", "info",
             f"'{name}' 값의 절반 넘게가 한 번만 나와, 이미 아는 대상의 다른 기록을 예측할 수 없습니다. "
-            "처음 보는 대상을 예측하는 것으로 보고 번호를 입력에서 빼고, 대상마다 나눠 평가합니다.", columns=[name],
+            "처음 보는 대상을 예측하는 것으로 보고 번호를 입력에서 뺍니다. 학습·평가를 나눌 때 같은 대상이 양쪽에 "
+            "섞이지 않게 하라고 다음 단계에 넘깁니다.", columns=[name],
         )  # fmt: skip
     elif answer == "same" and _mostly_once(work, name):
         r.find(
@@ -189,7 +199,9 @@ def _ask_entity(
         plan["group_column"], plan["group_purpose"] = name, answer
     if answer == "new":  # 처음 보는 대상의 번호는 배운 적 없는 값이다 — 입력으로 쓰지 않는다
         plan["exclude"] = sorted({*(plan.get("exclude") or []), name})
-    elif answer == "group" and plan.get("group_column") == name:  # 시간 기록의 대상으로 보았지만 소속이라고 답했다
+    elif (
+        answer in ("group", "none") and plan.get("group_column") == name
+    ):  # 시간 기록의 대상으로 보았지만 아니라고 답했다
         plan["group_column"] = plan["group_purpose"] = None
     if answer == "new" and not forced and _too_few_entities(work, columns, target, name, count):
         text = f"서로 다른 '{name}' 이(가) {count:,}개라, 처음 보는 대상을 예측하기에 부족합니다."

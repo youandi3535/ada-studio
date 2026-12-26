@@ -1,0 +1,177 @@
+"""1단계 진단의 고정 단계 — 어떤 표든 같은 순서로 하나씩 본다.
+
+앞 단계는 사실만 재고(판정하지 않는다), 열의 뜻·하려는 일·맞힐 값·한 행의 단위를 안 뒤에 값과 누출을 판정한다.
+열 이름은 진단 내내 원래 이름을 쓰고, 영어 소문자 이름은 S13 에서 한 번 정해 2단계로 넘길 때 적용한다.
+
+질문·찾은 것마다 어느 단계의 것인지(step_id)를 붙이고, 단계마다 결과를 한 줄로 남긴다(step_log).
+문제가 생기면 어느 단계에서, 무엇에 기대어 생겼는지 보인다.
+"""
+
+from __future__ import annotations
+
+from typing import Any, TypedDict
+
+
+class Step(TypedDict):
+    id: str
+    name: str
+    asks: str  # 이 단계가 답하는 질문
+    needs: tuple[str, ...]  # 이 단계가 기대는 앞 단계
+    ai: bool  # AI 가 판단하는 단계
+    person: str  # 반드시 사람에게 묻는 경우('' 이면 없음)
+
+
+STEPS: tuple[Step, ...] = (
+    {"id": "G0", "name": "분석할 수 있는 파일인가", "asks": "읽을 수 있고 크기·형식이 범위 안인가",
+     "needs": (), "ai": False, "person": ""},
+    {"id": "S1", "name": "파일 결합·기준 표", "asks": "어느 표를 기준으로, 다른 표를 어떻게 잇나",
+     "needs": ("G0",), "ai": False, "person": "다른 표를 이을 때"},
+    {"id": "S2", "name": "읽기", "asks": "머리줄·합계 줄·설명 줄·합친 칸을 바르게 읽었나",
+     "needs": ("S1",), "ai": False, "person": "어떻게 읽을지 애매할 때"},
+    {"id": "S3", "name": "크기·형식", "asks": "행·열 수와 열마다 숫자·글자·날짜",
+     "needs": ("S2",), "ai": False, "person": "날짜 순서·숫자 표기가 애매할 때"},
+    {"id": "S4", "name": "개인정보", "asks": "가려야 할 열",
+     "needs": ("S3",), "ai": False, "person": "사람 이름으로 보이는 열"},
+    {"id": "S5", "name": "사실 재기", "asks": "결측·빈값·무응답 모양·튀는 값·중복·상수·번호 열 후보(판정하지 않음)",
+     "needs": ("S3", "S4"), "ai": False, "person": ""},
+    {"id": "S6", "name": "분야·열의 뜻", "asks": "무슨 자료이고 열마다 무슨 뜻·단위인가",
+     "needs": ("S5",), "ai": True, "person": "분야 실마리가 없거나 뜻을 모를 때"},
+    {"id": "S7", "name": "하려는 일", "asks": "무엇을, 언제 예측하고, 어느 기간을 맞히고, 무엇이면 성공인가",
+     "needs": ("G0",), "ai": False, "person": "항상(답이 없으면 가정으로 표시)"},
+    {"id": "S8", "name": "맞힐 값(타겟)", "asks": "무엇을 맞히나",
+     "needs": ("S6", "S7"), "ai": True, "person": "후보가 비슷하거나 AI 두 답이 엇갈릴 때"},
+    {"id": "S9", "name": "한 행의 단위", "asks": "한 행이 무엇이고 같은 대상·같은 행이 되풀이되나",
+     "needs": ("S6", "S8"), "ai": True, "person": "같은 대상이 되풀이될 때"},
+    {"id": "S10", "name": "값 판정", "asks": "S5 후보가 결측 표시·잘못 적은 값·실제 값 중 무엇인가",
+     "needs": ("S6", "S9"), "ai": True, "person": "값을 바꾸는데 계산이 받치지 않을 때"},
+    {"id": "S11", "name": "누출·시점", "asks": "예측할 때 아직 모르는 열이 있나",
+     "needs": ("S7", "S8", "S9"), "ai": True, "person": "맞힐 값을 꽤 잘 맞히는 열"},
+    {"id": "S12", "name": "분석할 수 있나 — 최종", "asks": "통과·주의·보류·거절",
+     "needs": ("S8", "S9", "S10", "S11"), "ai": False, "person": "답을 바꾸면 살릴 수 있을 때"},
+    {"id": "S13", "name": "열 이름 영어 소문자", "asks": "원래 이름 → 새 이름(2단계로 넘길 때 적용)",
+     "needs": ("S6",), "ai": True, "person": ""},
+    {"id": "S14", "name": "데이터 사전·품질 보고", "asks": "열마다 뜻과 찾은 문제(고치지 않고 목록으로)",
+     "needs": ("S12",), "ai": False, "person": ""},
+    {"id": "S15", "name": "주제", "asks": "AI 추천 3개 + 직접 입력",
+     "needs": ("S7", "S8", "S12"), "ai": True, "person": "항상(팝업)"},
+)  # fmt: skip
+
+STEP_IDS = tuple(s["id"] for s in STEPS)
+BY_ID = {s["id"]: s for s in STEPS}
+
+# 질문 번호의 앞부분(':' 앞) → 단계
+_QUESTION_STEP = {
+    "sheet": "S1", "combine": "S1",
+    "header_guess": "S2", "header_maybe": "S2", "row_names_maybe": "S2", "last_name_missing": "S2",
+    "side_by_side": "S2", "long_table": "S2", "merged_numbers": "S2", "comma": "S2", "total_rows": "S2",
+    "hidden_totals": "S2", "fill": "S2",
+    "dateorder": "S3", "datemixed": "S3", "number": "S3", "point": "S3", "unit": "S3", "datenumber": "S3",
+    "pii": "S4",
+    "about_data": "S6", "meaning": "S6", "nameless": "S6", "understanding": "S6", "collection": "S6",
+    "purpose": "S7", "intent_when": "S7", "intent_horizon": "S7", "intent_success": "S7",
+    "target": "S8", "target_kind": "S8", "target_blank": "S8", "target_many": "S8", "target_spelling": "S8",
+    "target_tags": "S8", "rare": "S8", "survival": "S8", "wide_series": "S8", "only_ids": "S8", "only_time": "S8",
+    "entity": "S9", "hidden_entity": "S9", "grid": "S9", "row_time": "S9", "copies": "S9", "id_like": "S9",
+    "independent": "S9",
+    "code": "S10", "range": "S10", "scale": "S10", "future": "S10", "reversed": "S10", "blank_words": "S10",
+    "agent": "S10",
+    "leak": "S11", "future_cols": "S11",
+}  # fmt: skip
+
+# 찾은 것의 코드 → 단계. 없으면 옛 번호(1~8)로 짐작한다
+_FINDING_STEP = {
+    "not_tables": "S1", "joined": "S1", "not_combined": "S1", "combine_skipped": "S1", "key_twice": "S1",
+    "encoding": "S2", "no_header": "S2", "header_maybe": "S2", "hidden_cells": "S2", "note_rows": "S2",
+    "total_rows": "S2", "hidden_totals": "S2", "reshaped": "S2", "upside_down": "S2", "skipped": "S2",
+    "number_date": "S3", "date_mixed": "S3", "unread_date": "S3", "mixed_values": "S3", "mixed_types": "S3",
+    "mixed_times": "S3", "zones": "S3", "unit_by_column": "S3", "text_columns": "S3", "only_text": "S3",
+    "pii": "S4",
+    "empty": "S5", "constant": "S5", "near_constant": "S5", "missing_high": "S5", "missing_some": "S5",
+    "outliers": "S5", "label_variants": "S5", "high_cardinality": "S5", "skewed": "S5", "same_columns": "S5",
+    "blank": "S5", "imbalance": "S5", "drift": "S5", "capped": "S5",
+    "meaning_mismatch": "S6", "agent": "S6",
+    "target_missing": "S8", "target_bad": "S8", "small_class": "S8", "other_outcomes": "S8", "ordered": "S8",
+    "count": "S8", "percent": "S8", "ratio": "S8", "few_runs": "S8", "survival": "S8", "wide_series": "S8",
+    "only_ids": "S8", "only_time": "S8", "split_answer": "S8", "two_in_one": "S8",
+    "entity": "S9", "entity_few": "S9", "entity_once": "S9", "hidden_entity": "S9", "grid": "S9",
+    "target_per_entity": "S9", "time_order": "S9", "time_twice": "S9", "time_gaps": "S9", "sorted": "S9",
+    "copies": "S9", "copies_small": "S9", "id_like": "S9", "linked_id": "S9", "same_by_chance": "S9",
+    "impossible": "S10", "infinite": "S10", "unit_mix": "S10", "future_date": "S10", "dates_reversed": "S10",
+    "partial": "S10",
+    "leak_pair": "S11", "leak_by_meaning": "S11", "too_good": "S11", "formula": "S11", "later_series": "S11",
+    "contradiction": "S11", "excluded": "S11", "no_signal": "S11",
+    "few_rows": "S12", "no_inputs": "S12", "no_target": "S12", "rows_small": "S12", "wide": "S12",
+    "gather": "S12", "summary_report": "S12",
+}  # fmt: skip
+
+_OLD_STEP = {1: "S2", 2: "S2", 3: "S4", 4: "S5", 5: "S10", 6: "S9", 7: "S11", 8: "S12"}
+_PHASE_STEP = {1: "S2", 2: "S6", 3: "S7", 4: "S6", 5: "S8"}  # 질문 차례(diagnosis_report) → 단계
+
+
+def step_of_question(qid: str, phase: int | None = None) -> str:
+    head = qid.split(":", 1)[0]
+    return _QUESTION_STEP.get(head) or _PHASE_STEP.get(phase or 0, "S6")
+
+
+def step_of_finding(code: str, old_step: int | None = None) -> str:
+    return _FINDING_STEP.get(code) or _OLD_STEP.get(old_step or 0, "S5")
+
+
+def known_question(qid: str) -> bool:
+    return qid.split(":", 1)[0] in _QUESTION_STEP
+
+
+def known_finding(code: str) -> bool:
+    return code in _FINDING_STEP
+
+
+def step_log(diagnosis: dict[str, Any], agent: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """단계마다 한 줄 — 무엇을 정했고, 누가 정했고, 무엇이 남았나.
+
+    agent: 에이전트가 단계마다 남긴 것 {step_id: {"ai_calls", "elapsed_sec", "skipped", "note"}}.
+    """
+    agent = agent or {}
+    questions = diagnosis.get("questions") or []
+    findings = diagnosis.get("findings") or []
+    level = (diagnosis.get("verdict") or {}).get("level")
+    out = []
+    for s in STEPS:
+        mine_q = [q for q in questions if _step(q) == s["id"]]
+        mine_f = [f for f in findings if _found_step(f) == s["id"]]
+        waiting = [q["id"] for q in mine_q if q.get("blocking") and q.get("answer") is None]
+        rejected = [f["code"] for f in mine_f if f.get("level") == "reject"]
+        by = sorted({q.get("by") or "default" for q in mine_q if q.get("answer") is not None or q.get("default")})
+        extra = agent.get(s["id"]) or {}
+        if rejected:
+            status = "rejected"
+        elif waiting:
+            status = "waiting"
+        elif extra.get("skipped"):
+            status = "skipped"
+        else:
+            status = "done"
+        out.append({
+            "step_id": s["id"], "name": s["name"], "needs": list(s["needs"]), "status": status,
+            "decided_by": by, "question_ids": [q["id"] for q in mine_q], "waiting": waiting,
+            "findings": [f["code"] for f in mine_f], "rejected": rejected,
+            "assumptions": [q["assumed"] for q in mine_q if q.get("answer") is None and q.get("assumed")],
+            "ai_calls": int(extra.get("ai_calls") or 0), "elapsed_sec": round(float(extra.get("elapsed_sec") or 0), 1),
+            "note": extra.get("note") or "",
+        })  # fmt: skip
+    if level == "reject" and not any(x["status"] == "rejected" for x in out):
+        out[STEP_IDS.index("S12")]["status"] = "rejected"
+    return out
+
+
+def _step(q: dict[str, Any]) -> str:
+    """옛 진단의 질문에는 단계 번호가 없다 — 번호로 찾는다."""
+    return q.get("step_id") or step_of_question(str(q.get("id") or ""), q.get("phase"))
+
+
+def _found_step(f: dict[str, Any]) -> str:
+    return f.get("step_id") or step_of_finding(str(f.get("code") or ""), f.get("step"))
+
+
+def first_problem(log: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """가장 앞에서 막힌 단계 — 문제가 어디서 생겼는지."""
+    return next((x for x in log if x["status"] in ("rejected", "waiting", "skipped")), None)

@@ -890,8 +890,13 @@ async def test_column_the_ai_says_comes_later_is_left_out(monkeypatch, put):
     said = {**MEANINGS, "spend": "이번 달 쓴 금액"}
     agent, _ = _agent(monkeypatch, [LOOK, FINISH], late=("spend",), picks={"close_code": "나중에"}, meanings=said)
     out = await agent(_state(put(_frame().to_csv(index=False).encode())))
+    d = saved_diagnosis(out)
+    # 정답을 절반 넘게 맞히는 열은 AI 가 '나중 값'이라 해도 혼자 빼지 않는다 — 사람이 확인한다(가장 좋은 열을 잃지 않게)
+    assert out.current_gate == "G1" and "spend" not in d["plan"]["exclude"]
+    assert "spend" in {o["value"] for o in _question(out, "future_cols")["options"]}
+    assert "절반 넘게" in d["decided"]["future_cols"]["why"]
+    out = await agent(_reply(out, {"future_cols": ["spend"]}))
     assert out.current_gate is None and "spend" in saved_diagnosis(out)["plan"]["exclude"]
-    assert _question(out, "leak:spend")["by"] == "ai"
 
 
 async def test_a_column_whose_meaning_is_unknown_is_not_left_out_on_the_ai_word(monkeypatch, put):
@@ -1238,7 +1243,11 @@ async def test_unread_answer_about_a_column_is_asked_again(monkeypatch, put):
                           "이미 적혀", "fee": "이미 적혀"})  # fmt: skip
         monkeypatch.setitem(globals(), "_say_when", lambda text, late: {"1": "모르겠다"})
         out = await agent(_state(put(_frame().to_csv(index=False).encode())))
-        assert out.current_gate is None and ("spend" in saved_diagnosis(out)["plan"]["exclude"]) == left
+        d = saved_diagnosis(out)
+        assert "spend" not in d["plan"]["exclude"]  # '미리 안다'면 남기고, '나중'이어도 강한 열은 혼자 빼지 않는다
+        assert out.current_gate == ("G1" if left else None)
+        if left:
+            assert "spend" in d["decided"]["future_cols"]["seen"]
 
 
 async def test_column_without_a_meaningful_name_is_not_judged_by_its_name(monkeypatch, put):

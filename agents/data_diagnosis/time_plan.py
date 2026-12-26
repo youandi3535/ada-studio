@@ -40,18 +40,49 @@ def call_seconds(sent: str, answer: str = "") -> float:
 
 
 class Clock:
-    """진단을 시작한 뒤 쓴 시간 — 판단은 어림 시간(used)으로, 강제 멈춤만 벽시계로."""
+    """1단계를 시작한 뒤 쓴 시간 — 판단은 어림 시간(used)으로, 강제 멈춤만 벽시계로.
 
-    def __init__(self, spent: float = 0) -> None:
+    1단계 전체에 시계는 하나다. 사람의 답을 듣고 다시 볼 때도 앞 차례에 쓴 시간에 이어서 센다(``resume``).
+    step: 지금 일하는 고정 단계(diagnosis_steps.STEPS). AI 에게 물은 횟수와 시간을 단계마다 나눠 적는다.
+    """
+
+    def __init__(self, spent: float = 0, by_step: dict[str, list[float]] | None = None, total: float = 0) -> None:
         self.used = float(spent)
+        self.total = max(float(total), self.used)  # 1단계를 시작한 뒤 모든 차례에 쓴 어림 시간(기록용)
         self._from = time.monotonic() - spent
         self.calls = 0
         self.time_cut = False
+        self.step = ""
+        self.by_step: dict[str, list[float]] = {k: list(v) for k, v in (by_step or {}).items()}
+
+    @classmethod
+    def resume(cls, saved: object) -> Clock:
+        """앞 차례에 저장한 시계에 이어서 센다. 모양이 다르면 처음부터.
+
+        쓴 시간과 단계별 기록은 모든 차례를 이어 센다. 다만 사람의 답을 듣고 다시 볼 때 일을 줄이는 기준은
+        ALREADY_KNOWN 부터 센다 — 열의 뜻·조사처럼 이미 한 일은 다시 하지 않으므로, 앞 차례에 5분을 다 썼다고
+        새로 생긴 질문을 AI 가 하나도 보지 못하면 그 질문이 모두 사람에게 간다. 벽시계(HARD_STOP)는 차례마다 센다.
+        """
+        if not isinstance(saved, dict):
+            return cls()
+        used, by_step = saved.get("used"), saved.get("by_step")
+        good = isinstance(by_step, dict) and all(isinstance(v, list) and len(v) == 2 for v in by_step.values())
+        total = float(used) if isinstance(used, (int, float)) else 0.0
+        return cls(min(total, ALREADY_KNOWN), by_step if good else None, total)
+
+    def saved(self) -> dict[str, object]:
+        """다음 차례가 이어서 셀 수 있게 남길 것. used 는 모든 차례에 쓴 어림 시간이다."""
+        steps = {k: [int(c), round(s, 1)] for k, (c, s) in self.by_step.items()}
+        return {"used": round(self.total, 1), "by_step": steps}
 
     def spend(self, sent: str, answer: str = "") -> None:
         """AI 에게 한 번 물은 만큼 어림 시간을 더한다."""
+        took = call_seconds(sent, answer)
         self.calls += 1
-        self.used += call_seconds(sent, answer)
+        self.used += took
+        self.total += took
+        mine = self.by_step.setdefault(self.step or "S6", [0, 0.0])
+        mine[0], mine[1] = mine[0] + 1, mine[1] + took
 
     def stopped(self) -> bool:
         """벽시계로 HARD_STOP 이 지났다 — 더는 AI 에게 묻지 않는다."""

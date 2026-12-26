@@ -153,7 +153,7 @@ function diagnosisScreen(d){
   if(aiNote) h+='<div class="note">'+aiNote+'</div>';
   if(end) h+='<div class="still">'+sceneHtml(end)+'</div>';
   else h+='<div class="say">'+FACE+'<div class="bub">'+(reject?'아쉽지만 이 파일로는 분석할 수 없어요.':esc(v.label||'진단 결과'))+'<small>'+(v.reasons||[]).map(esc).join(' ')+'</small></div></div>';
-  if(reject) h+=foundHtml(d,true)+'<button class="act" id="startOverBtn" style="margin:16px 0 0" onclick="resetAll()">📁 처음으로 돌아가 다른 파일 올리기</button>';
+  if(reject) h+=(v.problem_file?'<div class="note" style="margin-top:12px">문제가 있는 파일: <b>'+esc(v.problem_file)+'</b> — 이 파일을 고쳐 처음부터 다시 올려 주세요.</div>':'')+foundHtml(d,true)+'<button class="act" id="startOverBtn" style="margin:16px 0 0" onclick="resetAll()">📁 처음으로 돌아가 다른 파일 올리기</button>';
   else if((d.waiting_topic||d.passed!=null)&&diagChanged()) h+='<div class="topicbar"><span><b>바꾼 답이 있어요.</b><br>답을 먼저 반영한 뒤에 주제를 고를 수 있어요.</span><button class="act" onclick="'+(diagUnanswered(d).length?'askShow()">질문에 답하기':'doResume()">다시 판정')+' ▸</button></div>';
   else if(d.waiting_topic&&waiting) h+='<div class="topicbar"><span><b>이제 분석 주제를 정할 차례예요.</b><br>고른 주제에 맞춰 2단계부터 끝까지 분석하고, 보고서 제목으로도 써요.</span><button class="act" onclick="topicShow()">주제 고르기 ▸</button></div>';
   else if((d.topic||{}).title) h+='<div class="topicbar"><span>분석 주제<br><b>'+esc(d.topic.title)+'</b></span>'+(d.passed!=null&&(d.topics||[]).length?'<button class="act line" onclick="topicShow()">주제 바꾸기</button>':'')+(!waiting?'<button class="act" style="margin-left:0" onclick="diagForward()">2단계로 돌아가기 ▸</button>':'')+'</div>';
@@ -161,12 +161,22 @@ function diagnosisScreen(d){
   if(!reject&&(told.length||waiting)) h+='<div class="now-doing" style="margin-top:12px"><span>'+(told.length?'<b>알려 주신 내용</b> '+told.map(esc).join(' / '):'이 데이터에 대해 아는 것을 적어 주시면 열의 뜻을 더 정확히 파악해요.')+'</span>'+(waiting?notesButton(d):'')+'</div>';
   if(about && !reject) h+=columnsHtml(about.columns);
   if(!reject) h+=decidedHtml(d)+foundHtml(d,false);
+  if((d.step_log||[]).length) h+=stepsHtml(d.step_log);
   if((d.assumptions||[]).length) h+=diagFold('assume','확인하지 못해 가정한 것 '+d.assumptions.length+'개','<ul class="found">'+d.assumptions.map(function(a){return '<li>'+esc(a)+'</li>';}).join('')+'</ul>');
   if((ag.steps||[]).length) h+=diagFold('steps','AI 가 조사한 과정 '+ag.steps.length+'차례','<ol class="found">'+ag.steps.map(function(s){return '<li>'+esc(s.thought||'')+(s.actions&&s.actions.length?'<div class="sub">🔧 '+esc(diagActions(s))+'</div>':'')+'</li>';}).join('')+'</ol>');
   const past=scenes.filter(function(s){ return s.id!=='verdict'; });
   if(past.length) h+=diagFold('scenes','지나온 장면 '+past.length+'개 다시 보기', diagOpen.scenes?past.map(function(s){ return '<div class="seen still">'+sceneHtml(s)+'</div>'; }).join(''):'');
   if(!reject) h+='<button class="plain" style="margin-top:18px" onclick="resetAll()">📁 다른 파일 올리기</button>';
   return h+'</div>';
+}
+// 고정 단계 — 어떤 표든 같은 순서로 본다. 막힌 곳이 어느 단계인지 바로 보이게 한다
+const STEP_MARK={done:['✓','c1','끝'],waiting:['…','c2','답을 기다림'],skipped:['!','c2','시간 안에 다 보지 못함'],rejected:['✕','c4','여기서 막힘']}, STEP_BY={person:'사람',ai:'AI',default:'기본값'};
+function stepsHtml(log){
+  const first=log.find(function(x){ return x.status!=='done'; });
+  const row=function(x){ const m=STEP_MARK[x.status]||STEP_MARK.done, by=(x.decided_by||[]).map(function(b){ return STEP_BY[b]||b; });
+    return '<tr'+(x===first?' style="font-weight:700"':'')+'><td>'+esc(x.step_id)+'</td><td>'+esc(x.name)+(x.note?'<div class="sub">'+esc(x.note)+'</div>':'')+'</td><td><span class="chip '+m[1]+'">'+m[0]+' '+m[2]+'</span></td><td>'+(by.length?esc(by.join('·'))+'가 정함':'')+(x.ai_calls?'<div class="sub">AI '+x.ai_calls+'번 · 약 '+Math.round(x.elapsed_sec)+'초</div>':'')+'</td></tr>'; };
+  const head=first?'단계별 진단 — '+esc(first.step_id)+' '+esc(first.name)+'에서 멈춤':'단계별 진단 — '+log.length+'단계 모두 끝';
+  return diagFold('stepl', head, '<div class="scroll"><table><tr><th>단계</th><th>무엇을 보나</th><th>상태</th><th>누가</th></tr>'+log.map(row).join('')+'</table></div>');
 }
 const SHOW_COLUMNS=40;
 function columnsHtml(cols){
@@ -223,10 +233,13 @@ document.addEventListener('keydown', function(e){
 // ── ② 두 가지만 적어 주세요 ───────────────────────────────────
 // 적던 글은 이 브라우저에만 둔다(주소에는 싣지 않는다). 새로 고침해도 남는다.
 const NOTES_AFTER_MS=10000, NOTES_KEY='ada_notes_v1';
+const NOTES_PICK=[['when','언제 예측하나요?',[['before','결과가 생기기 전에 미리'],['at_record','기록이 들어오는 그때 바로'],['explain','예측보다 원인 설명']]],
+  ['horizon','얼마나 앞을 예측하나요?',[['now','지금 상태'],['days','며칠 안'],['months','몇 달 안'],['year','1년 넘게']]],
+  ['success','어떤 결과면 성공인가요?',[['catch','놓치지 않기'],['precise','헛짚지 않기'],['balanced','고르게 맞히기'],['explain','영향 요인 알기']]]];   // 고르지 않아도 된다 — 가정을 적고 진행
 const NOTES_ASK=[['about','어떤 데이터인가요?','예) 우리 회사 통신사 고객 자료예요. 한 줄이 고객 한 명이에요.'],['goal','이 데이터로 무엇을 알고 싶나요?','예) 어떤 고객이 해지할지 미리 알고 싶어요.']];
 let notes=null;
 // title: 직접 적던 주제. locked: 주제까지 보냈다 — 다음 확인을 기다릴 때까지 글을 더 받지 않는다. applying: 늦게 보낸 글을 반영해 달라고 보내는 중
-function notesReset(job){ popupClose('notesPop'); notes={job:job||null, due:Date.now()+NOTES_AFTER_MS, about:'', goal:'', none:{}, asked:false, open:false, busy:false, sent:0, has:false, again:0, fails:0, retry:0, applying:false, locked:false, title:''}; }
+function notesReset(job){ popupClose('notesPop'); notes={job:job||null, due:Date.now()+NOTES_AFTER_MS, about:'', goal:'', pick:{}, none:{}, asked:false, open:false, busy:false, sent:0, has:false, again:0, fails:0, retry:0, applying:false, locked:false, title:''}; }
 notesReset(null);
 function notesSave(){ try{ window.parent.localStorage.setItem(NOTES_KEY, JSON.stringify(notes)); }catch(e){} }
 function notesRestore(){
@@ -239,13 +252,17 @@ function notesButton(d){ return notes.open||(notes.locked&&!d)||!jobId||notes.jo
 function notesReady(){ return NOTES_ASK.every(function(q){ return notes.none[q[0]] || notes[q[0]].trim(); }); }
 function notesShow(){
   notes.asked=true; notes.open=true; notesSave();
-  const el=popup('notesPop', false, '분석하는 동안 두 가지만 알려 주세요', '<p class="lead">한 줄만 적어도 훨씬 정확해져요. 편하게 적어 주세요.</p><div class="bad" id="notesErr" role="alert"></div>'
+  const el=popup('notesPop', false, '분석하는 동안 몇 가지만 알려 주세요', '<p class="lead">한 줄만 적어도 훨씬 정확해져요. 편하게 적어 주세요.</p><div class="bad" id="notesErr" role="alert"></div>'
     +NOTES_ASK.map(function(q){ return '<div class="q"><div class="hd"><label for="note-'+q[0]+'">'+q[1]+'</label><button class="none" data-q="'+q[0]+'">없음</button></div><textarea id="note-'+q[0]+'" maxlength="500" placeholder="'+attrEsc(q[2])+'"></textarea></div>'; }).join('')
+    +NOTES_PICK.map(function(q){ return '<div class="q"><div class="hd"><label>'+q[1]+' <small style="font-weight:400">(골라도, 건너뛰어도 돼요)</small></label></div><div class="picks" role="group">'+q[2].map(function(o){ return '<button class="none" data-pick="'+q[0]+'" data-v="'+o[0]+'">'+esc(o[1])+'</button>'; }).join(' ')+'</div></div>'; }).join('')
     +'<div class="feet"><button class="later" onclick="notesLater()">나중에 적기</button><button class="go" id="notesGo" onclick="notesSend()">확인</button></div><div class="now-doing"><i></i><span id="notesLive"></span></div>');
   const draw=function(){
     NOTES_ASK.forEach(function(q){ const off=!!notes.none[q[0]], b=el.querySelector('[data-q="'+q[0]+'"]'), t=document.getElementById('note-'+q[0]); t.disabled=off; b.classList.toggle('on',off); b.setAttribute('aria-pressed',off); });
+    notes.pick=notes.pick||{};
+    el.querySelectorAll('[data-pick]').forEach(function(b){ const on=notes.pick[b.dataset.pick]===b.dataset.v; b.classList.toggle('on',on); b.setAttribute('aria-pressed',on); });
     document.getElementById('notesGo').disabled=notes.busy||!notesReady();
   };
+  el.querySelectorAll('[data-pick]').forEach(function(b){ b.onclick=function(){ notes.pick=notes.pick||{}; const k=b.dataset.pick; notes.pick[k]=notes.pick[k]===b.dataset.v?'':b.dataset.v; draw(); notesSave(); }; });
   NOTES_ASK.forEach(function(q){
     const t=document.getElementById('note-'+q[0]); t.value=notes[q[0]];
     t.oninput=function(){ notes[q[0]]=t.value; draw(); notesSave(); };
@@ -257,12 +274,12 @@ function notesShow(){
 function notesLater(){ notes.open=false; notesSave(); popupClose('notesPop'); render(); }
 async function notesSend(){
   if(notes.busy||!notesReady()) return;
-  const job=jobId, body={about:notes.none.about?'':notes.about.trim(), goal:notes.none.goal?'':notes.goal.trim()}, go=document.getElementById('notesGo'), err=document.getElementById('notesErr');
+  const pick=notes.pick||{}, job=jobId, body={about:notes.none.about?'':notes.about.trim(), goal:notes.none.goal?'':notes.goal.trim(), when:pick.when||'', horizon:pick.horizon||'', success:pick.success||''}, go=document.getElementById('notesGo'), err=document.getElementById('notesErr');
   notes.busy=true; go.disabled=true; go.textContent='보내는 중…'; err.textContent='';
   try{
     const r=await api('/pipeline/context/'+job,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(job!==jobId) return;
-    notes.sent=r.version; notes.has=!!(body.about||body.goal); notes.busy=false; notesLater();
+    notes.sent=r.version; notes.has=!!(body.about||body.goal||body.when||body.horizon||body.success); notes.busy=false; notesLater();
     liveSay(notes.has?'고마워요! 알려 주신 내용에 맞춰 다시 살펴볼게요.':'네, 자료만 보고 살펴볼게요. 앞에서 알려 주신 것이 있으면 그대로 참고해요.');
     render();
   }catch(e){ if(job!==jobId) return; notes.busy=false; go.textContent='확인'; go.disabled=false; err.textContent='적어 주신 글을 보내지 못했어요. 글은 그대로 있으니 다시 눌러 주세요.'; }

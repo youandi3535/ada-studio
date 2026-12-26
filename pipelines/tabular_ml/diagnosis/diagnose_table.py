@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import (
+    ask_intent,
     ask_only_ids,
     ask_only_time,
     ask_purpose,
@@ -47,6 +48,7 @@ from pipelines.tabular_ml.diagnosis.column_questions import (
 )
 from pipelines.tabular_ml.diagnosis.diagnosis_format import Diagnosis
 from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING, UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.diagnosis_steps import step_log
 from pipelines.tabular_ml.diagnosis.meaning_questions import (
     ABOUT_DATA,
     ask_about_data,
@@ -182,6 +184,7 @@ def _diagnose(
     # 다른 분석이 필요한지 사람이 답했으면, 예측할 열을 함께 골랐어도 그 답을 듣는다
     target_by_person = bool(target or answers.get("target")) and "purpose" not in answers
     ask_purpose(r, purpose, analysis, target_by_person=target_by_person)
+    ask_intent(r)  # S7 무엇을 하려는가 — 예측하는 때·기간·성공 기준
 
     t = WorkingTable(df, info)
     t.plan["today"] = today or date.today().isoformat()
@@ -214,7 +217,7 @@ def _diagnose(
         if c["role"] in ("input", "date") and c["name"] != chosen
         and c["name"] not in pii and c["name"] not in plan["exclude"]
     ]  # fmt: skip
-    _reject_if_empty(r, n, inputs, usable, wanted)
+    _reject_if_empty(r, n, inputs, usable, wanted, info)
 
     plan["exclude"] = sorted({*plan["exclude"], *(c for c in pii if c != chosen and c in t.by_name)})
     # ② 한 행의 뜻, ⑤ 품질, ⑦ 예측할 열 점검
@@ -269,9 +272,12 @@ def _diagnose(
     level = _level(r)
     beyond = r.beyond and level == "hold"
     plan["value_calls"] = value_calls(r)
-    return {
+    out: Diagnosis = {
         "verdict": {"level": level, "label": BEYOND_LABEL if beyond else VERDICT_LABEL[level],
-                    "reasons": r.rejects or r.holds},
+                    "reasons": r.rejects or r.holds,
+                    # 거절이면 처음(업로드)으로 되돌린다 — 어느 파일을 고쳐 올릴지 함께 알린다
+                    "back_to": "upload" if level == "reject" else None,
+                    "problem_file": (info.get("member") or info.get("sheet")) if level == "reject" else None},
         "stopped_by_answer": bool(r.stops) and level == "hold",
         "beyond": beyond,
         "table": _table_facts(info, n, len(t.columns), len(df)),
@@ -287,6 +293,8 @@ def _diagnose(
         "facts": facts,
         "plan": plan,
     }  # fmt: skip
+    out["step_log"] = step_log(out)
+    return out
 
 
 _BY_RULE = ("infinite", "unread_date", "mixed_values")  # 형식상 있을 수 없어 묻지 않고 빈 값으로 둔 것
@@ -383,9 +391,17 @@ def _hear_agent(
 # ---------------------------------------------------------------------------
 # 판정
 # ---------------------------------------------------------------------------
-def _reject_if_empty(r: DiagnosisReport, n: int, inputs: list[str], usable: list[str], wanted: str | None) -> None:
+def _reject_if_empty(
+    r: DiagnosisReport, n: int, inputs: list[str], usable: list[str], wanted: str | None, info: dict[str, Any]
+) -> None:
     """⑧ 답을 바꿔도 분석할 수 없는 자료."""
-    if n < MIN_ROWS:
+    if n < MIN_ROWS and _looks_like_summary(r, info):  # 행이 적은 까닭이 '요약표'라서면 그 까닭을 말한다
+        r.find(
+            8, "summary_report", "reject",
+            f"요약·집계 보고서로 보입니다(행 {n}개, 합계 줄이나 제목·여러 줄 머리가 있음). 예측은 한 줄이 한 건인 "
+            "원자료로 배웁니다.", "요약하기 전의 원자료 — 한 줄이 사람·거래·기록 한 건인 표 — 를 올려 주세요.",
+        )  # fmt: skip
+    elif n < MIN_ROWS:
         r.find(
             8, "few_rows", "reject", f"분석할 행이 {n}개뿐입니다(최소 {MIN_ROWS}개).", "행을 더 모아 다시 올려 주세요."
         )
@@ -404,6 +420,14 @@ def _reject_if_empty(r: DiagnosisReport, n: int, inputs: list[str], usable: list
             "예측할 값으로 쓸 수 있는 열이 하나도 없습니다.",
             "정답이 든 열을 넣어 다시 올려 주세요.",
         )
+
+
+def _looks_like_summary(r: DiagnosisReport, info: dict[str, Any]) -> bool:
+    """합계 줄·이름표 없는 합계·제목 줄이 있는 작은 표 — 원자료가 아니라 요약 보고서다."""
+    codes = {f["code"] for f in r.findings}
+    totals = bool(info.get("total_rows") or info.get("maybe_totals")) or bool({"total_rows", "hidden_totals"} & codes)
+    titled = (info.get("header_row") or 1) > 1 or bool(info.get("header_guess"))
+    return totals or (titled and bool({"merged_numbers", "side_by_side"} & codes))
 
 
 def _advise_gathering(r: DiagnosisReport) -> None:
@@ -530,13 +554,15 @@ def _table_facts(info: dict[str, Any], rows: int, cols: int, rows_raw: int) -> d
 
 def _waiting_for_table(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any]) -> Diagnosis:
     """어느 표인지 답을 기다리는 동안의 진단 — 다른 계산은 하지 않는다."""
-    return {
+    out: Diagnosis = {
         "verdict": {"level": "hold", "label": VERDICT_LABEL["hold"], "reasons": r.holds},
         "stopped_by_answer": False, "waiting_table": True, "table": _table_facts(info, len(df), df.shape[1], len(df)),
         "columns": [], "target": None, "target_options": [], "inputs": [], "findings": r.findings,
         "questions": r.questions, "pii": {}, "answers": {}, "assumptions": [], "facts": {},
         "plan": {"sheet": info.get("sheet"), "target": None, "exclude": [], "id_columns": []},
     }  # fmt: skip
+    out["step_log"] = step_log(out)
+    return out
 
 
 def _hide_personal_values(t: WorkingTable, pii: dict[str, str]) -> None:

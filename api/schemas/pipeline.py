@@ -35,6 +35,9 @@ class PersonNotesRequest(BaseModel):
 
     about: str = Field(default="", max_length=4000)  # 어떤 데이터인지
     goal: str = Field(default="", max_length=4000)  # 무엇을 알고 싶은지
+    when: str = Field(default="", max_length=20)  # 언제 예측하나 (tools.person_notes.INTENTS)
+    horizon: str = Field(default="", max_length=20)  # 얼마나 앞을
+    success: str = Field(default="", max_length=20)  # 성공의 기준
 
 
 class PipelineResumeRequest(BaseModel):

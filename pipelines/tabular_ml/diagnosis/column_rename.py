@@ -16,12 +16,18 @@ MAX_NAME = 40
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
+_MARKS = (("%", "pct"), ("+", "plus"), ("#", "no"), ("&", "and"), ("@", "at"), ("<=", "le"), (">=", "ge"),
+          ("<", "lt"), (">", "gt"), ("=", "eq"))  # fmt: skip
+
+
 def ascii_name(name: Any) -> str | None:
     """영어·숫자로만 된 이름을 소문자·밑줄로. 한글 등 다른 글자가 있으면 None(뜻을 보고 영어로 옮겨야 한다)."""
     text = str(name).strip()
     if not text or re.search(r"[^\x00-\x7f]", text):
         return None
     text = _CAMEL.sub("_", text) if not text.isupper() else text  # PassengerId → passenger_id, 단 ID·AGE 는 그대로
+    for mark, word in _MARKS:  # 기호도 뜻이 있다 — 지우면 'a+b' 와 'a-b' 가 같은 이름이 된다
+        text = text.replace(mark, f"_{word}_")
     out = re.sub(r"[^0-9a-z]+", "_", text.lower()).strip("_")
     if not out:
         return None
