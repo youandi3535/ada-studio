@@ -304,11 +304,10 @@ async def test_a_column_the_ai_calls_late_stays_when_it_hardly_tells_the_answer(
     assert "처리값" in guessed["future_cols"]["seen"] and "사람이 확인합니다" in guessed["future_cols"]["why"]
     report["plan"]["meanings"] = {"처리값": "처리 결과 점수", "메모길이": "메모 글자 수"}
     out = await decide(ask, report, [q], Masker({}), "")
-    assert (
-        out["leak:처리값"]["value"] == "later"
-        and "leak:메모길이" not in out
-        and "메모길이" in out["future_cols"]["why"]
-    )
+    # 뜻을 알아도, 정답을 절반 넘게 맞히는 열은 AI 가 '나중'이라 해도 빼지 않고 사람이 확인한다(콜센터 대기 시간)
+    assert "leak:처리값" not in out and "leak:메모길이" not in out and out["future_cols"]["value"] is None
+    assert "처리값" in out["future_cols"]["seen"] and "메모길이" in out["future_cols"]["why"]
+    assert "절반 넘게" in out["future_cols"]["why"]
 
 
 async def test_a_column_the_investigation_doubted_is_not_dropped_on_a_guessed_meaning():
@@ -324,8 +323,9 @@ async def test_a_column_the_investigation_doubted_is_not_dropped_on_a_guessed_me
 
     out = await decide(ask, report, [q], Masker({}), "")  # 조사의 의심도 짐작한 뜻에서 나온 AI 의 말이다
     assert "leak:re75" not in out and "re75" in out["future_cols"]["seen"]
-    report["plan"]["meanings"] = {"re75": "1975년 소득"}  # 뜻을 알면 AI 의 말대로 뺀다
-    assert (await decide(ask, report, [q], Masker({}), ""))["leak:re75"]["value"] == "later"
+    report["plan"]["meanings"] = {"re75": "1975년 소득"}  # 뜻을 알아도 정답을 절반 넘게 맞히는 열은 사람이 정한다
+    known = await decide(ask, report, [q], Masker({}), "")
+    assert "leak:re75" not in known and "re75" in known["future_cols"]["seen"]
 
 
 async def test_a_split_answer_drops_a_column_only_when_it_tells_half_the_answer():
@@ -346,7 +346,7 @@ async def test_a_split_answer_drops_a_column_only_when_it_tells_half_the_answer(
         return {str(i): {"fixed": "x", "when": when} for i in (1, 2)}
 
     out = await decide(ask, report, [q], Masker({}), "")
-    assert out["leak:문의횟수"]["value"] == "later" and "leak:접속일수" not in out
+    assert "leak:문의횟수" not in out and "문의횟수" in out["future_cols"]["seen"] and "leak:접속일수" not in out
     assert "'접속일수'" in out["future_cols"]["why"] and "확실하지 않아" in out["future_cols"]["why"]
 
 
@@ -364,8 +364,8 @@ async def test_late_columns_are_asked_about_once_when_time_is_short():
 
     report["plan"]["meanings"] = {"접속일수": "접속한 날 수", "문의횟수": "문의한 횟수"}
     out = await decide(ask, report, [q], Masker({}), "", clock=Clock(spent=ONE_LOOK))
-    assert len(asked) == 1 and out["leak:문의횟수"]["value"] == "later" and "leak:접속일수" not in out
-    assert "'접속일수'" in out["future_cols"]["why"]
+    assert len(asked) == 1 and "leak:문의횟수" not in out and "leak:접속일수" not in out
+    assert "문의횟수" in out["future_cols"]["seen"] and "'접속일수'" in out["future_cols"]["why"]
 
 
 async def test_only_columns_that_matter_are_asked_about_twice():

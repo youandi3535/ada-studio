@@ -162,7 +162,8 @@ async def tell_about_data(job_id: str, req: PersonNotesRequest, db: AsyncSession
     from tools.person_notes import save_notes
 
     try:
-        notes = save_notes(get_redis(), job_id, req.about, req.goal)
+        intent = {"when": req.when, "horizon": req.horizon, "success": req.success}
+        notes = save_notes(get_redis(), job_id, req.about, req.goal, intent)
     except Exception as e:  # noqa: BLE001 — 적은 글이 사라진 줄 모르고 넘어가지 않게 화면에 알린다
         log.warning("person_notes_not_saved", error=type(e).__name__)
         raise HTTPException(503, detail="적어 주신 글을 저장하지 못했습니다. 잠시 뒤 다시 눌러 주세요.") from e

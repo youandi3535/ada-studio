@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from pipelines.tabular_ml.diagnosis.column_names import MAX_MEANING, clean_meaning, show_meanings, shown
+from pipelines.tabular_ml.diagnosis.diagnosis_steps import step_of_finding, step_of_question
 
 UNKNOWN = "unknown"
 ASK_PERSON = "ask_person"  # 안전하게 넘어갈 답이 없어 사람에게 묻는다는 표시
@@ -39,6 +40,7 @@ class DiagnosisReport:
         self.findings.append(
             {
                 "step": step,
+                "step_id": step_of_finding(code, step),
                 "code": code,
                 "level": level,
                 "text": show_meanings(text),
@@ -118,7 +120,8 @@ class DiagnosisReport:
             safe = None
         self.questions.append(
             {
-                "id": qid, "title": show_meanings(title), "why": show_meanings(why), "kind": kind,
+                "id": qid, "step_id": step_of_question(qid, phase),
+                "title": show_meanings(title), "why": show_meanings(why), "kind": kind,
                 "blocking": blocking, "default": default,
                 "answer": answer,
                 "options": [{"value": v, "label": show_meanings(label)} for v, label in options],

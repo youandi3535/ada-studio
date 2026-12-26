@@ -65,6 +65,7 @@ class Finding(TypedDict):
     """찾은 것 하나. level: info | caution | strong | hold | reject."""
 
     step: int
+    step_id: str  # 고정 단계 번호 (diagnosis_steps.STEPS)
     code: str
     level: str
     text: str
@@ -76,6 +77,7 @@ class Question(TypedDict):
     """정해야 할 것 하나. AI 가 먼저 정하고, AI 도 못 정한 것만 사람에게 묻는다."""
 
     id: str
+    step_id: str
     title: str
     why: str
     kind: str  # single | multi | text | target
@@ -113,6 +115,7 @@ class Diagnosis(TypedDict, total=False):
     assumptions: list[str]
     facts: dict[str, Any]  # 기본 사실 (basic_facts.collect_facts)
     plan: Plan
+    step_log: list[dict[str, Any]]  # 고정 단계마다 한 줄 (diagnosis_steps.step_log)
 
     agent: dict[str, Any] | None
     sheet: str | None

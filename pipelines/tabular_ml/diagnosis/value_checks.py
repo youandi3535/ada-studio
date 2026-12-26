@@ -97,7 +97,9 @@ def _codes_above(uniq: np.ndarray, k: np.ndarray, strict: bool) -> list[float]:
         elif not strict and gap >= 2 and gap > step and times >= 0.01 * n:
             few = len(rest) <= 12 and rest[0] in (0, 1) and (np.diff(rest) == 1).all()  # 1~5 점 옆의 9
             alone = gap >= 10 * step and times >= 1.5 * near or gap >= 3 * step and times >= 3 * near
-            if few or alone or times >= 5 * near:
+            # 99·999 처럼 9 로만 된 값이 멀리 떨어져 있으면 드물어도 의심한다(나이 18~65 옆의 99 가 2%) — 묻기만 한다
+            nines = len(tail) == 1 and tail[0] >= 99 and set(str(int(tail[0]))) == {"9"}
+            if few or alone or times >= 5 * near or (nines and gap >= 10 * step and times >= 0.5 * near):
                 best = list(tail)
     return [float(v) for v in best]
 

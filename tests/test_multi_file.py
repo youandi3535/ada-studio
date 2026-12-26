@@ -304,7 +304,7 @@ def test_the_agent_opens_the_combined_table_once_the_person_says_join(orders, cu
 
     body = bundle(("orders.csv", orders), ("customers.csv", customers))
     monkeypatch.setattr(agent_module, "load_raw_table", lambda state, sheet=None: read_table(body, "zip", sheet=sheet))
-    me = SimpleNamespace()
+    me = SimpleNamespace(_clock=agent_module.Clock())
     answers = {"sheet": "orders.csv", "combine:customers.csv": "join"}
     df, info, _ = asyncio.run(agent_module.DataDiagnosisAgent._open_table(me, SimpleNamespace(), answers, {}, ""))
     assert {"grade", "age"} <= set(df.columns) and base_of(info["sheet"]) == "orders.csv"

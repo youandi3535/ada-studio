@@ -42,14 +42,15 @@ def validation_summary(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def unreadable_report(reason: str) -> dict[str, Any]:
-    """표로 읽을 수 없는 파일 — 오류가 아니라 '거절'이라는 진단 결과다."""
+def unreadable_report(reason: str, file: str | None = None) -> dict[str, Any]:
+    """표로 읽을 수 없는 파일 — 오류가 아니라 '거절'이라는 진단 결과다(G0). 업로드로 되돌린다."""
     return {
-        "verdict": {"level": "reject", "label": "거절", "reasons": [reason]},
+        "verdict": {"level": "reject", "label": "거절", "reasons": [reason], "back_to": "upload",
+                    "problem_file": file},
         "table": {}, "columns": [], "target": None, "target_options": [], "inputs": [], "questions": [], "answers": {},
         "assumptions": [], "plan": {}, "agent": None, "gate": "G1",
-        "findings": [{"step": 1, "code": "unreadable", "level": "reject", "text": reason, "columns": [],
-                      "fix": "엑셀에서 CSV(UTF-8)로 다시 저장해 올려 주세요."}],
+        "findings": [{"step": 1, "step_id": "G0", "code": "unreadable", "level": "reject", "text": reason,
+                      "columns": [], "fix": "엑셀에서 CSV(UTF-8)로 다시 저장해 올려 주세요."}],
     }  # fmt: skip
 
 

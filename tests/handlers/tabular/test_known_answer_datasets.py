@@ -219,7 +219,8 @@ def known_11():
         d,
         "sales",
         lambda r: (
-            blocking(r) == ["row_time"] and (r["plan"]["time_column"], r["plan"]["group_column"]) == ("date", "store")
+            blocking(r) == ["row_time", "entity:store"]  # 처음 보는 매장을 맞히는지도 묻는다
+            and (r["plan"]["time_column"], r["plan"]["group_column"]) == ("date", "store")
         ),
     )
 
