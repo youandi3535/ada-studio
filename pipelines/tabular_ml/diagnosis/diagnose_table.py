@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Sequence
 from datetime import date
 from functools import partial
@@ -37,6 +38,14 @@ from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import (
     read_points,
 )
 from pipelines.tabular_ml.diagnosis.basic_facts import collect_facts, find_computed, note_facts
+from pipelines.tabular_ml.diagnosis.check_ledger import (
+    RECORD_ONLY,
+    build_ledger,
+    conclude_time_column,
+    ledger_effect,
+    seen_as_known,
+    shape_findings,
+)
 from pipelines.tabular_ml.diagnosis.column_names import using_meanings
 from pipelines.tabular_ml.diagnosis.column_questions import (
     ask_agent_doubt,
@@ -46,6 +55,7 @@ from pipelines.tabular_ml.diagnosis.column_questions import (
     note_quality,
     note_same_columns,
 )
+from pipelines.tabular_ml.diagnosis.copy_checks import find_twins
 from pipelines.tabular_ml.diagnosis.diagnosis_format import Diagnosis
 from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING, UNKNOWN, DiagnosisReport, names_of
 from pipelines.tabular_ml.diagnosis.diagnosis_steps import step_log
@@ -53,12 +63,14 @@ from pipelines.tabular_ml.diagnosis.meaning_questions import (
     ABOUT_DATA,
     ask_about_data,
     ask_meanings,
-    meanings_in,
+    backed_by_values,
+    pii_by_guess,
     pii_by_meaning,
+    spread_meanings,
 )
 from pipelines.tabular_ml.diagnosis.reading_notes import note_reading
 from pipelines.tabular_ml.diagnosis.reading_questions import ask_blank_words, ask_reading
-from pipelines.tabular_ml.diagnosis.row_unit_questions import ask_row_unit
+from pipelines.tabular_ml.diagnosis.row_unit_questions import ask_row_date, ask_row_unit
 from pipelines.tabular_ml.diagnosis.table_questions import (
     ask_combine,
     ask_context,
@@ -77,6 +89,7 @@ from pipelines.tabular_ml.diagnosis.target_questions import (
     target_candidates,
 )
 from pipelines.tabular_ml.diagnosis.value_questions import ask_number_dates, ask_values
+from pipelines.tabular_ml.diagnosis.value_shape_checks import is_pair_matrix
 from pipelines.tabular_ml.diagnosis.working_table import WorkingTable
 from tools.table_combine import base_of, label_of
 
@@ -106,11 +119,13 @@ def diagnose(
     memo: dict[Any, dict[str, Any]] | None = None,
     what_if: bool = False,
     unsure: Iterable[str] = (),
+    confirm: dict[str, dict[str, Any]] | None = None,
     guesses: dict[str, str] | None = None,
     ask_when: bool = False,
     unclear: bool | Sequence[str] = False,
     id_like: Sequence[str] = (),
     former_targets: Sequence[str] = (),
+    ask_again: dict[str, Any] | None = None,
 ) -> Diagnosis:
     """표 하나를 8단계로 진단한다. 같은 입력이면 항상 같은 결과를 낸다(난수 고정).
 
@@ -123,20 +138,22 @@ def diagnose(
     what_if: 답을 바꿔 보는 시험 진단(다시 그 안에서 답을 바꿔 보지 않는다).
     purpose: 사용자가 적은 분석 목적. analysis: 에이전트가 본 분석 종류(``OTHER_ANALYSIS`` 의 키 또는 predict).
     unsure: 에이전트가 조사하고도 뜻을 모르겠다고 한 열. guesses: 에이전트가 짐작한 열의 뜻(질문에 함께 보인다).
+    confirm: 그 짐작이 애매해 사람에게 맞는지 확인받을 열 → {"guess", "family"}(``ask_meanings``).
     unclear: 무슨 자료인지 알 실마리가 없다 — 사람에게 묻는다. 글 목록이면 AI 가 짐작한 자료들(보기로 보인다).
     ask_when: 조사까지 끝난 마지막 판정 — 나머지 열이 예측 시점에 이미 아는 값인지 꼭 확인받는다.
     id_like: AI 가 하나를 가리키는 번호·이름으로 본 열. former_targets: 앞서 맞힐 열이었다가 바뀐 열(결과일 수 있다).
+    ask_again: 답한 뒤에 뜻이 바뀌어 다시 물을 것 {질문 번호: 앞서 한 답}.
     """
     given = dict(answers or {})
-    meanings = meanings_in(given, df.columns)
+    meanings = spread_meanings(given, df.columns, confirm)
     with using_meanings(meanings):
         return _diagnose(
             df, info, answers=given, decided=decided, target=target, suggested=suggested, pii=pii,
             extra_questions=list(extra_questions),
             extra_cautions=extra_cautions, understanding=understanding, purpose=purpose, analysis=analysis,
-            agent_done=agent_done, today=today, memo=memo, what_if=what_if, unsure=list(unsure),
+            agent_done=agent_done, today=today, memo=memo, what_if=what_if, unsure=list(unsure), confirm=confirm or {},
             guesses=guesses or {}, ask_when=ask_when, meanings=meanings, unclear=unclear,
-            id_like=list(id_like), former_targets=list(former_targets),
+            id_like=list(id_like), former_targets=list(former_targets), ask_again=ask_again or {},
         )  # fmt: skip
 
 
@@ -159,15 +176,18 @@ def _diagnose(
     memo: dict[Any, dict[str, Any]] | None,
     what_if: bool,
     unsure: list[str],
+    confirm: dict[str, dict[str, Any]],
     guesses: dict[str, str],
     ask_when: bool,
     meanings: dict[str, str],
     unclear: bool | Sequence[str],
     id_like: list[str],
     former_targets: list[str],
+    ask_again: dict[str, Any],
 ) -> Diagnosis:
     """적어 준 뜻으로 이름을 읽으며 차례대로 진단한다."""
-    r = DiagnosisReport(answers, decided)
+    r = DiagnosisReport(answers, decided, ask_again)
+    pairs = is_pair_matrix(df)
     given_pii = dict(pii or {})
     ask_table(r, info)
     if r.holds:  # 어느 표인지 정해지기 전에는 나머지를 봐도 소용이 없다
@@ -177,8 +197,26 @@ def _diagnose(
         ask_about_data(r, [] if isinstance(unclear, bool) else list(unclear))
     puzzles = [q["column"] for q in extra_questions if q.get("doubt") == "meaning"]
     all_pii = pii_by_meaning(df, meanings, given_pii)
-    ask_meanings(r, df, given_pii, [*puzzles, *unsure], hide=all_pii)
-    pii = ask_names(r, df, all_pii)
+    private = pii_by_guess(df, {c: g for c, g in guesses.items() if c not in meanings}, all_pii)
+    # 맞힐 값(타겟)은 짐작만으로 막지 않는다(합격·불합격을 '기사 이름'으로 짐작). 값도 이름처럼 생겼으면 막는다
+    aim = answers.get("target") or target or suggested
+    seen_values = df[aim].dropna().head(20_000).unique()[:500] if aim in private else ()
+    aimed = [aim] if aim in private and not backed_by_values(guesses[aim], private[aim], seen_values) else []
+    confirm = {**{c: {"guess": guesses[c]} for c in private}, **confirm}
+    ask_meanings(
+        r, df, given_pii, [*puzzles, *unsure], hide=[*all_pii, *private], confirm=confirm, private=private
+    )  # fmt: skip
+    if aimed:
+        r.assumptions.append(
+            f"AI 가 개인정보로 짐작한 열({names_of(aimed)})은 맞힐 값(타겟)이라 빼지 않았습니다. 뜻을 확인해 주세요."
+        )
+    private = {c: kind for c, kind in private.items() if c not in aimed}
+    if private:
+        r.assumptions.append(
+            f"AI 가 개인정보로 짐작한 열({names_of(private)})은 뜻을 확인할 때까지 값을 가리고 분석에서 뺐습니다. "
+            "개인정보가 아니면 뜻을 적어 주세요."
+        )
+    pii = {**ask_names(r, df, all_pii), **private}
     ask_reading(r, info)
     note_reading(r, info)
     # 다른 분석이 필요한지 사람이 답했으면, 예측할 열을 함께 골랐어도 그 답을 듣는다
@@ -189,6 +227,10 @@ def _diagnose(
     t = WorkingTable(df, info)
     t.plan["today"] = today or date.today().isoformat()
     t.plan["meanings"] = meanings
+    # S7 사람이 고른 의도 — 프롬프트 글로만 두지 않고 구조로 남겨 누출 판단과 뒤 단계가 읽는다
+    t.plan["intent"] = {
+        k: v for k in ("when", "horizon", "success") if (v := r.answers.get(f"intent_{k}")) not in (None, UNKNOWN)
+    }
     wanted = r.answers.get("target") or target or suggested
     rows = _settle_rows(r, t, pii, wanted, extra_questions)
     plan, n = t.plan, len(t.work)
@@ -217,7 +259,7 @@ def _diagnose(
         if c["role"] in ("input", "date") and c["name"] != chosen
         and c["name"] not in pii and c["name"] not in plan["exclude"]
     ]  # fmt: skip
-    _reject_if_empty(r, n, inputs, usable, wanted, info)
+    _reject_if_empty(r, n, inputs, usable, wanted, info, pairs=pairs)
 
     plan["exclude"] = sorted({*plan["exclude"], *(c for c in pii if c != chosen and c in t.by_name)})
     # ② 한 행의 뜻, ⑤ 품질, ⑦ 예측할 열 점검
@@ -237,7 +279,25 @@ def _diagnose(
             ask_when=ask_when, guesses=guesses, computed=computed, former=plan["former_targets"],
             undated=info.get("undated_columns"),
         )  # fmt: skip
+    time_basis, seen = None, {}
+    if not what_if and not r.rejects:
+        # S9 행의 때 — 날짜·순번 열이 있으면 비워 두지 않고 결론(계산 후보·가정)을 낸다
+        time_basis = conclude_time_column(t.work, t.columns, plan, pii, plan["exclude"], guesses)
+        if ask_when or "row_date" in r.answers:  # 조사까지 마친 뒤에 다른 질문과 한 번에 묻는다
+            time_basis = ask_row_date(r, time_basis, plan)
+        ids = [c["name"] for c in t.columns if c["role"] == "id"]
+        extra, seen = shape_findings(t.work, t.columns, t.info, plan, inputs, chosen, pii, ids)
+        for f in extra:
+            r.find(f["step"], f["code"], f["level"], f["text"], "", f["columns"])
+        marks = [col for (p, col), (hit, _) in seen.items() if p == "test_split" and hit and col in inputs]
+        if marks:  # 학습/평가 나눔 표시는 예측의 재료가 아니다 — 입력에서만 뺀다(값은 그대로)
+            plan["exclude"] = sorted({*plan["exclude"], *marks})
+            plan["split_column"] = marks[0]
+            inputs = [c for c in inputs if c not in marks]
     facts = {} if what_if else collect_facts(t.work, t.columns, plan, pii, computed)
+    if not what_if:
+        names = [c["name"] for c in t.columns if c["role"] == "input" and c["name"] not in pii]
+        facts["twins"] = find_twins(t.work, names)  # 같은 양을 다른 단위로 적은 짝 — 예측할 열을 고를 때 걸리는 점
     if not what_if and (pair := find_follow_up(t.work, t.columns)):
         facts["followed"] = list(pair)  # 무엇을 맞힐 자료인지 알려 주는 큰 실마리다
     note_facts(r, facts, chosen)
@@ -257,24 +317,51 @@ def _diagnose(
     if r.waiting(ABOUT_DATA):  # 무슨 자료인지 들으면 나머지를 모두 다시 본다 — 그때까지 다른 것은 묻지 않는다
         r.ask_only(ABOUT_DATA)
     if r.rejects and not what_if:
-        if len(df) >= MIN_ROWS:  # 원래 행이 모자라면 무슨 답을 해도 살릴 수 없다
+        # 원래 행이 모자라거나 파일이 교차표 보고서면 무슨 답을 해도 살릴 수 없다
+        if len(df) >= MIN_ROWS and not pairs and not _crosstab_report(r, info):
             retry = partial(
                 diagnose, df, info, target=target, suggested=suggested, pii=given_pii,
                 extra_questions=extra_questions, purpose=purpose,
-                analysis=analysis, today=today, memo=memo, what_if=True, unsure=unsure, guesses=guesses,
-                id_like=id_like, former_targets=former_targets,
+                analysis=analysis, today=today, memo=memo, what_if=True, unsure=unsure, confirm=confirm,
+                guesses=guesses, id_like=id_like, former_targets=former_targets,
             )  # fmt: skip
             _keep_answerable(r, lambda changed: retry(answers=changed), target_set=bool(wanted))
         _offer_other_table(r, info)
     plan["target"] = chosen
     plan["exclude"] = sorted(set(plan["exclude"]))
+    lost = _lost_answers(r, inputs)
+    if lost and not what_if:
+        about = names_of(dict.fromkeys(map(_column_of, lost)))
+        r.find(
+            5, "answer_lost", "caution", f"{about} 의 값을 두고 답해 주신 것을 이번 판정에는 반영하지 못했습니다.",
+            "답한 뒤 열의 뜻이나 표를 읽는 방식이 달라져 같은 질문이 생기지 않았습니다. "
+            "그 값이 그대로 남아 있는지 확인해 주세요.",
+        )  # fmt: skip
     _hide_personal_values(t, pii)
-    level = _level(r)
+    if chosen in aimed:
+        result = _hide_target_values(r, t, result, chosen, seen_values)
+    ledger, raised = None, []
+    if not what_if:
+        ledger = build_ledger(
+            columns=t.columns,
+            findings=r.findings,
+            questions=r.questions,
+            pii=pii,
+            plan=plan,
+            inputs=inputs,
+            target=chosen,
+            seen=seen,
+            time=time_basis,
+            meanings=meanings,
+            notes=t.info.get("columns") or {},
+        )
+        raised = ledger_effect(ledger, inputs)
+    level = _level(r, raised, plan)
     beyond = r.beyond and level == "hold"
     plan["value_calls"] = value_calls(r)
     out: Diagnosis = {
         "verdict": {"level": level, "label": BEYOND_LABEL if beyond else VERDICT_LABEL[level],
-                    "reasons": r.rejects or r.holds,
+                    "reasons": r.rejects or r.holds or raised,
                     # 거절이면 처음(업로드)으로 되돌린다 — 어느 파일을 고쳐 올릴지 함께 알린다
                     "back_to": "upload" if level == "reject" else None,
                     "problem_file": (info.get("member") or info.get("sheet")) if level == "reject" else None},
@@ -288,13 +375,36 @@ def _diagnose(
         "findings": r.findings,
         "questions": r.questions,
         "pii": pii,
-        "answers": {q["id"]: q["answer"] for q in r.questions if q["by"] == "person"},
+        "ask_again": r.again,
+        "answers": {
+            **{k: v for k, v in lost.items() if k not in r.again},
+            **{q["id"]: q["answer"] for q in r.questions if q["by"] == "person"},
+        },
         "assumptions": r.assumptions,
         "facts": facts,
         "plan": plan,
+        "held_steps": list(dict.fromkeys(r.held_steps)),
+        "ledger": ledger,
+        "agent_done": agent_done,
     }  # fmt: skip
     out["step_log"] = step_log(out)
     return out
+
+
+def _lost_answers(r: DiagnosisReport, inputs: Sequence[str]) -> dict[str, Any]:
+    """사람이 값을 바꾸라고 답했는데 이번에는 그 질문이 생기지 않은 것 — 조용히 버리지 않는다."""
+    asked = {q["id"] for q in r.questions}
+    return {
+        k: v for k, v in {**r.answers, **r.again}.items()
+        if v in ("missing", "convert") and k not in asked and k not in r.decided
+        and k.partition(":")[0] in ("code", "range", "scale", "future")
+        and _column_of(k) in inputs
+    }  # fmt: skip
+
+
+def _column_of(qid: str) -> str:
+    """질문 번호에 적힌 열 이름(code:나이=99 → 나이)."""
+    return qid.partition(":")[2].rpartition("=")[0] or qid.partition(":")[2]
 
 
 _BY_RULE = ("infinite", "unread_date", "mixed_values")  # 형식상 있을 수 없어 묻지 않고 빈 값으로 둔 것
@@ -392,14 +502,32 @@ def _hear_agent(
 # 판정
 # ---------------------------------------------------------------------------
 def _reject_if_empty(
-    r: DiagnosisReport, n: int, inputs: list[str], usable: list[str], wanted: str | None, info: dict[str, Any]
+    r: DiagnosisReport,
+    n: int,
+    inputs: list[str],
+    usable: list[str],
+    wanted: str | None,
+    info: dict[str, Any],
+    *,
+    pairs: bool,
 ) -> None:
     """⑧ 답을 바꿔도 분석할 수 없는 자료."""
-    if n < MIN_ROWS and _looks_like_summary(r, info):  # 행이 적은 까닭이 '요약표'라서면 그 까닭을 말한다
+    # 행이 적은 까닭이 '요약표'라서면 그 까닭을 말한다. 시점이 열로 펼쳐지고 합계 줄과 제목·여러 줄 머리가 모두 있으면
+    # 행이 많아도 요약 보고서다(합계 줄 하나만으로는 거절하지 않는다 — 매장마다 한 줄인 원자료에도 합계가 붙는다)
+    crosstab = _crosstab_report(r, info)
+    if pairs:
+        r.find(
+            8, "pair_matrix", "reject",
+            "행과 열이 같은 대상을 가리키는 표입니다(거리표·상관표·연결표처럼 둘씩 짝지은 값). 한 줄이 한 건인 기록이 "
+            "아니라서 맞힐 값(타겟)을 둘 수 없습니다.",
+            "대상마다 한 줄로 특징을 적은 표나, 짝마다 한 줄로 적은 표(출발·도착·거리·걸린 시간)를 올려 주세요.",
+        )  # fmt: skip
+    elif crosstab or (n < MIN_ROWS and _looks_like_summary(r, info)):
         r.find(
             8, "summary_report", "reject",
-            f"요약·집계 보고서로 보입니다(행 {n}개, 합계 줄이나 제목·여러 줄 머리가 있음). 예측은 한 줄이 한 건인 "
-            "원자료로 배웁니다.", "요약하기 전의 원자료 — 한 줄이 사람·거래·기록 한 건인 표 — 를 올려 주세요.",
+            f"요약·집계 보고서로 보입니다(행 {n}개, 합계 줄이나 제목·여러 줄 머리가 있음"
+            + (", 시점마다 한 열" if crosstab else "") + "). 예측은 한 줄이 한 건인 원자료로 배웁니다.",
+            "요약하기 전의 원자료 — 한 줄이 사람·거래·기록 한 건인 표 — 를 올려 주세요.",
         )  # fmt: skip
     elif n < MIN_ROWS:
         r.find(
@@ -424,10 +552,21 @@ def _reject_if_empty(
 
 def _looks_like_summary(r: DiagnosisReport, info: dict[str, Any]) -> bool:
     """합계 줄·이름표 없는 합계·제목 줄이 있는 작은 표 — 원자료가 아니라 요약 보고서다."""
+    totals, titled = _summary_signs(r, info)
+    return totals or (titled and bool({"merged_numbers", "side_by_side"} & {f["code"] for f in r.findings}))
+
+
+def _crosstab_report(r: DiagnosisReport, info: dict[str, Any]) -> bool:
+    """시점이 열로 펼쳐지고 합계 줄과 제목·여러 줄 머리가 모두 있는 교차표 보고서."""
+    return any(f["code"] == "wide_series" for f in r.findings) and all(_summary_signs(r, info))
+
+
+def _summary_signs(r: DiagnosisReport, info: dict[str, Any]) -> tuple[bool, bool]:
+    """요약 보고서의 두 흔적 — (합계 줄이 있나, 표 위에 제목 줄이나 여러 줄 머리가 있나)."""
     codes = {f["code"] for f in r.findings}
     totals = bool(info.get("total_rows") or info.get("maybe_totals")) or bool({"total_rows", "hidden_totals"} & codes)
-    titled = (info.get("header_row") or 1) > 1 or bool(info.get("header_guess"))
-    return totals or (titled and bool({"merged_numbers", "side_by_side"} & codes))
+    titled = (info.get("header_row") or 1) > 1 or bool(info.get("header_guess") or info.get("two_row_header"))
+    return totals, titled
 
 
 def _advise_gathering(r: DiagnosisReport) -> None:
@@ -452,12 +591,31 @@ def _note_size(r: DiagnosisReport, n: int, inputs: int, *, regression: bool) -> 
         r.find(8, "wide", "caution", f"열 {inputs}개에 비해 행이 적습니다({enough:,}행 이상 권장).")
 
 
-def _level(r: DiagnosisReport) -> str:
+def _level(r: DiagnosisReport, raised: Sequence[str] = (), plan: dict[str, Any] | None = None) -> str:
+    """거절 > 멈춤 > 주의 > 통과. 주의는 판정을 올리는 발견이나 장부(계산이 찾고 아무도 닫지 않은 칸)가 있을 때.
+
+    기록만 하는 발견(RECORD_ONLY: 앞뒤 기간 차이), 시간 열을 정한 뒤의 시간 순서 안내, AI·사람이
+    '예측할 때 아는 값'이라고 정한 열의 '혼자서도 많이 맞힘'은 장부에 남기고 판정을 올리지 않는다.
+    """
     if r.rejects:
         return "reject"
     if r.holds:
         return "hold"
-    return "caution" if any(f["level"] in ("caution", "strong") for f in r.findings) else "pass"
+    known = {
+        q["id"].split(":", 1)[1] for q in r.questions
+        if q["id"].startswith("leak:") and q["answer"] is not None and q["answer"] not in ("later", "after", "drop")
+    }  # fmt: skip
+    known |= {c for q in r.questions for c in seen_as_known(q)}
+    timed = bool((plan or {}).get("time_column"))
+
+    def raises(f: dict[str, Any]) -> bool:
+        if f["level"] not in ("caution", "strong") or f["code"] in RECORD_ONLY:
+            return False
+        if f["code"] == "time_order" and timed:
+            return False
+        return not (f["code"] == "leak_check" and f["columns"] and set(f["columns"]) <= known)
+
+    return "caution" if raised or any(raises(f) for f in r.findings) else "pass"
 
 
 def _keep_answerable(r: DiagnosisReport, retry: Callable[[dict[str, Any]], Diagnosis], *, target_set: bool) -> None:
@@ -563,6 +721,42 @@ def _waiting_for_table(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any
     }  # fmt: skip
     out["step_log"] = step_log(out)
     return out
+
+
+def _hide_target_values(
+    r: DiagnosisReport, t: WorkingTable, result: dict[str, Any] | None, target: str, values: Iterable[Any]
+) -> dict[str, Any] | None:
+    """개인정보로 짐작한 맞힐 값(타겟) — 뜻을 확인받기 전에는 무엇이 적혔는지 보이지 않고 수만 남긴다.
+
+    값을 어떻게 읽을지 정한 규칙(plan)은 뒤 단계가 써야 하므로 그대로 둔다.
+    """
+    names = {v: f"가린 값 {i}" for i, v in enumerate(dict.fromkeys(str(v).strip() for v in values), 1) if v}
+    if not names:
+        return result
+    words = "|".join(re.escape(v) for v in sorted(names, key=len, reverse=True))
+    # 값 뒤에 한글이 이어지면 토씨로 본다(민수가 · 민수에게는 · Smith입니다) — 토씨는 겹쳐 붙어 다 적을 수 없고, 이름이
+    # 새는 것보다 다른 낱말이 함께 가려지는 편이 낫다. 한 글자 값은 흔한 낱말의 첫 글자일 때가 많아 홑토씨만 본다
+    josa = "은|는|이|가|을|를|의|와|과|로|으로|에|에게|에서|도|만|보다|처럼|이나|나"
+    found = re.compile(
+        rf"(?<![가-힣A-Za-z0-9])(?:{words})(?:(?<=[가-힣A-Za-z0-9.]{{2}})(?![A-Za-z0-9])|(?=(?:씨|님)?(?:{josa})?(?![가-힣A-Za-z0-9])))"
+    )
+
+    def hide(text: Any) -> Any:
+        return found.sub(lambda m: names[m.group()], text) if isinstance(text, str) else text
+
+    for q in r.questions:
+        q.update({k: hide(q[k]) for k in ("title", "why", "reason", "assumed") if k in q})
+        q["options"] = [{**o, "label": hide(o["label"])} for o in q["options"]]
+    for f in r.findings:
+        f["text"] = hide(f["text"])
+    r.assumptions[:], r.holds[:] = map(hide, r.assumptions), map(hide, r.holds)
+    column = t.by_name[target]
+    column.pop("top", None)
+    column["issues"] = [{**i, "text": hide(i["text"])} for i in column["issues"]]
+    if not result:
+        return None
+    classes = [[hide(str(k)), n] for k, n in result.get("classes") or []]
+    return {**result, "classes": classes, "rare_classes": [hide(str(k)) for k in result.get("rare_classes") or []]}
 
 
 def _hide_personal_values(t: WorkingTable, pii: dict[str, str]) -> None:

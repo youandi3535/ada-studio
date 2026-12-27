@@ -34,6 +34,7 @@ from api.schemas.pipeline import (
     PipelineStatusResponse,
 )
 from orchestrator.run_control import EXPIRED, KEEP_SEC, ask_to_cancel, give_back_turn, newest, take_turn
+from orchestrator.saved_state import has_full_state, load_full_state, save_full_state
 
 log = get_logger("api.pipeline")
 
@@ -183,7 +184,7 @@ async def resume(job_id: str, req: PipelineResumeRequest, db: AsyncSession = Dep
     from orchestrator.runner import get_redis, resume_pipeline_task
 
     r = get_redis()
-    if not r.exists(f"ada:full_state:{job_id}"):
+    if not has_full_state(r, job_id):  # Redis 가 비었어도 파일에 남아 있으면 이어 간다
         raise HTTPException(410, detail=EXPIRED)
     if not take_turn(r, job_id, req.turn):
         return {"job_id": job_id, "gate": req.gate, "queued": False, "reason": "already"}
@@ -621,11 +622,10 @@ async def propose_directions_for_topic(job_id: str, req: dict) -> dict:
 
     r = _redis.Redis.from_url(settings.redis_url)
 
-    raw_fs = r.get(f"ada:full_state:{job_id}")
-    if not raw_fs:
+    state_dict = load_full_state(r, job_id)
+    if not state_dict:
         raise HTTPException(404, "state not found")
     try:
-        state_dict = _json.loads(raw_fs)
         state = PipelineState(**state_dict)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, f"state reconstruction failed: {e}") from e
@@ -676,11 +676,7 @@ async def propose_directions_for_topic(job_id: str, req: dict) -> dict:
     # 2) Redis full_state 갱신
     try:
         state_dict["gate_responses"] = new_gate_responses
-        r.set(
-            f"ada:full_state:{job_id}",
-            _json.dumps(state_dict, ensure_ascii=False, default=str),
-            ex=KEEP_SEC,
-        )
+        save_full_state(r, job_id, state_dict)
     except Exception as e:  # noqa: BLE001
         log.warning("g2_full_state_patch_failed", error=str(e))
 
@@ -774,11 +770,11 @@ async def prefetch_directions_for_topics(job_id: str, req: dict) -> dict:
         return {"status": "no_topics", "count": 0}
 
     r = _redis.Redis.from_url(settings.redis_url)
-    raw_fs = r.get(f"ada:full_state:{job_id}")
-    if not raw_fs:
+    saved = load_full_state(r, job_id)
+    if not saved:
         raise HTTPException(404, "state not found")
     try:
-        state = PipelineState(**_json.loads(raw_fs))
+        state = PipelineState(**saved)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, f"state reconstruction failed: {e}") from e
 

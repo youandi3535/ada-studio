@@ -39,8 +39,10 @@ class Plan(TypedDict, total=False):
     target_rule: dict[str, Any] | None  # target_meaning 이 만든다
     group_column: str | None  # 여러 행에 걸쳐 되풀이되는 대상
     group_purpose: str | None  # new(처음 보는 대상) | same(이미 아는 대상)
+    intent: dict[str, str]  # 사람이 팝업에서 고른 의도 {"when", "horizon", "success"} — 고르지 않은 것은 없다
     former_targets: list[str]  # 맞힐 열이었다가 바뀐 열들 — 새 맞힐 열과 함께 정해지는 결과인지 꼭 묻는다
     time_column: str | None
+    split_column: str | None  # 학습/평가 나눔을 적은 열 — 입력에서 빼고, 3단계 이후 나눔에 참고한다
     drop_classes: list[str]  # 예전 진단에만 있다
 
 
@@ -116,6 +118,9 @@ class Diagnosis(TypedDict, total=False):
     facts: dict[str, Any]  # 기본 사실 (basic_facts.collect_facts)
     plan: Plan
     step_log: list[dict[str, Any]]  # 고정 단계마다 한 줄 (diagnosis_steps.step_log)
+    held_steps: list[str]  # 고른 답 때문에 멈춘 단계
+    agent_done: bool  # AI 진단을 마쳤나 — 아니면 AI 가 판정하는 단계는 '판정 못 함'
+    ledger: dict[str, Any]  # 점검 장부 (check_ledger.ledger)
 
     agent: dict[str, Any] | None
     sheet: str | None

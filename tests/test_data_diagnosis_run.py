@@ -13,6 +13,7 @@ from agents.data_diagnosis.column_meanings import ABOUT_TASK, COLUMNS_TASK
 from tests.test_data_diagnosis_agent import ABOUT, MEANINGS, _say_meanings, _say_when
 
 JOB = "00000000-0000-0000-0000-0000000000e1"
+KNOWN = {**MEANINGS, "closed": "닫은 횟수", "region": "사는 지역", "branch": "가입한 지점"}
 
 
 class _MemoryRedis:
@@ -68,7 +69,7 @@ def redis(monkeypatch):
         if ABOUT_TASK in kw["user_prompt"]:
             return json.dumps(ABOUT, ensure_ascii=False)
         if COLUMNS_TASK in kw["user_prompt"]:
-            return json.dumps(_say_meanings(kw["user_prompt"], MEANINGS), ensure_ascii=False)
+            return json.dumps(_say_meanings(kw["user_prompt"], KNOWN), ensure_ascii=False)
         if "[목표]" not in kw["user_prompt"] and not kw.get("earlier"):
             return "{}"  # 스스로 정하지 못한다
         if not kw.get("earlier"):

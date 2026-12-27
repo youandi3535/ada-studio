@@ -166,7 +166,9 @@ def test_the_answer_column_itself_is_never_taken_away(doubt):
     d = _customers()
     q = [{"column": "churn", "doubt": doubt, "why": "뜻을 모르겠다"}]
     r = diagnose(d, {}, target="churn", extra_questions=q, answers={"agent:churn": "unknown", "leak:churn": "unknown"})
-    assert r["target"]["name"] == "churn" and _level(r) == ("hold" if doubt == "meaning" else "caution")
+    # '결과가 나온 뒤에 안다'는 맞힐 값에는 당연한 말이라 기록만 한다. 맞힐 값이 틀렸다는 의견은 주의
+    want = {"meaning": "hold", "wrong": "caution", "late": "pass"}[doubt]
+    assert r["target"]["name"] == "churn" and _level(r) == want
     assert not any(x["id"] in ("agent:churn", "leak:churn") for x in r["questions"])
 
 

@@ -15,6 +15,7 @@
 판정 기준은 코드에 고정돼 있다. 에이전트는 위험을 더 찾아낼 수만 있고 기준을 낮출 수는 없다.
 1번에서 이미 자격 미달이면 AI 를 부르지 않고 이유와 함께 바로 거절한다. 조사는 거절을 풀 수 없다.
 거꾸로 에이전트가 정한 답 때문에 멈추거나 거절되면, 그 답은 쓰지 않고 사람에게 묻는다.
+5분을 다 쓰면 AI 를 더 부르지 않는다. 그때까지 정하지 못한 것은 멈추거나 넘겨짚지 않고 사람에게 묻는다.
 도중에 연결이 끊기면 보류다. 계산 결과만으로는 다음 단계로 넘어가지 않고, AI 가 정할 것을 사람에게
 떠넘기지도 않는다 — 다시 진단하면 남은 것부터 이어서 한다.
 """
@@ -38,11 +39,19 @@ from agents.data_diagnosis.ai_report import (
     meanings_of,
     no_investigation,
     read_late_columns,
+    read_ranges,
     trusted_report,
     understanding_text,
     with_understanding,
 )
-from agents.data_diagnosis.column_meanings import correct, is_complete, relearn, understand
+from agents.data_diagnosis.column_meanings import (
+    correct,
+    is_complete,
+    relearn,
+    understand,
+    with_told,
+    without_the_rest,
+)
 from agents.data_diagnosis.diagnosis_tools import TOOL_LABEL, DiagnosisTools
 from agents.data_diagnosis.investigation_prompt import (
     ENGLISH_NAMES,
@@ -75,13 +84,16 @@ from agents.data_diagnosis.own_decisions import (
     recheck_target,
     settle_target,
     target_doubts,
+    waits_till_end,
 )
 from agents.data_diagnosis.person_answers import (
     forget_guess,
     merge_answers,
+    new_meanings,
     remember_target_answers,
     show_carried,
     still_decided,
+    to_ask_again,
 )
 from agents.data_diagnosis.progress_display import (
     LiveScreen,
@@ -100,17 +112,27 @@ from agents.data_diagnosis.saved_diagnosis import (
     validation_summary,
     with_diagnosis,
 )
-from agents.data_diagnosis.time_plan import LOOK_UNTIL, ONE_LOOK, OUT_OF_TIME, TOPICS_UNTIL, Clock, tokens
+from agents.data_diagnosis.time_plan import (
+    LOOK_UNTIL,
+    ONE_LOOK,
+    OUT_OF_TIME,
+    TOPICS_UNTIL,
+    Clock,
+    seconds_for_names,
+    tokens,
+)
 from agents.data_diagnosis.topic_choice import (
     Topic,
     choice_topics,
+    columns_to_choose,
     fill_topics,
     picked_topic,
     read_topic,
     suggest_topics,
 )
-from agents.tool_use_loop import Investigation, ToolUsingAgent
+from agents.tool_use_loop import Investigation, OutOfTimeError, ToolUsingAgent
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan, clean_rows
+from pipelines.tabular_ml.diagnosis.check_ledger import settle as settle_ledger
 from pipelines.tabular_ml.diagnosis.column_names import clean_meaning, find_silent, using_meanings
 from pipelines.tabular_ml.diagnosis.column_rename import ascii_name, build_rename, original, renamed
 from pipelines.tabular_ml.diagnosis.data_description import describe_data, far_values, stage_record
@@ -121,7 +143,7 @@ from pipelines.tabular_ml.diagnosis.data_profile_and_card import (
 )
 from pipelines.tabular_ml.diagnosis.diagnose_table import VERDICT_LABEL, diagnose
 from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN
-from pipelines.tabular_ml.diagnosis.diagnosis_steps import step_log, step_of_question
+from pipelines.tabular_ml.diagnosis.diagnosis_steps import step_log, step_of_question, unfinished_alters
 from pipelines.tabular_ml.diagnosis.meaning_questions import ABOUT_DATA, LONGEST_ABOUT
 from tools import table_size
 from tools.file_store import load_raw_table
@@ -134,7 +156,7 @@ MAX_TURNS = 8  # 답이 새 질문을 부를 때 이어서 정하는 횟수
 MAX_LOOKS = 3  # 적어 준 글 때문에 맞힐 열이 바뀌면 다시 조사하는 횟수
 _JUDGED = ("verdict", "stopped_by_answer", "beyond", "facts", "table", "columns", "target",
            "target_options", "inputs", "findings", "questions", "pii", "answers", "assumptions", "plan", "agent",
-           "understood")  # fmt: skip
+           "understood", "held_steps", "agent_done", "ledger", "ask_again")  # fmt: skip
 _NAMES_AT_ONCE = 40  # 한 번에 영어로 옮기는 열 이름 수
 MAX_MOVES = 2  # 글을 보고 다른 표로 옮겨 가는 횟수. 넘으면 지금 표로 마친다
 
@@ -164,6 +186,7 @@ class Checkup:
     agent_part: dict[str, Any] | None = None  # 조사 결과
     known: dict[str, Any] | None = None  # 파악한 자료와 열의 뜻
     decided: Decisions = field(default_factory=dict)
+    known_before: dict[str, Any] | None = None  # 처음부터 다시 파악하기 전에 알던 것 — 시간이 모자라면 이것을 쓴다
     looked_for: str | None = None  # AI 가 조사할 때의 맞힐 열
     told: str = ""  # '어떤 자료인가요?' 라는 질문에 적어 준 답
     unclear: bool | list[str] = False  # 무슨 자료인지 알 실마리가 없다. 글 목록이면 AI 가 짐작한 자료들
@@ -173,6 +196,7 @@ class Checkup:
     steps: list[dict[str, Any]] = field(default_factory=list)  # 이번에 정하고 조사한 과정
     memo: dict[Any, dict[str, Any]] = field(default_factory=dict)  # 같은 점검을 두 번 계산하지 않는다
     picked: Topic | None = None  # 이번에 고른 주제
+    again: dict[str, Any] = field(default_factory=dict)  # 답한 뒤에 뜻이 바뀌어 다시 물을 것 {질문 번호: 앞서 한 답}
     formers: list[str] = field(default_factory=list)  # 맞힐 열이었다가 바뀐 열들 — 결과와 함께 정해지는 값일 수 있다
 
     def hear(self) -> PersonNotes:
@@ -202,7 +226,7 @@ class Checkup:
             suggested=said.get("target"),
             pii=self.pii,
             extra_questions=(agent or {}).get("questions") or (),
-            extra_cautions=(agent or {}).get("cautions") or (),
+            extra_cautions=[*((agent or {}).get("cautions") or ()), *((self.known or {}).get("skipped") or ())],
             understanding=understanding_text(said),
             purpose=self.notes.goal,
             analysis=said.get("analysis") or "",
@@ -211,11 +235,13 @@ class Checkup:
             today=(self.previous.get("plan") or {}).get("today", ""),  # 며칠 뒤에 답해도 처음 진단한 날을 기준으로 본다
             memo=self.memo,
             unsure=said.get("unsure_columns") or (),
+            confirm=said.get("confirm_columns") or {},
             guesses=said.get("column_meanings") or {},
             ask_when=looked_into(agent),
             unclear=self.unclear,
             id_like=said.get("id_like") or (),
             former_targets=self.formers,
+            ask_again=self.again,
         )
         report.update(agent=agent, understood=self.known)
         return report
@@ -225,6 +251,28 @@ class Checkup:
 
 
 _RANGE_SKIPPED = "시간이 모자라거나 AI 답을 받지 못해, 열의 뜻에 비추어 있을 수 없는 값인지는 따져 보지 못했습니다."
+
+
+_TOPIC_OUT_OF_TIME = (
+    "5분을 다 써서 이 주제의 답이 될 열을 AI 가 찾지 못했어요. "
+    "이 주제가 어느 열을 맞히는 일인지 아래 보기에서 골라 주세요. 보기에 없으면 그 열 이름을 주제에 그대로 적어 주세요."
+)
+_NOT_INVESTIGATED = (
+    "5분을 다 써서 AI 가 표를 끝까지 조사하지 못했습니다. 계산으로 본 것과 답해 주신 것으로만 정했으니, "
+    "결과가 나온 뒤에 적는 값이 입력에 남아 있지 않은지 확인해 주세요."
+)
+_NOTE_HALF_READ = "적어 주신 글로 열의 뜻을 파악하다가 5분을 다 써서, 일부 열의 뜻은 AI 가 확인하지 못했습니다."
+_NOTE_SKIPPED = (
+    "늦게 적어 주신 글은 5분을 다 써서 AI 가 다시 읽지 못했습니다. "
+    "진단에는 반영되지 않았고, 글은 그대로 남아 다음 단계로 넘어갑니다."
+)
+_ABOUT_SKIPPED = (
+    "무슨 자료인지는 적어 주신 대로 고쳤지만, 5분을 다 써서 열의 뜻은 그에 맞춰 다시 풀지 못했습니다. "
+    "열의 뜻을 확인해 주세요."
+)
+
+
+_MEANING_SKIPPED = "뜻을 새로 적어 주신 열은, 그 뜻에 비추어 있을 수 없는 값이 있는지 확인하지 못했습니다."
 
 
 class DataDiagnosisAgent(ToolUsingAgent):
@@ -323,9 +371,14 @@ class DataDiagnosisAgent(ToolUsingAgent):
             run.formers = list(dict.fromkeys([*run.formers, settled]))
         if not opened:  # 이것을 알기 전에는 화면에 아무것도 내보내지 않는다
             run.pii = await asyncio.to_thread(find_pii_columns, run.df)
+        named = set(previous.get("english") or {}) - set(new_meanings(previous, answers))  # 뜻을 고친 열은 다시 옮긴다
+        to_name = [c for c in map(str, run.df.columns) if ascii_name(c) is None and c not in named]
+        self._clock.kept = seconds_for_names(len(to_name))  # 영어 열 이름을 옮길 시간을 앞 단계가 쓰지 못하게 둔다
         if not moved:
             run.agent_part, run.known = previous.get("agent"), previous.get("understood")
             run.looked_for = previous.get("looked_for")
+            run.again = to_ask_again(previous, answers)
+            run.known = with_told(run.known, answers)
         if run.agent_part:  # 앞 차례에 연결이 끊겨 정하지 못한 것은 이번에 이어서 정한다
             run.agent_part = {k: v for k, v in run.agent_part.items() if k != "cut"}
         if target and run.looked_for and target != run.looked_for and looked_into(run.agent_part):
@@ -363,6 +416,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
             self._forget_guess_before_looking(run)
             return self._stop(run)
         look = unfinished or target_changed
+        if not look and not moved:
+            await self._look_at_new_meanings(run, new_meanings(previous, answers))
         if target_changed:
             run.screen.drop_target()
         for _ in range(MAX_LOOKS):
@@ -407,7 +462,11 @@ class DataDiagnosisAgent(ToolUsingAgent):
         if not run.told or run.told in run.notes.about:
             return
         run.notes = _with_answer(run.notes, run.told)
-        run.known = None
+        about = (run.known or {}).get("about") or {}
+        if run.known and run.told == clean_note(clean_meaning(about.get("what"), LONGEST_ABOUT)):
+            run.known = {**run.known, "guessed": []}  # 짐작이 맞았다 — 그 짐작으로 읽은 열의 뜻을 다시 묻지 않는다
+            return
+        run.known_before, run.known = run.known, None
         run.voted_again = "target" in run.decided
         run.decided = {k: v for k, v in run.decided.items() if k not in ("target", "purpose")}
 
@@ -434,11 +493,27 @@ class DataDiagnosisAgent(ToolUsingAgent):
             run.screen.show(partial(meaning_scene, run.report, known, finished=False), 0.05 + 0.25 * done)
 
         run.known = await understand(self._ask_model, run.report, run.masker(), run.hear, run.known, show, self._clock)
+        if not is_complete(run.known, names) and self._clock.stopped():
+            # 연결이 끊긴 것이 아니라 5분을 다 썼다 — 앞에서 안 것을 쓰고, 끝내 모르는 열은 모름으로 두고 묻는다
+            self._clock.note("time_cut", "S6")
+            now, late = run.hear(), _unread(run.known, run.hear())
+            run.known = without_the_rest(run.known, run.known_before, names, run.told, now.version)
+            _tell_skipped(run.known, _ABOUT_SKIPPED if run.known_before else "", _NOTE_SKIPPED if late else "")
         if not is_complete(run.known, names):
             self.logger.warning("diagnosis_meanings_failed", error=run.known.get("error"))
             return False
-        if run.known["notes"] >= run.hear().version:
-            run.notes = run.hear()  # 처음부터 이 글을 보고 파악했다
+        now = run.hear()  # 한 번만 읽는다 — 두 번 읽는 사이에 온 글을 본 것으로 치지 않는다
+        if self._clock.time_cut and now.text:
+            unread, half = _unread(run.known, now), _half_read(run.known)
+            told = any(
+                s.get("text") == _NOTE_SKIPPED for s in run.known.get("skipped") or []
+            )  # 읽지 못했다고 이미 알렸다
+            _tell_skipped(
+                run.known, _NOTE_SKIPPED if unread else "", _NOTE_HALF_READ if half and not unread and not told else ""
+            )
+        if run.known["notes"] >= now.version:
+            run.notes = now  # 처음부터 이 글을 보고 파악했다
+        run.known = with_told(run.known, run.answers)
         self._show_meanings(run)
         if run.agent_part or run.notes.goal != goal:
             await run.judge_now()
@@ -461,7 +536,19 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 raise OtherTableError(again, now)
         if run.known:
             self._clock.step = "S6"
-            run.known = await relearn(self._ask_model, run.report, run.masker(), run.hear, run.known, self._clock)
+            try:
+                run.known = await relearn(self._ask_model, run.report, run.masker(), run.hear, run.known, self._clock)
+            except OutOfTimeError:  # 읽지 못한 글을 반영한 것처럼 넘기지 않는다
+                run.notes = now
+                self._clock.note("time_cut", "S6")
+                skipped = {"step": 4, "text": _NOTE_SKIPPED, "columns": []}
+                run.known = {**run.known, "notes": now.version, "skipped": [skipped]}
+                await run.judge_now()
+                return
+            read = [s for s in run.known.get("skipped") or [] if s.get("text") != _NOTE_SKIPPED]
+            run.known = {**run.known, "skipped": read}  # 앞서 읽지 못한 글을 이제 읽었다
+            if self._clock.time_cut and _half_read(run.known):
+                _tell_skipped(run.known, _NOTE_HALF_READ)
             self._show_meanings(run)
         run.notes = now
         if not run.target:  # 사람이 고른 열은 글이 바꾸지 못한다
@@ -491,6 +578,9 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 )
             except OtherTableError:
                 raise
+            except OutOfTimeError:  # 글을 읽고 다른 표를 고르려던 참이었다 — 지금 표로 마친다
+                self._clock.note("time_cut")
+                return False
             except Exception as e:  # noqa: BLE001 — 남은 질문은 정하지 않은 채로 두고 보류한다
                 self.logger.warning("diagnosis_decisions_failed", error=f"{type(e).__name__}: {e}"[:200])
                 return True
@@ -613,24 +703,34 @@ class DataDiagnosisAgent(ToolUsingAgent):
             self.logger.warning("diagnosis_decisions_failed", error=f"{type(e).__name__}: {e}"[:200])
             return {"value": None, "why": "AI 에게 연결하지 못해 고르지 못했습니다."}
 
-    async def _english_names(self, report: dict[str, Any]) -> dict[str, str]:
-        """모든 열의 새 이름. 영어 이름은 규칙으로, 한글 등은 1단계가 파악한 뜻을 보고 AI 가 영어로 옮긴다."""
+    async def _english_names(self, report: dict[str, Any], done: dict[str, Any] | None = None) -> dict[str, str]:
+        """모든 열의 새 이름. 영어 이름은 규칙으로, 한글 등은 1단계가 파악한 뜻을 보고 AI 가 영어로 옮긴다.
+
+        done: 앞서 옮긴 것 {열: [그때의 뜻, 영어 이름]}. 뜻이 그대로면 다시 묻지 않는다.
+        옮긴 것은 report["english"] 에 남긴다.
+        """
         self._clock.step = "S13"
         names = [c["name"] for c in report["columns"]]
-        need = [n for n in names if ascii_name(n) is None]
-        english: dict[str, Any] = {}
         known = (report.get("understood") or {}).get("columns") or {}
-        meanings = report["plan"].get("meanings") or {}
+        told = report["plan"].get("meanings") or {}
+        meanings = {n: told.get(n) or (known.get(n) or {}).get("meaning") or "" for n in names}
+        kept = {n: v for n, v in (done or {}).items() if n in meanings and v[0] == meanings[n]}
+        need = [n for n in names if ascii_name(n) is None and n not in kept]
         for i in range(0, len(need), _NAMES_AT_ONCE):
             part = need[i : i + _NAMES_AT_ONCE]
-            lines = "\n".join(f"- {n}: {meanings.get(n) or (known.get(n) or {}).get('meaning') or ''}" for n in part)
+            lines = "\n".join(f"- {n}: {meanings[n]}" for n in part)
             try:
                 said = await self._ask_model(ENGLISH_NAMES, f"[열 이름: 뜻]\n{lines}", 24 * len(part) + 120)
-            except Exception as e:  # noqa: BLE001 — 옮기지 못한 이름은 col_번호로 둔다
+            except Exception as e:  # noqa: BLE001 — 옮기지 못한 이름은 소리 나는 대로 로마자로 적는다
                 self.logger.warning("english_names_failed", error=f"{type(e).__name__}: {e}"[:200])
                 said = {}
-            english.update({n: said.get(n) for n in part if isinstance(said.get(n), str)})
-        return build_rename(names, english)
+                if isinstance(e, OutOfTimeError):
+                    self._clock.note("time_cut", "S13")  # 단계 기록에 드러낸다
+            kept.update({n: [meanings[n], said[n]] for n in part if isinstance(said.get(n), str)})
+        if all(n in kept for n in names if ascii_name(n) is None):  # 앞서 못 옮긴 것까지 모두 옮겼다
+            self._clock.forget("time_cut", "S13")
+        report["english"] = kept
+        return build_rename(names, {n: v[1] for n, v in kept.items()})
 
     async def _ask_once(
         self, system: str, prompt: str, *, max_tokens: int, earlier: Sequence[tuple[str, str]] = ()
@@ -639,15 +739,20 @@ class DataDiagnosisAgent(ToolUsingAgent):
 
         같은 글을 다시 보내는 것(시간 초과 뒤 한 번 더)은 세지 않는다 — 기계 사정으로 생긴 일이 판단을 바꾸지 않게.
         저장해 둔 답을 받아도 같은 만큼 센다 — 저장 답이 있든 없든 같은 곳에서 일을 줄인다.
+        쓸 시간을 다 썼으면 묻지 않고 OutOfTimeError 을 올린다. 기다리다 시간이 다 된 것도 연결 오류가 아니라 이것이다.
         """
+        if self._clock.stopped():
+            raise OutOfTimeError(OUT_OF_TIME)
         sent = "\n".join([system, *(f"{a}\n{b}" for a, b in earlier), prompt])
         first = sent not in self._sent
         self._sent.add(sent)
         try:
             text = await super()._ask_once(system, prompt, max_tokens=max_tokens, earlier=earlier)
-        except Exception:
+        except Exception as e:
             if first:
                 self._clock.spend(sent)
+            if self._clock.stopped():
+                raise OutOfTimeError(OUT_OF_TIME) from e
             raise
         if first:
             self._clock.spend(sent, text)
@@ -667,6 +772,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
             try:
                 text = await self._ask_once(rules, question, max_tokens=max_tokens)
                 return self._parse_json_object(text) or {}
+            except OutOfTimeError:
+                raise
             except Exception:  # noqa: BLE001
                 if attempt == 2:
                     raise
@@ -739,10 +846,12 @@ class DataDiagnosisAgent(ToolUsingAgent):
             on_step=show,
             clean=lambda text: mask_text(self._reading.arrange(text)),
             news=news,
-            hurry=lambda: self._clock.past(LOOK_UNTIL),
+            hurry=self._hurry_investigation,
             first_look=_look_first(report, chosen),
             shared=(JUDGE_RULES, with_table(describe_table(report, masker, run.notes.text), "")),
         )
+        if found.status == "out_of_time":
+            self._clock.note("time_cut", "S11")
         if found.status != "offline" and found.result:
             run.known = correct(
                 run.known, found.result.get("fixed_meanings"), found.result.get("fixed_about"),
@@ -754,11 +863,33 @@ class DataDiagnosisAgent(ToolUsingAgent):
         self._run_payload_extra["diagnosis"] = {"status": found.status, "steps": len(found.trace), "calls": found.calls}
         return build_agent_part(found.status, list(run.steps), found.result, kit, report)
 
-    async def _ask_ranges(self, run: Checkup) -> dict[str, Any]:
+    def _hurry_investigation(self) -> bool:
+        """조사를 마무리할 때인지 — 그렇다면 조사를 줄인 것을 단계 기록에 남긴다."""
+        if self._clock.past(LOOK_UNTIL):
+            self._clock.note("time_cut", "S11")
+            return True
+        return False
+
+    async def _look_at_new_meanings(self, run: Checkup, columns: list[str]) -> None:
+        """사람이 다른 뜻을 적은 열은 그 뜻에 비추어 있을 수 없는 값인지 다시 따진다. 나머지는 다시 보지 않는다."""
+        if not columns or not looked_into(run.agent_part):
+            return
+        said = [q for q in read_ranges(await self._ask_ranges(run, columns)) if q["column"] in columns]
+        kept = [q for q in run.agent_part.get("questions") or [] if q["doubt"] != "range" or q["column"] not in columns]
+        notes = [n for n in run.agent_part.get("cautions") or [] if n["text"] != _MEANING_SKIPPED]
+        if not said and write_range_question(run.report, meanings_of(run.known), columns):
+            notes.append({"step": 4, "text": _MEANING_SKIPPED, "columns": columns})  # 못 따진 것은 못 따졌다고 남긴다
+        run.agent_part = {**run.agent_part, "questions": [*kept, *said], "cautions": notes}
+        await run.judge_now()
+
+    async def _ask_ranges(self, run: Checkup, only: Sequence[str] | None = None) -> dict[str, Any]:
         """열의 뜻으로 보아 있을 수 있는 값의 범위. 벗어난 값은 바로 지우지 않고 어떻게 할지 따로 정한다."""
         self._clock.step = "S10"
-        question = write_range_question(run.report, meanings_of(run.known))
-        if not question or self._clock.past(ONE_LOOK):  # 시간이 모자라면 이름과 값만으로 찾은 것까지만 본다
+        question = write_range_question(run.report, meanings_of(run.known), only)
+        if not question:
+            return {}
+        if self._clock.past(ONE_LOOK):  # 시간이 모자라면 이름과 값만으로 찾은 것까지만 본다
+            self._clock.note("time_cut", "S10")
             return {}
         run.screen.say("있을 수 있는 값인지 따져 보는 중")
         try:
@@ -782,6 +913,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
 
         unfit: 분석할 수 없다고 확인된 열 — 그 열의 주제는 더 권하지 않는다.
         """
+        # 모든 판정이 끝난 뒤의 첫 일(S13) — 주제를 고른 뒤로 미루면 시간이 모자라 이름을 옮기지 못한다
+        await self._english_names(run.report, run.report.get("english") or run.previous.get("english"))
         self._clock.step = "S15"
         now, before = run.report["plan"]["target"], run.previous
         basis = {"target": now, "notes": run.notes.version}
@@ -790,11 +923,13 @@ class DataDiagnosisAgent(ToolUsingAgent):
             topics = fill_topics([t for t in topics if t.get("by") != "person"], run.report)
         if not topics:
             run.screen.say("할 만한 주제를 고르는 중")
-            topics = (
-                fill_topics([], run.report)
-                if self._clock.past(TOPICS_UNTIL)
-                else await suggest_topics(self._ask_model, run.report, run.masker(), run.notes, fixed=bool(run.target))
-            )
+            if self._clock.past(TOPICS_UNTIL):
+                self._clock.note("time_cut", "S15")
+                topics = fill_topics([], run.report)
+            else:
+                topics = await suggest_topics(
+                    self._ask_model, run.report, run.masker(), run.notes, fixed=bool(run.target)
+                )
         if unfit:
             topics = fill_topics([t for t in topics if t["target"] != unfit], run.report)
         run.report.update(topics=topics, topics_for=basis, waiting_topic=True)
@@ -804,7 +939,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
         decided = still_decided(_as_previous(run), run.answers, target_changed=True)
         answers = {k: v for k, v in run.answers.items() if k != "target"}
         trial = Checkup(run.state, run.previous, run.notes, run.screen, run.df, run.info, run.pii, answers,
-                        agent_part=run.agent_part, known=run.known, memo=run.memo)  # fmt: skip
+                        agent_part=run.agent_part, known=run.known, memo=run.memo, again=run.again)  # fmt: skip
         report = await asyncio.to_thread(trial.judge, target, run.agent_part, decided)
         return report["verdict"]["level"] != "reject" and not report["stopped_by_answer"]
 
@@ -828,6 +963,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 picked.update(target=said["target"], why=said["why"])
                 choices = said.get("choices") or []
                 problem, keep = ("" if said["target"] else said["why"] or "이 주제의 답이 될 열을 찾지 못했어요."), True
+            except OutOfTimeError:  # 다시 눌러도 시간은 늘지 않는다 — 같은 글이 되풀이되지 않게 열을 보기로 낸다
+                problem, choices = _TOPIC_OUT_OF_TIME, columns_to_choose(picked["title"], run.report)
             except Exception as e:  # noqa: BLE001
                 self.logger.warning("diagnosis_topic_failed", error=f"{type(e).__name__}: {e}"[:200])
                 problem = "AI 에 연결하지 못해 주제를 확인하지 못했어요. 잠시 뒤 다시 눌러 주세요."
@@ -898,6 +1035,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
     # ------------------------------------------------------------------
     def _finish_report(self, run: Checkup, report: dict[str, Any]) -> dict[str, Any]:
         """화면과 다음 단계가 읽을 것을 모두 적는다."""
+        if run.previous.get("english"):  # 앞 차례에 옮긴 열 이름 — 질문이 새로 생겨 멈춰도 잃지 않는다
+            report.setdefault("english", run.previous["english"])
         report.update(
             agent=report.get("agent") or run.agent_part, looked_for=run.looked_for, decided=run.decided,
             notes=run.notes.as_dict(), understood=run.known, sheet=run.info.get("sheet"), gate=self.gate_code,
@@ -907,12 +1046,28 @@ class DataDiagnosisAgent(ToolUsingAgent):
             report.setdefault(key, run.previous.get(key))
         report["clock"] = self._clock.saved()
         report["step_log"] = step_log(report, self._step_extras(run, report))
-        skipped = [x["name"] for x in report["step_log"] if x["status"] == "skipped"]
-        verdict = report.get("verdict") or {}
-        if skipped and verdict.get("level") == "pass":  # 판정하지 못한 단계를 '통과'로 덮지 않는다 — 화면보다 먼저
-            why = f"AI 가 다 판정하지 못한 단계가 있습니다: {', '.join(skipped)}. 단계별 진단에서 확인해 주세요."
-            report["verdict"] = {**verdict, "level": "caution", "label": VERDICT_LABEL["caution"],
-                                 "reasons": [*(verdict.get("reasons") or []), why]}  # fmt: skip
+        if report.get("ledger"):  # AI 가 읽은 뜻·훑어본 것·시간에 줄인 단계를 장부 칸에 적는다(판정은 바꾸지 않는다)
+            log_ = report["step_log"]
+            seen = ((run.known or {}).get("columns") or {}) if isinstance(run.known, dict) else {}
+            report["ledger"] = settle_ledger(
+                report["ledger"],
+                meanings={c: {"meaning": m.get("meaning"), "sure": m.get("state") == "sure",
+                              "open": bool(m.get("open")) or m.get("state") == "unknown"}
+                          for c, m in seen.items() if isinstance(m, dict)},
+                scan={c: tuple(v) for c, v in ((run.decided or {}).get("future_cols") or {}).get("scan", {}).items()},
+                time_cut_steps=[x["step_id"] for x in log_ if x["status"] == "time_cut"],
+                skipped_steps=[x["step_id"] for x in log_ if x["status"] == "skipped"],
+            )  # fmt: skip
+        # 판정을 다 마치지 못한 단계를 '통과'로 덮지 않는다 — 화면보다 먼저
+        unfinished = [x["name"] for x in unfinished_alters(report["step_log"])]
+        if unfinished:
+            why = (
+                f"표·행·맞힐 값을 바꾸는 판단을 다 마치지 못한 단계가 있습니다: {', '.join(unfinished)}. "
+                "단계별 진단에서 확인해 주세요."
+            )
+            _raise_to_caution(report, why)
+        if (report.get("agent") or {}).get("status") == "out_of_time":
+            _raise_to_caution(report, _NOT_INVESTIGATED)
         if report["columns"]:
             odd = far_values(_rows_of(run), report, run.masker())
             report["description"] = describe_data(report, odd)
@@ -920,19 +1075,35 @@ class DataDiagnosisAgent(ToolUsingAgent):
                 self._show_target(run)
             run.screen.show(partial(verdict_scene, report), 0.95)
         report["scenes"] = run.screen.scenes
+        report["clock"] = self._clock.saved()  # 화면을 그린 시간까지 다음 차례가 이어서 센다
         return report
 
     def _step_extras(self, run: Checkup, report: dict[str, Any]) -> dict[str, dict[str, Any]]:
-        """단계마다 AI 에게 물은 횟수·어림 시간, 그리고 시간이 모자라 AI 가 직접 판정하지 못한 질문."""
+        """단계마다 AI 에게 물은 횟수·어림 시간, 시간 때문에 줄인 일, 그리고 오지 못한 단계."""
         spent: dict[str, list[float]] = self._clock.by_step
         out: dict[str, dict[str, Any]] = {k: {"ai_calls": int(c), "elapsed_sec": s} for k, (c, s) in spent.items()}
+        notes = {
+            "time_cut": f"{OUT_OF_TIME} 일부만 판정했습니다.",
+            "single_vote": "시간이 모자라 한 번만 물어 정했습니다.",
+        }
+        for step, kinds in self._clock.shortcuts.items():
+            mine = out.setdefault(step, {})
+            for kind in kinds:
+                mine[kind] = True
+                mine.setdefault("note", notes.get(kind, ""))
+        level = (report.get("verdict") or {}).get("level")
+        if level in ("hold", "reject"):  # 멈춘 진단 — AI 가 한 번도 보지 않은 뒤쪽 단계는 아직 오지 않았다
+            answered = {q.get("step_id") for q in report.get("questions") or [] if q.get("answer") is not None}
+            for step in ("S11", "S13", "S15"):
+                if step not in spent and step not in answered:
+                    out.setdefault(step, {})["not_reached"] = True
         by_id = {q["id"]: q for q in report.get("questions") or []}
         why = {"time": f"{OUT_OF_TIME} 시간 안에", "too_many": "질문이 많아"}
         for qid, d in (run.decided or {}).items():
             q, how = by_id.get(qid), (d or {}).get("filled")
             if q and how in why:  # 옛 진단의 질문에는 단계 번호가 없다 — 번호로 단계를 찾는다
                 mine = out.setdefault(q.get("step_id") or step_of_question(qid, q.get("phase")), {})
-                mine["skipped"] = True
+                mine["time_cut"] = True
                 mine["note"] = f"{why[how]} AI 가 직접 판정하지 못한 질문: {q['title']}"[:200]
         return out
 
@@ -964,7 +1135,9 @@ class DataDiagnosisAgent(ToolUsingAgent):
         state, report = run.state, run.report
         plan = report["plan"]
         target = plan["target"]
-        plan["rename"] = await self._english_names(report)  # 1단계의 유일한 고침 — 열 이름을 영어 소문자·밑줄로
+        self._clock.finishing = True
+        done = report.get("english") or run.previous.get("english")
+        plan["rename"] = await self._english_names(report, done)  # 1단계의 유일한 고침 — 열 이름을 영어 소문자·밑줄로
         pii = report["pii"] if "pii" in report else run.pii  # 개인정보가 아니라고 정한 열은 빠져 있다
         masker = Masker({renamed(plan, c): kind for c, kind in pii.items()})  # 표의 열 이름이 바뀐 뒤에도 가린다
         report["topic"] = {k: v for k, v in topic.items() if k != "keep"}
@@ -1008,6 +1181,8 @@ class DataDiagnosisAgent(ToolUsingAgent):
             if plan.get("group_column"):  # 같은 대상이 학습·평가 양쪽에 섞이지 않게 나눌 때 쓸 대상 — 뒤 단계에 넘긴다
                 profile["group_column"] = renamed(plan, plan["group_column"])
                 profile["group_purpose"] = plan.get("group_purpose")
+            if plan.get("intent"):  # 사람이 고른 의도(예측하는 때·기간·성공 기준) — 평가 기준을 정할 때 쓴다
+                profile["intent"] = dict(plan["intent"])
             return table, profile, card
 
         table, profile, card = await asyncio.to_thread(build)
@@ -1097,6 +1272,39 @@ def _first_notes(state: PipelineState, previous: dict[str, Any]) -> PersonNotes:
     return PersonNotes(goal=clean_note(state.user_question or state.user_intent))
 
 
+def _unread(known: dict[str, Any] | None, now: PersonNotes) -> bool:
+    """적어 준 글을 AI 가 한 번도 읽지 못했는지 — 글이 더 새것이거나, AI 가 아무것도 알아내지 못한 채 끝났다."""
+    known = known or {}
+    learned = any((known.get("about") or {}).values()) or any(
+        c.get("state") != "unknown" and c.get("basis") != "person" for c in (known.get("columns") or {}).values()
+    )
+    already = any(s.get("text") == _NOTE_SKIPPED for s in known.get("skipped") or [])
+    return bool(now.text) and not already and (now.version > (known.get("notes") or 0) or not learned)
+
+
+def _half_read(known: dict[str, Any]) -> bool:
+    """글은 읽었지만 뜻을 알아내지 못한 열이 남았는지(시간이 끝났을 때만 부른다)."""
+    return any(
+        c.get("why") == OUT_OF_TIME or c.get("state") == "unknown" for c in (known.get("columns") or {}).values()
+    )
+
+
+def _tell_skipped(known: dict[str, Any], *texts: str) -> None:
+    """시간이 끝나 하지 못한 일을 판정의 주의로 남긴다."""
+    before = known.get("skipped") or []
+    fresh = [{"step": 4, "text": t, "columns": []} for t in texts if t and all(s.get("text") != t for s in before)]
+    if fresh:
+        known["skipped"] = [*before, *fresh]
+
+
+def _raise_to_caution(report: dict[str, Any], why: str) -> None:
+    """'통과'를 '주의'로 올리고 까닭을 적는다. 이미 '주의'면 까닭만 더하고, 더 무거운 판정이면 그대로 둔다."""
+    verdict = report.get("verdict") or {}
+    if verdict.get("level") in ("pass", "caution") and why not in (verdict.get("reasons") or []):
+        reasons = [*(verdict.get("reasons") or []), why]
+        report["verdict"] = {**verdict, "level": "caution", "label": VERDICT_LABEL["caution"], "reasons": reasons}
+
+
 def _as_previous(run: Checkup) -> dict[str, Any]:
     """지금까지 정한 것을, 앞 차례의 진단을 읽는 함수에 줄 모양으로."""
     now = remember_target_answers({**run.report, "decided": run.decided}, run.previous)
@@ -1148,7 +1356,7 @@ def _left_to_ai(state: PipelineState, previous: dict[str, Any]) -> bool:
 def _must_ask_first(report: dict[str, Any], decided: Decisions) -> bool:
     """조사하기 전에 사람의 답부터 받아야 하는지. 예측할 열은 조사한 뒤에 한 번 더 보므로 기다린다."""
     return any(
-        q["blocking"] and q["answer"] is None and q["id"] in decided and q["id"] != "target"
+        q["blocking"] and q["answer"] is None and q["id"] in decided and q["id"] != "target" and not waits_till_end(q)
         for q in report["questions"]
     )
 

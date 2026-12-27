@@ -150,6 +150,7 @@ def _ask_entity(
         columns=[name],
     )
     tied, few = bool(target) and fixed_per(work, name, target), _too_few_entities(work, columns, target, name, count)
+    stops = few and _cannot_split(work, columns, target, name, count)  # '처음 보는 대상'이라 답하면 멈추게 된다
     answer = r.ask(
         f"entity:{name}",
         f"'{name}' 은(는) 무엇인가요?" if entity["named"] or fact["kind"] != "number"
@@ -165,10 +166,10 @@ def _ask_entity(
         blocking=must, default=None if must else "group",
         unknown_ok=None if entity["firm"] else "소속이나 분류로 보고 진행합니다.",
         # 대상마다 나눠 평가하면 적어도 점수가 부풀지는 않는다. 단 그 답이 분석을 멈추게 하면 안전한 답이 아니다
-        safe="new" if entity["firm"] and not few else None,
-        hard_to_know=entity["firm"] and few,  # 답에 자격이 달렸다
+        safe="new" if entity["firm"] and not stops else None,
+        hard_to_know=entity["firm"] and stops,  # 답에 자격이 달렸다
         # 고르는 답에 따라 분석을 멈추게 된다 — 반복 대상인지는 AI 혼자 닫지 않는다
-        for_person=_FEW_CASES if entity["named"] and tied and few else _STOPS if few and must else "",
+        for_person=_FEW_CASES if entity["named"] and tied and few else _STOPS if stops and must else "",
         assumed=f"'{name}' 은(는) 소속이나 분류로 보았습니다.",
         group="entity", column=shown(name), reason=f"{count:,}가지 값이 {len(work):,}행에 반복됩니다.",
     )  # fmt: skip
@@ -186,8 +187,7 @@ def _ask_entity(
         r.find(
             2, "entity_once", "info",
             f"'{name}' 값의 절반 넘게가 한 번만 나와, 이미 아는 대상의 다른 기록을 예측할 수 없습니다. "
-            "처음 보는 대상을 예측하는 것으로 보고 번호를 입력에서 뺍니다. 학습·평가를 나눌 때 같은 대상이 양쪽에 "
-            "섞이지 않게 하라고 다음 단계에 넘깁니다.", columns=[name],
+            "처음 보는 대상을 예측하는 것으로 보고 번호를 입력에서 뺍니다.", columns=[name],
         )  # fmt: skip
     elif answer == "same" and _mostly_once(work, name):
         r.find(
@@ -197,14 +197,21 @@ def _ask_entity(
         )  # fmt: skip
     if answer in ("new", "same"):
         plan["group_column"], plan["group_purpose"] = name, answer
+        # 지금 학습 단계는 행을 무작위로 나눈다 — 같은 대상이 학습·평가 양쪽에 섞여 점수가 부풀 수 있다는 것을
+        # 지키지 못하는 약속으로 감추지 않고 그대로 적는다
+        r.find(
+            2, "group_split", "caution",
+            f"같은 '{name}' 의 기록이 여러 행입니다. 학습 단계가 대상별로 나눠 평가하지 않으므로, 같은 대상이 "
+            "학습·평가 양쪽에 섞여 점수가 실제보다 좋게 나올 수 있습니다.", columns=[name],
+        )  # fmt: skip
     if answer == "new":  # 처음 보는 대상의 번호는 배운 적 없는 값이다 — 입력으로 쓰지 않는다
         plan["exclude"] = sorted({*(plan.get("exclude") or []), name})
     elif (
         answer in ("group", "none") and plan.get("group_column") == name
     ):  # 시간 기록의 대상으로 보았지만 아니라고 답했다
         plan["group_column"] = plan["group_purpose"] = None
-    if answer == "new" and not forced and _too_few_entities(work, columns, target, name, count):
-        text = f"서로 다른 '{name}' 이(가) {count:,}개라, 처음 보는 대상을 예측하기에 부족합니다."
+    if answer == "new" and not forced and stops:
+        text = f"서로 다른 '{name}' 이(가) {count:,}개라, 처음 보는 대상으로 나눠 평가할 수 없습니다."
         r.stop(text)
         r.find(
             2,
@@ -212,6 +219,16 @@ def _ask_entity(
             "hold",
             text,
             f"대상을 {MIN_ROWS}개 이상, 종류마다 {MIN_PER_CLASS}개 이상 모아 주세요.",
+            [name],
+        )
+    elif answer == "new" and not forced and few:  # 나눠 평가할 수는 있다 — 멈추지 않고 점수가 흔들린다고 알린다
+        r.find(
+            2,
+            "entity_few",
+            "caution",
+            f"서로 다른 '{name}' 이(가) {count:,}개뿐입니다. 처음 보는 대상으로 나눠 평가하면 점수가 크게 흔들릴 수 "
+            "있습니다.",
+            f"대상을 {MIN_ROWS}개 이상, 종류마다 {MIN_PER_CLASS}개 이상 모으면 점수를 더 믿을 수 있습니다.",
             [name],
         )
 
@@ -222,6 +239,20 @@ ONCE_SHARE = 0.5  # 대상의 이만큼이 한 번만 나오면, 같은 대상�
 def _mostly_once(work: pd.DataFrame, name: str) -> bool:
     counts = work[name].value_counts()
     return bool(len(counts)) and float((counts == 1).mean()) >= ONCE_SHARE
+
+
+MIN_GROUPS = 5  # 대상별로 나눠 평가하려면(묶음 교차검증) 적어도 나눌 조각 수만큼 대상이 있어야 한다
+
+
+def _cannot_split(work: pd.DataFrame, columns: list[ColumnFact], target: str | None, name: str, count: int) -> bool:
+    """대상별로 나눠 평가하는 것조차 할 수 없는지 — 대상이 조각 수보다 적거나, 종류마다 대상이 모자라다."""
+    if count < MIN_GROUPS:
+        return True
+    role = next((c["role"] for c in columns if c["name"] == target), None)
+    if role != "input" or target_type(work[target]) != "classification":
+        return False
+    per_class = work.groupby(target)[name].nunique()
+    return int((per_class >= 2).sum()) < 2
 
 
 def _too_few_entities(work: pd.DataFrame, columns: list[ColumnFact], target: str | None, name: str, count: int) -> bool:
@@ -264,6 +295,31 @@ def _ask_grid(
 def fixed_per(work: pd.DataFrame, name: str, target: str) -> bool:
     """정답이 대상마다 하나로 정해져 있는지."""
     return bool((work.groupby(name)[target].nunique() <= 1).mean() >= 0.99)
+
+
+def ask_row_date(r: DiagnosisReport, basis: dict[str, Any], plan: Plan) -> dict[str, Any]:
+    """행의 때를 적은 날짜가 둘 이상일 수 있으면 짐작을 보이고 확인받는다. 확정한 결론을 돌려준다.
+
+    설치일과 점검일처럼, 한 번 정해진 날짜인지 그 일을 적은 때인지는 값만으로 가릴 수 없다. 잘못 고르면 시간 순서와
+    관찰 기간 판단이 조용히 어긋난다.
+    """
+    options = basis.get("doubt") or []
+    if len(options) < 2:
+        return basis
+    guess = options[0]
+    answer = r.ask(
+        "row_date", f"이 표의 한 행은 {names_of([guess])} 에 일어난 일로 보입니다. 맞습니까?",
+        f"날짜 열이 여럿인데 {names_of(options[1:])} 도 행의 때일 수 있어, 값만으로는 가리지 못했습니다. "
+        "고른 날짜로 시간 순서를 봅니다.",
+        [(guess, f"맞습니다 — {names_of([guess])}"), *((d, f"아닙니다 — {names_of([d])}") for d in options[1:6]),
+         (UNKNOWN, "모름")],
+        blocking=True, unknown_ok=f"행의 때를 {names_of([guess])} 로 보고 진행합니다.",
+        for_person="어느 날짜가 행의 때인지는 표를 만든 사람이 압니다.",
+    )  # fmt: skip
+    if answer not in options:
+        return basis
+    plan["time_column"] = answer
+    return {**basis, "column": answer, "by": "person", "why": f"행의 때: {names_of([answer])} (사람이 확인)"}
 
 
 def _ask_time(

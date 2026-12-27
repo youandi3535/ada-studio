@@ -162,6 +162,7 @@ function diagnosisScreen(d){
   if(about && !reject) h+=columnsHtml(about.columns);
   if(!reject) h+=decidedHtml(d)+foundHtml(d,false);
   if((d.step_log||[]).length) h+=stepsHtml(d.step_log);
+  if(d.ledger&&!reject) h+=ledgerHtml(d.ledger);
   if((d.assumptions||[]).length) h+=diagFold('assume','확인하지 못해 가정한 것 '+d.assumptions.length+'개','<ul class="found">'+d.assumptions.map(function(a){return '<li>'+esc(a)+'</li>';}).join('')+'</ul>');
   if((ag.steps||[]).length) h+=diagFold('steps','AI 가 조사한 과정 '+ag.steps.length+'차례','<ol class="found">'+ag.steps.map(function(s){return '<li>'+esc(s.thought||'')+(s.actions&&s.actions.length?'<div class="sub">🔧 '+esc(diagActions(s))+'</div>':'')+'</li>';}).join('')+'</ol>');
   const past=scenes.filter(function(s){ return s.id!=='verdict'; });
@@ -170,13 +171,26 @@ function diagnosisScreen(d){
   return h+'</div>';
 }
 // 고정 단계 — 어떤 표든 같은 순서로 본다. 막힌 곳이 어느 단계인지 바로 보이게 한다
-const STEP_MARK={done:['✓','c1','끝'],waiting:['…','c2','답을 기다림'],skipped:['!','c2','시간 안에 다 보지 못함'],rejected:['✕','c4','여기서 막힘']}, STEP_BY={person:'사람',ai:'AI',default:'기본값'};
+const STEP_MARK={done:['✓','c1','끝'],waiting:['…','c2','답을 기다림'],held:['…','c2','멈춤 — 답이 필요함'],skipped:['!','c2','AI 가 보지 못함'],not_reached:['–','c2','앞에서 멈춰 보지 않음'],time_cut:['!','c2','시간 때문에 줄여 봄'],single_vote:['!','c2','AI 가 한 번만 봄'],assumed:['~','c2','가정으로 진행'],rejected:['✕','c4','여기서 막힘']}, STEP_BY={person:'사람',ai:'AI',default:'기본값'};
 function stepsHtml(log){
   const first=log.find(function(x){ return x.status!=='done'; });
   const row=function(x){ const m=STEP_MARK[x.status]||STEP_MARK.done, by=(x.decided_by||[]).map(function(b){ return STEP_BY[b]||b; });
     return '<tr'+(x===first?' style="font-weight:700"':'')+'><td>'+esc(x.step_id)+'</td><td>'+esc(x.name)+(x.note?'<div class="sub">'+esc(x.note)+'</div>':'')+'</td><td><span class="chip '+m[1]+'">'+m[0]+' '+m[2]+'</span></td><td>'+(by.length?esc(by.join('·'))+'가 정함':'')+(x.ai_calls?'<div class="sub">AI '+x.ai_calls+'번 · 약 '+Math.round(x.elapsed_sec)+'초</div>':'')+'</td></tr>'; };
   const head=first?'단계별 진단 — '+esc(first.step_id)+' '+esc(first.name)+'에서 멈춤':'단계별 진단 — '+log.length+'단계 모두 끝';
   return diagFold('stepl', head, '<div class="scroll"><table><tr><th>단계</th><th>무엇을 보나</th><th>상태</th><th>누가</th></tr>'+log.map(row).join('')+'</table></div>');
+}
+// 점검 장부 — 모든 열 × 모든 점검 항목의 판정. 문제·확인 못 한 칸을 앞에, AI 만 본 칸은 한 묶음으로
+const LEDGER_BY={calc:'계산',calc_candidate:'계산(의심)',ai:'AI',ai_scan:'AI 훑어봄',person:'사람',assumed:'가정',not_checked:'확인 못 함',time_cut:'시간 때문에 못 봄'};
+function ledgerHtml(lg){
+  const cells=lg.cells||[], lab=(lg.summary||{}).labels||{}, OPEN=['ai','ai_scan','not_checked','time_cut','assumed'];
+  const bad=cells.filter(function(c){ return c.v==='issue'; }), unk=cells.filter(function(c){ return c.v==='unknown'&&OPEN.indexOf(c.by)<0; });
+  const aiOnly=cells.filter(function(c){ return c.v!=='na'&&OPEN.indexOf(c.by)>=0; }), okN=cells.filter(function(c){ return c.v==='ok'&&OPEN.indexOf(c.by)<0; }).length;
+  const row=function(c,chip){ return '<tr><td>'+esc(lab[c.p]||c.p)+'</td><td>'+(c.col==null?'표 전체':'<b>'+esc(c.col)+'</b>')+'</td><td>'+chip+'</td><td>'+esc(LEDGER_BY[c.by]||c.by)+(c.why?'<div class="sub">'+esc(c.why)+'</div>':'')+'</td></tr>'; };
+  const table=function(list,chip){ return '<div class="scroll"><table><tr><th>점검 항목</th><th>열</th><th>판정</th><th>누가 · 근거</th></tr>'+list.map(function(c){ return row(c,chip(c)); }).join('')+'</table></div>'; };
+  const head='점검 장부 — '+commas(cells.length)+'칸 · 문제 '+bad.length+' · 판단 못 함 '+unk.length+' · 문제없음 '+commas(okN)+' · AI만 본 칸 '+aiOnly.length;
+  let inner=(bad.length||unk.length)?table(bad.concat(unk),function(c){ return c.v==='issue'?'<span class="chip c4">문제</span>':'<span class="chip c2">판단 못 함</span>'; }):'<div class="sub">계산으로 확인한 칸에서 문제를 찾지 못했어요.</div>';
+  if(aiOnly.length) inner+=diagFold('ledgerai','AI만 보았거나 아직 확인하지 못한 칸 '+aiOnly.length+'개 — 사람이 확인하지 않았어요', table(aiOnly,function(c){ return '<span class="chip c2">'+esc(c.v==='ok'?'AI: 문제없음':c.v==='issue'?'AI: 문제':'확인 못 함')+'</span>'; }));
+  return diagFold('ledger', head, inner);
 }
 const SHOW_COLUMNS=40;
 function columnsHtml(cols){

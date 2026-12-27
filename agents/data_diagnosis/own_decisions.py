@@ -29,12 +29,14 @@ from agents.data_diagnosis.investigation_prompt import (
 from agents.data_diagnosis.person_answers import from_investigation
 from agents.data_diagnosis.read_once import with_table
 from agents.data_diagnosis.time_plan import ONE_LOOK, OUT_OF_TIME, WRAP_UP, Clock
+from agents.tool_use_loop import OutOfTimeError
 from pipelines.tabular_ml.diagnosis.column_names import family_name, find_nameless, group_alike
-from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING, PURPOSE, UNKNOWN
+from pipelines.tabular_ml.diagnosis.diagnosis_report import NAMES, NOTHING, PURPOSE, UNKNOWN
+from pipelines.tabular_ml.diagnosis.diagnosis_steps import step_of_question
 from pipelines.tabular_ml.diagnosis.meaning_questions import ABOUT_DATA
 from pipelines.tabular_ml.diagnosis.target_checks import MIN_ROWS, NOTABLE
 from pipelines.tabular_ml.diagnosis.target_questions import NO_TARGET
-from tools.person_notes import GOAL_LABEL
+from tools.person_notes import GOAL_LABEL, INTENTS
 
 AskModel = Callable[[str, str, int], Awaitable[dict[str, Any]]]  # (지시, 질문, 답의 최대 길이) → JSON 객체
 Decisions = dict[str, dict[str, Any]]
@@ -123,6 +125,13 @@ settled: 예측할 열의 값은 언제, 무슨 일이 끝나야 확정되는지
 결과와 관계가 깊다는 것만으로 after 라고 하지 않습니다.
 답: {"settled": "...", "1": {"fixed": "그 값이 확정되는 때(짧게)", "when": "셋 가운데 하나"}, "2": {...}}"""
 _KNOWN_FIRST, _KNOWN_LATE = ("before", "apart"), ("after",)
+# 자세히 따지지 않은 나머지 입력 열도 한 번 훑는다 — 번호만 답하게 해 시간이 거의 들지 않는다.
+# 대조용 가짜 열(CANARY)을 섞는다: 이것조차 표시하지 않으면 그 훑어보기는 믿지 않는다(모두 '확인 못 함')
+SCAN_TASK = """[훑어볼 열] 아래 열 가운데 settled 뒤에야 적히는 열(after)과, 언제 적히는지 확실하지 않은 열(unsure)의
+번호만 고르세요. 고르지 않은 열은 미리 아는 값으로 봅니다.
+답에 "scan": {"after": ["s1", ...], "unsure": [...]} 를 더합니다."""
+CANARY = ("결과확정후_처리일", "예측할 값이 확정된 뒤 처리를 마친 날")
+MAX_SCAN = 100
 
 # 질문 종류마다 판단하는 법. 특정 자료가 아니라 어떤 표에나 통하는 원칙만 적는다
 HOW = {
@@ -167,6 +176,11 @@ _WHICH_TABLE = """한 행이 한 대상이나 한 사건이고, 맞힐 만한 �
 _NAMELESS = "이름만으로는 뜻을 알 수 없어 값만 보고 진단합니다. 뜻을 적어 주시면 더 많이 찾아낼 수 있습니다."
 
 
+def waits_till_end(q: dict[str, Any]) -> bool:
+    """열의 뜻을 사람에게 확인받는 질문 — 조사를 멈추지 않고 끝까지 본 뒤, 다른 질문과 한 번에 묻는다."""
+    return q["phase"] == NAMES and bool(q["for_person"]) and q["id"] != ABOUT_DATA
+
+
 def next_questions(report: dict[str, Any], decided: Decisions, *, before: bool, target_set: bool) -> list[dict]:
     """지금 AI 가 정할 차례인 질문. 앞 차례의 답이 뒤 차례의 질문을 바꾸므로 한 차례씩만 고른다.
 
@@ -179,7 +193,7 @@ def next_questions(report: dict[str, Any], decided: Decisions, *, before: bool, 
     for q in report["questions"]:
         if q["id"] in decided or q["answer"] is not None:
             continue
-        if before and from_investigation(q["id"]):
+        if before and (from_investigation(q["id"]) or waits_till_end(q)):
             continue
         if q["id"] == "target":
             if not target_set:
@@ -247,10 +261,16 @@ async def decide(
             out[q["id"]] = {"value": "keep", "why": _NAMELESS}
         elif q["id"] == "target":
             clock.step = "S8"
-            out["target"] = await _choose_target(ask, report, masker, asked)
+            try:
+                out["target"] = await _choose_target(ask, report, masker, asked)
+            except OutOfTimeError:
+                out["target"] = _filled(None, OUT_OF_TIME, "time")
         elif q["kind"] == "multi":
             clock.step = q.get("step_id") or "S11"
-            out.update(await _choose_late(ask, report, q, masker, asked, clock))
+            try:
+                out.update(await _choose_late(ask, report, q, masker, asked, clock))
+            except OutOfTimeError:  # 넘겨짚지 않는다 — 어느 열이 나중 값인지 사람이 고른다
+                out[q["id"]] = {**_filled(None, OUT_OF_TIME, "time"), "seen": _suspects(q, report)}
         else:
             families.setdefault(q["id"].split(":")[0], []).append(q)
     left: dict[str, list[dict[str, Any]]] = {}
@@ -270,7 +290,10 @@ async def decide(
                 batch = []
             if batch:
                 clock.step = batch[0].get("step_id") or clock.step
-                said = await _choose(ask, report, family, batch, masker, asked, clock)
+                try:
+                    said = await _choose(ask, report, family, batch, masker, asked, clock)
+                except OutOfTimeError:
+                    said = {q["id"]: _filled(None, OUT_OF_TIME, "time") for q in batch}
                 out.update(_doubt_known(said, batch, report) if family == "leak" else said)
             done += len(group[i : i + TOGETHER])
         out.update({q["id"]: _like_the_others(q, group, out) for q in left[family]})
@@ -280,7 +303,13 @@ async def decide(
 AGENT_DROP = (
     "AI 의 판단만으로는 이 열을 뺄 근거가 계산에 없습니다. 쓸 열을 잘못 빼지 않도록 사람이 정합니다. AI 쪽 기록: {}"
 )
+CALC_DIFFERS = (
+    "계산은 '{}' 쪽을 가리키는데 AI 는 '{}' 을(를) 골랐습니다. 계산과 AI 가 엇갈리면 AI 혼자 닫지 않고 "
+    "사람이 정합니다. AI 가 본 이유: {}"
+)
 CHANGES_VALUES = "표의 값을 바꾸는 답인데 {}이라, AI 혼자 바꾸지 않고 사람이 정합니다. AI 쪽 기록: {}"
+NOT_DECIDED = "값을 어떻게 볼지 AI 가 정하지 못해, 넘겨짚지 않고 사람이 정합니다."
+NEW_MEANING = "뜻이 확인되지 않았거나 새로 적어 주신 열이라, 채운 답으로 닫지 않고 사람이 정합니다."
 NAME_EARLIER = (
     "이름에 적힌 때로는 '{}' 보다 먼저 아는 값일 수 있는데 AI 는 나중 값이라고 보았습니다. 사람이 정합니다. "
     "AI 가 본 이유: {}"
@@ -290,6 +319,7 @@ NAME_EARLIER = (
 def _guard(out: Decisions, questions: list[dict[str, Any]], report: dict[str, Any]) -> Decisions:
     """AI 가 열을 빼는 결정은 계산 사실이 받치거나, 사실과 어긋나지 않을 때만 따른다. 아니면 사람에게 넘긴다.
 
+    - 계산이 가리키는 답(질문의 calc)과 AI 가 직접 고른 답이 다르면 사람이 정한다(합계 행을 남기는 답 등).
     - 표의 값·행을 바꾸는 답(질문의 changes)은 AI 가 직접 골랐고 계산이 확실히 받칠 때만(backed) 따른다. 채운 답
       (시간·엇갈림·가릴 수 없음·질문이 많음)이거나, 받침이 없거나, 예측할 열의 값이면 사람이 정한다.
 
@@ -310,14 +340,26 @@ def _guard(out: Decisions, questions: list[dict[str, Any]], report: dict[str, An
         if d["value"] in (q.get("changes") or ()) and (d.get("filled") or not q.get("backed") or q.get("by_target")):
             how = "AI 가 직접 고르지 못해 채운 답" if d.get("filled") else "계산이 확실히 받치지 않는 AI 의 판단"
             out[key] = {**d, "value": None, "why": CHANGES_VALUES.format(how, d.get("why") or "")}
-        elif family == "agent" and key in asked and d["value"] in ("exclude", UNKNOWN):
-            out[key] = {**d, "value": None, "why": AGENT_DROP.format(d.get("why") or "")}
-        elif family == "leak" and d["value"] == "later" and periods.get(column) in ("before", "unsure"):
-            out[key] = {**d, "value": None, "why": NAME_EARLIER.format(target, d.get("why") or "")}
+        elif (
+            q.get("changes")
+            and q.get("blocking")
+            and (d["value"] == UNKNOWN or d.get("filled"))
+            and (d.get("filled") != "too_many")
+        ):  # 값이 이상하다고 계산이 짚었는데 AI 가 보지 못했거나 모른다고 했다 — '모름'으로 넘어가지 않고 묻는다
+            out[key] = {**d, "value": None, "why": f"{NOT_DECIDED} {d.get('why') or ''}".strip()}
+        elif d.get("filled") and q and _new_meaning(q, report):
+            out[key] = {**d, "value": None, "why": f"{NEW_MEANING} {d.get('why') or ''}".strip()}
         elif family == "code" and q.get("backed") and d["value"] in ("real", "cap", UNKNOWN) and not hurried:
             # 무응답 표시 모양인데 그대로 두는 답 — 지우는 답과 똑같이, AI 혼자 닫으면 조용히 틀린다(나이 99).
             # 시간·질문 수 때문에 채운 답은 '시간 안에 못 봄'으로 단계 기록과 가정에 남는다 — 여기서는 묻지 않는다
             out[key] = {**d, "value": None, "why": MARKER_KEPT.format(d.get("why") or "")}
+        elif q.get("calc") is not None and d["value"] != q["calc"] and not d.get("filled"):
+            # 계산이 가리키는 답과 AI 가 직접 고른 답이 다르다 — 어느 쪽이 맞든 혼자 닫으면 조용히 틀릴 수 있다
+            out[key] = {**d, "value": None, "why": CALC_DIFFERS.format(q["calc"], d["value"], d.get("why") or "")}
+        elif family == "agent" and key in asked and d["value"] in ("exclude", UNKNOWN):
+            out[key] = {**d, "value": None, "why": AGENT_DROP.format(d.get("why") or "")}
+        elif family == "leak" and d["value"] == "later" and periods.get(column) in ("before", "unsure"):
+            out[key] = {**d, "value": None, "why": NAME_EARLIER.format(target, d.get("why") or "")}
     return out
 
 
@@ -362,7 +404,21 @@ def _most_telling(group: list[dict[str, Any]], report: dict[str, Any]) -> tuple[
 def _must_ask(q: dict[str, Any], report: dict[str, Any]) -> bool:
     """안전한 답이 없거나, 표 전체를 두고 묻거나, 맞힐 열이 달린 질문은 시간이 모자라도 묻는다."""
     target = (report["target"] or {}).get("name")
-    return q["safe"] is None or ":" not in q["id"] or q["by_target"] or _is_about(q, target)
+    return q["safe"] is None or ":" not in q["id"] or q["by_target"] or _is_about(q, target) or _new_meaning(q, report)
+
+
+def _new_meaning(q: dict[str, Any], report: dict[str, Any]) -> bool:
+    """값의 처리를 묻는 질문인데, 그 열의 뜻이 아직 확인되지 않았거나 사람이 다른 뜻으로 고쳐 주었는지.
+
+    짐작한 뜻으로 둔 '안전한 답'은 뜻이 바뀌면 안전하지 않다(유량의 0 은 실제 값, 되새김 시간의 0 은 재지 않음).
+    """
+    if q["id"].partition(":")[0] not in VALUE_FAMILIES:
+        return False
+    for column, k in ((report.get("understood") or {}).get("columns") or {}).items():
+        if _is_about(q, column):
+            was = k.get("was") or {}
+            return bool(k.get("open")) or bool(was) and was.get("meaning") != k.get("meaning")
+    return False
 
 
 def _is_about(q: dict[str, Any], column: str | None) -> bool:
@@ -417,6 +473,9 @@ async def _choose(
         again = await one_round([questions[i] for i in gates], True)
         for i, said in zip(gates, again, strict=True):
             second[i] = said
+    elif gates:  # 두 번 물을 시간이 없다 — 한 번 물은 답으로 정한 것을 단계 기록에 남긴다
+        for i in gates:
+            _note(clock, "single_vote", step_of_question(questions[i]["id"], questions[i].get("phase")))
     out = {q["id"]: _settle(a, b) for q, a, b in zip(questions, first, second, strict=True)}
     rounds = (first, second)
     for q in questions:
@@ -426,6 +485,12 @@ async def _choose(
     if torn and clock.past(ONE_LOOK):
         return {**out, **{q["id"]: _filled(q["safe"], OUT_OF_TIME, "time") for q, _, _ in torn}}
     return {**out, **await _break_ties(ask, table, how, torn)} if torn else out
+
+
+def _note(clock: Any, kind: str, step: str) -> None:
+    """시간 때문에 줄인 일을 시계에 적는다(시험용 가짜 시계에는 적을 곳이 없을 수 있다)."""
+    if hasattr(clock, "note"):
+        clock.note(kind, step)
 
 
 def is_gate(q: dict[str, Any]) -> bool:
@@ -440,6 +505,7 @@ def is_gate(q: dict[str, Any]) -> bool:
 
 
 # 답이 쓸 열·평가 방식을 정하는 질문 — 한 번의 답으로 닫으면 대상 열이 말없이 사라질 수 있다(설비 번호)
+VALUE_FAMILIES = ("code", "range", "unit", "scale", "future", "blank_words")  # 값을 어떻게 읽을지 묻는 질문
 _GATE_FAMILIES = ("entity", "hidden_entity", "id_like", "leak", "agent", "copies", "row_time", "grid")
 
 
@@ -696,6 +762,14 @@ def target_doubts(report: dict[str, Any]) -> list[str]:
         for x in (report.get("facts") or {}).get("computed") or []
         if name in x["parts"] or name == x["column"] and x["how"] != "sum"
     ]
+    linked = [{x["column"], *x["parts"]} for x in (report.get("facts") or {}).get("computed") or []]
+    for a, b, corr in (report.get("facts") or {}).get("twins") or []:
+        if name in (a, b) and not any({a, b} <= group for group in linked):  # 식으로 이미 풀린 짝(합계 = 수량 + 단가)
+            other = b if name == a else a
+            out.append(
+                f"'{name}' 은(는) '{other}' 와(과) 거의 같은 양입니다(상관 {corr}). 같은 일을 다른 단위로 "
+                "적은 것이라, 어느 쪽이 알고 싶은 결과이고 어느 쪽이 그 결과로 정해지는 값인지 정해야 합니다."
+            )
     family = next((g for g in group_alike([c["name"] for c in report["columns"]],
                                           {c["name"]: c for c in report["columns"]}) if name in g), [name])  # fmt: skip
     if len(family) > 1:
@@ -742,6 +816,14 @@ def settle_target(decided: Decisions, report: dict[str, Any], agent_report: dict
     return {"target": {"value": picked, "why": agent_report.get("target_reason") or ""}}
 
 
+def _suspects(q: dict[str, Any], report: dict[str, Any]) -> list[str]:
+    """나중에 적는 값인지 따져야 하는 열 — 정답을 눈에 띄게 맞히거나 조사에서 의심한 것."""
+    found = report["target"] or {}
+    scores, doubts = found.get("scores") or {}, found.get("doubts") or {}
+    columns = [o["value"] for o in q["options"] if o["value"] != NOTHING]
+    return [c for c in columns if c in doubts or scores.get(c, 0.0) >= NOTABLE]
+
+
 async def _choose_late(
     ask: AskModel, report: dict[str, Any], q: dict[str, Any], masker: Masker, asked: str, clock: Clock
 ) -> Decisions:
@@ -754,8 +836,8 @@ async def _choose_late(
     """
     found = report["target"] or {}
     scores, doubts = found.get("scores") or {}, found.get("doubts") or {}
+    telling = _suspects(q, report)
     columns = [o["value"] for o in q["options"] if o["value"] != NOTHING]
-    telling = [c for c in columns if c in doubts or scores.get(c, 0.0) >= NOTABLE]
     known = {**((report.get("agent") or {}).get("report") or {}).get("column_meanings", {}), **_meanings(report)}
     unnamed = {c for c in find_nameless(columns) if c not in known and c not in doubts}
     periods = found.get("periods") or {}
@@ -763,7 +845,11 @@ async def _choose_late(
     blind = [c for c in telling if c in unnamed]
     columns = [c for c in telling if c not in unnamed][:MAX_CHECKED]
     none = {"value": [NOTHING], "why": "나머지 열은 예측하기 전에 이미 적혀 있는 값으로 보았습니다."}
+    rest = [c for c in report.get("inputs") or [] if c not in columns and c not in blind and c != found.get("name")]
+    rest = rest[:MAX_SCAN]
     if not columns and not blind:
+        if rest:  # 따질 열은 없어도 나머지를 한 번 훑는다 — '없음 = 미리 앎'으로 닫지 않는다
+            none["scan"] = await _scan_only(ask, report, masker, asked, clock, rest, found)
         return {"future_cols": none}
     if not columns:
         text = f"{SPLIT} 정답을 잘 맞히지만 이름만으로 뜻을 알 수 없어 언제 적히는 값인지 가리지 못한 열: "
@@ -772,6 +858,7 @@ async def _choose_late(
     evidence = {c: _what_we_know(found, c) for c in columns}
     table = describe_table(report, masker, asked)
     rounds: list[dict[str, tuple[str, str]]] = []  # 열마다 (before | after, 언제 적히는지)
+    scanned: dict[str, list[str]] | None = None
     blanks = found.get("blank_scores") or {}
     alone = {c: max(scores.get(c, 0.0), blanks.get(c, 0.0)) for c in columns}
     weak = [c for c in columns if alone[c] < NOTABLE]
@@ -782,16 +869,25 @@ async def _choose_late(
         if flip:  # '미리 안다'고 한 열은 다음 답이 무엇이든 남는다 — heavy 만 다시 묻는다
             again = [c for c in columns if c not in weak and _ask_again(rounds[0].get(c), c in heavy)]
             if clock.past(ONE_LOOK):  # 다시 물을 시간이 없다 — 첫 답을 따르되, 가벼운 열을 빼는 일만 미룬다
+                if again:
+                    _note(clock, "single_vote", "S11")
                 unsettled = {c for c in again if c not in rounds[0] or c not in heavy}
             if not again or clock.past(ONE_LOOK):
                 break
             beside = sorted((c for c in columns if c not in again), key=lambda c: -alone[c])
             again += beside[: max(0, SIDE_BY_SIDE - len(again))]
             names = [c for c in columns[::-1] if c in again]
-        text = [WHEN_TASK, "", f"예측할 열: '{found.get('name')}'", "[따질 열]",
+        when = (report.get("plan") or {}).get("intent", {}).get("when")
+        said = f"사람이 답한 예측하는 때: {INTENTS['when'][1][when]}" if when in INTENTS["when"][1] else ""
+        text = [WHEN_TASK, said, f"예측할 열: '{found.get('name')}'", "[따질 열]",
                 *(f"{i}) '{c}' — {evidence[c]}" for i, c in enumerate(names, 1))]  # fmt: skip
-        answer = await ask(JUDGE_RULES, with_table(table, "\n".join(text)), 90 * len(names) + 300)
+        lines, ids = _scan_lines(report, rest) if rest and not flip else ([], {})
+        if lines:
+            text += [SCAN_TASK, *lines]
+        answer = await ask(JUDGE_RULES, with_table(table, "\n".join(text)), 90 * len(names) + 3 * len(lines) + 300)
         rounds.append({c: x for i, c in enumerate(names, 1) if (x := _when(answer.get(str(i))))})
+        if lines:
+            scanned = _read_scan(answer, ids)
     why = {c: next((r[c][1] for r in rounds if c in r), "") for c in columns}
     if len(rounds) == 2:
         unsettled = {c for c in names if rounds[1].get(c, ("",))[0] != rounds[0].get(c, (None,))[0]}
@@ -848,6 +944,63 @@ async def _choose_late(
     text = " / ".join(f"'{c}' {why.get(c, '')}".strip() for c in torn[:4])
     # 사람에게 넘기더라도, 남기거나 그대로 둔 열의 안내는 함께 보인다
     out["future_cols"] = {"value": None, "why": f"{SPLIT} {text} {none['why']}", "seen": torn} if torn else none
+    if scanned:  # 나머지 입력 열을 훑어본 것 — 장부에 'AI 가 훑어봄'으로 남는다(판정은 바꾸지 않는다)
+        out["future_cols"]["scan"] = scanned
+    # 답을 믿을 수 없으면(가짜 열을 놓침) 그 열들은 '확인 못 함'으로 장부에 그대로 드러난다
+    return out
+
+
+async def _scan_only(
+    ask: AskModel,
+    report: dict[str, Any],
+    masker: Masker,
+    asked: str,
+    clock: Clock,
+    rest: list[str],
+    found: dict[str, Any],
+) -> dict[str, list[str]]:
+    """따질 열이 없을 때 나머지 입력 열만 한 번 훑는다. 시간이 없거나 믿을 수 없는 답이면 빈 것(확인 못 함)."""
+    if clock.past(ONE_LOOK):
+        _note(clock, "time_cut", "S11")
+        return {}
+    lines, ids = _scan_lines(report, rest)
+    text = [WHEN_TASK.split("\n", 2)[0], f"예측할 열: '{found.get('name')}'", SCAN_TASK, *lines,
+            '답: {"settled": "...", "scan": {"after": [...], "unsure": [...]}}']  # fmt: skip
+    answer = await ask(JUDGE_RULES, with_table(describe_table(report, masker, asked), "\n".join(text)),
+                       3 * len(lines) + 200)  # fmt: skip
+    return _read_scan(answer, ids) or {}
+
+
+def _scan_lines(report: dict[str, Any], rest: list[str]) -> tuple[list[str], dict[str, str]]:
+    """훑어볼 열 목록(대조용 가짜 열을 가운데쯤 섞는다) → (프롬프트 줄, 번호 → 열)."""
+    names = list(rest)
+    names.insert(len(names) // 2, CANARY[0])
+    ids = {f"s{i}": c for i, c in enumerate(names, 1)}
+    lines = [f"{k}) '{c}' — {CANARY[1] if c == CANARY[0] else _meaning_of(report, c)[:20]}" for k, c in ids.items()]
+    return lines, ids
+
+
+def _read_scan(answer: dict[str, Any], ids: dict[str, str]) -> dict[str, list[str]] | None:
+    """훑어본 답 → 열마다 [after|unsure|before, 이유]. 가짜 열을 표시하지 않았거나 답이 없으면 None(믿지 않음)."""
+    said = answer.get("scan")
+    if not isinstance(said, dict):
+        return None
+
+    def picked(key: str) -> set[str]:
+        got = said.get(key) or []
+        return {ids.get(str(x) if str(x).startswith("s") else f"s{x}") for x in got if isinstance(x, (str, int))}
+
+    after, unsure = picked("after") - {None}, picked("unsure") - {None}
+    if CANARY[0] not in after | unsure:
+        return None
+    out = {}
+    for c in ids.values():
+        if c == CANARY[0]:
+            continue
+        word = "after" if c in after else "unsure" if c in unsure else "before"
+        why = {"after": "결과가 나온 뒤에 적히는 값으로 표시", "unsure": "언제 적히는지 확실하지 않다고 표시",
+               "before": "표시하지 않음(미리 아는 값으로 봄)"}[word]  # fmt: skip
+        out[c] = [word, why]
     return out
 
 

@@ -8,7 +8,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -18,7 +19,7 @@ from pipelines.tabular_ml.diagnosis import value_checks as checks
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_values
 from pipelines.tabular_ml.diagnosis.basic_facts import find_unit_column, split_by_unit
 from pipelines.tabular_ml.diagnosis.column_checks import is_date, is_number
-from pipelines.tabular_ml.diagnosis.column_names import shown as shown_name
+from pipelines.tabular_ml.diagnosis.column_names import forgetting, shown as shown_name
 from pipelines.tabular_ml.diagnosis.date_checks import (
     find_number_dates,
     find_odd_dates,
@@ -99,7 +100,7 @@ def ask_values(
         counted = t.count(name)
         rest[name] = counted.without(_ask_codes(r, t, name, counted, aim))
         _note_cap(r, name, rest[name], aim)
-        unit = checks.find_unit_mix(rest[name], name)
+        unit = _still(r, f"scale:{name}", name, partial(checks.find_unit_mix, rest[name], name))
         if unit:
             mixed[name] = unit
     others = [c["name"] for c in open_columns if c["role"] == "input" and c["name"] not in mixed]
@@ -148,7 +149,12 @@ def _by_unit(t: WorkingTable, columns: list[dict[str, Any]]) -> set[str]:
 def _ask_codes(r: DiagnosisReport, t: WorkingTable, name: str, counted: checks.Counted, aim: str | None) -> list[float]:
     """무응답 표시를 값마다 따로 묻는다(88 은 '없음', 99 는 '거부'처럼 뜻이 다를 수 있다). 의심한 값을 돌려준다."""
     codes = checks.find_missing_codes(counted, name)
+    # 이미 답한 값은 뜻을 안 뒤에 의심이 풀려도 계속 묻고 반영한다 — 질문이 사라지면 답까지 조용히 버려진다
+    mine = f"code:{name}="
+    said = [_number(k.removeprefix(mine)) for k in {**r.again, **r.answers} if k.startswith(mine)]
+    codes = [*codes, *(v for v in said if v is not None and v != 0 and v not in codes and v in counted.values)]
     zero = checks.find_zero_as_missing(counted.without([v for v in codes if v < 0]), name)
+    zero = zero or ("maybe" if 0.0 in said and 0.0 in counted.values else None)
     suspects = [*codes, *([0.0] if zero and 0.0 not in codes else [])]
     if not suspects:
         return []
@@ -170,10 +176,30 @@ def _ask_codes(r: DiagnosisReport, t: WorkingTable, name: str, counted: checks.C
             what="재지 않음" if is_zero else "무응답",
             reason=f"{amount} · 나머지는 {rest.values[0]:g}~{rest.values[-1]:g}",
             for_target=name == aim,
+            calc="missing",  # 계산이 홀로 떨어졌다고 짚은 값(0 · 99.9 · -200)을 AI 혼자 '실제 값'으로 닫지 않는다
         )  # fmt: skip
         if answer == "missing":
             _blank(t, name, [v])
     return suspects
+
+
+def _number(text: str) -> float | None:
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _still(r: DiagnosisReport, qid: str, name: str, find: Callable[[], Any]) -> Any:
+    """찾은 것. 이미 답한 질문인데 뜻을 안 뒤로 찾지 못하면, 물었을 때처럼 이름만으로 다시 찾는다.
+
+    질문이 사라지면 사람의 답까지 조용히 버려진다.
+    """
+    found = find()
+    if found or not r.answered(qid):
+        return found
+    with forgetting(name):
+        return find()
 
 
 def _ask_code(
@@ -186,6 +212,7 @@ def _ask_code(
     what: str,
     reason: str,
     for_target: bool,
+    calc: str | None = None,
 ) -> str | None:
     """표시 하나를 묻는다. missing | real | cap | None(아직 답하지 않음)."""
     label = shown_name(name)
@@ -198,7 +225,7 @@ def _ask_code(
         [*options, (UNKNOWN, f"모름 — {if_unknown[:-1]}")], blocking=True, unknown_ok=if_unknown,
         group="code", column=f"{label} = {shown}", reason=reason, by_target=for_target,
         changes=("missing",) if keep_unknown else ("missing", UNKNOWN),
-        backed=looks_like_marker(shown),  # 계산이 짚은 값이 흔한 무응답 표시 모양일 때만 AI 가 정한다
+        calc=calc, backed=looks_like_marker(shown),  # 계산이 짚은 값이 흔한 무응답 표시 모양일 때만 AI 가 정한다
     )  # fmt: skip
     return ("real" if keep_unknown else "missing") if answer == UNKNOWN else answer
 
@@ -235,6 +262,9 @@ def _ask_dates(r: DiagnosisReport, t: WorkingTable, name: str, aim: str | None) 
         )  # fmt: skip
         _blank(t, name, [str(v) for v in unread.unique()])
     odd = find_odd_dates(t.work[name], name, pd.Timestamp(t.plan["today"]))
+    if not odd["future"] and r.answered(f"future:{name}"):  # 답한 뒤에 뜻(예정일)을 알게 되었다
+        with forgetting(name):
+            odd = find_odd_dates(t.work[name], name, pd.Timestamp(t.plan["today"]))
     for day, times in odd["codes"].items():
         answer = _ask_code(
             r, name, day, [("missing", "무응답·재지 않음·해당 없음 표시입니다"), ("real", "실제 값입니다")],
@@ -306,6 +336,15 @@ def _ask_range(
     )
     for number, find in finders:
         bad = find(counted)
+        if not bad and r.answered(number):  # 뜻을 안 뒤에 의심이 풀렸다 — 물었을 때처럼 이름만으로 다시 찾는다
+            with forgetting(name):
+                # 그때 따로 물었던 값(무응답 표시로 의심한 것)에 이 답을 넓혀 쓰지 않는다
+                apart = checks.find_missing_codes(counted, name)
+                counted = counted.without(apart)
+                bad = find(counted)
+            if apart and bad:
+                sides = [counted.values.min(), counted.values.max()]
+                kept = {"low": kept["low"] or min(apart) < sides[0], "high": kept["high"] or max(apart) > sides[1]}
         if not bad:
             continue
         under, over = counted.values[counted.values < bad["low"]], counted.values[counted.values > bad["high"]]
@@ -401,6 +440,7 @@ def _ask_one_range(
         assumed=f"'{name}' 의 있을 수 없어 보이는 값: {then}.", by_target=name == aim,
         group="range", column=shown_name(name), reason=why,
         changes=("missing", UNKNOWN) if default == "missing" else ("missing",), backed=bool(bad["sure"]),
+        calc="missing" if must and bad["sure"] else None,
     )  # fmt: skip
     return (default if answer == UNKNOWN else answer) == "missing"
 

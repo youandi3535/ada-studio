@@ -10,6 +10,7 @@ from pipelines.tabular_ml.diagnosis.diagnosis_steps import step_of_finding, step
 
 UNKNOWN = "unknown"
 ASK_PERSON = "ask_person"  # 안전하게 넘어갈 답이 없어 사람에게 묻는다는 표시
+CARRIED = "__carried__"  # 앞 맞힐 값을 두고 고른 열을 새 맞힐 값으로 옮겨 온 답이라는 표시
 NOTHING = "__none__"  # 고를 것이 하나도 없다는 답(여러 개 고르는 질문)
 
 # 질문을 묻는 차례. 앞 차례의 답이 뒤 차례의 질문을 바꾸므로, 앞 차례가 남아 있으면 그것만 먼저 묻는다
@@ -23,7 +24,14 @@ class DiagnosisReport:
     value 가 None 이면 AI 도 정하지 못해 사람에게 넘긴 질문이다.
     """
 
-    def __init__(self, answers: dict[str, Any], decided: dict[str, dict[str, Any]] | None = None) -> None:
+    def __init__(
+        self,
+        answers: dict[str, Any],
+        decided: dict[str, dict[str, Any]] | None = None,
+        again: dict[str, Any] | None = None,
+    ) -> None:
+        # 사람이 답했지만 그 뒤에 뜻을 고쳐 적어 다시 물을 것 {번호: 앞서 한 답}
+        self.again = {k: v for k, v in (again or {}).items() if answers.get(k) is None}
         self.decided = {k: d for k, d in (decided or {}).items() if answers.get(k) is None}
         by_ai = {k: d["value"] for k, d in self.decided.items() if d.get("value") is not None}
         self.answers = {**answers, **by_ai}
@@ -32,6 +40,8 @@ class DiagnosisReport:
         self.assumptions: list[str] = []
         self.holds: list[str] = []
         self.stops: list[str] = []  # 고른 답 때문에 멈춘 이유 — 더 조사해도 바뀌지 않는다
+        self.held_steps: list[str] = []  # 멈춘 단계 — 멈춤은 거의 늘 바로 앞에서 물은 질문의 답에서 나온다
+        self._step = "S12"  # 지금 묻고 있는 단계
         self.beyond = False  # 자료는 파악했지만 지금 기능으로는 할 수 없는 분석이라 멈췄다
         self.rejects: list[str] = []
 
@@ -56,6 +66,11 @@ class DiagnosisReport:
         self.beyond = self.beyond or beyond
         self.stops.append(show_meanings(text))
         self.holds.append(show_meanings(text))
+        self.held_steps.append(self._step)
+
+    def answered(self, qid: str) -> bool:
+        """사람이나 AI 가 이미 답했거나, 답한 뒤에 뜻이 바뀌어 다시 물을 질문인지. 의심이 풀려도 없애지 않는다."""
+        return self.answers.get(qid) is not None or qid in self.again
 
     def ask(
         self,
@@ -80,6 +95,7 @@ class DiagnosisReport:
         longest: int = MAX_MEANING,
         changes: tuple[Any, ...] = (),
         backed: bool = False,
+        calc: Any = None,
     ) -> Any:
         """질문을 등록하고 지금 답(없으면 기본값)을 돌려준다.
 
@@ -99,11 +115,15 @@ class DiagnosisReport:
         longest: 직접 적는 답의 글자 수.
         changes: 고르면 표의 값·행이 바뀌는 답. AI 가 정하지 못해 채운 답(안전한 답 등)이 여기 들면 사람에게 묻는다.
         backed: 계산이 그 바꿈을 확실히 받친다 — 이때만 AI 가 직접 고른 바꾸는 답을 따른다.
+        calc: 계산이 가리키는 답. AI 가 직접 고른 답이 이와 다르면 AI 혼자 닫지 않고 사람에게 묻는다
+            (합계 행을 남기는 답 등).
         꼭 답해야 하는 질문(blocking)만 AI 가 정한다. 나머지는 기본값으로 두고 화면에서 바꿀 수 있게 한다.
         """
         values = [v for v, _ in options]
         if safe not in (None, ASK_PERSON, *values):
             raise ValueError(f"{qid}: 안전한 답 '{safe}' 이(가) 보기에 없습니다")
+        if calc not in (None, *values):
+            raise ValueError(f"{qid}: 계산이 가리키는 답 '{calc}' 이(가) 보기에 없습니다")
         raw = self.answers.get(qid)
         if kind == "multi":
             picked = [v for v in raw if v in values] if isinstance(raw, list) else []
@@ -113,6 +133,11 @@ class DiagnosisReport:
         else:
             answer = raw if raw in values else None
         seen = self.decided.get(qid) or {}
+        if qid in self.again and answer is None:
+            before = next((label for v, label in options if v == self.again[qid]), "")
+            why = f"앞에서는 '{before}'(이)라고 답하셨는데, 그 뒤에 열의 뜻을 고쳐 주셨습니다. {why}"
+            for_person = for_person or "앞서 답하신 것을 바꿀 수 있는 질문입니다."
+        self._step = step_of_question(qid, phase)
         by = None if answer is None else "ai" if seen.get("value") is not None else "person"
         if safe is None and unknown_ok is not None:
             safe = UNKNOWN
@@ -129,7 +154,8 @@ class DiagnosisReport:
                 "reason": show_meanings(reason),
                 "phase": phase, "safe": safe, "by": by, "ai_why": seen.get("why") or "",
                 "for_person": for_person, "hard_to_know": hard_to_know,
-                "changes": list(changes), "backed": backed,
+                "changes": list(changes), "backed": backed, "calc": calc,
+                "carried": isinstance(raw, list) and CARRIED in raw,
             }
         )  # fmt: skip
         title = show_meanings(title)

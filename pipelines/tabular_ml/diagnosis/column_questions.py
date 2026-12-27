@@ -68,9 +68,14 @@ def ask_columns(r: DiagnosisReport, columns: list[ColumnFact], plan: Plan, targe
                  ("text", "글자 그대로 둡니다"),
                  (UNKNOWN, "모름 — 단위를 맞춰 다시 올리겠습니다")],
                 blocking=True, safe=ASK_PERSON if name == target else "exclude",
+                changes=("exclude",),  # 값이 있는 열을 버리는 답 — AI 혼자 정하지 않는다(보호소 체중 kg·g)
             )  # fmt: skip
             if answer == "exclude":
                 exclude.add(name)
+            r.find(
+                5, "mixed_units", "caution", f"'{name}' 에 단위가 섞여 있습니다({shown}).",
+                "1단계는 값을 고치지 않습니다. 단위를 맞추는 일은 전처리에서 합니다.", [name],
+            )  # fmt: skip
     plan.update(exclude=sorted(exclude), date_order=date_orders(r))
 
 
@@ -172,7 +177,9 @@ def ask_agent_doubt(
     ):  # 이 열의 이상한 값은 계산으로 이미 찾아 묻고 있다
         return
     if column == target:  # 예측할 열은 '뺄까요?' 로 물을 수 없다
-        r.find(4, "agent", "caution", f"AI 의견: 예측할 열 '{column}' — {why}", "", [column])
+        # 맞힐 값이 '결과가 나온 뒤에 안다'는 것은 당연하다 — 기록만. 맞힐 값이 틀렸다는 의견은 주의로 남긴다
+        level = "info" if doubt == "late" else "caution"
+        r.find(4, "agent", level, f"AI 의견: 예측할 열 '{column}' — {why}", "", [column])
         return
     if doubt == "late":
         late[column] = why

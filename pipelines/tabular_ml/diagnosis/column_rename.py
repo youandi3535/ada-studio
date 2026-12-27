@@ -3,7 +3,7 @@
 모델 도구 가운데는 열 이름이 영어 소문자·밑줄이어야 읽는 것이 있다. 1단계가 끝날 때 원래 이름 → 새 이름을 정해
 plan["rename"] 에 남기고, ``apply_plan`` 이 마지막에 바꾼다. 진단은 원래 이름으로 하고, 원래 이름은 화면·보고서에
 보일 수 있게 남는다. 영어 이름은 규칙으로 바꾸고(Ticket No → ticket_no), 한글 등은 AI 가 뜻을 보고 붙인 영어 이름을
-같은 규칙으로 다듬는다. 쓸 수 없으면 col_번호.
+같은 규칙으로 다듬는다. AI 가 옮기지 못한 한글은 소리 나는 대로 로마자로, 그 밖의 글자는 col_번호로 적는다.
 """
 
 from __future__ import annotations
@@ -35,6 +35,24 @@ def ascii_name(name: Any) -> str | None:
     return out[:MAX_NAME].rstrip("_")
 
 
+_FIRST = "g kk n d tt r m b pp s ss - j jj ch k t p h".replace("-", "").split(" ")
+_MIDDLE = "a ae ya yae eo e yeo ye o wa wae oe yo u wo we wi yu eu ui i".split()
+_LAST = " k k k n n n t l k m l l l p l m p p t t ng t t k t p t".split(" ")
+
+
+def _by_sound(name: str) -> str | None:
+    """한글을 글자마다 로마자로(외래환자수 → oeraehwanjasu). 다른 나라 글자가 섞였거나 한글이 없으면 None."""
+    out = []
+    for ch in name:
+        at = ord(ch) - 0xAC00
+        if 0 <= at < 11172:
+            out.append(_FIRST[at // 588] + _MIDDLE[at % 588 // 28] + _LAST[at % 28])
+        else:
+            out.append(ch)
+    text = "".join(out)
+    return ascii_name(text) if text != name else None
+
+
 def build_rename(names: Iterable[Any], english: Mapping[str, Any] | None = None) -> dict[str, str]:
     """원래 이름 → 새 이름. english: AI 가 한글 등의 이름에 붙인 영어(같은 규칙으로 다듬는다). 겹치면 _2, _3."""
     english = english or {}
@@ -42,7 +60,7 @@ def build_rename(names: Iterable[Any], english: Mapping[str, Any] | None = None)
     used: set[str] = set()
     for i, name in enumerate(names, 1):
         key = str(name)
-        base = ascii_name(key) or ascii_name(english.get(key) or "") or f"col_{i}"
+        base = ascii_name(key) or ascii_name(english.get(key) or "") or _by_sound(key) or f"col_{i}"
         new, n = base, 2
         while new in used:
             new, n = f"{base}_{n}", n + 1

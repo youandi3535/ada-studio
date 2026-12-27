@@ -8,6 +8,7 @@ from typing import Any
 from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import OTHER_ANALYSIS
 from pipelines.tabular_ml.diagnosis.data_description import GUESSED, domain_confirmed, said_wrong
+from pipelines.tabular_ml.diagnosis.meaning_questions import as_answer
 
 NO_END = 1e300  # 범위의 끝이 없다는 뜻. 무한대는 JSON 으로 저장할 수 없다
 
@@ -16,8 +17,10 @@ def looked_into(agent: dict[str, Any] | None) -> bool:
     """에이전트가 조사를 했는지. 연결이 안 됐거나 답을 내지 못한 조사는 진단으로 치지 않는다.
 
     ``cut`` 이 있으면 조사는 했지만, 남은 것을 정하다 연결이 끊긴 것이다.
+    ``out_of_time`` 은 끊긴 것이 아니라 5분을 다 쓴 것이다 — 다시 해도 마칠 수 없으므로 보류로 막지 않고, AI 가
+    정하지 못한 것을 사람에게 묻는다. 못 본 단계는 단계 기록과 장부에 '시간 안에 못 봄'으로 남는다.
     """
-    return (agent or {}).get("status") in ("done", "out_of_steps")
+    return (agent or {}).get("status") in ("done", "out_of_steps", "out_of_time")
 
 
 def _texts(value: Any) -> list[str]:
@@ -144,6 +147,19 @@ def unknown_columns(known: dict[str, Any] | None) -> list[str]:
     return [c for c, v in ((known or {}).get("columns") or {}).items() if v["state"] == "unknown"]
 
 
+def columns_to_confirm(known: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """AI 가 짐작했을 뿐이라 사람에게 맞는지 물을 열 → 짐작한 뜻과 같은 답을 쓸 묶음.
+
+    이미 답한 열도 원래 짐작과 함께 남긴다 — 답을 바꾸려고 다시 열었을 때 사람의 답을 AI 의 짐작처럼 보이지 않게.
+    """
+    out = {}
+    for c, v in ((known or {}).get("columns") or {}).items():
+        guess = v.get("was") or v
+        if guess.get("ask") and guess["state"] == "guess":
+            out[c] = {"guess": as_answer(guess), "family": guess.get("family") or []}
+    return out
+
+
 def with_understanding(agent: dict[str, Any] | None, understood: dict[str, Any] | None) -> dict[str, Any] | None:
     """파악한 자료의 뜻을 조사 결과에 싣는다. 판정과 뒤 단계는 여기서 읽는다."""
     if not agent:
@@ -156,6 +172,7 @@ def with_understanding(agent: dict[str, Any] | None, understood: dict[str, Any] 
         "row_meaning": about.get("row") or "",
         "column_meanings": meanings_of(understood),
         "unsure_columns": unknown_columns(understood),
+        "confirm_columns": columns_to_confirm(understood),
         "id_like": id_like_columns(understood),
     }
     return {**agent, "report": {**(agent.get("report") or {}), **said}}

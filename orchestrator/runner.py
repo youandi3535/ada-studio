@@ -34,6 +34,7 @@ from orchestrator.run_control import (
     started_too_often,
     stay,
 )
+from orchestrator.saved_state import load_full_state, save_full_state
 
 log = get_logger("runner")
 
@@ -860,7 +861,6 @@ def prefetch_eda_insights_task(job_id: str) -> dict:
 
 
 async def _prefetch_eda_insights(job_id: str) -> dict:
-    import json as _json
 
     from ada.core.state import PipelineState
     from agents.eda_agent import (
@@ -872,10 +872,10 @@ async def _prefetch_eda_insights(job_id: str) -> dict:
     from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
     r = get_redis()
-    raw = r.get(f"ada:full_state:{job_id}")
-    if not raw:
+    saved = load_full_state(r, job_id)
+    if not saved:
         return {"status": "no_state"}
-    state = PipelineState(**_json.loads(raw))
+    state = PipelineState(**saved)
     # 이미 캐시돼 있으면 skip
     if eda_insights_cache_get(state.job_id, state.category, state.target_column):
         return {"status": "already_cached"}
@@ -905,7 +905,6 @@ def prefetch_preprocessing_plan_task(job_id: str) -> dict:
 
 
 async def _prefetch_preprocessing_plan(job_id: str) -> dict:
-    import json as _json
 
     from ada.core.state import PipelineState
     from agents.preprocessing_strategist import (
@@ -916,10 +915,10 @@ async def _prefetch_preprocessing_plan(job_id: str) -> dict:
     )
 
     r = get_redis()
-    raw = r.get(f"ada:full_state:{job_id}")
-    if not raw:
+    saved = load_full_state(r, job_id)
+    if not saved:
         return {"status": "no_state"}
-    state = PipelineState(**_json.loads(raw))
+    state = PipelineState(**saved)
     # 이미 캐시돼 있으면 skip (중복 디스패치 방어)
     if preprocessing_plan_cache_get(state.job_id, state.category, state.target_column):
         return {"status": "already_cached"}
@@ -1095,14 +1094,7 @@ async def _invoke(*, job_id: str, state: PipelineState, resume: bool) -> dict:
             )
             _save_gate_data(job_id, final_dict)
             # 재개(resume)는 이 full_state 만 읽어 새로 실행한다 — 게이트 응답·후보(proposals)의 유일한 출처
-            try:
-                get_redis().set(
-                    f"ada:full_state:{job_id}",
-                    json.dumps(final_dict, ensure_ascii=False, default=str),
-                    ex=KEEP_SEC,
-                )
-            except Exception:  # noqa: BLE001
-                pass
+            save_full_state(get_redis(), job_id, final_dict)  # Redis(캐시) + 파일(원본) 두 곳
             await _set_job_terminal(job_id, "running", gate=gate)  # 멈춘 것이 아니라 답을 기다리는 중이다
         return {"status": "completed", "final": final_dict}
     except Exception as e:
@@ -1162,8 +1154,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         next_eta = None
         if next_stage:
             try:
-                _fs_raw = get_redis().get(f"ada:full_state:{job_id}")
-                _fs = json.loads(_fs_raw) if _fs_raw else {}
+                _fs = load_full_state(get_redis(), job_id) or {}
                 _prof = (_fs.get("profile") or {}) if isinstance(_fs, dict) else {}
                 _shape = (_prof.get("shape") or {}) if isinstance(_prof, dict) else {}
                 _rows = int(_shape.get("rows") or 0) or None
@@ -1212,13 +1203,9 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
         )
 
         # full_state 를 Redis 에서 로드 — 재개 상태의 유일한 출처
-        full_state_dict: dict = {}
-        try:
-            _raw_fs = get_redis().get(f"ada:full_state:{job_id}")
-            if _raw_fs:
-                full_state_dict = json.loads(_raw_fs)
-        except Exception:  # noqa: BLE001
-            pass
+        full_state_dict: dict = load_full_state(get_redis(), job_id) or {}
+        if not full_state_dict:  # Redis 와 파일 둘 다 없다 — 빈 상태로 이어 가지 않고 분명히 실패한다
+            raise RuntimeError("중간 결과를 찾을 수 없습니다(저장된 상태 유실). 파일을 다시 올려 시작해 주세요.")
 
         # gate_responses 의 유일한 출처는 Redis full_state 다. 재개는 매번 새 프로세스에서 fresh invocation
         #   이라 그래프 체크포인트에는 이전 실행 값이 없다. proposals 는 BaseGate 재진입 시 _apply_choice 에 필요.
@@ -1444,14 +1431,7 @@ async def _resume(*, job_id: str, gate_response: dict) -> dict:
             )
             _save_gate_data(job_id, final_dict)
             # 다음 resume 를 위해 최신 full_state 저장 (stale 상태 덮어쓰기 방지)
-            try:
-                get_redis().set(
-                    f"ada:full_state:{job_id}",
-                    json.dumps(final_dict, ensure_ascii=False, default=str),
-                    ex=KEEP_SEC,
-                )
-            except Exception:  # noqa: BLE001
-                pass
+            save_full_state(get_redis(), job_id, final_dict)  # Redis(캐시) + 파일(원본) 두 곳
             await _set_job_terminal(job_id, "running", gate=gate)  # 멈춘 것이 아니라 답을 기다리는 중이다
         return {"status": "completed", "final": final_dict}
     except Exception as e:

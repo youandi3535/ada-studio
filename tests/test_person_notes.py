@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
 from agents.data_diagnosis.saved_diagnosis import saved_diagnosis
-from tests.test_data_diagnosis_agent import FINISH, LOOK, _agent, _frame, _reply, _state, put  # noqa: F401
+from tests.test_data_diagnosis_agent import FINISH, LOOK, MEANINGS, _agent, _frame, _reply, _state, put  # noqa: F401
 from tests.test_data_diagnosis_run import _MemoryRedis
 from tools.person_notes import MAX_NOTE, PersonNotes, clean_note, load_notes, read_notes, save_notes
 
@@ -196,7 +196,8 @@ async def test_notes_that_keep_changing_the_table_end_with_one_table(monkeypatch
     import agents.data_diagnosis.data_diagnosis_agent as stage
 
     df = _frame().drop(columns="close_code")
-    frames = {n: df.rename(columns={"tenure": f"visits_{n}"}) for n in "ABC"}
+    places = {"A": "store_visits", "B": "online_visits", "C": "phone_visits"}
+    frames = {n: df.rename(columns={"tenure": c}) for n, c in places.items()}
 
     def load(state, sheet=None):
         tables = [{"name": n, "rows": 900, "cols": 5, "columns": list(t.columns)} for n, t in frames.items()]
@@ -205,7 +206,8 @@ async def test_notes_that_keep_changing_the_table_end_with_one_table(monkeypatch
 
     monkeypatch.setattr(stage, "load_raw_table", load)
     looks = [{**LOOK, "actions": [{"tool": "look_at_columns", "args": {"names": ["churn"]}}]}, FINISH]
-    agent, _ = _agent(monkeypatch, looks * 4, picks={"어느 표": list("AABBCCAABB")}, pick_topic=False)
+    agent, _ = _agent(monkeypatch, looks * 4, picks={"어느 표": list("AABBCCAABB")}, pick_topic=False,
+                      meanings={**MEANINGS, **dict.fromkeys(places.values(), "들른 횟수")})  # fmt: skip
     real, count = DataDiagnosisAgent._call_llm, []
 
     async def call(self, **kw):  # 물을 때마다 새 글이 와 있다
