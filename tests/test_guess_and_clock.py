@@ -101,11 +101,20 @@ def test_slow_machine_does_not_change_where_work_is_cut(monkeypatch):
     clock = time_plan.Clock()
     clock.spend("질문 " * 50, "답 " * 20)
     used = clock.used
-    now[0] += 250  # 기계가 아주 느렸다 — 그래도 강제 멈춤(300초) 전이면 판단은 어림 시간대로
+    now[0] += 225  # 기계가 아주 느렸다 — 그래도 강제 멈춤(255초) 전이면 판단은 어림 시간대로
     assert not clock.past(time_plan.WRAP_UP) and clock.used == used and not clock.time_cut
-    assert clock.for_one_answer() == time_plan.ONE_ANSWER
+    # 판단은 어림 시간대로지만, 남은 시간(275 − 225초)보다 길게 답을 기다리지는 않는다
+    assert clock.for_one_answer() == 50
     now[0] += 60
-    assert clock.past(time_plan.MEANINGS_BRIEFLY) and clock.time_cut and clock.for_one_answer() == time_plan.SHORTEST
+    assert clock.past(time_plan.MEANINGS_BRIEFLY) and clock.time_cut
+    clock = time_plan.Clock(wall=260)
+    assert clock.stopped()
+    clock.step = "S13"  # 맨 끝에 꼭 할 일(영어 열 이름)에는 남겨 둔 시간이 있다 — 그래도 300초를 넘기지 않는다
+    assert (
+        not clock.stopped() and clock.for_one_answer() == time_plan.NAMES_ANSWER_BY - 260
+    )  # 주제를 고를 시간은 남긴다
+    clock.finishing = True  # 주제까지 정해졌으면 맨 끝까지 쓴다
+    assert not clock.stopped() and clock.for_one_answer() == time_plan.LAST_ANSWER_BY - 260
 
 
 def test_estimate_grows_with_what_is_sent_and_answered():

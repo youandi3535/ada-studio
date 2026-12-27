@@ -1,0 +1,704 @@
+"""점검 장부 — 1단계가 봐야 할 성질 × 모든 열(그리고 표 전체)에 판정 칸을 하나씩 둔다. AI 를 부르지 않는다.
+
+'아무것도 찾지 못함 = 통과'가 생기지 않게, 칸은 처음부터 {v: unknown, by: not_checked} 로 채워 두고
+탐지기·질문·발견·AI 결정이 덮어쓴다. 덮어쓰지 못한 칸은 '확인 못 함'으로 남아 화면과 기록에 드러난다.
+
+칸 하나: {"p": 성질, "col": 열 이름 또는 None(표 전체), "v": ok|issue|unknown|na, "by": 근거, "why": 이유, "q": 질문}
+- by: calc(계산 확정) | calc_candidate(계산 후보) | ai | ai_scan(AI 가 목록으로 훑어봄) | person | assumed(가정)
+      | not_checked(확인 못 함) | time_cut(시간이 모자라 못 봄)
+- 'ok' 는 계산이 실제로 그 칸을 보았거나, AI·사람이 판정했을 때만 쓴다.
+
+판정에 쓰는 법(ledger_effect): 표·행·타겟·입력을 바꾸는 성질(RAISES) 가운데, 계산이 문제를 찾았고 질문·답으로
+닫히지 않은 칸만 '주의'로 올린다. AI 만 본 칸·확인 못 한 칸은 판정을 올리지 않고 "AI 만 본 칸 N개"로 드러낸다
+(깨끗한 표가 경보로 덮이지 않게 — 근거는 장부에 그대로 남는다).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from pipelines.tabular_ml.diagnosis import value_shape_checks as shape
+from pipelines.tabular_ml.diagnosis.column_names import said
+from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING
+from pipelines.tabular_ml.diagnosis.plain_names import name_tells
+
+# 성질: (id, 범위, 단계, 판정을 올릴 수 있나, 무엇을 보나)
+PROPERTIES: tuple[tuple[str, str, str, bool, str], ...] = (
+    ("type", "col", "S3", False, "어떤 값으로 읽혔나(숫자·범주·글·날짜)"),
+    ("text_in_number", "col", "S3", False, "숫자 열 속 글자·엑셀 오류·쉼표 소수점"),
+    ("hidden_missing", "col", "S10", False, "빈 값을 뜻하는 표시(999·'미입력' 등)"),
+    ("unit", "col", "S3", False, "단위·비율 표기가 섞였나"),
+    ("unit_shift", "col", "S10", False, "순서를 따라 단위가 바뀐 듯한 수준 변화"),
+    ("label_variants", "col", "S5", False, "같은 값을 다르게 적었나"),
+    ("code_label_mix", "col", "S5", False, "숫자 코드와 글 이름이 섞였나"),
+    ("multi_value", "col", "S5", False, "한 칸에 여러 값"),
+    ("pii", "col", "S4", False, "개인정보"),
+    ("range", "col", "S10", False, "있을 수 없는 값·튀는 값"),
+    ("meaning", "col", "S6", False, "열의 뜻"),
+    ("known_at_prediction", "col", "S11", True, "예측하는 때 이미 아는 값인가"),
+    ("role", "col", "S12", False, "입력으로 쓰나 · 뺐다면 왜"),
+    ("analyzable", "table", "S12", True, "분석할 수 있는 표인가"),
+    ("sheet_header", "table", "S2", False, "시트·머리줄"),
+    ("total_rows", "table", "S2", True, "합계·소계 행"),
+    ("duplicates", "table", "S9", True, "똑같은 행"),
+    ("row_unit", "table", "S9", False, "한 행이 무엇 하나인가·같은 대상의 반복"),
+    ("time_column", "table", "S9", True, "행의 때를 적은 열"),
+    ("test_split", "table", "S8", True, "학습/평가 나눔 표시"),
+    ("target", "table", "S8", True, "맞힐 값(타겟)"),
+    ("target_blank", "table", "S8", False, "맞힐 값이 빈 행"),
+    ("censoring", "table", "S8", True, "지켜보는 기간이 덜 지난 행"),
+    ("other", "table", "S6", False, "그 밖에 찾은 점"),
+)
+PROPS = {p[0]: p for p in PROPERTIES}
+COLUMN_PROPS = tuple(p[0] for p in PROPERTIES if p[1] == "col")
+TABLE_PROPS = tuple(p[0] for p in PROPERTIES if p[1] == "table")
+RAISES = frozenset(p[0] for p in PROPERTIES if p[3])
+FOLDED_OVER, UNFOLDED = 15, 12  # 화면은 보기가 이보다 많으면 앞의 12개만 펼쳐 보인다(frontend/app.py askOptions)
+OPEN_BY = ("ai", "ai_scan", "not_checked", "time_cut", "assumed")  # 계산·사람이 아닌 근거
+
+# 찾은 것의 코드 → 성질
+FINDING_PROP = {
+    "mixed_values": "text_in_number", "mixed_types": "text_in_number", "text_in_number": "text_in_number",
+    "number_date": "type", "date_mixed": "type", "unread_date": "type", "mixed_times": "type", "zones": "type",
+    "mixed_units": "unit", "unit_by_column": "unit", "unit_mix": "unit", "pct_mix": "unit",
+    "unit_shift": "unit_shift", "label_variants": "label_variants", "code_label_mix": "code_label_mix",
+    "two_in_one": "multi_value", "multi_value": "multi_value", "pii": "pii",
+    "outliers": "range", "impossible": "range", "infinite": "range", "future_date": "range",
+    "dates_reversed": "range", "capped": "range",
+    "leak": "known_at_prediction", "leak_check": "known_at_prediction", "leak_by_meaning": "known_at_prediction",
+    "formula": "known_at_prediction", "leak_pair": "known_at_prediction", "later_date": "known_at_prediction",
+    "total_rows": "total_rows", "hidden_totals": "total_rows", "no_header": "sheet_header",
+    "header_maybe": "sheet_header", "copies": "duplicates", "copies_small": "duplicates", "duplicates": "duplicates",
+    "entity": "row_unit", "entity_few": "row_unit", "entity_once": "row_unit", "group_split": "row_unit",
+    "hidden_entity": "row_unit", "time_order": "time_column", "test_split": "test_split", "censoring": "censoring",
+    "target_missing": "target_blank", "no_inputs": "analyzable", "only_text": "analyzable", "few_rows": "analyzable",
+    "summary_report": "analyzable", "pair_matrix": "analyzable", "no_target": "analyzable", "agent": "other",
+    # 읽을 때 바꾼 것 — 빈 값으로 읽은 표시, 숫자로 읽은 방식
+    "hidden_missing": "hidden_missing", "maybe_missing": "hidden_missing", "open_date": "hidden_missing",
+    "decimal_comma": "text_in_number", "point_thousands": "text_in_number",
+    "euro_amount": "text_in_number", "paren_negative": "text_in_number", "limits": "range", "nested": "multi_value",
+    "thousands": "type", "shortened": "type", "sign_last": "type", "unit": "unit", "percent": "target",
+    "leading_zero": "type", "code_like": "type", "long_number": "type", "id_like": "type",
+    "time_gaps": "time_column", "time_twice": "time_column", "header_guess": "sheet_header",
+    "two_row_header": "sheet_header", "repeated_header": "sheet_header", "unit_row": "sheet_header",
+    "maybe_totals": "total_rows", "note_rows": "total_rows", "key_twice": "duplicates",
+    "target_bad": "target", "split_answer": "target", "target_per_entity": "target", "other_outcomes": "target",
+    "too_good": "known_at_prediction", "later_series": "known_at_prediction",
+    "only_ids": "analyzable", "only_time": "analyzable", "not_tables": "analyzable",
+    "swapped": "range", "numeric_code": "type", "long_table": "analyzable", "wide_series": "analyzable",
+    "grid": "row_unit", "side_by_side": "sheet_header",
+    "unreadable": "analyzable",
+}  # fmt: skip
+# 이 성질 칸에 적되 '문제'로 보지 않는 기록(읽은 방식만 알림) — 칸은 ok 로 두고 근거에 남긴다
+NOTE_ONLY = frozenset({
+    "thousands", "shortened", "sign_last", "leading_zero", "code_like", "long_number", "time_gaps", "zones",
+    "high_cardinality", "renamed", "joined", "reshaped", "unit", "percent", "id_like", "blank",
+})  # fmt: skip
+# 질문 번호 앞부분 → 성질
+QUESTION_PROP = {
+    "number": "text_in_number", "point": "text_in_number", "comma": "text_in_number", "unit": "unit",
+    "scale": "unit", "pii": "pii", "code": "hidden_missing", "blank_words": "hidden_missing", "range": "range",
+    "future": "range", "reversed": "range", "meaning": "meaning", "nameless": "meaning",
+    "leak": "known_at_prediction", "total_rows": "total_rows", "hidden_totals": "total_rows",
+    "sheet": "sheet_header", "header_guess": "sheet_header", "header_maybe": "sheet_header", "copies": "duplicates",
+    "entity": "row_unit", "hidden_entity": "row_unit", "row_time": "time_column", "row_date": "time_column",
+    "target": "target",
+    "target_blank": "target_blank", "dateorder": "type", "datemixed": "type", "datenumber": "type",
+}  # fmt: skip
+# 판정을 올리지 않는 발견(기록만) — 장부에 그대로 남고 화면에 보인다. 여기에 없는 주의·강함 발견은 지금처럼 올린다
+# 행이 적다·열에 비해 행이 적다: 어떤 결정도 바꾸지 않는 안내. AI 혼자의 '결과 뒤 값' 의견: AI 만의 판단은 판정을
+# 올리지 않는다(장부 known_at_prediction 에 by=ai 로 드러난다)
+RECORD_ONLY = frozenset({"drift", "rows_small", "wide", "leak_by_meaning"})
+
+
+def _cell(p: str, col: str | None, v: str, by: str, why: str = "", q: str = "") -> dict[str, Any]:
+    out: dict[str, Any] = {"p": p, "col": col, "v": v, "by": by}
+    if why:
+        out["why"] = why[:240]
+    if q:
+        out["q"] = q
+    return out
+
+
+def _applies(p: str, c: dict[str, Any], inputs: set[str]) -> str | None:
+    """이 열에 해당하지 않으면 그 이유. 해당하면 None."""
+    kind, role = c.get("kind"), c.get("role")
+    if kind == "empty" or role == "constant":
+        return "빈 열이거나 한 값뿐인 열"
+    if p in ("unit_shift",) and kind != "number":
+        return "숫자 열이 아님"
+    if p in ("label_variants", "multi_value", "code_label_mix") and kind not in ("category", "text"):
+        return "글·범주 열이 아님"
+    if p == "unit" and kind == "date":
+        return "날짜 열"
+    if p == "range" and kind not in ("number", "date"):
+        return "숫자·날짜 열이 아님"
+    if p == "known_at_prediction" and c["name"] not in inputs:
+        return "입력으로 쓰지 않는 열"
+    return None
+
+
+# 대상이 생겨난 날짜 — 어느 표에서든 행의 때가 아니다(출생신고일은 신고한 때라 다르다)
+_BORN = re.compile(
+    r"(?i)(?:출생|생년|생일|태어|준공|설립|건축|건립)(?!.*(?:신고|등록|접수))|"
+    r"birth|\bdob\b|\bbuilt\b|founded|establish"
+)
+# 대상을 들여놓은 날짜 — 대상의 성질일 수도, 그 일을 적은 표의 때일 수도 있다
+_MADE = re.compile(r"(?i)설치|제조|install|manufactur")
+# 결과가 나온 뒤에 적는 날짜
+_ENDS = re.compile(
+    r"(?i)종료|완료|해지|탈퇴|퇴원|퇴사|반납|반품|취소|사망|폐기|고장|마감|종결|회수|처리|변제|상환|도착|출항|배송|"
+    r"기한|만료|만기|출하|납품|입금|수령|정산|철거|환불|회신|마지막|최근|"
+    r"\bend|finish|complet|close|cancel|churn|discharg|return|refund|death|died|fail|deliver|resolv|depart|expir|deadline|(?:^|_)(?:last|due)"
+)
+
+
+def _fixed_per_entity(work: pd.DataFrame, name: str, owners: Iterable[str]) -> bool:
+    """되풀이되는 대상마다 이 날짜가 하나로 정해져 있나(설치일·생년월일). 대상이 되풀이되지 않으면 알 수 없다."""
+    for owner in owners:
+        if owner not in work or owner == name:
+            continue
+        rows = work[[owner, name]].dropna()
+        groups = rows.groupby(owner)[name]
+        repeated = groups.size() >= 2
+        if repeated.sum() >= 5 and (groups.nunique()[repeated] <= 1).mean() >= 0.95:
+            return True
+    return False
+
+
+def conclude_time_column(
+    work: pd.DataFrame,
+    columns: list[dict[str, Any]],
+    plan: dict[str, Any],
+    pii: dict[str, str],
+    skip: Iterable[str],
+    guesses: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """행의 때를 적은 열 — 날짜·순번 열이 있으면 반드시 결론을 낸다(비워 둔 채 넘어가지 않는다).
+
+    이미 정한 시간 열이 있으면 그대로. 없으면 반쯤 이상 채워진 날짜 열 가운데 행마다 가장 먼저 오는 열(뒤에 오는
+    날짜는 결과가 나온 뒤에 적는 값일 때가 많다). 다만 대상마다 하나로 정해진 날짜는 다른 날짜가 있으면 고르지 않는다.
+    생겨난 날(생년월일)이거나, 들여놓은 날(설치일)이면서 값도 대상마다 하나면 계산이 정한다. 근거가 하나뿐이면(이름만
+    설치일, 또는 주문마다 하나인 주문일) 어느 쪽인지 값으로는 가릴 수 없다 — ``doubt`` 에 후보를 적어 사람에게 묻는다.
+    뜻(guesses: AI 가 짐작한 뜻)은 이름이 스스로 말해 주지 않는 열에서만 본다.
+    날짜가 없으면 값이 되풀이되며 오르는 정수(일차·회차).
+    겹치지 않고 1씩 오르는 정수는 번호로 보고 '시간 순서 없음'으로 가정한다.
+    """
+    skip = set(skip) | set(pii)
+    if plan.get("time_column"):
+        return {"column": plan["time_column"], "by": "calc", "why": f"행의 때: '{plan['time_column']}'"}
+    dates = [
+        c["name"] for c in columns
+        if (c.get("kind") == "date" or c.get("role") == "date") and c["name"] not in skip
+        and c["name"] in work and work[c["name"]].notna().mean() >= 0.5
+    ]  # fmt: skip
+    if dates:
+        when = {d: shape.as_time(work[d]) for d in dates}
+        first = {d: 0 for d in dates}
+        guesses = guesses or {}
+        text = {
+            d: said(d) if name_tells(d, guesses.get(d) or "") else f"{said(d)} {guesses.get(d) or ''}" for d in dates
+        }
+        owners = [*filter(None, [plan.get("group_column")]), *(plan.get("id_columns") or []),
+                  *(c["name"] for c in columns if c.get("role") == "id")]  # fmt: skip
+        fixed = {d for d in dates if _fixed_per_entity(work, d, owners)}
+        made = {d for d in dates if _MADE.search(text[d])}
+        sure = {d for d in dates if _BORN.search(text[d])} | (made & fixed)
+        once = [d for d in dates if d in sure or d in made or d in fixed]
+        moving = [d for d in dates if d not in once]
+        # 남는 날짜가 모두 결과 뒤의 날짜(고장일)면 그것으로 바꾸지 않는다
+        held = once if any(not _ENDS.search(text[d]) for d in moving) else []
+        maybe = [d for d in held if d not in sure]
+        several = len(dates) > 1
+        dates = [d for d in dates if d not in held]
+        if len(dates) > 1:
+            stack = pd.DataFrame({d: when[d] for d in dates}).dropna(how="all")
+            earliest = stack.idxmin(axis=1, skipna=True).dropna() if len(stack) else pd.Series(dtype=object)
+            first.update(earliest.value_counts().to_dict())
+        pick = max(dates, key=lambda d: (first[d], when[d].notna().mean()))
+        plan["time_column"] = pick
+        why = f"행의 때를 '{pick}' 로 보았습니다"
+        if len(dates) > 1:
+            why += " — 날짜 열 가운데 행마다 가장 먼저 적히는 열입니다."
+        why += "." if several and len(dates) == 1 else "" if several else "(날짜 열이 하나)."
+        if held:
+            why += f" 대상마다 한 번 정해지는 날짜({', '.join(held[:3])})는 행의 때로 보지 않았습니다."
+        doubt = [pick, *maybe, *(d for d in moving if d != pick)] if maybe else []
+        return {"column": pick, "by": "calc_candidate", "why": why, "doubt": doubt}
+    runs = []
+    for c in columns:
+        name = c["name"]
+        if c.get("kind") != "number" or name in skip or name not in work:
+            continue
+        x = pd.to_numeric(work[name], errors="coerce")
+        if x.isna().any() or len(x) < 20 or not np.allclose(x, np.round(x)):
+            continue
+        steps = np.diff(x.to_numpy())
+        if (steps >= 0).mean() < 0.99 or x.nunique() < 3:
+            continue
+        if x.is_unique:  # 1씩 오르며 겹치지 않는 정수는 대개 번호다
+            continue
+        runs.append(name)
+    if runs:
+        plan["time_column"] = runs[0]
+        return {"column": runs[0], "by": "calc_candidate",
+                "why": f"날짜 열이 없어, 행을 따라 되풀이되며 오르는 정수 '{runs[0]}' 를 "
+                       "시간 순서로 보았습니다."}  # fmt: skip
+    has_seq = any(
+        c.get("kind") == "number" and c.get("role") in ("id", "input") and c["name"] in work
+        and work[c["name"]].is_monotonic_increasing and work[c["name"]].is_unique
+        for c in columns
+    )  # fmt: skip
+    if has_seq:
+        return {
+            "column": None,
+            "by": "assumed",
+            "why": "날짜 열이 없고 오르는 정수는 번호로 보여 시간 순서가 없다고 가정했습니다.",
+        }
+    return {"column": None, "by": "calc", "why": "날짜·순번 열이 없습니다.", "na": True}
+
+
+def shape_findings(
+    work: pd.DataFrame,
+    columns: list[dict[str, Any]],
+    info: dict[str, Any],
+    plan: dict[str, Any],
+    inputs: list[str],
+    target: str | None,
+    pii: dict[str, str],
+    ids: Iterable[str],
+) -> tuple[list[dict[str, Any]], dict[tuple[str, str | None], tuple[bool, str]]]:
+    """새 탐지기를 모두 돌린다 → (화면에 적을 발견들, 칸마다 (찾음, 근거)). 예외가 난 탐지기의 칸은 비워 둔다."""
+    notes = info.get("columns") or {}
+    seen: dict[tuple[str, str | None], tuple[bool, str]] = {}
+    found: list[dict[str, Any]] = []
+    order = work[plan["time_column"]] if plan.get("time_column") in work else None
+
+    def run(p: str, col: str | None, fn: Any, *args: Any) -> None:
+        try:
+            res = fn(*args)
+        except Exception:  # noqa: BLE001 — 탐지기가 실패하면 그 칸은 '확인 못 함'으로 남는다
+            return
+        seen[(p, col)] = res if res is not None else (None, "값이 적어 판단하지 못했습니다.")
+
+    for c in columns:
+        name = c["name"]
+        if name not in work or name in pii:
+            continue
+        s, kind = work[name], c.get("kind")
+        run("text_in_number", name, shape.text_in_number, notes.get(name) or {})
+        if kind in ("category", "text"):
+            run("multi_value", name, shape.multi_value, s)
+            run("code_label_mix", name, shape.code_label_mix, s)
+            run("label_variants", name, shape.label_variants, s)
+        if kind == "number":
+            run("unit", name, shape.pct_mix, s)
+            run("unit_shift", name, shape.unit_shift, s, order)
+            run("type", name, shape.numeric_code, s)
+    finds = {
+        "multi_value": "multi_value", "code_label_mix": "code_label_mix", "label_variants": "label_variants",
+        "unit": "pct_mix", "unit_shift": "unit_shift", "text_in_number": "text_in_number", "type": "numeric_code",
+    }  # fmt: skip
+    for (p, col), (hit, why) in seen.items():
+        if hit:
+            found.append({"step": 5, "code": finds[p], "level": "info", "text": f"'{col}': {why}", "columns": [col]})
+
+    numbers = [c["name"] for c in columns if c.get("kind") == "number" and c["name"] in work and c["name"] not in pii]
+    try:
+        for col, res in shape.swapped_pairs(work, numbers).items():
+            seen[("range", col)] = res
+            found.append({"step": 10, "code": "swapped", "level": "info", "text": res[1], "columns": [col]})
+    except Exception:  # noqa: BLE001 — 실패하면 범위 칸은 다른 근거대로 남는다
+        pass
+    ignore = [c for c in ids if c in work] + [c for c in pii if c in work]
+    run("duplicates", None, shape.duplicate_rows, work, ignore)
+    hit = seen.get(("duplicates", None))
+    if hit and hit[0]:
+        found.append({"step": 6, "code": "duplicates", "level": "info", "text": hit[1], "columns": []})
+    for c in columns:
+        if c.get("kind") == "category" and c["name"] in work:
+            run("test_split", c["name"], shape.split_marker, work[c["name"]])
+    for (p, col), (hit, why) in list(seen.items()):
+        if p == "test_split" and hit:
+            found.append({"step": 8, "code": "test_split", "level": "info",
+                          "text": f"'{col}': {why} 입력으로 쓰지 않고, 2단계 이후 나눔에 참고합니다.",
+                          "columns": [col]})  # fmt: skip
+    if target and target in work and plan.get("time_column") in work:
+        run("censoring", None, shape.censoring, work[target], work[plan["time_column"]], shape.horizon_days(target))
+        hit = seen.get(("censoring", None))
+        if hit and hit[0]:
+            found.append({"step": 8, "code": "censoring", "level": "info", "text": hit[1], "columns": [target]})
+    if plan.get("time_column") in work:
+        dates = [c["name"] for c in columns if c.get("kind") == "date" and c["name"] in inputs]
+        try:
+            later = shape.later_dates(work, plan["time_column"], dates)
+        except Exception:  # noqa: BLE001
+            later = {}
+        for col, why in later.items():
+            seen[("known_at_prediction", col)] = (True, why)
+            found.append({"step": 7, "code": "later_date", "level": "info", "text": why, "columns": [col]})
+    return found, seen
+
+
+def build_ledger(
+    *,
+    columns: list[dict[str, Any]],
+    findings: list[dict[str, Any]],
+    questions: list[dict[str, Any]],
+    pii: dict[str, str],
+    plan: dict[str, Any],
+    inputs: list[str],
+    target: str | None,
+    seen: dict[tuple[str, str | None], tuple[bool, str]],
+    time: dict[str, Any] | None,
+    meanings: dict[str, str] | None = None,
+    notes: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """모든 칸을 만든다. 칸은 빠짐없이 미리 채우고(확인 못 함) 근거가 있는 것만 덮어쓴다."""
+    names = [c["name"] for c in columns]
+    by_name = {c["name"]: c for c in columns}
+    used = set(inputs)
+    cells: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for name in names:
+        for p in COLUMN_PROPS:
+            na = _applies(p, by_name[name], used)
+            cells[(p, name)] = _cell(p, name, "na", "calc", na) if na else _cell(p, name, "unknown", "not_checked")
+    for p in TABLE_PROPS:
+        cells[(p, None)] = _cell(p, None, "unknown", "not_checked")
+
+    def put(p: str, col: str | None, v: str, by: str, why: str = "", q: str = "") -> None:
+        key = (p, col if PROPS[p][1] == "col" else None)
+        if key in cells and cells[key]["v"] != "na":
+            cells[key] = _cell(p, key[1], v, by, why, q)
+
+    # 1) 계산이 모든 열에 대해 실제로 본 것
+    for name in names:
+        c = by_name[name]
+        problem = c.get("date_problem")
+        put("type", name, "issue" if problem else "ok", "calc", f"날짜 해석 문제: {problem}" if problem else "")
+        put("pii", name, "issue" if name in pii else "ok", "calc",
+            f"개인정보({pii[name]})로 보아 입력에서 빼고 값을 가렸습니다." if name in pii else "")  # fmt: skip
+        if c.get("kind") == "number":
+            put("range", name, "ok", "calc")
+            put("hidden_missing", name, "ok", "calc")
+        elif c.get("kind") == "date":
+            put("range", name, "ok", "calc")
+            put("hidden_missing", name, "ok", "calc")
+        elif c.get("kind") in ("category", "text"):
+            put("hidden_missing", name, "ok", "calc")
+            put("unit", name, "ok", "calc")
+        read = (notes or {}).get(name) or c.get("read") or {}
+        if name not in pii and (read.get("hidden_missing") or read.get("maybe_missing")):
+            shown = ", ".join(list({**(read.get("hidden_missing") or {}), **(read.get("maybe_missing") or {})})[:4])
+            put("hidden_missing", name, "issue", "calc_candidate", f"빈 값을 뜻할 수 있는 표시: {shown}")
+        if (meanings or {}).get(name):
+            put("meaning", name, "ok", "person", "사람이 적어 준 뜻")
+    for (p, col), (hit, why) in seen.items():
+        by = (
+            "calc_candidate"
+            if p in ("unit", "unit_shift", "known_at_prediction", "censoring", "type", "range")
+            else "calc"
+        )
+        put(p, col, "unknown" if hit is None else "issue" if hit else "ok", by if hit else "calc", why)
+    for code in ("unit",):
+        for name in names:
+            if (code, name) not in seen and by_name[name].get("kind") == "number":
+                put(code, name, "ok", "calc")
+
+    # 2) 찾은 것 — 어떤 발견도 장부에서 빠지지 않는다: 맞는 칸이 없으면 표 전체의 '기타' 칸에 모은다
+    other: list[dict[str, Any]] = []
+    for f in findings:
+        p = FINDING_PROP.get(f["code"])
+        by = "ai" if f["code"] in ("agent", "leak_by_meaning") else "calc"
+        cols = [c for c in (f.get("columns") or []) if c in by_name]
+        if not p or (PROPS[p][1] == "col" and not cols):
+            other.append(f)
+            continue
+        for col in cols if PROPS[p][1] == "col" else [None]:
+            key = (p, col)
+            if key not in cells or cells[key]["v"] == "na":
+                if f.get("level") != "info" and f["code"] not in NOTE_ONLY:
+                    other.append(f)  # 해당 없음으로 닫힌 칸에 걸린 문제 — 버리지 않는다
+                continue
+            if cells[key]["v"] == "issue" and cells[key].get("q"):
+                continue  # 질문으로 이어진 칸은 질문이 정한다
+            if f["code"] in NOTE_ONLY:
+                if cells[key]["v"] in ("ok",) or cells[key]["by"] == "not_checked":
+                    keep = cells[key].get("why")
+                    put(p, col, "ok", "calc", f"{keep} / {f['text']}" if keep else f["text"])
+                continue
+            if cells[key]["v"] == "issue" and cells[key].get("why") and f["text"] not in cells[key]["why"]:
+                put(p, col, "issue", cells[key]["by"], f"{cells[key]['why']} / {f['text']}")
+            else:
+                put(p, col, "issue", by, f["text"])
+
+    # 3) 질문 — 누가 어떻게 정했나
+    for q in questions:
+        head, _, body = q["id"].partition(":")
+        # 화면에 보이는 이름('rumi(되새김 시간) = 0')은 열 이름이 아닐 수 있다 — 질문 번호에서 찾는다
+        places = (q.get("column"), body, body.rpartition("=")[0], body.split("=", 1)[0])
+        col = next((c for c in places if c in by_name), None)
+        if q["id"] == "future_cols":
+            picked = q["answer"] if isinstance(q.get("answer"), list) else []
+            for c in picked:
+                why = "결과가 나온 뒤에 아는 값으로 보아 입력에서 뺌"
+                put("known_at_prediction", c, "issue", q.get("by") or "ai", why, q["id"])
+            for c in q.get("seen") or []:
+                if c not in picked:
+                    put("known_at_prediction", c, "unknown", "not_checked", "언제 정해지는 값인지 정하지 못함", q["id"])
+            for c in seen_as_known(
+                q
+            ):  # 맞힌 정도까지 보여 주고 물었다 — 고르지 않은 열은 사람이 '미리 안다'고 한 것이다
+                cell = cells.get(("known_at_prediction", c)) or {}
+                if cell.get("v") == "issue" and not cell.get("q"):
+                    put(
+                        "known_at_prediction",
+                        c,
+                        "ok",
+                        "person",
+                        f"사람이 미리 아는 값으로 확인 / {cell['why']}",
+                        q["id"],
+                    )
+            continue
+        p = QUESTION_PROP.get(head)
+        if not p:
+            continue
+        if q.get("answer") is None:
+            put(p, col, "unknown", "calc_candidate", q["title"], q["id"])
+            continue
+        by = q.get("by") or "ai"
+        if p == "meaning":  # 답을 들은 뜻은 확인된 것이고, 비워 둔 뜻은 아직 모르는 것이다 — 문제가 아니다
+            if q["answer"] != "unknown" and head == "meaning":
+                put(p, col, "ok", by, f"사람이 확인한 뜻: {q['answer']}", q["id"])
+            continue
+        if head == "row_date":  # 어느 날짜가 행의 때인지 고른 것이다 — 문제가 아니다(결론은 아래 time 이 적는다)
+            continue
+        if p == "known_at_prediction":
+            late = q["answer"] in ("later", "after", "drop")
+            if late and (p, col) in cells and cells[(p, col)]["v"] == "na":  # 이 판정으로 입력에서 빠진 열도 드러낸다
+                cells[(p, col)] = _cell(p, col, "issue", by, q.get("ai_why") or q["title"], q["id"])
+            put(p, col, "issue" if late else "ok", by, q.get("ai_why") or q["title"], q["id"])
+        elif q["answer"] == "unknown":  # 정하지 못해 그대로 둔 것이다 — '문제없음'도 '찾아서 처리함'도 아니다
+            how = "time_cut" if q.get("filled") == "time" else "assumed"
+            put(p, col, "unknown", how, f"{q['title']} → 정하지 못해 안전한 쪽으로 두었습니다.", q["id"])
+        elif q["answer"] == "real":  # 살펴보고 실제 값으로 정했다
+            put(p, col, "ok", by, f"{q['title']} → 실제 값", q["id"])
+        else:
+            put(p, col, "issue", by, f"{q['title']} → {q['answer']}", q["id"])
+
+    # 3-1) 계획에 적힌 값 처리 — 누가 정했든(계산·AI·사람) 장부에 드러낸다
+    _reflect_plan(put, plan, questions, by_name)
+    # 3-2) 입력으로 쓰나 · 뺐다면 왜 — 빼는 길이 여러 곳이라, 빠진 열은 모두 이유와 함께 드러낸다
+    _note_roles(put, cells, columns, findings, questions, pii, plan, used, target)
+
+    # 4) 표 전체
+    for p in ("analyzable", "sheet_header", "total_rows", "duplicates", "row_unit", "test_split", "censoring",
+              "target_blank"):  # fmt: skip
+        if cells[(p, None)]["by"] == "not_checked":
+            put(p, None, "ok", "calc")
+    if not target:
+        put("target", None, "unknown", "not_checked", "맞힐 값을 정하지 못함")
+    elif cells[("target", None)]["by"] == "not_checked":
+        put("target", None, "ok", "calc", f"맞힐 값: '{target}'")
+    if time:
+        if time.get("na"):
+            put("time_column", None, "na", "calc", time["why"])
+        else:
+            put("time_column", None, "ok", time["by"], time["why"])
+    if not target:
+        put("censoring", None, "na", "calc", "맞힐 값이 없음")
+    for (p, col), (hit, why) in seen.items():
+        if p == "test_split" and hit:
+            put("test_split", None, "issue", "calc", f"'{col}': {why}")
+    if other:
+        serious = [f for f in other if f.get("level") in ("caution", "strong") and f["code"] not in NOTE_ONLY]
+        text = " / ".join(dict.fromkeys(f["text"][:80] for f in (serious or other)))
+        put("other", None, "issue" if serious else "ok", "calc", text)
+    elif cells[("other", None)]["by"] == "not_checked":
+        put("other", None, "ok", "calc", "")
+    return {"cells": list(cells.values()), "summary": summarize(list(cells.values()))}
+
+
+def seen_as_known(q: dict[str, Any]) -> list[str]:
+    """'아직 모르는 열이 있나요'에 사람이 답하며 고르지 않은 열 — 예측하기 전에 이미 아는 값이다."""
+    if q["id"] != "future_cols" or q.get("by") != "person" or not isinstance(q.get("answer"), list):
+        return []
+    if q.get("carried"):  # 앞 맞힐 값을 두고 고른 것을 옮겨 왔을 뿐, 새 맞힐 값을 두고는 아직 답하지 않았다
+        return []
+    columns = [o["value"] for o in q["options"] if o["value"] != NOTHING]
+    if len(q["options"]) > FOLDED_OVER:  # 접힌 열은 사람이 보지 못했을 수 있다
+        columns = columns[:UNFOLDED]
+    return [c for c in columns if c not in q["answer"]]
+
+
+def _decider(questions: list[dict[str, Any]], col: str, heads: Iterable[str] = ()) -> str:
+    """그 열을 두고 답한 질문이 있으면 누가 답했는지(person|ai|default), 없으면 계산."""
+    heads = set(heads)
+    for q in questions:
+        head, _, rest = q["id"].partition(":")
+        if q.get("answer") is None or (heads and head not in heads):
+            continue
+        rest = rest.split("=", 1)[0]
+        if q.get("column") == col or rest == col or rest.startswith(col + "|") or rest.endswith("|" + col):
+            return q.get("by") or "ai"
+    return "calc"
+
+
+def _reflect_plan(put: Any, plan: dict[str, Any], questions: list[dict[str, Any]], by_name: dict[str, Any]) -> None:
+    def mark(p: str, col: str, why: str, heads: Iterable[str]) -> None:
+        if col in by_name:
+            put(p, col, "issue", _decider(questions, col, heads), why)
+
+    for col, vals in (plan.get("missing_codes") or {}).items():
+        shown = ", ".join(str(v) for v in list(vals)[:4])
+        mark("hidden_missing", col, f"빈 값으로 볼 표시로 정함: {shown}", ("code", "blank_words", "range", "future"))
+    for col, (lo, hi) in ((c, (list(v) + [None, None])[:2]) for c, v in (plan.get("valid_range") or {}).items()):
+        mark("range", col, f"이 범위 밖 값은 빈 값으로 봄: {lo} ~ {hi}", ("range",))
+    for col in plan.get("unit_scale") or {}:
+        mark("unit", col, "한쪽 값의 단위를 맞추기로 정함", ("unit", "scale"))
+    for col in plan.get("as_number") or []:
+        mark("text_in_number", col, "글자가 섞였지만 숫자로 읽기로 정함", ("number",))
+    odd = plan.get("odd_dates") or {}
+    for col in odd.get("future") or []:
+        mark("range", col, "앞날 날짜는 빈 값으로 봄", ("future",))
+    for pair in odd.get("reversed") or []:
+        for col in pair:
+            mark("range", col, f"{' → '.join(map(str, pair))} 순서가 뒤바뀐 행은 빈 값으로 봄", ("reversed",))
+
+
+def _note_roles(put: Any, cells: dict[Any, Any], columns: list[dict[str, Any]], findings: list[dict[str, Any]],
+                questions: list[dict[str, Any]], pii: dict[str, str], plan: dict[str, Any], used: set[str],
+                target: str | None) -> None:  # fmt: skip
+    ids = set(plan.get("id_columns") or [])
+    for c in columns:
+        name = c["name"]
+        if cells[("role", name)]["v"] == "na":
+            continue
+        if name == target:
+            put("role", name, "ok", "calc", "맞힐 값(타겟)")
+            continue
+        if name in used:
+            put("role", name, "ok", "calc")
+            continue
+        if c.get("kind") == "date" and name not in (plan.get("exclude") or []):
+            put(
+                "role",
+                name,
+                "ok",
+                "calc",
+                "날짜 열 — 때·순서로 씀" + (" (행의 때)" if plan.get("time_column") == name else ""),
+            )
+            continue
+        if name in pii:
+            why = f"개인정보({pii[name]})"
+        elif name == plan.get("split_column"):
+            why = "학습/평가 나눔 표시"
+        elif name in ids:
+            why = "번호 열"
+        else:
+            said = [f["text"] for f in findings if name in (f.get("columns") or [])]
+            why = said[0] if said else "입력에서 뺌"
+        put("role", name, "issue", _decider(questions, name), f"입력에서 뺌 — {why}"[:240])
+
+
+# 열의 뜻을 알아야 '문제없음'이라고 할 수 있는 점검 — 값만 보아서는 걸린 것이 없다는 것까지만 안다
+NEEDS_MEANING = frozenset({"range", "hidden_missing", "unit", "pii", "known_at_prediction"})
+MEANING_OPEN = "계산으로 걸린 것은 없지만, 열의 뜻이 확인되지 않아 문제없다고 할 수 없습니다."
+
+
+def settle(ledger: dict[str, Any], *, meanings: dict[str, dict[str, Any]], scan: dict[str, tuple[str, str]],
+           time_cut_steps: Iterable[str], skipped_steps: Iterable[str]) -> dict[str, Any]:  # fmt: skip
+    """AI 가 본 것을 칸에 적는다(판정은 바꾸지 않는다).
+
+    meanings: 열 → {"meaning", "sure", "open"} (AI 가 읽은 뜻. open: 사람에게 확인받아야 하는 뜻)
+    scan: 열 → (after|unsure|before, 이유) — 목록으로 훑어본 것
+    time_cut_steps / skipped_steps: 시간이 모자라 줄였거나 AI 가 아예 보지 못한 단계 — 그 단계의 확인 못 한 칸에 표시.
+    """
+    cut, skipped = set(time_cut_steps), set(skipped_steps)
+    out = []
+    for cell in ledger["cells"]:
+        cell = dict(cell)
+        p, col = cell["p"], cell["col"]
+        if p == "meaning" and col in meanings and cell["by"] == "not_checked":
+            m = meanings[col]
+            cell.update(v="ok" if m.get("sure") else "unknown", by="ai",
+                        why=("" if m.get("sure") else "짐작한 뜻: ") + str(m.get("meaning") or "")[:120])  # fmt: skip
+        if p == "known_at_prediction" and col in scan and cell["by"] == "not_checked":
+            word, why = scan[col]
+            cell.update(v={"after": "issue", "unsure": "unknown"}.get(word, "ok"), by="ai_scan",
+                        why=f"AI 가 목록으로 훑어봄: {why}"[:240])  # fmt: skip
+        open_ = (meanings.get(col) or {}).get("open")
+        if open_ and p in NEEDS_MEANING and cell["v"] == "ok" and cell["by"] in ("calc", "ai", "ai_scan"):
+            # 계산이 걸린 것이 없다고 해서 문제없는 것이 아니다 — 무엇의 값인지 모르면 견줄 기준이 없다
+            cell.update(v="unknown", by="not_checked", why=MEANING_OPEN)
+        step = PROPS[p][2]
+        if cell["by"] == "not_checked" and cell["v"] != "na":
+            if step in skipped:
+                cell["why"] = "AI 가 이 단계를 보지 못했습니다."
+            elif step in cut:
+                cell["by"], cell["why"] = "time_cut", "시간이 모자라 보지 못했습니다."
+        out.append(cell)
+    # 입력으로 쓴다는 결정은 '예측하는 때 이미 아는 값'이라는 판단에 기댄다 — 그보다 확실한 것처럼 적지 않는다
+    known = {c["col"]: c for c in out if c["p"] == "known_at_prediction"}
+    for cell in out:
+        basis = known.get(cell["col"]) if cell["p"] == "role" and cell["v"] == "ok" else None
+        if basis and basis["v"] != "na" and basis["by"] in OPEN_BY and cell["by"] == "calc" and not cell.get("why"):
+            why = "입력으로 씀 — 예측하는 때 이미 아는 값인지는 계산이나 사람이 확인하지 않았습니다."
+            cell.update(v="ok" if basis["v"] == "ok" else "unknown", by=basis["by"], why=why)
+    return {**ledger, "cells": out, "summary": summarize(out)}
+
+
+def ledger_effect(ledger: dict[str, Any], inputs: Iterable[str]) -> list[str]:
+    """판정을 '주의'로 올릴 까닭(열 이름과 함께). 계산이 찾았고 아무도 닫지 않은, 표·행·입력을 바꾸는 칸만."""
+    used = set(inputs)
+    out = []
+    for cell in ledger["cells"]:
+        if (
+            cell["p"] not in RAISES
+            or cell["v"] not in ("issue", "unknown")
+            or cell["by"] not in ("calc", "calc_candidate")
+        ):
+            continue
+        if cell.get("q"):  # 질문으로 이어졌다 — 답이 없으면 그 질문이 멈추고, 답이 있으면 닫혔다
+            continue
+        if cell["p"] == "known_at_prediction" and cell["col"] not in used:
+            continue
+        if cell["p"] in ("analyzable", "target", "time_column"):
+            continue  # 거절·질문·결론으로 이미 다뤄진다
+        where = f"'{cell['col']}' " if cell["col"] and f"'{cell['col']}'" not in (cell.get("why") or "") else ""
+        out.append(f"{where}{cell.get('why') or PROPS[cell['p']][4]}".strip())
+    return out
+
+
+def summarize(cells: list[dict[str, Any]]) -> dict[str, Any]:
+    """화면에 바로 쓰는 요약 — 열린 칸(문제·모름)을 앞에, AI 만 본 칸은 한 묶음 개수로."""
+    count: dict[str, int] = {}
+    for c in cells:
+        count[c["v"]] = count.get(c["v"], 0) + 1
+    issues = [c for c in cells if c["v"] == "issue"]
+    unknown = [c for c in cells if c["v"] == "unknown"]
+    ai_only = [c for c in cells if c["v"] != "na" and c["by"] in OPEN_BY]
+    return {
+        "cells": len(cells),
+        "by_value": count,
+        "issues": [{"p": c["p"], "col": c["col"], "by": c["by"], "why": c.get("why", "")} for c in issues][:60],
+        "unknown": [{"p": c["p"], "col": c["col"], "by": c["by"]} for c in unknown][:60],
+        "ai_only": len(ai_only),
+        "not_checked": sum(1 for c in cells if c["by"] in ("not_checked", "time_cut") and c["v"] != "na"),
+        "labels": {p[0]: p[4] for p in PROPERTIES},
+    }
+
+
+def check_complete(ledger: dict[str, Any], columns: list[str]) -> list[str]:
+    """계약: 모든 (열 성질 × 열)과 표 성질에 칸이 하나씩 있고, 확인 못 한 칸이 'ok' 가 아니다. 어긋난 것 목록."""
+    have = {(c["p"], c["col"]) for c in ledger["cells"]}
+    want = {(p, n) for p in COLUMN_PROPS for n in columns} | {(p, None) for p in TABLE_PROPS}
+    bad = [f"빠진 칸: {p}·{n}" for p, n in sorted(want - have, key=str)]
+    bad += [f"확인 못 했는데 ok: {c['p']}·{c['col']}" for c in ledger["cells"]
+            if c["v"] == "ok" and c["by"] in ("not_checked", "time_cut")]  # fmt: skip
+    return bad

@@ -71,8 +71,8 @@ _QUESTION_STEP = {
     "purpose": "S7", "intent_when": "S7", "intent_horizon": "S7", "intent_success": "S7",
     "target": "S8", "target_kind": "S8", "target_blank": "S8", "target_many": "S8", "target_spelling": "S8",
     "target_tags": "S8", "rare": "S8", "survival": "S8", "wide_series": "S8", "only_ids": "S8", "only_time": "S8",
-    "entity": "S9", "hidden_entity": "S9", "grid": "S9", "row_time": "S9", "copies": "S9", "id_like": "S9",
-    "independent": "S9",
+    "entity": "S9", "hidden_entity": "S9", "grid": "S9", "row_time": "S9", "row_date": "S9", "copies": "S9",
+    "id_like": "S9", "independent": "S9",
     "code": "S10", "range": "S10", "scale": "S10", "future": "S10", "reversed": "S10", "blank_words": "S10",
     "agent": "S10",
     "leak": "S11", "future_cols": "S11",
@@ -84,7 +84,8 @@ _FINDING_STEP = {
     "encoding": "S2", "no_header": "S2", "header_maybe": "S2", "hidden_cells": "S2", "note_rows": "S2",
     "total_rows": "S2", "hidden_totals": "S2", "reshaped": "S2", "upside_down": "S2", "skipped": "S2",
     "number_date": "S3", "date_mixed": "S3", "unread_date": "S3", "mixed_values": "S3", "mixed_types": "S3",
-    "mixed_times": "S3", "zones": "S3", "unit_by_column": "S3", "text_columns": "S3", "only_text": "S3",
+    "mixed_times": "S3", "mixed_units": "S3", "zones": "S3", "unit_by_column": "S3", "text_columns": "S3",
+    "only_text": "S3",
     "pii": "S4",
     "empty": "S5", "constant": "S5", "near_constant": "S5", "missing_high": "S5", "missing_some": "S5",
     "outliers": "S5", "label_variants": "S5", "high_cardinality": "S5", "skewed": "S5", "same_columns": "S5",
@@ -93,15 +94,25 @@ _FINDING_STEP = {
     "target_missing": "S8", "target_bad": "S8", "small_class": "S8", "other_outcomes": "S8", "ordered": "S8",
     "count": "S8", "percent": "S8", "ratio": "S8", "few_runs": "S8", "survival": "S8", "wide_series": "S8",
     "only_ids": "S8", "only_time": "S8", "split_answer": "S8", "two_in_one": "S8",
-    "entity": "S9", "entity_few": "S9", "entity_once": "S9", "hidden_entity": "S9", "grid": "S9",
+    "entity": "S9", "entity_few": "S9", "entity_once": "S9", "group_split": "S9", "hidden_entity": "S9", "grid": "S9",
     "target_per_entity": "S9", "time_order": "S9", "time_twice": "S9", "time_gaps": "S9", "sorted": "S9",
     "copies": "S9", "copies_small": "S9", "id_like": "S9", "linked_id": "S9", "same_by_chance": "S9",
     "impossible": "S10", "infinite": "S10", "unit_mix": "S10", "future_date": "S10", "dates_reversed": "S10",
-    "partial": "S10",
+    "partial": "S10", "answer_lost": "S10",
     "leak_pair": "S11", "leak_by_meaning": "S11", "too_good": "S11", "formula": "S11", "later_series": "S11",
     "contradiction": "S11", "excluded": "S11", "no_signal": "S11",
     "few_rows": "S12", "no_inputs": "S12", "no_target": "S12", "rows_small": "S12", "wide": "S12",
-    "gather": "S12", "summary_report": "S12",
+    "gather": "S12", "summary_report": "S12", "pair_matrix": "S12",
+    # 점검 장부의 새 탐지기(value_shape_checks)
+    "multi_value": "S5", "code_label_mix": "S5", "pct_mix": "S3", "unit_shift": "S10", "text_in_number": "S3",
+    "duplicates": "S9", "test_split": "S8", "censoring": "S8", "later_date": "S11", "leak": "S11", "leak_check": "S11",
+    # 표 읽기가 값을 어떻게 읽었는지(reading_notes) — 머리줄·줄 모양은 S2, 값 해석은 S3
+    "unreadable": "G0", "renamed": "S2", "header_guess": "S2", "two_row_header": "S2", "repeated_header": "S2",
+    "unit_row": "S2", "maybe_totals": "S2", "hidden_missing": "S3", "maybe_missing": "S3", "open_date": "S3",
+    "decimal_comma": "S3", "point_thousands": "S3", "euro_amount": "S3", "paren_negative": "S3", "limits": "S3",
+    "nested": "S3", "thousands": "S3", "shortened": "S3", "sign_last": "S3", "unit": "S3", "leading_zero": "S3",
+    "code_like": "S3", "long_number": "S3", "swapped": "S10", "numeric_code": "S3", "long_table": "S2",
+    "side_by_side": "S2",
 }  # fmt: skip
 
 _OLD_STEP = {1: "S2", 2: "S2", 3: "S4", 4: "S5", 5: "S10", 6: "S9", 7: "S11", 8: "S12"}
@@ -125,15 +136,38 @@ def known_finding(code: str) -> bool:
     return code in _FINDING_STEP
 
 
+# 단계 상태 — 앞일수록 나쁘다. 문제가 없어 보여도 '끝(done)'은 그 단계가 실제로 판정을 마쳤을 때만 쓴다
+STATUS_ORDER = (
+    "rejected",  # 이 단계에서 거절
+    "waiting",  # 꼭 답해야 하는 질문이 남음
+    "held",  # 고른 답 때문에 이 단계에서 멈춤
+    "skipped",  # AI 가 이 단계를 판정하지 못함(연결 끊김 등)
+    "not_reached",  # 앞에서 멈춰 이 단계까지 오지 못함
+    "time_cut",  # 시간이 모자라 일부만 판정함
+    "single_vote",  # 두 번 물어야 할 판단을 한 번만 물음
+    "assumed",  # 답이 없어 가정으로 진행함
+    "done",
+)
+PROBLEMS = ("rejected", "waiting", "held", "skipped", "not_reached", "time_cut")
+# 표·행·타겟·입력을 바꾸는 판단이 나는 단계 — 여기서 판정이 덜 끝나면 '통과'라고 하지 않는다
+ALTERS_STEPS = ("S2", "S3", "S8", "S9", "S10", "S11")
+_AI_STEPS_WHEN_OFFLINE = ("S6", "S8", "S11")  # AI 가 끊기면 판정하지 못하는 단계
+
+
 def step_log(diagnosis: dict[str, Any], agent: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """단계마다 한 줄 — 무엇을 정했고, 누가 정했고, 무엇이 남았나.
 
-    agent: 에이전트가 단계마다 남긴 것 {step_id: {"ai_calls", "elapsed_sec", "skipped", "note"}}.
+    agent: 에이전트가 단계마다 남긴 것 {step_id: {"ai_calls", "elapsed_sec", "skipped", "time_cut",
+    "single_vote", "not_reached", "note"}}.
+    찾은 것이 없다고 '끝'이 아니다 — 멈춘 단계(held), AI 가 못 본 단계(skipped), 오지 못한 단계(not_reached),
+    시간·한 번 물음으로 줄인 단계를 그대로 적는다.
     """
     agent = agent or {}
     questions = diagnosis.get("questions") or []
     findings = diagnosis.get("findings") or []
     level = (diagnosis.get("verdict") or {}).get("level")
+    held = set(diagnosis.get("held_steps") or [])
+    offline = diagnosis.get("agent_done") is False
     out = []
     for s in STEPS:
         mine_q = [q for q in questions if _step(q) == s["id"]]
@@ -141,26 +175,53 @@ def step_log(diagnosis: dict[str, Any], agent: dict[str, dict[str, Any]] | None 
         waiting = [q["id"] for q in mine_q if q.get("blocking") and q.get("answer") is None]
         rejected = [f["code"] for f in mine_f if f.get("level") == "reject"]
         by = sorted({q.get("by") or "default" for q in mine_q if q.get("answer") is not None or q.get("default")})
+        assumed = [q["assumed"] for q in mine_q if q.get("answer") is None and q.get("assumed")]
         extra = agent.get(s["id"]) or {}
         if rejected:
             status = "rejected"
         elif waiting:
             status = "waiting"
-        elif extra.get("skipped"):
+        elif s["id"] in held:
+            status = "held"
+        elif extra.get("skipped") or offline and s["id"] in _AI_STEPS_WHEN_OFFLINE:
             status = "skipped"
+        elif extra.get("not_reached"):
+            status = "not_reached"
+        elif extra.get("time_cut"):
+            status = "time_cut"
+        elif extra.get("single_vote"):
+            status = "single_vote"
+        elif assumed:
+            status = "assumed"
         else:
             status = "done"
+        note = extra.get("note") or ""
+        if offline and s["id"] in _AI_STEPS_WHEN_OFFLINE and not note:
+            note = "AI 진단을 마치지 못해 이 단계를 판정하지 못했습니다."
         out.append({
             "step_id": s["id"], "name": s["name"], "needs": list(s["needs"]), "status": status,
             "decided_by": by, "question_ids": [q["id"] for q in mine_q], "waiting": waiting,
-            "findings": [f["code"] for f in mine_f], "rejected": rejected,
-            "assumptions": [q["assumed"] for q in mine_q if q.get("answer") is None and q.get("assumed")],
+            "findings": [f["code"] for f in mine_f], "rejected": rejected, "assumptions": assumed,
             "ai_calls": int(extra.get("ai_calls") or 0), "elapsed_sec": round(float(extra.get("elapsed_sec") or 0), 1),
-            "note": extra.get("note") or "",
+            "note": note,
         })  # fmt: skip
     if level == "reject" and not any(x["status"] == "rejected" for x in out):
         out[STEP_IDS.index("S12")]["status"] = "rejected"
+    if level == "reject":  # 거절한 단계 뒤는 보지 않았다 — 판정할 것이 없던 단계를 '끝'이라 하지 않는다
+        at = next(i for i, x in enumerate(out) if x["status"] == "rejected")
+        for x in out[at + 1 :]:
+            if x["status"] == "done" and not x["question_ids"] and not x["findings"]:
+                x["status"] = "not_reached"
     return out
+
+
+def unfinished_alters(log: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """표·행·타겟을 바꾸는 단계 가운데 멈췄거나 AI 가 보지 못한 단계 — 있으면 '통과'가 아니다."""
+    # 시간에 줄였거나 한 번만 물은 것(time_cut·single_vote)은 장부에 드러나고 판정을 올리지 않는다 — 깨끗한 표가
+    # 시간 탓에 '주의'로 덮이지 않게. 멈췄거나 AI 가 보지 못한 단계만 '통과'를 막는다
+    return [
+        x for x in log if x["step_id"] in ALTERS_STEPS and x["status"] in ("rejected", "waiting", "held", "skipped")
+    ]
 
 
 def _step(q: dict[str, Any]) -> str:
@@ -174,4 +235,4 @@ def _found_step(f: dict[str, Any]) -> str:
 
 def first_problem(log: list[dict[str, Any]]) -> dict[str, Any] | None:
     """가장 앞에서 막힌 단계 — 문제가 어디서 생겼는지."""
-    return next((x for x in log if x["status"] in ("rejected", "waiting", "skipped")), None)
+    return next((x for x in log if x["status"] in PROBLEMS), None)

@@ -77,7 +77,15 @@ def test_answer_fixed_per_patient_is_still_asked():
          "혈압": g.normal(120, 10, 480).round(), "당뇨여부": np.repeat(g.integers(0, 2, 40), 12)}
     )  # fmt: skip
     assert _blocking(_run(df, "당뇨여부")) == ["entity:환자번호"]
-    assert _run(df, "당뇨여부", {"entity:환자번호": "new"})["verdict"]["level"] == "hold"
+    # 환자 40명 — 50명보다 적어도 환자별로 나눠 평가할 수는 있다. 멈추지 않고 점수가 흔들린다고 알린다
+    r = _run(df, "당뇨여부", {"entity:환자번호": "new"})
+    assert r["verdict"]["level"] == "caution" and not r["stopped_by_answer"]
+    assert any(f["code"] == "entity_few" and f["level"] == "caution" for f in r["findings"])
+    # 환자가 나눌 조각 수(5)보다 적으면 나눠 평가할 수 없다 — 그때만 멈춘다
+    few = df[df["환자번호"].isin([f"P{i}" for i in range(4)])].reset_index(drop=True)
+    few = pd.concat([few] * 10, ignore_index=True)
+    stopped = _run(few, "당뇨여부", {"entity:환자번호": "new"})
+    assert stopped["verdict"]["level"] == "hold" or stopped["verdict"]["level"] == "reject"
 
 
 def test_summary_table_of_three_items():

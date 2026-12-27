@@ -80,16 +80,37 @@ def _say_when(text, late=()):
 
 
 ABOUT = {"domain": "통신", "what": "고객별 해지 기록", "row": "고객 한 명", "who": None, "purpose": None}
-MEANINGS = {"tenure": "가입 기간", "fee": "요금", "churn": "떠난 고객인지"}
+MEANINGS = {
+    "tenure": "가입 기간", "fee": "요금", "churn": "떠난 고객인지", "spend": "쓴 금액", "close_code": "마감 코드",
+}  # fmt: skip
 
 
 def _say_meanings(text, known):
     """열의 뜻을 묻는 질문의 답. 적어 두지 않은 열은 모른다고 한다."""
-    asked = re.findall(r"^(\d+)\) '(.+?)'", text.split("\n[열]\n")[-1], re.M)
-    return {i: {"meaning": known.get(c), "unit": None, "type": "amount", "from": "name"} for i, c in asked}
+    asked = re.findall(r"^(\d+)\) '(.+?)' — (\w+)", text.split("\n[열]\n")[-1], re.M)
+    return {
+        i: {"meaning": known.get(c), "unit": None, "type": "amount" if kind == "number" else kind, "from": "name"}
+        for i, c, kind in asked
+    }
 
 
-class _PicksFirstTopic(DataDiagnosisAgent):
+class _ConfirmsMeanings(DataDiagnosisAgent):
+    """열의 뜻을 묻는 곳에서 짐작이 있으면 '맞습니다', 없으면 비워 두는 사람까지 흉내 낸다."""
+
+    async def __call__(self, state):
+        out = await super().__call__(state)
+        asked = [q for q in (saved_diagnosis(out) or {}).get("questions") or [] if q["group"] == "meaning"]
+        said = {
+            q["id"]: (q["options"] or [{"value": "unknown"}])[0]["value"]
+            for q in asked
+            if q["blocking"] and q["answer"] is None
+        }
+        if not said or out.current_gate != "G1":
+            return out
+        return await super().__call__(_reply(out, said))
+
+
+class _PicksFirstTopic(_ConfirmsMeanings):
     """주제를 묻는 곳에서 늘 첫째를 고르는 사람까지 흉내 낸다 — 주제가 아닌 것을 시험할 때 쓴다."""
 
     async def __call__(self, state):
@@ -99,7 +120,7 @@ class _PicksFirstTopic(DataDiagnosisAgent):
         return await super().__call__(_reply(out, {}, topic={"pick": 1}))
 
 
-_PicksFirstTopic.__name__ = "DataDiagnosisAgent"
+_PicksFirstTopic.__name__ = _ConfirmsMeanings.__name__ = "DataDiagnosisAgent"
 
 
 def _agent(
@@ -115,7 +136,7 @@ def _agent(
     about·meanings·revised·topics·read: 자료 파악, 열의 뜻, 글을 읽고 고친 뜻, 권하는 주제, 직접 적은 주제의 답.
         함수면 물은 글을 넣어 부른다. pick_topic=False 면 주제를 묻는 곳에서 멈춘다.
     """
-    agent = _PicksFirstTopic() if pick_topic else DataDiagnosisAgent()
+    agent = _PicksFirstTopic() if pick_topic else _ConfirmsMeanings()
     agent.understanding = []  # 자료를 파악하고 주제를 정하며 물은 글
     others = {
         ABOUT_TASK: about or ABOUT, REVISE_TASK: revised or {}, SUGGEST_TASK: {"topics": topics or []},
@@ -589,11 +610,13 @@ async def test_late_llm_does_not_change_the_target_the_person_saw(monkeypatch, p
 
 async def test_keep_answer_to_agent_question_is_asked_again_for_a_new_target(monkeypatch, put):
     from agents.data_diagnosis.person_answers import _for_new_target
+    from pipelines.tabular_ml.diagnosis.diagnosis_report import CARRIED
 
     given = {"agent:fee": "keep", "agent:tenure": "exclude", "leak:a": "later", "leak:b": "known", "sheet": "S"}
     before = {"questions": [{"id": k, "by_target": k.startswith("leak:")} for k in given]}
     kept = _for_new_target(given, "churn", before)
-    assert kept == {"agent:tenure": "exclude", "sheet": "S", "future_cols": ["a"]}
+    # 옮겨 온 답에는 표시가 붙는다 — 새 맞힐 값을 두고 사람이 직접 확인한 답으로 세지 않는다
+    assert kept == {"agent:tenure": "exclude", "sheet": "S", "future_cols": ["a", CARRIED]}
 
 
 def test_what_was_settled_about_the_old_investigation_is_settled_again():
@@ -659,7 +682,9 @@ async def test_description_the_person_rejects_is_not_passed_on(monkeypatch, put)
     out = await agent(_reply(out, {"understanding": "wrong", "leak:close_code": "later"}))
     assert out.current_gate is None
     assert "고객별 해지" not in json.dumps([out.data_card, out.data_profile], ensure_ascii=False, default=str)
-    record = out.category_extras["tabular"]["stage_records"]["1"]["description"]
+    from ada.core.stage_records import records_before
+
+    record = dict(records_before(out, 2))[1]["description"]
     assert not record["what"] and any(c["meaning"] for c in record["columns"])
     # 틀린 것은 자료의 설명이다. 열의 뜻은 남기되, 그 설명을 보고 짐작한 것이라고 적는다
     meanings = out.data_profile["domain_analysis"]["column_meanings"]
@@ -1310,14 +1335,15 @@ def test_every_question_has_a_way_for_the_ai_to_judge():
         "scale", "side_by_side", "survival", "target_blank", "target_kind", "target_many", "target_tags", "total_rows",
         "unit", "wide_series",
     }  # fmt: skip
-    own_way = {"sheet", "target", "future_cols", "meaning", "nameless"}
+    own_way = {"sheet", "target", "future_cols", "meaning", "nameless"}  # 따로 묻는 길이 있는 것
+    person_only = {"row_date"}  # 표를 만든 사람만 안다(for_person)
     not_must = {"understanding", "collection", "blank_words", "target_spelling"}  # 기본값으로 두는 것
     found = set()
     for f in Path("pipelines/tabular_ml/diagnosis").glob("*.py"):
         text = f.read_text(encoding="utf-8")
         found |= set(re.findall(r"\.ask\(\s*f?\"([a-z_]+)[:\"]", text))
         found |= set(re.findall(r"^    \(\n        \"\w+\", \"(\w+)\"", text, re.M))
-    assert len(found) > 30 and found - enough - own_way - not_must - set(HOW) == set()
+    assert len(found) > 30 and found - enough - own_way - person_only - not_must - set(HOW) == set()
 
 
 def test_safe_answer_must_be_one_of_the_choices():

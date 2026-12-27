@@ -150,7 +150,7 @@ def ask_totals(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any], plan:
         answer = r.ask(
             "total_rows", "합계로 보이는 행을 뺄까요?",
             f"합계·소계·평균으로 보이는 행이 {len(total)}개 있습니다. 섞여 있으면 같은 값을 두 번 세게 됩니다.",
-            options, blocking=True, default="drop", safe="drop", changes=("drop", UNKNOWN), backed=True,
+            options, blocking=True, default="drop", safe="drop", changes=("drop", UNKNOWN), backed=True, calc="drop",
         )  # fmt: skip
         plan["drop_totals"] = answer != "keep"
         r.find(
@@ -161,7 +161,7 @@ def ask_totals(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any], plan:
         answer = r.ask(
             "hidden_totals", "이름표 없는 합계 행이 맞나요?",
             f"바로 앞 행들을 더한 값과 똑같은 행이 {len(hidden)}개 있습니다.",
-            options, blocking=True, default="drop", safe="drop", changes=("drop", UNKNOWN), backed=True,
+            options, blocking=True, default="drop", safe="drop", changes=("drop", UNKNOWN), backed=True, calc="drop",
         )  # fmt: skip
         plan["drop_hidden_totals"] = answer != "keep"
         r.find(2, "hidden_totals", "info", f"앞 행들의 합과 같은 행이 {len(hidden)}개 있습니다.")

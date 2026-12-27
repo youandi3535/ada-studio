@@ -5,7 +5,33 @@ from __future__ import annotations
 from typing import Any
 
 from ada.core.state import PipelineState
-from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING
+from pipelines.tabular_ml.diagnosis.column_names import clean_meaning
+from pipelines.tabular_ml.diagnosis.diagnosis_report import CARRIED, NOTHING
+from pipelines.tabular_ml.diagnosis.meaning_questions import agrees
+
+
+def new_meanings(previous: dict[str, Any], answers: dict[str, Any]) -> list[str]:
+    """사람의 답으로 뜻이 달라진 열(같은 답을 쓰는 묶음까지). 맞다고 했거나 모른다고 한 열은 앞의 판단이 그대로 맞다."""
+    before = previous.get("answers") or {}
+    known = (previous.get("understood") or {}).get("columns") or {}
+    out: list[str] = []
+    for k, v in answers.items():
+        c = k.removeprefix("meaning:")
+        if c == k:
+            continue
+        guess = (known.get(c) or {}).get("was") or known.get(c) or {}
+        was, now = (
+            "" if x is None or agrees(guess, x) else clean_meaning(x) or "" for x in (before.get(k), v)
+        )  # 빈 글 = AI 의 짐작대로
+        if was != now:
+            out += [c, *(m for m in guess.get("family") or [] if m != c)]
+    return list(dict.fromkeys(out))
+
+
+def about_column(qid: str, column: str, kinds: tuple[str, ...] = ()) -> bool:
+    """그 열을 두고 한 질문인지. 'range:나이' 와 'range:나이=meaning', 'code:나이=99' 를 모두 본다."""
+    kind, _, rest = qid.partition(":")
+    return bool(rest) and (not kinds or kind in kinds) and (rest == column or rest.startswith(f"{column}="))
 
 
 def merge_answers(state: PipelineState, previous: dict[str, Any]) -> tuple[dict[str, Any], str | None, bool]:
@@ -20,8 +46,8 @@ def merge_answers(state: PipelineState, previous: dict[str, Any]) -> tuple[dict[
     }
     earlier = previous.get("answers") or {}
     # 열의 뜻을 새로 적으면, 앞의 뜻으로 물은 것은 다시 묻는다
-    renewed = [k.removeprefix("meaning:") for k, v in given.items() if k.startswith("meaning:") and earlier.get(k) != v]
-    stale = {f"{kind}:{c}" for c in renewed for kind in ("range", "pii")}
+    changed_meaning = new_meanings(previous, given)
+    stale = {k for k in earlier for c in changed_meaning if about_column(k, c, ("range", "pii", "code"))}
     answers = {**{k: v for k, v in earlier.items() if k not in stale}, **given}
     settled = (previous.get("plan") or {}).get("target")
     names = {c["name"] for c in previous.get("columns") or []}
@@ -35,6 +61,18 @@ def merge_answers(state: PipelineState, previous: dict[str, Any]) -> tuple[dict[
     return answers, target, changed
 
 
+def to_ask_again(previous: dict[str, Any], answers: dict[str, Any]) -> dict[str, Any]:
+    """값을 바꾸라고 답했는데 그 뒤에 뜻을 고쳐 적어 내려놓은 답 {번호: 앞서 한 답} — 다시 답할 때까지 들고 간다.
+
+    고친 뜻으로는 의심이 풀려 질문이 사라질 수 있다. 사람의 답을 말없이 버리지도, 몰래 그대로 쓰지도 않고 다시 묻는다.
+    """
+    changed = new_meanings(previous, answers)
+    let_go = {k: v for k, v in (previous.get("answers") or {}).items()
+              if v == "missing" and any(about_column(k, c, ("range", "code")) for c in changed)}  # fmt: skip
+    waiting = {**(previous.get("ask_again") or {}), **let_go}
+    return {k: v for k, v in waiting.items() if answers.get(k) is None}
+
+
 def still_decided(
     previous: dict[str, Any], answers: dict[str, Any], *, target_changed: bool, look_again: bool = False
 ) -> dict[str, Any]:
@@ -45,11 +83,9 @@ def still_decided(
     gone = {"target", *(previous.get("by_target") or [])} if target_changed else set()
     if target_changed or look_again:  # 다시 조사하면 짚는 값과 범위가 달라진다 — 번호가 같아도 같은 질문이 아니다
         gone |= {k for k in previous.get("decided") or {} if from_investigation(k)}
-    before = previous.get("answers") or {}
-    for k, v in answers.items():  # 뜻을 새로 적은 열은 다시 본다
-        if k.startswith("meaning:") and before.get(k) != v:
-            c = k.removeprefix("meaning:")
-            gone |= {x for x in previous.get("decided") or {} if x.split(":", 1)[-1] == c or f":{c}=" in x}
+    for c in new_meanings(previous, answers):  # 뜻을 새로 적은 열은 다시 본다 — 언제 아는 값인지도
+        gone |= {x for x in previous.get("decided") or {} if about_column(x, c)}
+        gone.add("future_cols")
     return {k: v for k, v in (previous.get("decided") or {}).items() if k not in answers and k not in gone}
 
 
@@ -65,12 +101,12 @@ def _for_new_target(answers: dict[str, Any], target: str, previous: dict[str, An
     gone = {*(previous.get("by_target") or []), *(q["id"] for q in previous["questions"] if q.get("by_target"))}
     later = list(answers.get("future_cols") or [])
     later += [k.removeprefix("leak:") for k, v in answers.items() if k.startswith("leak:") and v != "known"]
-    later = [c for c in dict.fromkeys(later) if c not in (target, NOTHING)]
+    later = [c for c in dict.fromkeys(later) if c not in (target, NOTHING, CARRIED)]
     kept = {
         k: v for k, v in answers.items()
         if k not in gone and not (from_investigation(k) and (v == "keep" or k.startswith("range:")))
     }  # fmt: skip
-    return {**kept, "future_cols": later} if later else kept
+    return {**kept, "future_cols": [*later, CARRIED]} if later else kept
 
 
 def from_investigation(qid: str) -> bool:

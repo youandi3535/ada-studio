@@ -159,6 +159,11 @@ async def test_topic_needs_a_column_that_can_be_analysed(monkeypatch, put):  # n
     assert d["waiting_topic"] and d["topic_problem"]["own"] is False
 
 
+def _no_wall(d):
+    """벽시계는 실제로 흐른 시간이라 돌릴 때마다 다르다 — 같은 판정인지 볼 때는 뺀다."""
+    return {**d, "clock": {k: v for k, v in (d.get("clock") or {}).items() if k != "wall"}}
+
+
 async def test_picking_a_topic_does_not_judge_the_same_thing_twice(monkeypatch, put):  # noqa: F811
     """주제만 골랐으면 판정을 다시 하지 않고, 다른 열의 주제여도 표를 다시 읽지 않는다."""
     import agents.data_diagnosis.data_diagnosis_agent as stage
@@ -173,7 +178,7 @@ async def test_picking_a_topic_does_not_judge_the_same_thing_twice(monkeypatch, 
     # 다시 판정한 것과 같은 결과가 넘어간다
     monkeypatch.setattr(stage, "_same_answers", lambda *a: False)
     slow = await agent(_reply(waiting, {}, topic={"pick": 1}))
-    assert judged and saved_diagnosis(slow) == saved_diagnosis(out)
+    assert judged and _no_wall(saved_diagnosis(slow)) == _no_wall(saved_diagnosis(out))
     assert slow.data_profile == out.data_profile and records_before(slow, 2) == records_before(out, 2)
     opened.clear()
     await agent(_reply(waiting, {}, topic={"pick": 2}))

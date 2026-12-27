@@ -199,3 +199,28 @@ def test_roman_names_are_found_under_decorated_titles(title):
 )
 def test_ordinary_categories_are_not_names(values):
     assert find_pii_columns(pd.DataFrame({"분류": values * 40})) == {}
+
+
+def test_finds_birth_dates_licence_numbers_and_several_names_in_one_cell():
+    names = [a + b + c for a in "김이박최정" for b in "민서지현" for c in "우진영수호"][:70]
+    df = pd.DataFrame(
+        {
+            "생년월일": pd.date_range("1950-01-01", periods=60, freq="200D").strftime("%Y-%m-%d"),
+            "번호": [f"{11 + i % 15}-{10 + i}-{100000 + i * 37}-{10 + i}" for i in range(60)],
+            "참석자": [", ".join(names[i : i + 1 + i % 3]) for i in range(60)],
+        }
+    )
+    assert find_pii_columns(df) == {"생년월일": "생년월일", "번호": "운전면허번호", "참석자": "이름"}
+
+
+def test_values_that_only_look_personal_are_left_alone():
+    """나이로 쓰는 출생 연도, 생일과 상관있는 구분, 가입일, 여러 증상을 적은 칸은 개인정보가 아니다."""
+    df = pd.DataFrame(
+        {
+            "birth_year": [1960 + i % 40 for i in range(60)],
+            "생일쿠폰": ["Y", "N"] * 30,
+            "가입일": pd.date_range("2020-01-01", periods=60).strftime("%Y-%m-%d"),
+            "증상": ["기침, 발열", "두통, 피로", "기침"] * 20,
+        }
+    )
+    assert find_pii_columns(df) == {}

@@ -61,6 +61,8 @@ def ask_reading(r: DiagnosisReport, info: dict[str, Any]) -> None:
         answer = r.ask(
             qid, title, why.replace("{value}", str(info[key])), [("right", right), ("wrong", wrong)],
             blocking=True, phase=TABLE,
+            # 항목-값 긴 형식을 '그대로 분석'으로 잘못 닫으면 분석할 수 없는 표가 통과한다 — AI 가 대신 정하지 않는다
+            for_person="항목-값 긴 형식을 그대로 분석할지는 사람이 정합니다." if key == "long_table" else "",
         )  # fmt: skip
         if answer == "wrong":
             r.stop(fix)

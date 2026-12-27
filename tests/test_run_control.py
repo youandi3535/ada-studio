@@ -134,8 +134,8 @@ async def test_ai_answer_has_a_time_limit(monkeypatch):
     assert agent._answer_limit_sec() == time_plan.ONE_ANSWER
     agent._clock = time_plan.Clock(spent=time_plan.TOPICS_UNTIL)  # 어림 시간이 많이 흘러도 답을 기다리는 시간은 같다
     assert agent._answer_limit_sec() == time_plan.ONE_ANSWER
-    agent._clock = time_plan.Clock(spent=time_plan.HARD_STOP)  # 벽시계로 다 쓰면 그때만 짧게
-    assert agent._answer_limit_sec() == time_plan.SHORTEST
+    agent._clock = time_plan.Clock(wall=time_plan.ASK_UNTIL - 5)  # 벽시계로 거의 다 썼으면 상한 안에 끝나게 짧게
+    assert 20 <= agent._answer_limit_sec() <= time_plan.ANSWER_BY - time_plan.ASK_UNTIL + 5
 
     async def silent(reader, writer):
         await asyncio.sleep(5)

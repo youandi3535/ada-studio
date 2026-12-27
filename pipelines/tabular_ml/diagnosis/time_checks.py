@@ -260,7 +260,13 @@ def find_time_order(df: pd.DataFrame, y: pd.Series, kind: str) -> dict[str, Any]
         "few_runs_sure": False,
     }
     orders: list[tuple[str | None, pd.Series]] = [] if out["sorted_by_target"] else [(None, code)]
-    orders += [(c, code.loc[df.loc[y.index, c].sort_values(kind="stable").index]) for c in dates]
+    for c in dates:
+        when = df.loc[y.index, c]
+        when = when[when.notna() & (when.astype(str).str.strip() != "")]
+        # 절반 넘게 비어 있는 날짜(첫 결제일)는 결과가 난 행에만 적힌 나중 값이다.
+        # 빈칸이 한쪽에 몰려 순서처럼 보일 뿐이다
+        if len(when) >= 0.5 * len(y):
+            orders.append((c, code.loc[when.sort_values(kind="stable").index]))
     for by, o in orders:
         v = o.to_numpy()
         if len(v) < 3 or v[:-1].std() == 0 or v[1:].std() == 0:

@@ -63,7 +63,8 @@ _BLANK_TOKENS = {
 # 글자 열에서는 '보험 있음/없음' 처럼 실제 값일 수 있어, 숫자 열일 때만 빈 값으로 본다
 _MAYBE_BLANK_TOKENS = {
     "없음", "미상", "모름", "알수없음", "알 수 없음", "해당없음", "해당 없음", "무응답",
-    "unknown", "missing", "n/d", "nd",
+    "미입력", "미기재", "미응답", "불명", "정보없음", "확인불가",
+    "unknown", "missing", "n/d", "nd", "unk", "not available", "undefined",
 }  # fmt: skip
 
 _UNITS = (

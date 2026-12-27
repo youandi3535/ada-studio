@@ -1157,7 +1157,7 @@ function diagFold(key, title, inner){
 }
 function diagAnswerText(q, d){
   const v=diagPicked(q,d); if(q.blocking ? !diagHas(v) : v==null) return null;
-  if(q.kind==='text') return v==='unknown'?'뜻을 모름 — 값만 보고 진단':v;
+  if(q.kind==='text') return v==='unknown'?((q.options||[]).length?'확인하지 않음 — AI 가 짐작한 뜻으로 진단':'뜻을 모름 — 값만 보고 진단'):v;
   const name=function(x){ const o=q.options.find(function(o){return o.value===x;}); return o?o.label:x; };
   return Array.isArray(v) ? (v.map(name).join(', ')||'없음') : name(v);
 }
@@ -1174,7 +1174,7 @@ function askSource(){
 const ASK_TOGETHER={
   code:['값 대신 적은 표시인가요?','아래 값은 실제 값이 아니라 무응답·재지 않음을 뜻하는 표시일 수 있습니다. 표시를 값으로 쓰면 평균과 관계가 틀어집니다.'],
   leak:['예측하기 전에 이미 아는 값인가요?','아래 열은 예측하는 시점에는 아직 모르는 값일 수 있습니다. 결과가 나온 뒤에 적는 값이면 실제로 예측할 때는 쓸 수 없습니다.'],
-  meaning:['이 열들은 무엇을 적은 것인가요?','이름만으로는 무슨 값인지 알 수 없는 열입니다. 뜻을 적어 주시면 있을 수 없는 값이나 나중에 적는 값을 더 찾아낼 수 있습니다. 모르는 열은 비워 두세요.'],
+  meaning:['열의 뜻이 맞는지 확인해 주세요','AI 가 문맥으로 짐작했거나 알아내지 못한 열입니다. 사용자님의 판단이 필요합니다. 맞으면 ‘맞습니다’를 누르고, 다른 뜻이 있으면 적어 주세요. 답은 이 뒤의 진단에 그대로 쓰입니다. 모르는 열은 비워 두세요.'],
   range:['있을 수 없는 값인가요?','아래 값은 잘못 적은 것일 수 있습니다. 실제로 있을 수 있는 값인지 골라 주세요.'],
   entity:['같은 값이 반복되는 열은 무엇인가요?','같은 사람·설비의 기록이 여러 행이면, 그 대상을 외워서 맞힌 점수가 실력처럼 보입니다.'],
   pii:['개인정보인가요?','개인정보로 보여 가리고 분석에서 뺐습니다. 직급·지역 같은 분류 값이면 알려 주세요.'],
@@ -1223,7 +1223,14 @@ function askPick(k, oi){
 }
 function askPickAll(oi){ askPages[askAt].ids.forEach(function(id){ const q=askQuestion(id); if(q) diagAnswers[id]=q.options[oi].value; }); saveState(); render(); }
 // 적는 칸 — 적는 동안 화면을 다시 그리지 않게 값만 담아 둔다(한글 조합이 끊기지 않게)
-function askType(k, text){ const q=askQuestion(askPages[askAt].ids[k]); if(q) diagAnswers[q.id]=text.trim()||'unknown'; }
+function askAgreeAll(){   // 짐작이 적힌 열을 한 번에 '맞습니다'로 — 이미 다른 뜻을 적은 열은 그대로 둔다
+  askPages[askAt].ids.forEach(function(id,k){ const q=askQuestion(id), src=askSource(), now=q&&diagPicked(q,src.d);
+    if(q && q.kind==='text' && (q.options||[]).length && (now==null||now==='unknown')) askSuggest(k,0); });
+}
+function askType(k, text){ const q=askQuestion(askPages[askAt].ids[k]); if(q){ diagAnswers[q.id]=text.trim()||'unknown'; askMark(k,q); } }
+function askMark(k, q){   // 칸의 글과 같은 보기에 눌린 표시를 한다 — 적는 동안 화면을 다시 그리지 않으므로 직접 바꾼다
+  (q.options||[]).forEach(function(o,j){ const b=document.querySelector('[data-k="g'+k+'-'+j+'"]'), on=diagAnswers[q.id]===o.value; if(b){ b.classList.toggle('on',on); b.setAttribute('aria-pressed',on); } });
+}
 function askFill(el){   // 적어 둔 글을 칸에 되돌려 놓는다
   const src=askSource(), page=askPages[askAt]; if(!src||!page) return;
   el.querySelectorAll('.dgtext').forEach(function(box){ const q=askQuestion(page.ids[+box.getAttribute('data-k').slice(1)]), v=q&&diagPicked(q,src.d); box.value=v==null||v==='unknown'?'':v; });
@@ -1249,13 +1256,13 @@ function askDone(){
 function askQuick(q, v){ return v===q.default||v==='unknown'||v==='__none__'; }   // 긴 목록을 펼치지 않고 바로 누를 답
 function askSuggest(k, j){   // 글로 답하는 질문의 보기 — 누르면 그 글이 칸에 들어가고 답이 된다
   const q=askQuestion(askPages[askAt].ids[k]); if(!q) return;
-  const box=document.querySelector('.dgtext[data-k="t'+k+'"]'), text=q.options[j].label;
+  const box=document.querySelector('.dgtext[data-k="t'+k+'"]'), text=q.options[j].value;
   if(box) box.value=text;
   askType(k, text); saveState();
 }
 function askOptions(q, k, d){
-  if(q.kind==='text' && (q.options||[]).length) return '<div class="askopts">'+q.options.map(function(o,j){ return '<button class="dgopt" data-k="g'+k+'-'+j+'" onclick="askSuggest('+k+','+j+')">'+esc(o.label)+'</button>'; }).join('')+'</div>'+askOptions(Object.assign({}, q, {options: []}), k, d);
-  if(q.kind==='text') return '<input class="dgtext" type="text" maxlength="'+(q.id==='about_data'?300:60)+'" data-k="t'+k+'" aria-label="'+attrEsc(q.title)+'" placeholder="'+(q.id==='about_data'?'예: 공장 설비 점검 기록이고, 고장을 미리 알고 싶어요 (모르면 비워 두세요)':'예: 나이, 결제 금액 (모르면 비워 두세요)')+'" oninput="askType('+k+',this.value)" onchange="saveState()">';
+  if(q.kind==='text' && (q.options||[]).length) return '<div class="askopts">'+q.options.map(function(o,j){ const on=diagPicked(q,d)===o.value; return '<button class="dgopt'+(on?' on':'')+'" data-k="g'+k+'-'+j+'" aria-pressed="'+on+'" onclick="askSuggest('+k+','+j+')">'+esc(o.label)+'</button>'; }).join('')+'</div>'+askOptions(Object.assign({}, q, {options: [], guessed: q.id!=='about_data'}), k, d);
+  if(q.kind==='text') return '<input class="dgtext" type="text" maxlength="'+(q.id==='about_data'?300:60)+'" data-k="t'+k+'" aria-label="'+attrEsc(q.title)+'" placeholder="'+(q.id==='about_data'?'예: 공장 설비 점검 기록이고, 고장을 미리 알고 싶어요 (모르면 비워 두세요)':q.guessed?'다른 뜻이 있으면 적어 주세요 (모르면 비워 두세요)':'예: 나이, 결제 금액 (모르면 비워 두세요)')+'" oninput="askType('+k+',this.value)" onchange="saveState()">';
   const picked=diagPicked(q,d), isOn=function(v){ return q.kind==='multi' ? (picked||[]).indexOf(v)>=0 : picked===v; };
   const label=function(o){ return esc(o.label)+(q.blocking&&q.default!=null&&o.value===q.default?' · 추천':''); };
   const button=function(o,j){
@@ -1292,7 +1299,8 @@ function askHtml(src){
     body+='<h2 class="asktitle" id="askTitle">'+(many?many[0]:waitingDiagnosis()?'이대로 진행할까요?':'바꿀 것이 있나요?')+'</h2><div class="askwhy">'
       +(many?many[1]
         :askNewTarget(d)?'예측할 열을 바꾸면 AI 가 새 열에 맞춰 다시 조사합니다.':'지금은 아래처럼 보고 있습니다. 다른 것만 바꿔 주세요.')+'</div>'
-      +(ASK_ALL.indexOf(page.kind)>=0?'<div class="askalls">'+[0,1].map(function(j){ return '<button class="dgopt" data-k="all'+j+'" onclick="askPickAll('+j+')">모두: '+esc(qs[0].options[j].label)+'</button>'; }).join('')+'</div>':'');
+      +(ASK_ALL.indexOf(page.kind)>=0?'<div class="askalls">'+[0,1].map(function(j){ return '<button class="dgopt" data-k="all'+j+'" onclick="askPickAll('+j+')">모두: '+esc(qs[0].options[j].label)+'</button>'; }).join('')+'</div>':'')
+      +(page.kind==='meaning'&&qs.filter(function(q){ return (q.options||[]).length; }).length>1?'<div class="askalls"><button class="dgopt" data-k="agree" onclick="askAgreeAll()">짐작한 뜻이 모두 맞습니다</button></div>':'');
     body+=qs.map(function(q){
       const opts=askOptions(q,page.ids.indexOf(q.id),d), need=q.blocking&&q.kind!=='text'&&!diagHas(diagPicked(q,d));
       return '<div class="askrow'+(need?' need':'')+'"><div class="t">'+esc(many?q.column:q.title)+'</div><div class="w">'+esc(many?q.reason:q.why)+(q.kind==='multi'?' (여러 개 고를 수 있습니다)':'')+'</div>'+askAi(q)+'<div class="dgopts">'+opts+'</div></div>';
@@ -1342,6 +1350,7 @@ document.addEventListener('keydown', function(e){
 const DIAG_AI={offline:'AI 에게 연결하지 못했습니다. AI 연결을 확인한 뒤 아래 「다시 진단」을 눌러 주세요. 지금 보이는 것은 계산으로 확인한 결과입니다.',
   failed:'AI 가 조사를 끝내지 못했습니다. 아래 「다시 진단」을 눌러 주세요. 지금 보이는 것은 계산 결과와 그때까지 확인한 것입니다.',
   cut:'AI 가 조사는 마쳤지만, 남은 것을 정하다가 연결이 끊겼습니다. 아래 「다시 진단」을 누르면 남은 것부터 이어서 정합니다.',
+  out_of_time:'5분을 다 써서 AI 가 조사를 끝까지 하지 못했습니다. 확인하지 못한 것은 아래 질문과 단계별 진단에 표시했습니다.',
   out_of_steps:'AI 가 정해진 횟수 안에 조사를 끝내지 못했습니다. 확인한 것만 보여 드립니다.'};
 // 1단계를 멈추지 않고 지나왔을 때, AI 가 무엇을 정했는지 2단계 화면에서 바로 볼 수 있게 한다
 function diagNotice(){

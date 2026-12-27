@@ -82,6 +82,9 @@ def find_entities(
         else:
             strong |= sum(1 for o in fixed if df[o].nunique() != k) >= 3
         tied = target in df and name != target and _one_answer_each(df[name], df[target], k)
+        if tied and col["kind"] == "number" and _cut_by_size(df[name], df[target]):
+            # 맞힐 값이 크기의 문턱으로 갈린다(결제액 > 0 → 결제함) — 대상이 아니라 맞힐 값을 바꿔 적은 열이다
+            tied = False
         # 이름은 낯설어도 'C0178' 처럼 번호로 적은 값이 되풀이되면 대상의 번호일 수 있다 — 사람에게 묻는다
         coded = not named and k >= 20 and _written_as_code(df[name])
         if strong or named or tied or coded:
@@ -111,11 +114,30 @@ def find_entities(
 
 
 def _written_as_code(s: pd.Series) -> bool:
-    """'C0178', 'AA-1042' 처럼 글자를 앞세운 번호로 적은 열인지."""
+    """'C0178'·'AA-1042' 처럼 글자를 앞세운 번호, '4604-****-****-6133' 처럼 가린 번호, 해시로 적은 열인지.
+
+    가린 번호·해시는 이름에 티가 나지 않아도 같은 카드·사람을 가리킨다. 숫자가 들어 있고 모양(글자·숫자 → x)이
+    거의 모두 같아야 한다. 숫자와 기호만으로 된 값(10:35, 2025/10)은 시각·기간이라 번호로 보지 않는다.
+    """
     if is_number(s) or is_date(s):
         return False
-    texts = pd.Series(s.dropna().astype(str).unique()[:500])
-    return bool(texts.str.fullmatch(r"[^\W\d]{1,6}[-_ ]?\d[\w-]*").mean() >= 0.9)
+    texts = pd.Series(s.dropna().astype(str).str.strip().unique()[:500])
+    if texts.empty:
+        return False
+    if texts.str.fullmatch(r"[^\W\d]{1,6}[-_ ]?\d[\w-]*").mean() >= 0.9:
+        return True
+    coded = texts.str.contains(r"\d") & texts.str.contains(r"[^\W\d_]|[*#]") & (texts.str.len() >= 6)
+    shapes = texts.str.replace(r"[^\W_]", "x", regex=True)
+    return bool(coded.mean() >= 0.9 and shapes.value_counts(normalize=True).iloc[0] >= 0.9)
+
+
+def _cut_by_size(x: pd.Series, y: pd.Series) -> bool:
+    """맞힐 값이 이 숫자 열의 크기 문턱 몇 개로만 갈리는지(값을 크기순으로 놓으면 답이 가짓수 - 1 번 이하로 바뀐다)."""
+    pair = pd.DataFrame({"x": x, "y": y}).dropna()
+    if pair.empty:
+        return False
+    first = pair.groupby("x")["y"].first().sort_index()
+    return int((first != first.shift()).iloc[1:].sum()) <= max(1, first.nunique() - 1)
 
 
 def _unlike_number(s: pd.Series) -> int:

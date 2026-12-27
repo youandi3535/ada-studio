@@ -91,7 +91,8 @@ def ask_purpose(r: DiagnosisReport, purpose: str, analysis: str, target_by_perso
 
 _INTENT_ASK = {  # 열쇠: (질문, 왜 묻나, 듣지 못했을 때 둔 가정)
     "when": ("언제 예측하나요?", "예측하는 때에 이미 아는 열만 쓸 수 있습니다. 결과 뒤에 적는 값을 가리는 기준입니다.",
-             "언제 예측하는지 듣지 못해, 결과가 생기기 전에 미리 예측한다고 보고 결과 뒤 값을 가렸습니다."),
+             "언제 예측하는지 듣지 못해, 결과가 생기기 전에 미리 예측한다고 보았습니다. 결과 뒤 값인지는 열마다 따로 "
+             "보았고, 그렇다고 판정하지 못한 열은 입력에 남아 있을 수 있습니다."),
     "horizon": ("얼마나 앞을 예측하나요?", "앞날을 맞힐수록 그 사이에 생기는 값은 쓸 수 없습니다.",
                 "얼마나 앞을 예측하는지 듣지 못했습니다. 기간은 2단계에서 자료의 날짜로 다시 봅니다."),
     "success": ("어떤 결과면 성공인가요?", "놓치지 않기와 헛짚지 않기 가운데 무엇이 중요한지에 따라 평가 기준이 "
@@ -336,9 +337,10 @@ def find_odd_inputs(r: DiagnosisReport, df: pd.DataFrame, columns: list[dict[str
             3, "two_in_one", "caution", f"한 칸에 두 값이 들어 있습니다(예: 120/80): {names_of(pairs)}.",
             "두 열로 나눠 다시 올리면 더 정확해집니다.", pairs,
         )  # fmt: skip
-    if texts and set(texts) == set(inputs):
+    dates = {c["name"] for c in columns if c.get("kind") == "date" or c.get("role") == "date"}
+    if texts and not set(inputs) - set(texts) - dates:  # 글과 날짜뿐 — 값이 적힌 열이 하나도 없다
         r.find(
             8, "only_text", "reject",
-            "예측에 쓸 열이 긴 글이나 파일 경로뿐입니다. 글·그림의 뜻은 아직 분석하지 못합니다.",
+            "예측에 쓸 열이 긴 글·파일 경로(와 날짜)뿐입니다. 글·그림의 뜻은 아직 분석하지 못합니다.",
             "나이·금액·지역처럼 값이 적힌 열을 넣어 다시 올려 주세요.",
         )  # fmt: skip

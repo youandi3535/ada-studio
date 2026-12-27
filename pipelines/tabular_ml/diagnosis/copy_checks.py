@@ -267,3 +267,23 @@ def _scaled(v: np.ndarray) -> tuple[np.ndarray, float]:
 def corr(a: np.ndarray, b: np.ndarray) -> float:
     ok = np.isfinite(a) & np.isfinite(b)
     return float(np.corrcoef(a[ok], b[ok])[0, 1]) if ok.sum() > 2 else 0.0
+
+
+TWIN_CORR = 0.99  # 두 숫자 열이 이만큼 함께 움직이면 같은 양을 다른 단위·다른 이름으로 적은 것으로 본다
+_MOST_TWIN_COLUMNS = 100
+
+
+def find_twins(df: pd.DataFrame, columns: list[str]) -> list[list[Any]]:
+    """거의 같은 양을 적은 숫자 열의 짝 [[열, 열, 상관]] — 발전량과 정산금처럼 한쪽이 다른 쪽의 몇 배쯤인 것.
+
+    예측할 열이 이런 짝의 한쪽이면, 어느 쪽이 알고 싶은 결과인지는 값만으로 정할 수 없다.
+    """
+    numbers = [c for c in columns if c in df and is_number(df[c]) and df[c].nunique() > 10][:_MOST_TWIN_COLUMNS]
+    if len(numbers) < 2 or len(df) < 20:
+        return []
+    corr = df[numbers].astype(float).replace([np.inf, -np.inf], np.nan).corr(min_periods=20).abs().to_numpy()
+    out = []
+    for i, j in zip(*np.triu_indices(len(numbers), 1), strict=True):
+        if corr[i, j] >= TWIN_CORR:
+            out.append([numbers[i], numbers[j], round(float(corr[i, j]), 3)])
+    return out[:10]

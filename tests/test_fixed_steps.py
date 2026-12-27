@@ -116,7 +116,8 @@ def test_intent_chosen_in_the_popup_is_the_persons_answer_and_the_rest_are_writt
     assert not by_id["intent_success"]["blocking"] and by_id["intent_success"]["answer"] is None
     assert any("성공 기준을 듣지 못해" in a for a in d["assumptions"])
     s7 = next(x for x in d["step_log"] if x["step_id"] == "S7")
-    assert "person" in s7["decided_by"] and s7["status"] == "done"
+    # 하나만 답하고 나머지는 가정으로 진행했다 — '끝'이 아니라 '가정'으로 드러낸다(판정은 바꾸지 않는다)
+    assert "person" in s7["decided_by"] and s7["status"] == "assumed"
     assert PersonNotes().intent == {}
 
 
@@ -156,13 +157,17 @@ def test_the_ai_does_not_keep_a_marker_shaped_value_as_real_on_its_own():
 
 def test_a_repeated_subject_answer_that_would_stop_the_analysis_is_left_to_a_person():
     rng = np.random.default_rng(1)
-    pid = np.repeat(np.arange(30), 20)  # 대상이 30명뿐 — '처음 보는 대상' 이라 하면 모자라 멈춘다
+    pid = np.repeat(np.arange(4), 150)  # 대상이 4명뿐 — '처음 보는 대상' 이라 하면 나눌 수 없어 멈춘다
     df = pd.DataFrame({"patient_id": pid, "dose": rng.normal(5, 1, 600).round(2), "y": rng.integers(0, 2, 600)})
     d = diagnose(df, {}, target="y")
     q = next((q for q in d["questions"] if q["id"] == "entity:patient_id"), None)
     assert q is not None and "none" in {o["value"] for o in q["options"]}
     if q["blocking"]:
         assert q["safe"] is None and q["for_person"]  # 안전한 답이 분석을 멈추게 하지 않는다
+    # 30명이면 나눌 수는 있다 — '처음 보는 대상'이 분석을 멈추지 않고 주의로 남는다
+    many = df.assign(patient_id=np.repeat(np.arange(30), 20))
+    new = diagnose(many, {}, target="y", answers={"entity:patient_id": "new"})
+    assert not new["stopped_by_answer"] and any(f["code"] == "group_split" for f in new["findings"])
     plain = diagnose(df, {}, target="y", answers={"entity:patient_id": "none"})
     assert not plain["stopped_by_answer"] and plain["plan"].get("group_column") is None
 
@@ -233,3 +238,41 @@ def test_a_rare_99_far_above_real_ages_is_still_asked_about():
     df = pd.DataFrame({"나이": age, "요금": rng.normal(50, 10, 1000).round(1), "해지": rng.integers(0, 2, 1000)})
     ids = {q["id"] for q in diagnose(df, {}, target="해지")["questions"]}
     assert "code:나이=99" in ids
+
+
+def test_a_step_that_stopped_or_was_cut_short_is_never_written_as_done():
+    """찾은 것이 없다고 '끝'이 아니다 — 멈춤·못 봄·오지 못함·시간에 줄임을 그대로 적고, 멈춤·못 봄은 통과를 막는다."""
+    d = diagnose(_table(), {}, target="해지")
+    d = {**d, "held_steps": ["S9"], "agent_done": False}
+    log = steps.step_log(d, {"S10": {"time_cut": ["time_cut"]}, "S11": {"single_vote": ["single_vote"]}})
+    by = {x["step_id"]: x for x in log}
+    assert by["S9"]["status"] in ("held", "waiting")
+    assert by["S6"]["status"] in ("skipped", "waiting") and by["S8"]["status"] in ("skipped", "waiting")
+    assert by["S10"]["status"] in ("time_cut", "waiting") and by["S11"]["status"] in (
+        "single_vote",
+        "skipped",
+        "waiting",
+    )
+    # 멈췄거나 AI 가 보지 못한 단계만 통과를 막는다. 시간에 줄인 단계(S10)는 장부에 드러나고 판정은 올리지 않는다
+    blocking = {x["step_id"] for x in steps.unfinished_alters(log)}
+    assert {"S9", "S11"} <= blocking and ("S10" not in blocking or by["S10"]["status"] == "waiting")
+    gone = steps.step_log({**d, "verdict": {"level": "reject"}, "agent_done": True, "held_steps": []})
+    after = gone[steps.STEP_IDS.index("S12") + 1 :]
+    assert all(x["status"] != "done" or x["question_ids"] or x["findings"] for x in after)
+
+
+def test_the_wall_clock_and_shortcuts_carry_over_to_the_next_round():
+    clock = Clock()
+    clock.note("time_cut", "S10")
+    clock.note("time_cut", "S10")
+    saved = {**clock.saved(), "wall": 1000.0}
+    again = Clock.resume(saved)
+    assert again.shortcuts == {"S10": ["time_cut"]}
+    assert again.wall() >= 1000 and again.stopped()  # 1단계 전체 상한은 차례를 넘어 이어진다
+    assert again.for_one_answer() == Clock.resume(None).for_one_answer() or again.for_one_answer() > 0
+
+
+def test_intent_answers_reach_the_plan():
+    notes = read_notes({"about": "", "goal": "", "version": 3, "when": "before"})
+    d = diagnose(_table(), {}, target="해지", answers=intent_answers(notes))
+    assert d["plan"].get("intent") == {"when": "before"}

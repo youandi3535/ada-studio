@@ -149,7 +149,11 @@ _NEVER_ZERO = re.compile(
 _ZERO_IS_FINE = re.compile(
     r"(?i)금액|요금|매출|구매|횟수|건수|개수|수량|회수|잔액|할인|마일리지|포인트|일수|개월|경력|투여|감량|"
     r"증감|변화|보너스|상여|count|cnt|num_|amount|fee|charge|fare|sales|revenue|balance|discount|days|months|years|"
-    r"tenure|visits|orders|loss|lost|gain|dose|change|diff|delta|bonus|added|extra|lift"
+    r"tenure|visits|orders|loss|lost|gain|dose|change|diff|delta|bonus|added|extra|lift|"
+    r"배송비|운임|수수료|지연|연체|인원|delay|overdue|"
+    # 대기압 · 대기온도 · shipping_weight 는 기다림이나 배송비가 아니다 — 뒤에 시간 · 사람 · 돈이 올 때만
+    r"대기[\s_]?(?:시간|인원|건수|일수|자수|(?:초|분|일|자|열|건)(?![가-힣])|$)|wait(?:ing)?(?:[\s_]?(?:time|sec|min|hour|day|list|count)|$)|"
+    r"shipping[\s_]?(?:cost|fee|price|charge|$)"
 )
 
 
@@ -382,6 +386,11 @@ _RATIOS: tuple[tuple[float, float, str, re.Pattern[str] | None], ...] = (
 )
 
 
+# 두 무리가 55배 넘게 비어 있고 퍼진 모양까지 같으면(만 원·원), 가운데가 단위 비율에서 조금 어긋나도 묻는다. 그보다
+# 가까운 무리는 크기가 다른 대상(개인·법인 매출, 소형·대형차)일 때가 많아, 끝자리에 단위의 흔적이 있을 때만 넓힌다
+_FAR_APART, _FAR_SLACK, _TRACED_SLACK = 4.0, 0.2, 0.3
+
+
 def find_unit_mix(c: Counted, name: str = "") -> dict[str, Any] | None:
     """한 열의 값이 두 무리로 갈라지고, 작은 무리에 알려진 단위 비율을 곱하면 큰 무리와 모양이 겹치는지.
 
@@ -413,11 +422,23 @@ def find_unit_mix(c: Counted, name: str = "") -> dict[str, Any] | None:
             continue
         middle_a, width_a = _shape(np.log(values[a] * factor + plus), times[a])
         slack = min(0.35, 0.06 + 1.6 * (width_a**2 / small + width_b**2 / large) ** 0.5)
+        # 큰 무리만 그 비율로 나누어떨어지면(원으로 적은 금액은 모두 만 단위, 만 원으로 적은 것은 아님) 단위의 흔적이다
+        whole = factor >= 10 and not plus and _divisible(values[b], times[b], factor) >= 0.95
+        traced = whole and _divisible(values[a], times[a], factor) < 0.5
+        same_shape = min(small, large) >= 12 and 0.8 <= (width_a + 0.005) / (width_b + 0.005) <= 1.25
+        if same_shape and (gap >= _FAR_APART or traced):
+            # 천 원·만 원처럼 큰 비율에 끝자리 흔적까지 있으면 우연일 때가 드물어 조금 더 넓힌다
+            slack = max(slack, _TRACED_SLACK if traced and factor >= 1000 else _FAR_SLACK)
         alike = 2.0 if min(small, large) >= 12 else 3.5
         if abs(middle_a - middle_b) <= slack and 1 / alike <= (width_a + 0.005) / (width_b + 0.005) <= alike:
             return {"cut": float(np.exp((logs[cut] + logs[cut + 1]) / 2)), "times": factor, "plus": plus, "how": how,
                     "small": small, "large": large}  # fmt: skip
     return None
+
+
+def _divisible(values: np.ndarray, times: np.ndarray, by: float) -> float:
+    """by 로 나누어떨어지는 값의 비율."""
+    return float(times[values % by == 0].sum() / times.sum())
 
 
 def _widest_inside(logs: np.ndarray, times: np.ndarray) -> float:

@@ -26,6 +26,8 @@ _NAME_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     ("주소", re.compile(r"(?i)(?:^|_)(?:street|home)?_?address(?:$|_\d?)|주소")),
+    ("생년월일", re.compile(r"(?i)birth|(?:^|_)dob(?:$|_)|생년|생일|출생일")),
+    ("운전면허번호", re.compile(r"(?i)licen[cs]e[ _]?(?:no|num|number|id)|면허(?:증)?(?:번호|고유)")),
 )
 # 위 이름에 이 말이 뒤따르면 개인정보 자체가 아니라 그에 관한 구분·횟수다 ('주소지 유형', 'mobile_usage')
 _ABOUT = re.compile(
@@ -72,7 +74,16 @@ _PHONE = re.compile(
 )
 _RRN = re.compile(r"(?<![\d.])(\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])-?\d{7}(?!\d)")
 _CARD = re.compile(r"(?<![\d.])\d{4}([- ])\d{4}\1\d{4}\1\d{4}(?!\d)")
-_VALUE_RULES = (("이메일", EMAIL_RE), ("주민번호", _RRN), ("전화번호", _PHONE), ("카드번호", _CARD))
+# 운전면허번호 '11-12-345678-90'(지역 2·연도 2·일련 6·검증 2)
+_LICENSE = re.compile(r"(?<![\d-])\d{2}-\d{2}-\d{6}-\d{2}(?![\d-])")
+_VALUE_RULES = (
+    ("이메일", EMAIL_RE), ("주민번호", _RRN), ("전화번호", _PHONE), ("카드번호", _CARD), ("운전면허번호", _LICENSE),
+)  # fmt: skip
+# 생년월일다운 값 — 날이 든 날짜(1980-05-02, 19800502, 1980.5.2).
+# 연도만(1980)은 나이로 쓰는 값이라 개인정보로 보지 않는다
+_BIRTH_VALUE = re.compile(r"(?:19|20)\d{2}[-./]?(?:0?[1-9]|1[0-2])[-./]?(?:0?[1-9]|[12]\d|3[01])(?:\D.*)?\Z")
+# 한 칸에 여러 사람을 이어 적을 때 쓰는 구분자
+_MANY = re.compile(r"\s*[,;/|·]\s*")
 
 
 def _is_rrn(value: str) -> bool:
@@ -154,7 +165,13 @@ def pii_kind(name: str, values: Iterable[Any]) -> str | None:
     is_text = any(not plain.fullmatch(v) for v in text)
     base = _base_name(name)
     for kind, pattern in _NAME_RULES:
-        if not (pattern.search(name) or pattern.search(base)) or _ABOUT.search(base):
+        if not (pattern.search(name) or pattern.search(base)):
+            continue
+        if kind == "생년월일":  # 'birth_date' 처럼 '날짜'로 끝나도 생년월일이다 — 값이 날짜·연도여야 한다
+            if text and sum(bool(_BIRTH_VALUE.match(v)) for v in text) >= 0.8 * len(text):
+                return kind
+            continue
+        if _ABOUT.search(base):
             continue
         if kind in ("전화번호", "주민번호"):  # 번호다운 값이 있어야 한다 — '전화 있음/없음' 같은 열은 개인정보가 아니다
             if sum(len(re.sub(r"\D", "", v)) >= 6 for v in text) >= 0.3 * len(text):
@@ -183,6 +200,10 @@ def pii_kind(name: str, values: Iterable[Any]) -> str | None:
         if sum(bool(_LATIN_NAME.match(v) or _CAPITAL_NAME.match(v)) for v in text) >= 0.6 * len(text):
             return "이름"
     if _are_korean_names(text) or _are_roman_korean_names(text):
+        return "이름"
+    # 한 칸에 두세 사람을 이어 적은 열('김민수, 이서연') — 나눈 조각이 사람 이름이다
+    pieces = [p for v in text for p in _MANY.split(v) if p]
+    if len(pieces) >= 1.2 * len(text) and (_are_korean_names(pieces[:2000]) or _are_roman_korean_names(pieces[:2000])):
         return "이름"
     if len(text) >= 20 and sum(bool(_KOREAN_NAME.match(v)) for v in text) / len(text) >= 0.9:
         return "이름"

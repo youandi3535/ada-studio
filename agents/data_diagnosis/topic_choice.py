@@ -139,6 +139,37 @@ def choice_topics(title: str, choices: list[str], offered: list[Topic]) -> list[
     return [*mine, *(t for t in offered if t["target"] not in choices)][: max(HOW_MANY, len(mine))]
 
 
+def columns_to_choose(title: str, report: dict[str, Any]) -> list[str]:
+    """AI 가 주제를 읽지 못했을 때 사람이 고를 열 넷까지.
+
+    주제에 적힌 열, 뜻이나 이름이 주제의 말과 겹치는 열(많이 겹치는 순서), 지금 정한 열, 결과로 보이는 열 순서다.
+    """
+    now, options = report["plan"]["target"], report["target_options"]
+    known = (report.get("understood") or {}).get("columns") or {}
+    loose = title.replace("_", " ").lower()
+    named = [
+        *named_columns(title, options),
+        *(c for c in options if len(c) > 3 and c.replace("_", " ").lower() in loose),
+    ]
+    asked = _pairs(_ASKING.sub(" ", title))
+    alike = {c: len(asked & _pairs(f"{c} {(known.get(c) or {}).get('meaning') or ''}")) for c in options}
+    near = sorted((c for c in options if alike[c]), key=lambda c: -alike[c])
+    first = list(dict.fromkeys([*named, *near]))
+    first = first if now in first[:4] else first[:3]
+    return list(dict.fromkeys([*first, now, *outcome_options(report, "")]))[:4]
+
+
+_ASKING = re.compile(
+    r"미리|알아\s?내기|알아\s?보기|알기|예측(?:하기)?|맞히기|찾기|분석(?:하기)?|값[을를]?|영향|요인|비교"
+)
+
+
+def _pairs(text: str) -> set[str]:
+    """글을 견줄 조각 — 한글은 두 글자씩, 영어는 낱말."""
+    hangul = {w[i : i + 2] for w in re.findall(r"[가-힣]{2,}", text) for i in range(len(w) - 1)}
+    return hangul | {w for w in re.findall(r"[a-z]{3,}", text.lower())}
+
+
 _PARTICLE = (
     r"(?:(?:을|를|이|가|은|는|의|로|으로|에|와|과|도|만)(?![가-힣])|값)"  # 토씨 뒤에 낱말이 이어지면 토씨가 아니다
 )

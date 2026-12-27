@@ -11,7 +11,8 @@ import pytest
 
 from ada.security.pii_masking import Masker
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
-from agents.data_diagnosis.time_plan import Clock
+from agents.data_diagnosis.time_plan import Clock, seconds_for_names
+from agents.tool_use_loop import OutOfTimeError
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.column_rename import ascii_name, build_rename, original, renamed
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
@@ -38,7 +39,11 @@ def test_english_names_become_lower_case_with_underscores(name, new):
 def test_korean_names_take_the_ai_english_and_never_keep_spaces_or_capitals():
     english = {"외래환자수": "Outpatient Count", "낙찰가_만원": "bid price 10k won"}
     out = build_rename(["외래환자수", "낙찰가_만원", "이름없는열"], english)
-    assert out == {"외래환자수": "outpatient_count", "낙찰가_만원": "bid_price_10k_won", "이름없는열": "col_3"}
+    assert out == {
+        "외래환자수": "outpatient_count",
+        "낙찰가_만원": "bid_price_10k_won",
+        "이름없는열": "ireumeopneunyeol",
+    }
 
 
 def test_names_that_end_up_the_same_get_numbers():
@@ -98,5 +103,64 @@ def test_the_agent_asks_ai_only_for_non_english_names_and_survives_a_failure():
     me._ask_model = broken
     assert asyncio.run(DataDiagnosisAgent._english_names(me, report)) == {
         "Visit Date": "visit_date",
-        "외래환자수": "col_2",
+        "외래환자수": "oeraehwanjasu",  # AI 가 옮기지 못하면 소리 나는 대로 — col_2 보다 무슨 열인지 안다
     }
+
+
+def test_names_are_translated_before_topics_and_not_asked_again():
+    asked: list[str] = []
+
+    async def ask(rules, question, max_tokens):
+        asked.append(question)
+        return {"외래환자수": "outpatient count", "진료과": "department"}
+
+    report = {
+        "columns": [{"name": "외래환자수"}, {"name": "진료과"}],
+        "plan": {"meanings": {"외래환자수": "외래 환자 수", "진료과": "진료 과목"}},
+    }
+    me = SimpleNamespace(_ask_model=ask, logger=SimpleNamespace(warning=lambda *a, **k: None), _clock=Clock())
+    first = asyncio.run(DataDiagnosisAgent._english_names(me, report))
+    assert asyncio.run(DataDiagnosisAgent._english_names(me, report, report["english"])) == first and len(asked) == 1
+    report["plan"]["meanings"]["진료과"] = "검사 종류"  # 사람이 뜻을 고쳤다 — 그 열만 다시 옮긴다
+    asyncio.run(DataDiagnosisAgent._english_names(me, report, report["english"]))
+    assert len(asked) == 2 and "진료과" in asked[1] and "외래환자수" not in asked[1]
+
+
+def test_no_time_left_for_names_is_written_in_the_step_record():
+    async def late(rules, question, max_tokens):
+        raise OutOfTimeError("늦음")
+
+    report = {"columns": [{"name": "나이"}], "plan": {}}
+    me = SimpleNamespace(_ask_model=late, logger=SimpleNamespace(warning=lambda *a, **k: None), _clock=Clock())
+    assert asyncio.run(DataDiagnosisAgent._english_names(me, report)) == {"나이": "nai"}
+    assert me._clock.shortcuts == {"S13": ["time_cut"]}
+
+
+def test_earlier_steps_leave_time_for_the_names():
+    assert seconds_for_names(0) == 0 and 10 < seconds_for_names(17) < seconds_for_names(100) == 35
+    clock = Clock(wall=245)
+    clock.step = "S10"
+    assert not clock.stopped()
+    clock.kept = seconds_for_names(17)
+    assert clock.stopped()  # 앞 단계는 일찍 멈추고
+    clock.step = "S13"
+    assert not clock.stopped()  # 열 이름은 아직 물을 수 있다
+    slow, steady = (Clock(wall=232, spent=x) for x in (130, 230))  # 어림 130초어치에 232초가 걸린 느린 기계
+    slow.kept = steady.kept = seconds_for_names(10)
+    assert slow.stopped() and not steady.stopped()  # 느릴수록 일찍 멈춰 열 이름 몫을 더 남긴다
+    late = Clock(wall=275)
+    late.step = "S13"
+    assert late.stopped()  # 주제를 고를 시간은 남긴다
+    late.finishing = True
+    assert not late.stopped()
+
+
+def test_names_translated_at_the_end_after_all_are_not_marked_as_cut():
+    async def ask(rules, question, max_tokens):
+        return {"나이": "age"}
+
+    report = {"columns": [{"name": "나이"}], "plan": {}}
+    me = SimpleNamespace(_ask_model=ask, logger=SimpleNamespace(warning=lambda *a, **k: None), _clock=Clock())
+    me._clock.note("time_cut", "S13")
+    asyncio.run(DataDiagnosisAgent._english_names(me, report))
+    assert me._clock.shortcuts == {}

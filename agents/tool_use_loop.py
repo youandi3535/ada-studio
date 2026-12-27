@@ -47,11 +47,16 @@ _RULES = """당신은 도구를 써서 스스로 조사하는 에이전트입니
 {tools}"""
 
 
+class OutOfTimeError(Exception):
+    """정해 둔 시간을 다 써서 묻지 않았다. 연결이 끊긴 것이 아니므로 다시 해 보지 않는다."""
+
+
 @dataclass
 class Investigation:
     """조사 한 번의 결과.
 
     status: done(스스로 끝냄) | out_of_steps(차례를 다 씀) | failed(답을 알아들을 수 없음) | offline(LLM 연결 안 됨)
+            | out_of_time(정해 둔 시간을 다 씀 — 그때까지 도구로 확인한 것은 남는다)
     """
 
     status: str = "out_of_steps"
@@ -174,11 +179,16 @@ class ToolUsingAgent(BaseAgent):
             try:
                 try:
                     text = await ask(prompt)
+                except OutOfTimeError:
+                    raise
                 except Exception:  # noqa: BLE001 — 잠깐의 오류·시간 초과는 조사 전체에서 한 번만 다시 해 본다
                     if retried:
                         raise
                     retried = True
                     text = await ask(prompt)
+            except OutOfTimeError:
+                out.status = "out_of_time"
+                break
             except Exception as e:  # noqa: BLE001 — 연결이 안 되면 지금까지 본 것만으로 돌아간다
                 self.logger.warning("tool_use_loop_llm_unavailable", step=step, error=str(e)[:200])
                 out.status = "offline" if step == 1 else "failed"

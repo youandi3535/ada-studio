@@ -41,6 +41,13 @@ def using_meanings(meanings: dict[str, str] | None) -> Iterator[None]:
         _meanings.reset(token)
 
 
+@contextmanager
+def forgetting(name: str) -> Iterator[None]:
+    """이 안에서는 이 열만 뜻 없이 이름 그대로 읽는다."""
+    with using_meanings({k: v for k, v in (_meanings.get() or {}).items() if k != name}):
+        yield
+
+
 def meaning_of(name: str) -> str | None:
     """사람이 적은 뜻. 없으면 None."""
     return (_meanings.get() or {}).get(name)

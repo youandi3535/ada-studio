@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from ada.security.pii_masking import Masker
@@ -76,15 +77,18 @@ def _wide_columns(report: dict[str, Any]) -> list[str]:
     return sorted(far, key=lambda c: -far[c])[:MAX_RANGES]
 
 
-def write_range_question(report: dict[str, Any], guesses: dict[str, str]) -> str:
+def write_range_question(report: dict[str, Any], guesses: dict[str, str], only: Sequence[str] | None = None) -> str:
     """열의 뜻과 보통 값만 적은 글. 없으면 빈 글.
 
     자료의 가장 작은 값과 큰 값을 보이면 그대로 베껴 답하므로, 조사와 따로 묻고 그 값들을 감춘다.
+    only: 이 열만 묻는다(사람이 뜻을 고쳐 준 열).
     """
     meanings = {**guesses, **(report["plan"].get("meanings") or {})}
     stats = {c["name"]: c.get("stats") for c in report["columns"]}
     return "\n".join(
-        f"- {c}: {meanings.get(c) or '이름으로 짐작'} (보통 값 {stats[c]['median']:.3g})" for c in _wide_columns(report)
+        f"- {c}: {meanings.get(c) or '이름으로 짐작'} (보통 값 {stats[c]['median']:.3g})"
+        for c in _wide_columns(report)
+        if only is None or c in only
     )
 
 

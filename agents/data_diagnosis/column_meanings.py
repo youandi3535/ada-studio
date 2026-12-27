@@ -25,6 +25,8 @@ from pipelines.tabular_ml.diagnosis.column_names import (
     group_alike,
     says_nothing,
 )
+from pipelines.tabular_ml.diagnosis.meaning_questions import agrees, meanings_in, without_number
+from pipelines.tabular_ml.diagnosis.plain_names import name_tells
 from tools.person_notes import PersonNotes
 
 Understanding = dict[str, Any]  # {"about": {...}, "columns": {열: {...}}, "notes": 글의 번호}
@@ -84,7 +86,7 @@ _SAYS_NOTHING = re.compile(
     r"(?:(?:분류|등급|구분|수치|숫자|값|지표|상태|표시|범주|항목|변수|데이터|특성"
     r"|또는|및|나타내는|관련|기타|[을를의,]|[A-Za-z]$)\s*)+$"
 )
-_NUMBERED = re.compile(r"(?:제\s*)?\d+\s*번째?\s*(?:의\s*)?|첫\s*번째\s*|(?<=질문)\s*\d+|(?<=문항)\s*\d+")
+_KINDS = frozenset("amount count rate yesno category date id name text".split())
 _IN_YEARS = re.compile(r"^(?:만\s*)?(?:살|세|년생|years?(?: old)?)$", re.I)
 _WORD = re.compile(r"[가-힣]{2,}|[A-Za-z]{3,}")
 _HANGUL = re.compile(r"[가-힣]+")
@@ -151,6 +153,8 @@ async def understand(
             batches = _batches(waiting)
             while batches:
                 if clock.past(MEANINGS_STOP):
+                    if hasattr(clock, "note"):  # 시험에 쓰는 가짜 시계에는 없다
+                        clock.note("time_cut", "S6")
                     out["columns"].update({c: unknown(OUT_OF_TIME) for b in batches for item in b for c in item})
                     break
                 if clock.past(MEANINGS_BRIEFLY):
@@ -276,6 +280,8 @@ async def revise(
                 "unit": _line(said.get("unit") if isinstance(said, dict) else None, 20) or before.get("unit", ""),
                 "state": "sure" if told else "guess",
                 "basis": "notes" if told else "guess",
+                "ask": not told and not name_tells(name, meaning) and not before.get("unused"),
+                "open": not told and not name_tells(name, meaning),
             }
     return out
 
@@ -313,6 +319,30 @@ def is_complete(known: Understanding | None, names: list[str]) -> bool:
     return bool(known) and not known.get("error") and set(names) <= set(known.get("columns") or {})
 
 
+def without_the_rest(
+    known: Understanding | None, before: Understanding | None, names: list[str], told: str, version: int
+) -> Understanding:
+    """시간이 다 되어 끝내지 못한 파악을 마무리한다 — 새로 안 것, 앞에서 알던 것, 그래도 모르는 열은 모름.
+
+    told: 사람이 적어 준 '무슨 자료인지' — 있으면 AI 의 짐작 대신 그 말을 쓴다.
+    앞에서 알던 뜻은 다른 자료로 짐작하고 읽은 것일 수 있어, 확인된 것으로 치지 않고 사람에게 묻는다.
+    """
+    now, old = (known or {}).get("columns") or {}, (before or {}).get("columns") or {}
+    columns = {}
+    for c in names:
+        kept = now.get(c) or old.get(c) or unknown(OUT_OF_TIME)
+        if c not in now and kept.get("basis") not in ("person", "notes") and kept["state"] != "unknown":
+            kept = {**kept, "state": "guess", "ask": not kept.get("unused"), "open": True}
+        columns[c] = kept
+    about = {
+        **((before or {}).get("about") or {}),
+        **{k: v for k, v in ((known or {}).get("about") or {}).items() if v},
+    }
+    if told:
+        about = {**about, "what": told}
+    return {"about": about, "columns": columns, "notes": version, "guessed": []}
+
+
 def correct(known: Understanding, fixed: Any, about: Any = None, *, told: bool = False) -> Understanding:
     """조사하며 값을 보고 고친 것을 반영한다. 사람이 알려 준 것은 바꾸지 않는다(told: 무슨 자료인지 적어 주었다)."""
     columns = dict(known["columns"])
@@ -320,7 +350,15 @@ def correct(known: Understanding, fixed: Any, about: Any = None, *, told: bool =
     for name, meaning in fixed.items() if isinstance(fixed, dict) else ():
         text = _line(meaning, 120)
         if name in columns and text and columns[name]["basis"] not in ("person", "notes"):
-            columns[name] = {**columns[name], "meaning": text, "state": "guess", "basis": "looked", "why": ""}
+            before = columns[name]
+            if _same_words(before["meaning"], text):
+                continue  # 같은 뜻을 되풀이했을 뿐이다
+            # AI 가 스스로 말을 바꾼 뜻이다 — 이름이 그 뜻을 말해 주지 않으면 사람에게 확인받는다
+            tells = name_tells(name, text)
+            columns[name] = {
+                **before, "meaning": text, "state": "guess", "basis": "looked", "why": "",
+                "ask": not tells and not before.get("unused"), "open": not tells, "tells": tells,
+            }  # fmt: skip
     return {**known, "columns": columns, "about": {**known["about"], **better}}
 
 
@@ -384,7 +422,7 @@ def _read_item(
     codes = said.get("codes") if isinstance(said.get("codes"), dict) else {}
     codes = {str(k)[:30]: text for k, v in list(codes.items())[:12] if (text := _line(v, 40))}
     if len(item) > 1:  # 첫 열만 보고 '1번 센서'라고 적어도 묶음 전체의 뜻이 되게 — 번호는 열마다 따로 붙인다
-        meaning = _NUMBERED.sub("", meaning).strip() or meaning
+        meaning = without_number(meaning)
     out = {}
     for c in item:
         fact = facts[c]
@@ -398,10 +436,13 @@ def _read_item(
             )  # 0과 1뿐인 열을 '키 m' 라고 했다 — 틀린 뜻을 남기지 않고, 무슨 자료인지 안 뒤에 다시 묻는다
             continue
         # 4글자 이하 영어 한 낱말(prio · paro)은 줄임인지 낱말인지 이름만으로 가릴 수 없다 — 글이 짚어 줄 때만 확인됨
-        sure = told or (source == "name" and fits and clear and len(item) == 1 and not _short_word(c))
+        tells = c not in nameless and name_tells(c, meaning)
+        sure = told or (source == "name" and fits and clear and tells and len(item) == 1 and not _short_word(c))
         seen = {str(v) for v, _ in fact.get("top") or []}
         number = "-".join(re.findall(r"\d+", c))
         full = _line(said.get("full"), 80)
+        unclear = not sure and (not tells or kind in _KINDS and not fits)  # 처음 보는 종류 이름은 어긋남이 아니다
+        unused = bool(fact.get("pii")) or fact.get("role") in ("id", "constant")
         out[c] = {
             "meaning": meaning if len(item) == 1 or not number else f"{meaning} — {number}번"[:120],
             # 'MOSTYPE' 처럼 대문자로 줄인 이름을 풀어 쓴 것은 AI 의 짐작이다(Temp → 기온 같은 흔한 줄임은 아니다)
@@ -412,8 +453,42 @@ def _read_item(
             "state": "sure" if sure else "guess",
             "basis": "notes" if told else "name" if sure else "values" if source == "values" else "guess",
             "why": ONLY_BRIEFLY if not kind else "" if fits else "짐작한 뜻과 실제 값의 모양이 조금 다릅니다.",
+            # 사람에게 확인받을 열. AI 는 애매하다고 말하지 않으므로(시험한 48개 가운데 0개) 이름과 값으로 가린다
+            "ask": unclear and not unused,
+            "open": unclear or not sure and not kind,  # 뜻이 뒷받침되지 않았다 — 장부에서 '문제없음'이라 하지 않는다
+            "tells": tells, "unused": unused,
+            **({"family": list(item), "base": meaning} if len(item) > 1 else {}),
         }  # fmt: skip
+    # 묶음은 한 번만 묻는다 — 첫 열이 한 값뿐이거나 번호이면 물을 만한 다음 열이 대표가 된다
+    for c in [c for c in item if out[c].get("ask")][1:]:
+        out[c]["ask"] = False
     return out
+
+
+def _same_words(a: str, b: str) -> bool:
+    return re.sub(r"[\W_]+", "", a).lower() == re.sub(r"[\W_]+", "", b).lower()
+
+
+def with_told(known: Understanding | None, answers: dict[str, Any]) -> Understanding | None:
+    """사람의 답을 파악한 뜻에 옮긴다 — 뒤의 모든 판정이 사람의 말을 근거로 보게.
+
+    AI 의 짐작은 ``was`` 에 남겨 둔다. 사람이 답을 거두면 확인되지 않은 짐작으로 되돌린다.
+    번호만 다른 묶음(진동1 … 진동7)은 대표 열 하나의 답을 묶음 전체에 쓴다.
+    """
+    if not known or not known.get("columns"):
+        return known
+    columns = {c: k.get("was") or k for c, k in known["columns"].items()}
+    for c, text in meanings_in(answers, columns).items():
+        same = agrees(columns[c], text)
+        for name in [c, *(m for m in columns[c].get("family") or [] if m in columns and m != c)]:
+            before = columns[name]
+            if name != c and (f"meaning:{name}" in answers or before.get("basis") == "person"):
+                continue
+            new = text if name == c else without_number(text)
+            kept = before if same else {**unknown(""), "meaning": new}  # 다른 뜻이면 딸린 단위·종류도 버린다
+            columns[name] = {**kept, "state": "sure", "basis": "person", "why": "", "ask": False, "open": False,
+                             "was": before}  # fmt: skip
+    return {**known, "columns": columns}
 
 
 def _only_zero_one(fact: dict[str, Any]) -> bool:

@@ -251,7 +251,52 @@ def stage_record(report: dict[str, Any]) -> dict[str, Any]:
         "target": {k: v for k, v in (report["target"] or {}).items() if k in (
             "name", "type", "classes", "scores", "leaks", "rows", "missing", "n_unique")},
         "past_cases": agent.get("past_cases") or [],
+        # 2단계 이후가 1단계를 다시 하지 않고 이어받는 것 — 어떤 열을 어떻게 쓰기로 했는지와, 무엇을 확인했는지
+        "plan": {k: v for k, v in (report.get("plan") or {}).items() if k in _CARRIED_PLAN},
+        "inputs": list(report.get("inputs") or []),
+        "columns": [{k: c[k] for k in ("name", "kind", "role", "missing", "n_unique") if k in c}
+                    for c in report["columns"]],
+        "rename": dict((report.get("plan") or {}).get("rename") or {}),
+        "steps": [{k: s.get(k) for k in ("step_id", "name", "status", "decided_by", "elapsed_sec", "note")}
+                  for s in report.get("step_log") or []],
+        "ledger": _safe_ledger(report),
     }  # fmt: skip
+
+
+# 다음 단계로 넘기는 처리 계획 — 실제 값(개인정보)이 아니라 열 이름·규칙만 담긴 것
+_CARRIED_PLAN = (
+    "target",
+    "target_rule",
+    "time_column",
+    "group_column",
+    "group_purpose",
+    "exclude",
+    "id_columns",
+    "as_number",
+    "missing_codes",
+    "valid_range",
+    "unit_scale",
+    "date_order",
+    "point_thousands",
+    "intent",
+    "meanings",
+    "sheet",
+    "source_column",
+    "rename",
+    "split_column",
+)
+
+
+def _safe_ledger(report: dict[str, Any]) -> dict[str, Any]:
+    """점검 장부 — 개인정보로 본 열은 '개인정보' 칸 말고는 근거 글을 싣지 않는다(값이 섞일 수 있다)."""
+    ledger = report.get("ledger") or {}
+    pii = set(report.get("pii") or {}) | {c["name"] for c in report["columns"] if c.get("pii")}
+    cells = []
+    for c in ledger.get("cells") or []:
+        if c.get("col") in pii and c["p"] != "pii":
+            c = {k: v for k, v in c.items() if k != "why"}
+        cells.append(c)
+    return {"cells": cells, "summary": ledger.get("summary") or {}}
 
 
 def _statistics(report: dict[str, Any]) -> dict[str, Any]:

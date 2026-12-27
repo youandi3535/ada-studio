@@ -93,8 +93,8 @@ async def test_out_of_time_takes_the_safe_answer_and_says_so():
     out = await decide(_ai("무응답", asked), report, questions, Masker({}), "", clock=_Late())
     hurried = {i for i, d in out.items() if d.get("filled") == "time"}
     assert set(out) == {q["id"] for q in questions} and len(hurried) == 8
-    # 흔한 표시(건수가 많음)라 '모름'이면 실제 값으로 두는 질문 — 값을 바꾸지 않으므로 채운 답 그대로 둔다
-    assert all(out[i]["value"] == "unknown" and out[i]["why"] == OUT_OF_TIME for i in hurried)
+    # 시간이 모자라 AI 가 보지 못한 값은 '모름'으로 넘어가지 않고 사람에게 묻는다
+    assert all(out[i]["value"] is None and OUT_OF_TIME in out[i]["why"] for i in hurried)
     assert "code:만족도=9" not in hurried and asked and all("문항" not in x.split("[질문 1]")[1] for x in asked)
 
 
