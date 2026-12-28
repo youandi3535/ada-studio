@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -39,7 +40,9 @@ _LOSS_NOTES: tuple[tuple[str, str, str, _Text, str], ...] = (
      lambda v: f"합계처럼 이름 붙은 행이 있지만 숫자로 확인되지 않아 그대로 두었습니다: {names_of(v, 3)}",
      "합계 행이라면 지우고 다시 올려 주세요."),
     ("ragged_rows", "ragged", "caution",
-     lambda v: f"칸 수가 맞지 않는 줄 {v:,}개를 빈칸으로 채우거나 잘라 맞췄습니다.", ""),
+     lambda v: f"칸 수가 맞지 않는 줄 {v:,}개를 빈칸으로 채우거나 잘라 맞췄습니다. "
+     "값 속에 쉼표가 있는 줄이면 그 뒤의 값이 옆 열로 밀렸을 수 있습니다.",
+     "원본에서 그 줄을 확인해 고쳐 올리면 가장 정확합니다."),
 )  # fmt: skip
 _CELL_NOTES: tuple[tuple[str, str, str, _Text, str], ...] = (
     ("header_guess", "header_guess", "caution",
@@ -55,6 +58,7 @@ _CELL_NOTES: tuple[tuple[str, str, str, _Text, str], ...] = (
      lambda v: f"이름이 겹치거나 비어 있는 열 {len(v)}개의 이름을 바꿨습니다.", ""),
 )  # fmt: skip
 # 열마다 남긴 읽기 기록 (코드, 등급, 글)
+_NOTHING_THERE = re.compile(r"(?:해당 ?)?없음\Z|none\Z")
 _COLUMN_NOTES = (
     ("hidden_missing", "info", "빈 값 표시('-', 'NA' 등)를 빈 값으로 읽었습니다"),
     ("maybe_missing", "caution", "'없음·모름' 같은 글자를 빈 값이 아닌 실제 값으로 두었습니다"),
@@ -158,4 +162,6 @@ def _note_columns(r: DiagnosisReport, info: dict[str, Any]) -> None:
                 if code == "limits"
                 else ""
             )
+            if code == "maybe_missing" and all(map(_NOTHING_THERE.match, (v for c in cols for v in notes[c][code]))):
+                level = "info"  # '후가공: 없음' 은 하지 않았다는 값일 때가 많다. '모름·미입력'과 다르다
             r.find(1, code, level, f"{text}: {names_of(cols)}" + (f" (예: {seen[:80]})" if seen else ""), columns=cols)

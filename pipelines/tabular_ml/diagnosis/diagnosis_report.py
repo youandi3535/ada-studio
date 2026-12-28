@@ -11,6 +11,8 @@ from pipelines.tabular_ml.diagnosis.diagnosis_steps import step_of_finding, step
 UNKNOWN = "unknown"
 ASK_PERSON = "ask_person"  # 안전하게 넘어갈 답이 없어 사람에게 묻는다는 표시
 CARRIED = "__carried__"  # 앞 맞힐 값을 두고 고른 열을 새 맞힐 값으로 옮겨 온 답이라는 표시
+SHOWN = "future_shown"  # '아직 모르는 열이 있나요'에 답할 때 접히지 않고 보인 열들
+BULK = "bulk_agreed"  # 사람의 답 가운데, 한 열씩 보지 않고 '모두 맞습니다'로 넘긴 질문 번호들
 NOTHING = "__none__"  # 고를 것이 하나도 없다는 답(여러 개 고르는 질문)
 
 # 질문을 묻는 차례. 앞 차례의 답이 뒤 차례의 질문을 바꾸므로, 앞 차례가 남아 있으면 그것만 먼저 묻는다

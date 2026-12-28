@@ -225,6 +225,7 @@ class _Meaning:
             "1·2·3 이 등급 이름이면 '종류', 횟수나 금액처럼 많고 적음이면 '크기'입니다."
             + (f" 값이 {kinds}가지뿐이라 숫자 그대로는 배울 수 없습니다." if short else ""),
             options, blocking=not (short and named), default=default,
+            changes=("bins",),  # 마리 수를 '적음·많음'으로 바꾸면 맞히는 것이 달라진다 — AI 혼자 정하지 않는다
             assumed=f"'{self.name}' 의 숫자는 종류로 보았습니다.",
         )  # fmt: skip
         if answer == "bins" and bins:

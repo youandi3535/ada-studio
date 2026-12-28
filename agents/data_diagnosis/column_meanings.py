@@ -423,6 +423,9 @@ def _read_item(
     codes = {str(k)[:30]: text for k, v in list(codes.items())[:12] if (text := _line(v, 40))}
     if len(item) > 1:  # 첫 열만 보고 '1번 센서'라고 적어도 묶음 전체의 뜻이 되게 — 번호는 열마다 따로 붙인다
         meaning = without_number(meaning)
+        own = re.findall(r"\d+", item[0])[-1:]  # '강수량 예측값 1'(rainfc.1) — 첫 열의 번호가 묶음 전체에 남지 않게
+        if own and (bare := re.sub(rf"(?<=\D)\s*{own[0]}\Z", "", meaning).strip()):
+            meaning = bare
     out = {}
     for c in item:
         fact = facts[c]

@@ -152,6 +152,7 @@ def ask_meanings(
     hide: Iterable[str] = (),
     confirm: dict[str, dict[str, Any]] | None = None,
     private: Iterable[str] = (),
+    alone: Iterable[str] = (),
 ) -> None:
     """이름이 뜻을 말해 주지 않는 열, AI 가 뜻을 모르는 열, AI 가 짐작했을 뿐인 열을 사람에게 묻는다.
 
@@ -159,6 +160,7 @@ def ask_meanings(
     hide: 뜻으로 보아 개인정보인 열 — 값을 보기로 보이지 않는다.
     confirm: 짐작을 확인받을 열 → {"guess": AI 가 짐작한 뜻, "family": 같은 답을 쓸 묶음의 열들}.
     private: 짐작대로면 개인정보인 열 — 수를 세지 않고 맨 먼저 묻는다.
+    alone: 뜻이 틀리면 손해가 큰 열(맞힐 값·나중 값 의심) — 앞에 두고, '모두 맞습니다'에 넣지 않는다.
     """
     confirm, private = _askable(df, confirm or {}, pii), list(private)
     guesses = {c: text for c, k in confirm.items() if (text := clean_meaning(k.get("guess")))}
@@ -175,6 +177,8 @@ def ask_meanings(
         _ask_many(r, nameless)
         nameless = []
     room = MAX_UNSURE - len([c for c in answered if c not in nameless])  # 답할 때마다 새로 12개씩 나오지 않게 한다
+    heavy = list(dict.fromkeys(alone))
+    guesses = {**{c: guesses[c] for c in heavy if c in guesses}, **guesses}  # 물을 수 있는 수가 넘칠 때 먼저 묻는다
     first = [c for c in private if c in worth and c not in known]
     lost = [c for c in dict.fromkeys(unsure) if c in worth and c not in known and c not in guesses]
     doubt = [c for c in guesses if c in worth and c not in known and c not in first]
@@ -182,7 +186,8 @@ def ask_meanings(
     room, more = max(0, room + seen), max(0, MAX_CONFIRM - seen)
     puzzled, over = [*first, *lost[:room], *doubt[:more]], [*lost[room:], *doubt[more:]]
     hidden = set(hide)
-    for c in dict.fromkeys([*nameless, *answered, *puzzled]):
+    order = list(dict.fromkeys([*nameless, *answered, *puzzled]))
+    for c in sorted(order, key=lambda c: c not in private and c not in heavy):
         guess = guesses.get(c)
         looks = "개인정보일 수 있어 값을 보이지 않습니다." if c in hidden else _looks(df[c])
         if guess:
@@ -203,6 +208,7 @@ def ask_meanings(
             blocking=True, kind="text", unknown_ok="", phase=NAMES, group="meaning", column=c, reason=reason,
             for_person="뜻을 짐작했을 뿐이라" if guess else "이름과 값만으로는 뜻을 알 수 없어",
         )  # fmt: skip
+        r.questions[-1]["alone"] = c in private or c in heavy
     left = [q["column"] for q in r.questions if q["group"] == "meaning" and q["answer"] == UNKNOWN]
     blank = [c for c in [*left, *over] if c not in guesses]
     guessed = [c for c in [*left, *over] if c in guesses and c not in private]
@@ -231,6 +237,11 @@ def names_what(name: str) -> str | None:
     if person or thing:
         return "unclear" if person and thing else "person" if person else "thing"
     return "unclear" if _ANY_NAME.search(text) or _ENDS_WITH_PERSON.search(text) else None
+
+
+def names_person(meaning: str) -> bool:
+    """뜻이 사람을 가리킨다고 분명히 말하는지 — '고객 이름' · '담당자'."""
+    return names_what(meaning) == "person" or bool(_ENDS_WITH_PERSON.search(plain_meaning(meaning)))
 
 
 def pii_by_meaning(df: pd.DataFrame, meanings: dict[str, str], pii: dict[str, str]) -> dict[str, str]:

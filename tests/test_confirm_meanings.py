@@ -172,12 +172,15 @@ def test_abbreviations_are_never_called_clear(name):
 
 
 @pytest.mark.parametrize(
-    "name",
-    "price_usd monthly_income MonthlyCharges rain_mm order_date heart_rate_bpm city "
-    "interest_rate lead_time price_per_sqft BMI".split(),
-)
-def test_everyday_names_are_clear(name):
-    assert name_tells(name, "무엇이든")
+    ("name", "meaning"),
+    [
+        ("price_usd", "가격"), ("monthly_income", "월 소득"), ("MonthlyCharges", "월 청구 요금"), ("rain_mm", "강수량"),
+        ("order_date", "주문일"), ("heart_rate_bpm", "분당 심박수"), ("city", "도시"), ("interest_rate", "이자율"),
+        ("lead_time", "준비에 걸리는 시간"), ("price_per_sqft", "제곱피트당 가격"), ("BMI", "체질량 지수"),
+    ],
+)  # fmt: skip
+def test_everyday_names_are_clear(name, meaning):
+    assert name_tells(name, meaning)
 
 
 def test_hangul_abbreviation_is_not_clear():

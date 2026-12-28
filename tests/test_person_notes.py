@@ -207,7 +207,8 @@ async def test_notes_that_keep_changing_the_table_end_with_one_table(monkeypatch
     monkeypatch.setattr(stage, "load_raw_table", load)
     looks = [{**LOOK, "actions": [{"tool": "look_at_columns", "args": {"names": ["churn"]}}]}, FINISH]
     agent, _ = _agent(monkeypatch, looks * 4, picks={"어느 표": list("AABBCCAABB")}, pick_topic=False,
-                      meanings={**MEANINGS, **dict.fromkeys(places.values(), "들른 횟수")})  # fmt: skip
+                      meanings={**MEANINGS, "store_visits": "매장 방문 횟수", "online_visits": "온라인 방문 횟수",
+                                "phone_visits": "전화 방문 횟수"})  # fmt: skip
     real, count = DataDiagnosisAgent._call_llm, []
 
     async def call(self, **kw):  # 물을 때마다 새 글이 와 있다

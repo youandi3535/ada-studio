@@ -50,8 +50,9 @@ def ask_row_unit(
         again = time_checks.find_same_moment(work, columns, target, [e["column"] for e in entities])
         if again:
             _note_twice(r, again["columns"], again["twice"])
-        _ask_grid(r, work, columns, target, {e["column"] for e in entities})
-    _note_drift(r, work, columns, target, plan)
+        firm = {e["column"] for e in entities if e["firm"]}
+        _ask_grid(r, work, columns, target, {e["column"] for e in entities}, firm)
+    note_drift(r, work, columns, target, plan)
 
 
 _BIRTH = re.compile(r"(?i)생년|생일|출생|birth|dob")
@@ -60,7 +61,7 @@ _STOPS = "반복 대상이라고 답하면 대상 수가 모자라 분석을 멈
 _SEASONS = 18 * 30  # 이보다 짧은 기간의 변화는 계절과 구별할 수 없다(일)
 
 
-def _note_drift(
+def note_drift(
     r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None, plan: Plan
 ) -> None:
     """시간이 지나며 정답이나 값의 모양이 크게 달라졌는지."""
@@ -142,13 +143,6 @@ def _ask_entity(
     """같은 값이 여러 행에 반복되는 열이 소속인지, 기록이 반복되는 대상인지."""
     name, count, must = entity["column"], entity["count"], entity["must"]
     fact = next(c for c in columns if c["name"] == name)
-    r.find(
-        2,
-        "entity",
-        "caution" if must else "info",
-        f"같은 '{name}' 값이 여러 행에 반복됩니다({count:,}가지, 전체 {len(work):,}행).",
-        columns=[name],
-    )
     tied, few = bool(target) and fixed_per(work, name, target), _too_few_entities(work, columns, target, name, count)
     stops = few and _cannot_split(work, columns, target, name, count)  # '처음 보는 대상'이라 답하면 멈추게 된다
     answer = r.ask(
@@ -172,6 +166,11 @@ def _ask_entity(
         for_person=_FEW_CASES if entity["named"] and tied and few else _STOPS if stops and must else "",
         assumed=f"'{name}' 은(는) 소속이나 분류로 보았습니다.",
         group="entity", column=shown(name), reason=f"{count:,}가지 값이 {len(work):,}행에 반복됩니다.",
+    )  # fmt: skip
+    # 소속·분류로 보고 진행하면 되풀이되는 것은 문제가 아니다(가구 안의 사람 번호 1 · 2 · 3)
+    r.find(
+        2, "entity", "caution" if must and answer not in ("group", "none") else "info",
+        f"같은 '{name}' 값이 여러 행에 반복됩니다({count:,}가지, 전체 {len(work):,}행).", columns=[name],
     )  # fmt: skip
     if tied:
         r.find(
@@ -267,27 +266,57 @@ def _too_few_entities(work: pd.DataFrame, columns: list[ColumnFact], target: str
 
 
 def _ask_grid(
-    r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None, entities: set[str]
-) -> None:
-    grid = row_checks.find_grid(work, columns, target)
-    if not grid or entities & set(grid):
+    r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None, entities: set[str],
+    firm: set[str],
+) -> None:  # fmt: skip
+    """집계표인지 묻는다. 한 줄이 무엇을 모은 값인지는 표를 만든 사람만 안다 — AI 가 대신 닫지 않는다.
+
+    firm: 기록이 되풀이되는 것이 분명한 대상(사람·설비) — 대상마다 같은 횟수로 잰 실제 기록이다.
+    """
+    grid = row_checks.find_grid(work, columns, target) or ()
+    if entities & set(grid):
+        grid = ()
+    cross = () if grid else row_checks.find_full_cross(work) or ()
+    if (firm if len(cross) > 2 else entities) & set(cross):
+        cross = ()
+    grid = grid or cross
+    kind = "집계표나 정해 둔 기준표" if cross else "집계표"
+    shares = row_checks.find_shares(work, columns)
+    if not grid and not (shares and shares["counted"]):  # 성분비처럼 더해서 100 인 실제 기록도 있다
         return
-    places = all(is_number(work[c]) for c in grid)  # 가로 x 세로 좌표는 모은 값이 아니라 자리마다 잰 값일 때가 많다
+    # 가로 x 세로 좌표는 모은 값이 아니라 자리마다 잰 값일 때가 많다
+    places = not shares and len(grid) == 2 and all(is_number(work[c]) for c in grid)
+    seen = ["항목들의 조합이 한 번씩만 나옵니다."] if grid else []
+    if cross:
+        seen = [
+            f"{names_of(cross)} 의 조합이 한 줄씩만 있고 거의 다 차 있습니다. 저절로 쌓인 기록에서는 드문 모양이고, "
+            "조합마다 건수를 센 표나 미리 정해 둔 기준표(요금표 등)에 흔합니다."
+        ]
+    if shares:
+        seen.append(f"{names_of(shares['columns'])} 을(를) 더하면 줄마다 {shares['total']} 입니다 — 여러 건을 모은 "
+                    "비율일 때가 많습니다.")  # fmt: skip
     answer = r.ask(
-        "grid", f"{' x '.join(grid)} 로 정리한 집계표인가요?",
-        "항목들의 조합이 한 번씩만 나옵니다. 합계·평균을 모은 표라면 개별 건의 예측에는 쓸 수 없습니다.",
+        "grid", f"{' x '.join(grid)} 로 정리한 {kind}인가요?" if grid else "여러 건을 모은 집계표인가요?",
+        f"{' '.join(seen)} 합계·평균·비율을 모은 표라면 개별 건의 예측에는 쓸 수 없습니다.",
         [
-            ("unit", "집계 단위 그대로 예측합니다 (예: 지역·제품마다의 매출)"),
+            ("summary", f"네, 여러 건을 모은 {kind}입니다 — 한 건씩의 예측에는 쓸 수 없습니다"),
+            ("unit", "집계한 값이지만, 집계 단위 그대로 예측합니다 (예: 지역·제품마다의 매출)"),
             ("records", "집계표가 아니라 실제 기록입니다"),
             (UNKNOWN, "모름"),
         ],
         blocking=not places, default="records" if places else None,
+        for_person="" if places else "한 줄이 무엇을 모은 값인지는 표를 만든 사람이 압니다.",
     )  # fmt: skip
+    if answer == "summary":
+        r.stop(f"여러 건을 모은 {kind}입니다. 모으기 전의 원자료 — 한 줄이 한 건인 표 — 를 올려 주세요.")
+    if not grid:
+        r.find(2, "grid", "caution" if answer != "records" else "info", " ".join(seen), columns=shares["columns"])
+        return
     r.find(
         2,
         "grid",
         "caution" if answer != "records" else "info",
-        f"{names_of(grid)} 의 조합이 한 번씩만 나옵니다.",
+        seen[0] if cross else f"{names_of(grid)} 의 조합이 한 번씩만 나옵니다.",
         columns=grid,
     )
 
@@ -303,7 +332,16 @@ def ask_row_date(r: DiagnosisReport, basis: dict[str, Any], plan: Plan) -> dict[
     설치일과 점검일처럼, 한 번 정해진 날짜인지 그 일을 적은 때인지는 값만으로 가릴 수 없다. 잘못 고르면 시간 순서와
     관찰 기간 판단이 조용히 어긋난다.
     """
+    now = basis["doubt"][0] if basis.get("sorted") else None
+    for name in basis.get("answered") or []:  # 앞서 답한 열 — 다른 열로 넘어가도 답을 잃지 않는다
+        if name != now:
+            _ask_sorted(r, name, basis, plan)
+    if now:
+        return _ask_sorted(r, now, basis, plan)
     options = basis.get("doubt") or []
+    before = r.answers.get("row_date")
+    if len(options) < 2 and before in (basis.get("dates") or []):  # 의심이 풀려도 사람이 고른 날짜는 그대로 쓴다
+        options = list(dict.fromkeys([basis["column"], before, *basis["dates"]]))
     if len(options) < 2:
         return basis
     guess = options[0]
@@ -320,6 +358,25 @@ def ask_row_date(r: DiagnosisReport, basis: dict[str, Any], plan: Plan) -> dict[
         return basis
     plan["time_column"] = answer
     return {**basis, "column": answer, "by": "person", "why": f"행의 때: {names_of([answer])} (사람이 확인)"}
+
+
+def _ask_sorted(r: DiagnosisReport, name: str, basis: dict[str, Any], plan: Plan) -> dict[str, Any]:
+    """행을 따라 오르는 숫자가 시간 순서인지, 번호순으로 정렬했을 뿐인지."""
+    answer = r.ask(
+        f"row_date:{name}", f"{names_of([name])} 은(는) 시간 순서를 적은 값인가요?",
+        "행이 이 숫자가 커지는 순서로 적혀 있습니다. 시간 순서(회차·주차)일 수도, 번호순으로 정렬한 것(지역 번호)일 "
+        "수도 있어 값만으로는 가리지 못했습니다.",
+        [("time", "네, 시간이 흐르는 순서입니다"), ("sorted", "아니요, 번호나 종류 순으로 정렬한 것입니다"),
+         (UNKNOWN, "모름")],
+        blocking=True, unknown_ok="시간 순서로 보지 않고 진행합니다.",
+        for_person="숫자가 무엇을 뜻하는지는 표를 만든 사람이 압니다.",
+    )  # fmt: skip
+    if answer == "time":
+        plan["time_column"] = name
+        return {"column": name, "by": "person", "why": f"행의 때: {names_of([name])} (사람이 확인)"}
+    if answer == "sorted":
+        return {"column": None, "by": "person", "why": f"{names_of([name])} 은(는) 시간 순서가 아님 (사람이 확인)"}
+    return basis
 
 
 def _ask_time(

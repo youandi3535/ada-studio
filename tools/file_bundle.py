@@ -57,6 +57,7 @@ def make_bundle(files: list[tuple[str, bytes]], max_bytes: int) -> tuple[bytes, 
         raise BundleError(
             "여러 파일을 함께 올릴 때는 표 파일(CSV·TSV·엑셀·JSON·parquet)만 받습니다. 받을 수 없는 파일: "
             + ", ".join(wrong[:5])
+            + ". 열 설명서는 아직 분석에 쓰지 못하니 빼고 올려 주세요."
         )
     shas = [hashlib.sha256(body).hexdigest() for _, body in files]
     twice = [names[i] for i, s in enumerate(shas) if s in shas[:i]]

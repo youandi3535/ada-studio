@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Sequence
 from itertools import combinations
@@ -196,6 +197,80 @@ def find_grid(df: pd.DataFrame, columns: list[dict[str, Any]], target: str | Non
             names = [c["name"] for c in picked]
             if not df.duplicated(names).any():
                 return tuple(names)
+    return None
+
+
+def find_full_cross(df: pd.DataFrame, most: int = 6) -> tuple[str, ...] | None:
+    """여러 항목을 짝지은 표인가 — 조합이 한 번씩만 나오고 거의 다 차 있다(사람 수를 센 교차표, 요금표·기준표).
+
+    저절로 쌓인 기록에서는 같은 조합이 되풀이되거나 빈 조합이 많다. 0명인 칸을 적지 않은 교차표도 있어 8할이 차 있으면
+    본다. 항목이 둘뿐이면 find_grid 가 보지 않는 것(지역 x 0.5 kg 단위의 무게)만, 꼭 찼을 때 본다.
+    맞힐 열이 그 항목 가운데 하나일 수도 있어 빼지 않는다.
+    """
+    n = len(df)
+    if n < 12 or any(is_date(df[c]) for c in df.columns):  # 날마다 같은 항목을 적은 일지는 실제 기록이다
+        return None
+    levels: dict[str, int] = {}
+    seen: list[np.ndarray] = []
+    for c in df.columns:
+        codes, kinds = pd.factorize(df[c])
+        if not 2 <= len(kinds) <= n // 4 or (codes < 0).any() or any(np.array_equal(codes, s) for s in seen):
+            continue  # 지역번호와 지역 이름처럼 짝이 맞는 두 열은 하나로 본다
+        seen.append(codes)
+        levels[str(c)] = len(kinds)
+        if len(levels) == 12:
+            break
+    for size in range(2, min(most, len(levels)) + 1):
+        for picked in combinations(levels, size):
+            cells = math.prod(levels[c] for c in picked)
+            if not n <= cells <= (n if size == 2 else n / 0.8) or sum(levels[c] > 2 for c in picked) < 2:
+                continue
+            if size == 2 and sum(is_number(df[c]) and has_decimals(df[c]) for c in picked) != 1:
+                continue
+            if not df.duplicated(list(picked)).any():
+                return picked
+    return None
+
+
+_COUNTED = re.compile(  # 'account' · 'base_saturation' 처럼 낱말의 일부이거나 다른 말을 꾸미는 이름은 아니다
+    r"(?i)(?:사례 ?수|응답 ?(?:자|인원)?(?: ?수)?|표본 ?수|인원(?: ?수)?|건수|빈도)(?:\s?\(.*\))?\Z"
+    r"|(?:^|[\s_\-(.])(?:n|base|samples?|sample[\s_]?size|counts?|respondents|freq(?:uency)?)\)?\Z"
+)
+
+
+def _whole(s: pd.Series) -> bool:
+    v = pd.to_numeric(s, errors="coerce").dropna()
+    return bool(len(v) and (v % 1 == 0).all())
+
+
+def find_shares(df: pd.DataFrame, columns: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """나란한 숫자 열 셋 이상을 더하면 줄마다 100(또는 1)인가 — 응답 비율을 모은 집계표의 모양이다.
+
+    {"columns", "total", "counted": 몇 건을 모았는지 적은 열}. 한두 자리에서 반올림한 만큼은 어긋나도 된다.
+    """
+    kinds = {c["name"]: c["kind"] for c in columns}
+    names = [str(c) for c in df.columns]
+    if len(df) < 5:
+        return None
+    runs: list[list[str]] = [[]]
+    for c in names:
+        if kinds.get(c) == "number" and pd.api.types.is_numeric_dtype(df[c]) and not (df[c].dropna() < 0).any():
+            runs[-1].append(c)
+        elif runs[-1]:
+            runs.append([])
+    for run in runs:
+        for i in range(len(run) - 2):
+            total = df[run[i]].fillna(0).to_numpy(float) + df[run[i + 1]].fillna(0).to_numpy(float)
+            for j in range(i + 2, min(len(run), i + 15)):
+                total = total + df[run[j]].fillna(0).to_numpy(float)
+                for whole, room in ((100, 0.1 * (j - i + 1)), (1, 0.001 * (j - i + 1))):
+                    if (np.abs(total - whole) <= room).mean() >= 0.95:
+                        used = run[i : j + 1]
+                        if min(df[c].nunique() for c in used) < 3:  # 하나만 1 인 표시 열(원핫)은 비율이 아니다
+                            continue
+                        counted = next((c for c in names if c not in used and _COUNTED.search(c)
+                                        and kinds.get(c) == "number" and _whole(df[c])), None)  # fmt: skip
+                        return {"columns": used, "total": whole, "counted": counted}
     return None
 
 

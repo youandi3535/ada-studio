@@ -132,6 +132,7 @@ def describe_every_column(report: dict[str, Any]) -> list[dict[str, Any]]:
     told = report["plan"].get("meanings") or {}
     target, inputs = (report["target"] or {}).get("name"), set(report["inputs"])
     late, out = late_columns(report), []
+    bulk = {q["column"] for q in report.get("questions") or [] if q.get("bulk")}  # 한 열씩 보지 않고 넘긴 뜻
     for c in report["columns"]:
         name = c["name"]
         k = known.get(name) or {"meaning": "", "unit": "", "codes": {}, "state": "unknown", "basis": "", "why": ""}
@@ -142,7 +143,7 @@ def describe_every_column(report: dict[str, Any]) -> list[dict[str, Any]]:
             {"name": name, "meaning": k["meaning"], "unit": k["unit"], "codes": k["codes"], "state": k["state"],
              "basis": k["basis"], "why": k.get("why", ""), "kind": c["kind"], "role": c["role"],
              "missing": c["missing"], "n_unique": c["n_unique"], "pii": c.get("pii", ""), "use": use,
-             "late": name in late}
+             "late": name in late, "bulk": name in bulk}
         )  # fmt: skip
     return out
 
@@ -273,6 +274,8 @@ _CARRIED_PLAN = (
     "exclude",
     "id_columns",
     "as_number",
+    "drop_test_rows",
+    "drop_shifted_rows",
     "missing_codes",
     "valid_range",
     "unit_scale",
@@ -284,6 +287,7 @@ _CARRIED_PLAN = (
     "source_column",
     "rename",
     "split_column",
+    "censoring",
 )
 
 

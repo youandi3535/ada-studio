@@ -126,6 +126,12 @@ async def _choose_topic(redis, topic=None):
     return gate
 
 
+def _nothing_is_late(gate):
+    """나중에 아는 열이 없다는 것까지 사람이 확인한다 — 묻고 있을 때만."""
+    asked = [q for q in gate["diagnosis"]["questions"] if q["id"] == "future_cols" and q["answer"] is None]
+    return {"future_cols": ["__none__"]} if asked else {}
+
+
 async def test_upload_stops_at_stage_one_then_answer_reaches_stage_two(redis):
     from orchestrator.runner import _resume
 
@@ -138,7 +144,8 @@ async def test_upload_stops_at_stage_one_then_answer_reaches_stage_two(redis):
     gate = json.loads(redis.get(f"ada:gate_data:{JOB}"))
     assert gate["gate"] == "G1"
 
-    answers = {"leak:closed": "later"}
+    answers = {"leak:closed": "later", **_nothing_is_late(gate)}
+    assert "future_cols" in answers
     await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"answers": answers}})
     gate = await _choose_topic(redis)
     progress = json.loads(redis.get(f"ada:progress:{JOB}"))
@@ -170,16 +177,30 @@ async def test_stage_two_never_opens_without_the_agent(redis, monkeypatch):
         await _start(redis, _upload(_frame(), "e2e4"), target="churn")
         gate = await press({"leak:closed": "later"})
         assert gate["gate"] == "G1" and gate["diagnosis"]["verdict"]["level"] == "hold"
-    assert (await press({}))["gate"] == "G2"
+    gate = await press({})
+    if gate["gate"] == "G1":  # 연결된 AI 가 조사한 뒤 처음 묻는다
+        gate = await press(_nothing_is_late(gate))
+    assert gate["gate"] == "G2"
 
 
-async def test_table_the_ai_can_settle_reaches_stage_two_by_itself(redis):
-    """사람이 아무것도 누르지 않아도 2단계 화면까지 가고, AI 가 정한 것이 함께 전달된다."""
-    gate, progress = await _start(redis, _upload(_frame().drop(columns="closed"), "e2e5"))
+async def test_table_the_ai_can_settle_waits_only_for_late_columns(redis):
+    """나중에 아는 열이 없다는 것만 사람이 확인하면 2단계 화면까지 가고, AI 가 정한 것이 함께 전달된다."""
+    from orchestrator.runner import _resume
+
+    gate, _ = await _start(redis, _upload(_frame().drop(columns="closed"), "e2e5"))
+    need = [q["id"] for q in gate["diagnosis"]["questions"] if q["blocking"] and q["answer"] is None]
+    assert gate["gate"] == "G1" and need == ["future_cols"] and not gate["diagnosis"].get("before_ai")
+    await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"answers": {}}})  # 답 없이 누르면 그대로다
+    gate = json.loads(redis.get(f"ada:gate_data:{JOB}"))
+    assert gate["gate"] == "G1" and not gate["diagnosis"].get("waiting_topic")
+    await _resume(job_id=JOB, gate_response={"gate": "G1", "choice": {"answers": _nothing_is_late(gate)}})
+    gate = await _choose_topic(redis)
+    progress = json.loads(redis.get(f"ada:progress:{JOB}"))
     assert gate["gate"] == "G2" and progress["status"] == "awaiting_user"
     d = gate["diagnosis"]
-    assert d["passed"] and d["target"]["name"] == "churn" and d["answers"] == {}
-    assert {q["id"] for q in d["questions"] if q["by"] == "ai"} >= {"target", "future_cols"}
+    assert d["passed"] and d["target"]["name"] == "churn" and d["answers"]["future_cols"] == ["__none__"]
+    who = {q["id"]: q["by"] for q in d["questions"]}
+    assert who["target"] == "ai" and who["future_cols"] == "person"
 
 
 async def test_rejected_table_waits_at_stage_one(redis):
@@ -201,6 +222,7 @@ async def test_stage_two_card_with_another_target_goes_back_to_stage_one_then_on
         await _resume(job_id=JOB, gate_response={"gate": gate, "choice": choice})
         return await _choose_topic(redis), json.loads(redis.get(f"ada:full_state:{JOB}"))
 
+    gate, full = await answer("G1", {"answers": _nothing_is_late(gate)})
     assert gate["gate"] == "G2", gate["diagnosis"]["verdict"]
     full = json.loads(redis.get(f"ada:full_state:{JOB}"))
     cards = [
@@ -217,7 +239,10 @@ async def test_stage_two_card_with_another_target_goes_back_to_stage_one_then_on
     assert gate["gate"] == "G1" and gate["diagnosis"]["target"]["name"] == "region"
     need = [q["id"] for q in gate["diagnosis"]["questions"] if q["blocking"] and q["answer"] is None]
     assert "leak:branch" in need
-    gate, full = await answer("G1", {"answers": dict.fromkeys(need, "later")})
+    said = {**dict.fromkeys([q for q in need if q != "future_cols"], "later"), **_nothing_is_late(gate)}
+    gate, full = await answer("G1", {"answers": said})
+    if gate["gate"] == "G1":  # 정답이 새는 열을 뺀 뒤 남은 열을 두고 묻는다
+        gate, full = await answer("G1", {"answers": _nothing_is_late(gate)})
     assert gate["gate"] == "G2" and full["target_column"] == "region"
     put_cards(full)
     gate, full = await answer("G2", {"adopted_rank": 2})  # 자료에 없는 열 — 받아들이지 않는다

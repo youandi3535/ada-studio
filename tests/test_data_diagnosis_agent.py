@@ -94,8 +94,22 @@ def _say_meanings(text, known):
     }
 
 
+def _agrees_nothing_is_late(d):
+    guess = ((d.get("decided") or {}).get("future_cols") or {}).get("guess")
+    waiting = any(q["id"] == "future_cols" and q["answer"] is None for q in d.get("questions") or [])
+    return {"future_cols": guess} if guess and waiting else {}
+
+
+def _said(d):
+    """나중에 아는 열이 없다고 확인해 준 것 말고 사람이 한 답."""
+    return {k: v for k, v in d["answers"].items() if k not in ("future_cols", "future_shown")}
+
+
 class _ConfirmsMeanings(DataDiagnosisAgent):
-    """열의 뜻을 묻는 곳에서 짐작이 있으면 '맞습니다', 없으면 비워 두는 사람까지 흉내 낸다."""
+    """열의 뜻을 묻는 곳에서 짐작이 있으면 '맞습니다', 없으면 비워 두는 사람까지 흉내 낸다.
+
+    나중에 아는 열이 없다는 AI 의 짐작에도 '없습니다'라고 확인해 준다.
+    """
 
     async def __call__(self, state):
         out = await super().__call__(state)
@@ -105,6 +119,7 @@ class _ConfirmsMeanings(DataDiagnosisAgent):
             for q in asked
             if q["blocking"] and q["answer"] is None
         }
+        said |= _agrees_nothing_is_late(saved_diagnosis(out) or {})
         if not said or out.current_gate != "G1":
             return out
         return await super().__call__(_reply(out, said))
@@ -721,7 +736,7 @@ async def test_what_the_person_wrote_is_not_overruled_by_the_ai(monkeypatch, put
     out = await agent(_reply(out, {"purpose": "predict"}))
     d = saved_diagnosis(out)
     assert len(prompts) == 2 and "이미 'churn' (으)로 정해졌습니다" in prompts[0] and not d.get("before_ai")
-    assert _open(out) == ["leak:close_code"] and d["answers"] == {"purpose": "predict"}
+    assert _open(out) == ["leak:close_code"] and _said(d) == {"purpose": "predict"}
 
 
 async def test_target_chosen_at_upload_is_not_asked_again(monkeypatch, put):
@@ -900,13 +915,14 @@ def _question(out, qid):
 
 
 async def test_table_the_ai_can_settle_goes_on_without_stopping(monkeypatch, put):
-    """사람에게 한 번도 묻지 않고 다음 단계까지 간다. AI 가 정한 것은 사람의 답으로 적지 않는다."""
+    """나중에 아는 열이 없는지만 확인받고 다음 단계까지 간다. AI 가 정한 것은 사람의 답으로 적지 않는다."""
     agent, _ = _agent(monkeypatch, [LOOK, FINISH], picks={"close_code": "나중에"})
     out = await agent(_state(put(_frame().to_csv(index=False).encode())))
     d = saved_diagnosis(out)
     assert out.error is None and out.current_gate is None and out.next_agent == "gate_direction", d["verdict"]
     assert out.target_column == "churn" and "close_code" not in load_dataframe_from_state(out).columns
-    assert d["answers"] == {} and d["decided"]["leak:close_code"]["value"] == "later"
+    assert _said(d) == {} and d["decided"]["leak:close_code"]["value"] == "later"
+    assert d["answers"]["future_cols"] == ["__none__"] and _question(out, "future_cols")["by"] == "person"
     q = _question(out, "leak:close_code")
     assert q["by"] == "ai" and "나중에" in q["ai_why"]
 
@@ -954,7 +970,7 @@ async def test_person_can_change_what_the_ai_settled(monkeypatch, put):
     out = await agent(_reply(out, {"leak:close_code": "known"}))
     d = saved_diagnosis(out)
     assert "close_code" not in d["plan"]["exclude"] and _question(out, "leak:close_code")["by"] == "person"
-    assert d["answers"] == {"leak:close_code": "known"} and len(prompts) == 2 and len(agent.decisions) == asked
+    assert _said(d) == {"leak:close_code": "known"} and len(prompts) == 2 and len(agent.decisions) == asked
 
 
 async def test_target_the_ai_is_unsure_of_is_settled_by_looking(monkeypatch, put):
@@ -1336,8 +1352,8 @@ def test_every_question_has_a_way_for_the_ai_to_judge():
         "unit", "wide_series",
     }  # fmt: skip
     own_way = {"sheet", "target", "future_cols", "meaning", "nameless"}  # 따로 묻는 길이 있는 것
-    person_only = {"row_date"}  # 표를 만든 사람만 안다(for_person)
-    not_must = {"understanding", "collection", "blank_words", "target_spelling"}  # 기본값으로 두는 것
+    person_only = {"row_date", "summary_table", "test_rows", "shifted_rows"}  # 표를 만든 사람만 안다(for_person)
+    not_must = {"understanding", "collection", "blank_words", "target_spelling", "censoring"}  # 기본값으로 두는 것
     found = set()
     for f in Path("pipelines/tabular_ml/diagnosis").glob("*.py"):
         text = f.read_text(encoding="utf-8")

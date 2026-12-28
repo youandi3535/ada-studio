@@ -20,7 +20,7 @@ function liveBack(){ live.past=null; updateLive(); }
 function commas(n){ return Number(n||0).toLocaleString(); }
 function wide(share){ return (Math.max(0,Math.min(1,share||0))*78).toFixed(1)+'%'; }
 const SURE_BY={person:'✓ 알려 주신 뜻',notes:'✓ 알려 주신 뜻',name:'✓ 이름으로 파악'};   // 무엇을 보고 확인했는지까지 적는다
-function chipHtml(state, basis){ const k=STATE_CHIP[state]||STATE_CHIP.unknown; return '<span class="chip '+k[0]+'">'+(state==='sure'&&SURE_BY[basis]||k[1])+'</span>'; }
+function chipHtml(state, basis, bulk){ if(bulk&&state==='sure') return '<span class="chip c2">△ 한꺼번에 넘긴 뜻</span>'; const k=STATE_CHIP[state]||STATE_CHIP.unknown; return '<span class="chip '+k[0]+'">'+(state==='sure'&&SURE_BY[basis]||k[1])+'</span>'; }
 function tilesHtml(tiles){ return (tiles||[]).length?'<div class="tiles">'+tiles.map(function(t){ return '<div class="tile"><b>'+esc(t.value)+'</b><span>'+esc(t.label)+'</span></div>'; }).join('')+'</div>':''; }
 function barsHtml(bars){
   return (bars||[]).map(function(b){ return '<div class="row'+(b.hot?' hot':'')+'" title="'+attrEsc(b.name+': '+b.text)+'"><span>'+esc(b.name)+'</span><div class="tr"><i style="width:'+wide(b.share)+'"></i>'+esc(b.text)+'</div></div>'; }).join('');
@@ -173,14 +173,15 @@ function diagnosisScreen(d){
 // 고정 단계 — 어떤 표든 같은 순서로 본다. 막힌 곳이 어느 단계인지 바로 보이게 한다
 const STEP_MARK={done:['✓','c1','끝'],waiting:['…','c2','답을 기다림'],held:['…','c2','멈춤 — 답이 필요함'],skipped:['!','c2','AI 가 보지 못함'],not_reached:['–','c2','앞에서 멈춰 보지 않음'],time_cut:['!','c2','시간 때문에 줄여 봄'],single_vote:['!','c2','AI 가 한 번만 봄'],assumed:['~','c2','가정으로 진행'],rejected:['✕','c4','여기서 막힘']}, STEP_BY={person:'사람',ai:'AI',default:'기본값'};
 function stepsHtml(log){
-  const first=log.find(function(x){ return x.status!=='done'; });
+  // 멈춘 것은 막힘·답 기다림·보류뿐이다. 가정이나 한 번만 본 단계는 끝까지 갔고, 살펴볼 곳일 뿐이다
+  const first=log.find(function(x){ return ['rejected','waiting','held'].indexOf(x.status)>=0; }), look=log.filter(function(x){ return x.status!=='done'; }), blind=log.filter(function(x){ return x.status==='skipped'||x.status==='not_reached'; });
   const row=function(x){ const m=STEP_MARK[x.status]||STEP_MARK.done, by=(x.decided_by||[]).map(function(b){ return STEP_BY[b]||b; });
     return '<tr'+(x===first?' style="font-weight:700"':'')+'><td>'+esc(x.step_id)+'</td><td>'+esc(x.name)+(x.note?'<div class="sub">'+esc(x.note)+'</div>':'')+'</td><td><span class="chip '+m[1]+'">'+m[0]+' '+m[2]+'</span></td><td>'+(by.length?esc(by.join('·'))+'가 정함':'')+(x.ai_calls?'<div class="sub">AI '+x.ai_calls+'번 · 약 '+Math.round(x.elapsed_sec)+'초</div>':'')+'</td></tr>'; };
-  const head=first?'단계별 진단 — '+esc(first.step_id)+' '+esc(first.name)+'에서 멈춤':'단계별 진단 — '+log.length+'단계 모두 끝';
+  const head=first?'단계별 진단 — '+esc(first.step_id)+' '+esc(first.name)+'에서 멈춤':blind.length?'단계별 진단 — 보지 못한 단계 '+blind.length+'개':'단계별 진단 — '+log.length+'단계 모두 끝'+(look.length?' · 살펴볼 단계 '+look.length+'개':'');
   return diagFold('stepl', head, '<div class="scroll"><table><tr><th>단계</th><th>무엇을 보나</th><th>상태</th><th>누가</th></tr>'+log.map(row).join('')+'</table></div>');
 }
 // 점검 장부 — 모든 열 × 모든 점검 항목의 판정. 문제·확인 못 한 칸을 앞에, AI 만 본 칸은 한 묶음으로
-const LEDGER_BY={calc:'계산',calc_candidate:'계산(의심)',ai:'AI',ai_scan:'AI 훑어봄',person:'사람',assumed:'가정',not_checked:'확인 못 함',time_cut:'시간 때문에 못 봄'};
+const LEDGER_BY={calc:'계산',calc_candidate:'계산(의심)',ai:'AI',ai_scan:'AI 훑어봄',person:'사람',person_bulk:'사람(한꺼번에)',assumed:'가정',not_checked:'확인 못 함',time_cut:'시간 때문에 못 봄'};
 function ledgerHtml(lg){
   const cells=lg.cells||[], lab=(lg.summary||{}).labels||{}, OPEN=['ai','ai_scan','not_checked','time_cut','assumed'];
   const bad=cells.filter(function(c){ return c.v==='issue'; }), unk=cells.filter(function(c){ return c.v==='unknown'&&OPEN.indexOf(c.by)<0; });
@@ -198,7 +199,7 @@ function columnsHtml(cols){
   const codes=function(c){ const k=Object.keys(c.codes||{}).slice(0,8); return k.length?'<div class="sub">'+k.map(function(x){ return esc(x)+' = '+esc(c.codes[x]); }).join(', ')+'</div>':''; };
   return '<h3 style="margin-top:24px">모든 열의 뜻 '+commas(cols.length)+'개</h3><div class="scroll"><table><tr><th>열</th><th>뜻</th><th>확실한 정도</th><th>종류</th><th>빈칸</th><th>쓰임</th></tr>'
     +(all?cols:cols.slice(0,SHOW_COLUMNS)).map(function(c){
-      return '<tr><td><b>'+esc(c.name)+'</b></td><td>'+(esc(c.meaning)||'<span class="empty">알 수 없음</span>')+(c.unit?' ('+esc(c.unit)+')':'')+codes(c)+(c.state!=='sure'&&c.why?'<div class="sub">'+esc(c.why)+'</div>':'')+'</td><td>'+chipHtml(c.state,c.basis)+'</td><td>'+esc(KIND_KO[c.kind]||c.kind)+'</td><td>'+Math.round(100*(c.missing||0))+'%</td><td>'
+      return '<tr><td><b>'+esc(c.name)+'</b></td><td>'+(esc(c.meaning)||'<span class="empty">알 수 없음</span>')+(c.unit?' ('+esc(c.unit)+')':'')+codes(c)+(c.state!=='sure'&&c.why?'<div class="sub">'+esc(c.why)+'</div>':'')+'</td><td>'+chipHtml(c.state,c.basis,c.bulk)+'</td><td>'+esc(KIND_KO[c.kind]||c.kind)+'</td><td>'+Math.round(100*(c.missing||0))+'%</td><td>'
         +(c.pii?'<span class="chip c4">개인정보</span>':c.late?'<span class="chip c4">결과 뒤에 적힘</span>':esc(USE[c.use]||''))+'</td></tr>'; }).join('')+'</table></div>'
     +(all?'':'<button class="plain" onclick="diagToggle(&quot;columns&quot;)">나머지 '+commas(cols.length-SHOW_COLUMNS)+'개 열도 보기</button>');
 }
