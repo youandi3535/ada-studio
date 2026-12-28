@@ -181,8 +181,12 @@ async def test_picking_a_topic_does_not_judge_the_same_thing_twice(monkeypatch, 
     assert judged and _no_wall(saved_diagnosis(slow)) == _no_wall(saved_diagnosis(out))
     assert slow.data_profile == out.data_profile and records_before(slow, 2) == records_before(out, 2)
     opened.clear()
+    # 다른 열의 주제를 고르면 그 열을 두고 나중에 아는 열을 다시 확인받는다 — 한 차례에 표를 한 번씩만 읽는다
+    rounds = []
+    one = stage.DataDiagnosisAgent.__call__
+    monkeypatch.setattr(stage.DataDiagnosisAgent, "__call__", lambda self, s: rounds.append(1) or one(self, s))
     await agent(_reply(waiting, {}, topic={"pick": 2}))
-    assert len(opened) == 1
+    assert len(opened) == len(rounds) <= 2
 
 
 async def test_title_and_column_never_part(monkeypatch, put):  # noqa: F811

@@ -1225,9 +1225,11 @@ function askPickAll(oi){ askPages[askAt].ids.forEach(function(id){ const q=askQu
 // 적는 칸 — 적는 동안 화면을 다시 그리지 않게 값만 담아 둔다(한글 조합이 끊기지 않게)
 function askAgreeAll(){   // 짐작이 적힌 열을 한 번에 '맞습니다'로 — 이미 다른 뜻을 적은 열은 그대로 둔다
   askPages[askAt].ids.forEach(function(id,k){ const q=askQuestion(id), src=askSource(), now=q&&diagPicked(q,src.d);
-    if(q && q.kind==='text' && (q.options||[]).length && (now==null||now==='unknown')) askSuggest(k,0); });
+    if(q && !q.alone && q.kind==='text' && (q.options||[]).length && (now==null||now==='unknown')){ askSuggest(k,0); askBulk(q.id,true); } });
 }
-function askType(k, text){ const q=askQuestion(askPages[askAt].ids[k]); if(q){ diagAnswers[q.id]=text.trim()||'unknown'; askMark(k,q); } }
+// 한 열씩 보지 않고 넘긴 뜻은 따로 적어 보낸다 — 나중에 '사람이 하나씩 확인한 뜻'과 섞이지 않게
+function askBulk(id, on){ const now=(diagAnswers.bulk_agreed||[]).filter(function(x){ return x!==id; }); if(on) now.push(id); if(now.length) diagAnswers.bulk_agreed=now; else delete diagAnswers.bulk_agreed; saveState(); }
+function askType(k, text){ const q=askQuestion(askPages[askAt].ids[k]); if(q){ diagAnswers[q.id]=text.trim()||'unknown'; if(diagAnswers.bulk_agreed) askBulk(q.id,false); askMark(k,q); } }
 function askMark(k, q){   // 칸의 글과 같은 보기에 눌린 표시를 한다 — 적는 동안 화면을 다시 그리지 않으므로 직접 바꾼다
   (q.options||[]).forEach(function(o,j){ const b=document.querySelector('[data-k="g'+k+'-'+j+'"]'), on=diagAnswers[q.id]===o.value; if(b){ b.classList.toggle('on',on); b.setAttribute('aria-pressed',on); } });
 }
@@ -1277,7 +1279,7 @@ function askOptions(q, k, d){
       +q.options.map(function(o,j){ return '<option value="'+j+'"'+(inList&&isOn(o.value)?' selected':'')+'>'+label(o)+'</option>'; }).join('')+'</select>';
   }
   if(q.kind==='multi' && q.options.length>15 && !askMore[q.id]){   // 앞의 것과 이미 고른 것만 먼저 보인다
-    const shown=q.options.map(function(o,j){ return j<=12||isOn(o.value)?button(o,j):''; }), hidden=shown.filter(function(x){ return !x; }).length;
+    const shown=q.options.map(function(o,j){ return j<=Math.max(12,q.suspects||0)||isOn(o.value)?button(o,j):''; }), hidden=shown.filter(function(x){ return !x; }).length;
     if(hidden) return shown.join('')+'<button class="dgopt more" data-k="more'+k+'" onclick="askShowMore(&quot;'+attrEsc(q.id)+'&quot;)">나머지 '+hidden+'개 보기</button>';
   }
   return q.options.map(button).join('');
@@ -1300,10 +1302,10 @@ function askHtml(src){
       +(many?many[1]
         :askNewTarget(d)?'예측할 열을 바꾸면 AI 가 새 열에 맞춰 다시 조사합니다.':'지금은 아래처럼 보고 있습니다. 다른 것만 바꿔 주세요.')+'</div>'
       +(ASK_ALL.indexOf(page.kind)>=0?'<div class="askalls">'+[0,1].map(function(j){ return '<button class="dgopt" data-k="all'+j+'" onclick="askPickAll('+j+')">모두: '+esc(qs[0].options[j].label)+'</button>'; }).join('')+'</div>':'')
-      +(page.kind==='meaning'&&qs.filter(function(q){ return (q.options||[]).length; }).length>1?'<div class="askalls"><button class="dgopt" data-k="agree" onclick="askAgreeAll()">짐작한 뜻이 모두 맞습니다</button></div>':'');
+      +(page.kind==='meaning'&&qs.filter(function(q){ return !q.alone&&(q.options||[]).length; }).length>1?'<div class="askalls"><button class="dgopt" data-k="agree" onclick="askAgreeAll()">'+(qs.some(function(q){ return q.alone; })?'‘따로 확인’ 열을 뺀 나머지는 짐작한 뜻이 모두 맞습니다':'짐작한 뜻이 모두 맞습니다')+'</button></div>':'');
     body+=qs.map(function(q){
       const opts=askOptions(q,page.ids.indexOf(q.id),d), need=q.blocking&&q.kind!=='text'&&!diagHas(diagPicked(q,d));
-      return '<div class="askrow'+(need?' need':'')+'"><div class="t">'+esc(many?q.column:q.title)+'</div><div class="w">'+esc(many?q.reason:q.why)+(q.kind==='multi'?' (여러 개 고를 수 있습니다)':'')+'</div>'+askAi(q)+'<div class="dgopts">'+opts+'</div></div>';
+      return '<div class="askrow'+(need?' need':'')+'"><div class="t">'+esc(many?q.column:q.title)+(q.alone?' <span class="chip c2">따로 확인</span>':'')+'</div><div class="w">'+esc(many?q.reason:q.why)+(q.kind==='multi'?' (여러 개 고를 수 있습니다)':'')+'</div>'+askAi(q)+'<div class="dgopts">'+opts+'</div></div>';
     }).join('');
   }
   return '<div class="askcard" role="dialog" aria-modal="true" aria-labelledby="askTitle" tabindex="-1">'

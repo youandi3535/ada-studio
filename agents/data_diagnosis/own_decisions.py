@@ -57,6 +57,7 @@ CLOSE = (
 KEPT = "AI 는 '{}' 을(를) 그대로 예측하자고 했지만 계산으로는 걸리는 점이 있습니다: {} 무엇을 예측할지 골라 주세요."
 GUESSED_LATE = "뜻을 '{}'(으)로 짐작했을 뿐이라, 나중에 적는 값인지는 사람이 확인합니다."
 _SAME_ANSWER = 0.9  # 고른 열을 혼자서 이만큼 맞히는 열은 같은 결과를 달리 적은 것이다(임금과 로그 임금)
+NONE_LATE = "AI 는 나중에 아는 열이 없다고 짐작합니다. 언제 적는 값인지는 표를 만든 사람이 알아, 확인을 부탁드립니다."
 RELEASED = (
     "계산으로는 정답이 새는 열로 보이는데 AI 는 예측하기 전에 아는 값이라고 보았습니다({}). "
     "의심을 거두는 것은 사람이 확인합니다 — 예측하기 전에 아는 값인가요?"
@@ -268,7 +269,7 @@ async def decide(
         elif q["kind"] == "multi":
             clock.step = q.get("step_id") or "S11"
             try:
-                out.update(await _choose_late(ask, report, q, masker, asked, clock))
+                out.update(_hand_over(await _choose_late(ask, report, q, masker, asked, clock)))
             except OutOfTimeError:  # 넘겨짚지 않는다 — 어느 열이 나중 값인지 사람이 고른다
                 out[q["id"]] = {**_filled(None, OUT_OF_TIME, "time"), "seen": _suspects(q, report)}
         else:
@@ -822,6 +823,17 @@ def _suspects(q: dict[str, Any], report: dict[str, Any]) -> list[str]:
     scores, doubts = found.get("scores") or {}, found.get("doubts") or {}
     columns = [o["value"] for o in q["options"] if o["value"] != NOTHING]
     return [c for c in columns if c in doubts or scores.get(c, 0.0) >= NOTABLE]
+
+
+def _hand_over(said: Decisions) -> Decisions:
+    """'나중에 아는 열이 없다'는 AI 의 답은 짐작으로만 보이고, 닫는 것은 사람이 한다.
+
+    언제 적히는 값인지는 표에 적혀 있지 않다. AI 혼자 '없다'로 닫으면 결과 뒤의 값이 조용히 입력에 남는다.
+    """
+    d = said.get("future_cols") or {}
+    if d.get("value") != [NOTHING]:
+        return said
+    return {**said, "future_cols": {**d, "value": None, "guess": [NOTHING], "why": f"{NONE_LATE} {d['why']}"}}
 
 
 async def _choose_late(

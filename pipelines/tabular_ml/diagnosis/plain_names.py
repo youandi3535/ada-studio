@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from pipelines.tabular_ml.diagnosis.english_word_meanings import left_out
+
 _WORDS = frozenset(
     """
     a able absence academic accept access accident account accuracy acid action active activity actual address
@@ -231,7 +233,15 @@ _VAGUE = frozenset(
     "charge term interest discharge stock plant temp lot second fine yield bond pool tip default position return "
     "exposure issue order response cell capital conversion operation application case party premium culture spring "
     "head drive change record match block channel load pitch stroke seal spot draft slot frame gear tone slide lane "
-    "scan strike spread shaft app ton lat lon long mean mass net gas van fan ash log sku run lot gate".split()
+    "scan strike spread shaft app ton lat lon long mean mass net gas van fan ash log sku run lot gate "
+    "start end begin finish entry exit enter leave open close opening use used event trial test treatment condition "
+    "reaction reading sample base baseline body bottom degree cover season round race set goal support service care "
+    "contact bill card channel course cycle delay difference direction effect failure feed field flow form history key "
+    "light loss lost margin match model note notes operator origin output page part party pass performance place power "
+    "practice process property recovery reason release role root scale sentence share shape shot story subject success "
+    "surface system term track training transaction transport trip union unit vote walk watch work working zone "
+    "activity advance attempt appointment attack before decision delta demand episode error extent method limit "
+    "call check checks duration".split()
 )
 # 다른 낱말과 이어져도 두 가지로 읽히는 말
 # (discharge_date = 퇴원일 · 방류일, plant_code = 공장 · 식물, cat_no = 분류 · 고양이)
@@ -274,8 +284,9 @@ def _known(word: str) -> bool:
 def name_tells(name: str, meaning: str) -> bool:
     """이름이 그 뜻을 분명히 말해 주는지.
 
-    영어는 모든 조각이 흔한 낱말일 때. 한글은 이름이 뜻에 거의 그대로 있거나, 흔한 낱말만으로 이어진 이름이면서 그
-    낱말이 모두 뜻에 나올 때 — 빠진 말이 있으면(풍속 = '보험료') 이름과 짐작이 서로 다른 말을 하는 것일 수 있다.
+    영어는 모든 조각이 흔한 낱말이고, 그 낱말을 옮긴 말이 뜻에 나올 때(peak_name = '참가자 성명' 은 아니다).
+    한글은 이름이 뜻에 거의 그대로 있거나, 흔한 낱말만으로 이어진 이름이면서 그 낱말이 모두 뜻에 나올 때 — 빠진 말이
+    있으면(풍속 = '보험료') 이름과 짐작이 서로 다른 말을 하는 것일 수 있다.
     """
     bare = re.sub(r"\([^)]*\)", " ", name)  # '역거리(m)' 의 단위
     words = [w for w in re.split(r"[\W_]+", bare) if w]
@@ -297,6 +308,10 @@ def name_tells(name: str, meaning: str) -> bool:
     if len(hangul) == 1 and not english and hangul[0] in _SAME_SOUND | _VAGUE_HANGUL:
         return False
     said = re.sub(r"\s+", "", meaning)
+    missing, found = left_out(english, said)
+    # 짧은 이름은 낱말이 모두, 긴 이름은 반 넘게 뜻에 나와야 한다(옮기며 한두 낱말을 줄이는 일은 흔하다)
+    if missing and (len(missing) + found <= 2 or found <= len(missing)):
+        return False
     return all(_said_in(p, said) or _spelled_out(p, said) for p in hangul)
 
 

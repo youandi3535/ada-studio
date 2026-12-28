@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from ada.core.state import PipelineState
+from pipelines.tabular_ml.diagnosis.check_ledger import FOLDED_OVER, UNFOLDED
 from pipelines.tabular_ml.diagnosis.column_names import clean_meaning
-from pipelines.tabular_ml.diagnosis.diagnosis_report import CARRIED, NOTHING
+from pipelines.tabular_ml.diagnosis.diagnosis_report import BULK, CARRIED, NOTHING, SHOWN
 from pipelines.tabular_ml.diagnosis.meaning_questions import agrees
+from pipelines.tabular_ml.diagnosis.table_questions import means_personal
 
 
 def new_meanings(previous: dict[str, Any], answers: dict[str, Any]) -> list[str]:
@@ -39,16 +41,27 @@ def merge_answers(state: PipelineState, previous: dict[str, Any]) -> tuple[dict[
     choice = ((state.gate_responses or {}).get("G1") or {}).get("user_choice")
     given = choice.get("answers") if isinstance(choice, dict) else None
     # 답은 글자이거나 글자 목록이다. 모양이 다른 값은 버린다
+    lists = ("future_cols", BULK)
     given = {
         str(k): v
         for k, v in (given.items() if isinstance(given, dict) else ())
-        if isinstance(v, str) or (isinstance(v, list) and k == "future_cols" and all(isinstance(x, str) for x in v))
+        if isinstance(v, str) or (isinstance(v, list) and k in lists and all(isinstance(x, str) for x in v))
     }
     earlier = previous.get("answers") or {}
     # 열의 뜻을 새로 적으면, 앞의 뜻으로 물은 것은 다시 묻는다
     changed_meaning = new_meanings(previous, given)
     stale = {k for k in earlier for c in changed_meaning if about_column(k, c, ("range", "pii", "code"))}
+    # 개인정보가 아니라고 한 답은, 새로 적은 뜻이 사람 이름·주소를 말할 때만 거두고 다시 묻는다(to_ask_again)
+    stale -= {k for k in stale if earlier[k] == "keep" and k.startswith("pii:") and not _now_personal(k, given)}
     answers = {**{k: v for k, v in earlier.items() if k not in stale}, **given}
+    # 한꺼번에 넘긴 답은, 그 뒤에 그 열을 따로 답하면 한 열씩 본 답이 된다
+    bulk = [*(k for k in earlier.get(BULK) or [] if k not in given), *(given.get(BULK) or [])]
+    answers = {k: v for k, v in answers.items() if k != BULK} | ({BULK: bulk} if bulk else {})
+    asked = next((q for q in previous.get("questions") or [] if q["id"] == "future_cols"), None)
+    if asked and "future_cols" in given:
+        listed = [o["value"] for o in asked["options"] if o["value"] != NOTHING]
+        folded = len(asked["options"]) > FOLDED_OVER
+        answers[SHOWN] = listed[: max(UNFOLDED, asked.get("suspects") or 0)] if folded else listed
     settled = (previous.get("plan") or {}).get("target")
     names = {c["name"] for c in previous.get("columns") or []}
     if previous.get("passed") and state.target_column != settled and state.target_column in names:
@@ -61,14 +74,25 @@ def merge_answers(state: PipelineState, previous: dict[str, Any]) -> tuple[dict[
     return answers, target, changed
 
 
+def _now_personal(qid: str, answers: dict[str, Any]) -> bool:
+    """개인정보가 아니라고 한 열(pii:열)에 새로 적은 뜻이 개인의 이름·주소를 말하는지."""
+    meaning = clean_meaning(answers.get(f"meaning:{qid.removeprefix('pii:')}") or "")
+    return bool(meaning) and means_personal(meaning)
+
+
 def to_ask_again(previous: dict[str, Any], answers: dict[str, Any]) -> dict[str, Any]:
-    """값을 바꾸라고 답했는데 그 뒤에 뜻을 고쳐 적어 내려놓은 답 {번호: 앞서 한 답} — 다시 답할 때까지 들고 간다.
+    """값을 바꾸라거나 개인정보가 아니라고 답한 뒤 뜻을 고쳐 적어 내려놓은 답 {번호: 앞서 한 답}.
+
+    다시 답할 때까지 들고 간다.
 
     고친 뜻으로는 의심이 풀려 질문이 사라질 수 있다. 사람의 답을 말없이 버리지도, 몰래 그대로 쓰지도 않고 다시 묻는다.
     """
     changed = new_meanings(previous, answers)
-    let_go = {k: v for k, v in (previous.get("answers") or {}).items()
-              if v == "missing" and any(about_column(k, c, ("range", "code")) for c in changed)}  # fmt: skip
+    let_go = {
+        k: v for k, v in (previous.get("answers") or {}).items() for c in changed
+        if v == "missing" and about_column(k, c, ("range", "code"))
+        or v == "keep" and about_column(k, c, ("pii",)) and _now_personal(k, answers)
+    }  # fmt: skip
     waiting = {**(previous.get("ask_again") or {}), **let_go}
     return {k: v for k, v in waiting.items() if answers.get(k) is None}
 
@@ -122,7 +146,9 @@ def forget_guess(report: dict[str, Any]) -> None:
     report["questions"] = [q for q in report["questions"] if not q["by_target"]]
     report["findings"] = [f for f in report["findings"] if f["step"] != 7]
     report["verdict"]["reasons"] = [x for x in report["verdict"]["reasons"] if x not in gone]
-    report["answers"] = {q["id"]: q["answer"] for q in report["questions"] if q["by"] == "person"}
+    # 뜻을 한꺼번에 넘겼다는 표시는 남긴다
+    marks = {k: v for k, v in (report.get("answers") or {}).items() if k == BULK}
+    report["answers"] = {q["id"]: q["answer"] for q in report["questions"] if q["by"] == "person"} | marks
 
 
 def show_carried(report: dict[str, Any]) -> bool:

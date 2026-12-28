@@ -26,6 +26,7 @@ class WorkingTable:
         self.work = df
         self.columns: list[ColumnFact] = []
         self._counted: dict[str, Counted] = {}
+        self.examined: set[str] = set()  # 값 점검을 실제로 거친 열 — 장부는 이 열에만 '문제없음'을 적는다
 
     def apply(self, step: RowStep) -> None:
         """표를 정리하는 일 하나를 한다. 무엇을 할지는 지금까지 정한 plan 에 적혀 있다."""

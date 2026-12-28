@@ -73,6 +73,9 @@ class TestPreprocessedDataIdLoad:
             def list_objects(self, prefix):
                 return [prefix + "data.csv"]
 
+            def size_of(self, key):
+                return 10
+
         monkeypatch.setattr("tools.file_store.get_store", FakeClient)
 
         class FakeState:
@@ -100,6 +103,9 @@ class TestPreprocessedDataIdLoad:
 
             def list_objects(self, prefix):
                 return [prefix + "raw.csv"]
+
+            def size_of(self, key):
+                return 10
 
         monkeypatch.setattr("tools.file_store.get_store", FakeClient)
 

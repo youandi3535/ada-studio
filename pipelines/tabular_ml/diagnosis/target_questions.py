@@ -11,9 +11,16 @@ from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import unknown_target
 from pipelines.tabular_ml.diagnosis.column_names import meaning_of, shown
 from pipelines.tabular_ml.diagnosis.column_periods import Period, period_of, periods_against
 from pipelines.tabular_ml.diagnosis.diagnosis_format import ColumnFact, Plan
-from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING, TARGET, UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.diagnosis_report import (
+    NOTHING,
+    SHOWN,
+    TARGET,
+    UNKNOWN,
+    DiagnosisReport,
+    names_of,
+)
 from pipelines.tabular_ml.diagnosis.leak_questions import ask_leaks
-from pipelines.tabular_ml.diagnosis.row_unit_questions import fixed_per
+from pipelines.tabular_ml.diagnosis.row_unit_questions import fixed_per, note_drift
 from pipelines.tabular_ml.diagnosis.target_checks import (
     MIN_PER_CLASS,
     NOTABLE,
@@ -202,12 +209,15 @@ def _ask_when_known(
     """예측하는 시점에 아직 모르는 열을 고르게 한다. 언제 적히는 값인지는 숫자만 보아서는 알 수 없다."""
     # 정답을 잘 맞히는 열일수록 놓쳤을 때 손해가 크다 — 사람이 먼저 보게 맨 위에 둔다
     power = {c: float(s) for c, s in (out.get("scores") or {}).items() if c in inputs and s >= NOTABLE}
-    listed = sorted(inputs, key=lambda c: (c not in hints, -power.get(c, 0.0)))
+    # AI 의 판단이 엇갈렸거나 훑어보다 표시한 열도 의심이다 — 접힌 목록 속에 묻히지 않게 앞에 둔다
+    looked = r.decided.get("future_cols") or {}
+    torn = {*(looked.get("seen") or []), *(c for c, v in (looked.get("scan") or {}).items() if v[0] != "before")}
+    listed = sorted(inputs, key=lambda c: (c not in hints, c not in torn, -power.get(c, 0.0)))
 
     def label(c: str) -> str:
         guess = "" if meaning_of(c) or not guesses.get(c) else f" — AI 짐작: {guesses[c][:40]}"
         score = f" (맞힌 정도 {power[c]:.0%})" if c in power else ""
-        return f"{shown(c)}{guess}{score}{' · 의심됨' if c in hints else ''}"
+        return f"{shown(c)}{guess}{score}{' · 의심됨' if c in hints else ' · AI 판단 엇갈림' if c in torn else ''}"
 
     why = "결과가 나온 뒤에야 적히는 열(해지 사유, 걸린 시간, 처리 결과 등)을 고르면 분석에서 뺍니다."
     if power:
@@ -223,6 +233,7 @@ def _ask_when_known(
         blocking=must, default=None if must else [], kind="multi", by_target=True,
         assumed="따로 고르지 않은 열은 모두 예측하는 시점에 알 수 있는 값으로 보았습니다.",
     )  # fmt: skip
+    r.questions[-1].update(suspects=sum(c in hints or c in torn for c in listed), shown=r.answers.get(SHOWN))
 
 
 def _note_amounts(r: DiagnosisReport, target: str, kind: str, out: dict[str, Any]) -> None:
@@ -290,3 +301,38 @@ def _note_signal(r: DiagnosisReport, target: str, out: dict[str, Any]) -> None:
         )
     if out.get("signal_p", 0) > 0.05:
         r.find(7, "no_signal", "strong", f"지금 열들로는 '{target}' 을(를) 찍는 것보다 낫게 맞히지 못했습니다.")
+
+
+def ask_censoring(
+    r: DiagnosisReport, work: pd.DataFrame, columns: list[ColumnFact], target: str | None, plan: Plan
+) -> None:
+    """최근 행의 결과가 자료를 뽑을 때 아직 정해지지 않았을 수 있으면 알리고, 사람에게 확인받는다(답이 없어도 진행).
+
+    1단계는 행을 빼지 않는다 — ``plan["censoring"]`` 에 날짜와 근거, 사람의 답을 적어 뒤 단계에 넘긴다.
+    """
+    look = plan.get("censoring") or {}
+    if look.get("state") == "unknown" and look.get("waits") and not look.get("ask"):
+        r.assumptions.append(look["why"])
+    if look.get("state") not in ("issue", "candidate") and not look.get("ask"):
+        return
+    answer = None
+    if (plan.get("intent") or {}).get("when") != "explain":  # 설명이 목적이면 알리기만 한다
+        answer = r.ask(
+            "censoring", f"{look['after']} 뒤의 행은 '{shown(target)}' 결과가 아직 정해지지 않았을 수 있나요?",
+            look["why"],
+            [("yes", "네 — 자료를 뽑을 때 아직 결과를 기다리던 행이 있습니다"),
+             ("no", "아니요 — 모두 결과가 정해진 뒤에 뽑았습니다"), (UNKNOWN, "모름")],
+            blocking=False, default=UNKNOWN, by_target=True, changes=("yes",),
+        )  # fmt: skip
+    look["answer"] = answer if answer in ("yes", "no") else None
+    if answer == "no":
+        return
+    r.find(8, "censoring", "info", look["why"], "그 행을 학습과 평가에서 뺄지 다음 단계에서 정합니다.", [target])
+    if answer != "yes":
+        r.assumptions.append(f"{look['after']} 뒤의 행은 결과가 정해졌는지 확인하지 못한 채 진행합니다.")
+    # 같은 일을 '앞뒤 기간의 모양이 다르다'고 또 말하지 않는다 — 그 행을 빼고도 달라졌을 때만 남긴다
+    told = [f for f in r.findings if f["code"] == "drift" and target in f["columns"]]
+    if told and look["state"] != "unknown" and work[look["date_column"]].dtype.kind == "M":
+        r.findings = [f for f in r.findings if f not in told]
+        early = work[~(work[look["date_column"]] > pd.Timestamp(look["after"]))]
+        note_drift(r, early, columns, target, plan)

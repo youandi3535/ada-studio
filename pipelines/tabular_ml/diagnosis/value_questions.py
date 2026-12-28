@@ -27,6 +27,7 @@ from pipelines.tabular_ml.diagnosis.date_checks import (
     may_be_number_dates,
 )
 from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.value_shape_checks import one_value_pile
 from pipelines.tabular_ml.diagnosis.working_table import WorkingTable
 
 BLANK = ("missing", "그 값만 빈 값으로 둡니다")
@@ -93,11 +94,13 @@ def ask_values(
         name = c["name"]
         if c["role"] == "date":
             _ask_dates(r, t, name, aim)
+            t.examined.add(name)
         if c["role"] != "input" or c["kind"] != "number":
             continue
         if name in amounts:  # 단위마다 크기가 다르다 — 한 잣대로 튀는 값이나 섞인 단위를 찾을 수 없다
             continue
         counted = t.count(name)
+        t.examined.add(name)
         rest[name] = counted.without(_ask_codes(r, t, name, counted, aim))
         _note_cap(r, name, rest[name], aim)
         unit = _still(r, f"scale:{name}", name, partial(checks.find_unit_mix, rest[name], name))
@@ -152,12 +155,19 @@ def _ask_codes(r: DiagnosisReport, t: WorkingTable, name: str, counted: checks.C
     # 이미 답한 값은 뜻을 안 뒤에 의심이 풀려도 계속 묻고 반영한다 — 질문이 사라지면 답까지 조용히 버려진다
     mine = f"code:{name}="
     said = [_number(k.removeprefix(mine)) for k in {**r.again, **r.answers} if k.startswith(mine)]
-    codes = [*codes, *(v for v in said if v is not None and v != 0 and v not in codes and v in counted.values)]
+    pile = find_pile(counted)
+    if pile and pile["value"] in codes:  # 이미 무응답 표시로 묻는다
+        pile = None
+    filled = [pile["value"]] if pile else []
+    if pile:
+        _ask_filled(r, t, name, pile, aim)
+    seen = [*codes, *filled]
+    codes = [*codes, *(v for v in said if v is not None and v != 0 and v not in seen and v in counted.values)]
     zero = checks.find_zero_as_missing(counted.without([v for v in codes if v < 0]), name)
     zero = zero or ("maybe" if 0.0 in said and 0.0 in counted.values else None)
     suspects = [*codes, *([0.0] if zero and 0.0 not in codes else [])]
     if not suspects:
-        return []
+        return filled
     rest = counted.without(suspects)
     for v in suspects:
         times = int(counted.times[counted.values == v][0])
@@ -180,7 +190,55 @@ def _ask_codes(r: DiagnosisReport, t: WorkingTable, name: str, counted: checks.C
         )  # fmt: skip
         if answer == "missing":
             _blank(t, name, [v])
-    return suspects
+    return [*suspects, *filled]
+
+
+def find_pile(counted: checks.Counted) -> dict[str, Any] | None:
+    return one_value_pile(counted.values, counted.times)
+
+
+_WHO_FILLED = "빈칸을 채운 값인지 실제로 잰 값인지는 자료를 만든 사람이 압니다."
+_MOST_PILES = 5  # 확실하지 않은 기본값은 이만큼만 멈춰 묻는다
+
+
+def _note_pile(r: DiagnosisReport, name: str) -> None:
+    """멈춰 묻지 않은 열을 한 줄에 모아 알린다."""
+    before = next((f for f in r.findings if f["code"] == "one_value_pile"), None)
+    columns = [*(before["columns"] if before else []), name]
+    r.findings = [f for f in r.findings if f is not before]
+    r.find(
+        5, "one_value_pile", "caution",
+        f"한 값에 몰린 열이 더 있습니다({len(columns):,}개): {names_of(columns)}. 실제 값으로 보고 둡니다.",
+        "설정값이 아니라 고치지 않은 기본값이면, 그 열의 질문에서 '기본값'을 골라 주세요.", columns,
+    )  # fmt: skip
+
+
+def _ask_filled(r: DiagnosisReport, t: WorkingTable, name: str, pile: dict[str, Any], aim: str | None) -> None:
+    """빈칸을 평균으로 채웠거나 기본값이 그대로 남은 듯한 값을 묻는다 — 적은 사람만 안다."""
+    v = _text(pile["value"])
+    reason = f"{v} 이(가) {pile['times']:,}건({pile['share']:.1%})으로 유난히 많고, {pile['why']}"
+    why = f"{reason}. 빈칸을 채웠거나 고치지 않은 기본값이면 실제로 잰 값처럼 쓸 때 관계가 흐려지고, "
+    why += "실제 값이라면 지우면 안 됩니다."
+    if name == aim:
+        why += " 예측할 열이라, 채운 값이면 그 행은 학습에서 뺍니다."
+    # 여러 열이 다 이러면 설정값처럼 원래 몰리는 표다 — 같은 것을 수십 번 묻지 않고, 남은 열은 한데 모아 알린다
+    asked = sum(q["group"] == "code" and q["for_person"] == _WHO_FILLED for q in r.questions)
+    must = pile["sure"] or name == aim or asked < _MOST_PILES or r.answered(f"code:{name}={v}")
+    title = f"'{name}' 의 {v} 은(는) 실제로 잰 값인가요, 채워 넣은 값(기본값)인가요?"
+    answer = r.ask(
+        f"code:{name}={v}", title, why,
+        [("missing", "채워 넣었거나 고치지 않은 기본값입니다 — 빈 값으로 봅니다"), ("real", "실제로 잰 값입니다"),
+         ("keep", "모름 — 그대로 두고 진행합니다")],  # 무응답 질문의 '모름'(빈 값으로 봄)과 뜻이 달라 이름도 다르다
+        blocking=must, default=None if must else "keep", group="code", column=f"{shown_name(name)} = {v}",
+        reason=reason, by_target=name == aim, changes=("missing",), calc="missing" if pile["sure"] else None,
+        for_person=_WHO_FILLED,
+    )  # fmt: skip
+    if not must:
+        _note_pile(r, name)
+    if answer == "keep":
+        r.assumptions.append(f"{title} → 모름. 실제 값으로 보고 그대로 둡니다.")
+    if answer == "missing":
+        _blank(t, name, [pile["value"]])
 
 
 def _number(text: str) -> float | None:
@@ -225,7 +283,8 @@ def _ask_code(
         [*options, (UNKNOWN, f"모름 — {if_unknown[:-1]}")], blocking=True, unknown_ok=if_unknown,
         group="code", column=f"{label} = {shown}", reason=reason, by_target=for_target,
         changes=("missing",) if keep_unknown else ("missing", UNKNOWN),
-        calc=calc, backed=looks_like_marker(shown),  # 계산이 짚은 값이 흔한 무응답 표시 모양일 때만 AI 가 정한다
+        calc=calc,
+        backed=looks_like_marker(shown),  # 계산이 짚은 값이 흔한 무응답 표시 모양일 때만 AI 가 정한다
     )  # fmt: skip
     return ("real" if keep_unknown else "missing") if answer == UNKNOWN else answer
 

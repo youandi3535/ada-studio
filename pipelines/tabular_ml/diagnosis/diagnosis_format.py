@@ -16,6 +16,8 @@ class Plan(TypedDict, total=False):
     source_column: str | None  # 여러 표를 이어 붙였을 때 어느 표에서 왔는지 적은 열
     drop_totals: bool
     drop_hidden_totals: bool
+    drop_test_rows: bool  # 시험 삼아 넣은 행('테스트' · TEST-01)을 뺀다 — 사람이 그렇다고 했을 때만
+    drop_shifted_rows: bool  # 칸이 옆으로 밀린 행을 뺀다 — 사람이 그렇다고 했을 때만
     fill_down: list[str]  # 위 칸의 값으로 채울 열
     point_thousands: dict[
         str, str
@@ -42,6 +44,7 @@ class Plan(TypedDict, total=False):
     intent: dict[str, str]  # 사람이 팝업에서 고른 의도 {"when", "horizon", "success"} — 고르지 않은 것은 없다
     former_targets: list[str]  # 맞힐 열이었다가 바뀐 열들 — 새 맞힐 열과 함께 정해지는 결과인지 꼭 묻는다
     time_column: str | None
+    censoring: dict[str, Any]  # 결과가 덜 정해진 최근 행 {"state", "why", "date_column", "after", "rows", "answer", …}
     split_column: str | None  # 학습/평가 나눔을 적은 열 — 입력에서 빼고, 3단계 이후 나눔에 참고한다
     drop_classes: list[str]  # 예전 진단에만 있다
 
@@ -95,6 +98,9 @@ class Question(TypedDict):
     phase: int
     safe: Any  # 확실히 정하지 못할 때 안전하게 진행하는 답. 없으면 None
     by: str | None  # 누가 답했나: person | ai
+    bulk: bool  # 한 열씩 보지 않고 '모두 맞습니다'로 한 번에 넘긴 답
+    alone: bool  # '모두 맞습니다'에 넣지 않고 따로 확인받을 질문(맞힐 값·나중 값 의심·개인정보 의심)
+    suspects: int  # 여러 개 고르는 질문에서 앞에 둔 의심 열의 수 — 화면이 접지 않는다
     ai_why: str
 
 

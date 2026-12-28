@@ -138,10 +138,114 @@ def test_split_marker_is_found_kept_out_of_inputs_and_raises_caution():
     assert r["verdict"]["level"] in ("caution", "hold")
 
 
+def _waiting(target: str = "30일내이탈", days: int = 30) -> pd.DataFrame:
+    """마지막 days 일의 행은 아직 결과가 나지 않아 '아니오'로 적힌 표."""
+    df = _clean().rename(columns={"이탈": target})
+    when = pd.to_datetime(df["가입일"])
+    df.loc[when > when.max() - pd.Timedelta(days=days), target] = "아니오"
+    return df
+
+
+def _answered(df: pd.DataFrame, target: str, answer: str | None, **more: str) -> dict:
+    table, info = read_table(df.to_csv(index=False).encode(), "csv")
+    answers = {**more, **({"censoring": answer} if answer else {})}
+    return diagnose(table, info, target=target, answers=answers)
+
+
 def test_rows_still_inside_the_target_window_raise_caution():
-    df = _clean().rename(columns={"이탈": "30일내이탈"})
-    r = _run(df, "30일내이탈")
+    r = _run(_waiting(), "30일내이탈")
     assert _cell(r, "censoring")["v"] == "issue" and r["verdict"]["level"] == "caution"
+
+
+def test_a_window_in_the_name_alone_is_not_censoring():
+    """기간이 다 지난 뒤에 뽑은 자료는 이름에 '30일'이 있어도 걸지 않는다. 't2d'(병 이름)를 2일로 읽어도 마찬가지다."""
+    for name in ("30일내이탈", "t2d"):
+        r = _run(_clean().rename(columns={"이탈": name}), name)
+        assert _cell(r, "censoring")["v"] != "issue" and r["verdict"]["level"] == "pass", name
+
+
+@pytest.mark.parametrize(
+    ("answer", "cell", "level"),
+    [
+        (None, ("issue", "calc_candidate"), "caution"),  # 답이 없다고 찾은 문제가 사라지지 않는다
+        ("unknown", ("issue", "calc_candidate"), "caution"),
+        ("yes", ("issue", "person"), "pass"),
+        ("no", ("ok", "person"), "pass"),
+    ],
+)
+def test_the_answer_about_unsettled_rows_decides_the_cell(answer, cell, level):
+    r = _answered(_waiting(), "30일내이탈", answer)
+    got = _cell(r, "censoring")
+    assert (got["v"], got["by"]) == cell and r["verdict"]["level"] == level
+    q = next(q for q in r["questions"] if q["id"] == "censoring")
+    assert not q["blocking"] and q["step_id"] == "S8"
+    assert any(f["code"] == "censoring" for f in r["findings"]) is (answer != "no")
+    carried = r["plan"]["censoring"]
+    assert carried["date_column"] == "가입일" and carried["after"] and carried["rows"] > 50
+    assert carried["answer"] == (answer if answer in ("yes", "no") else None)
+    assert [c["answer"] for c in r["plan"]["value_calls"] if c["id"] == "censoring"] == (["yes"] * (answer == "yes"))
+
+
+def test_explaining_or_judging_the_present_does_not_ask_about_unsettled_rows():
+    told = _answered(_waiting(), "30일내이탈", None, intent_when="explain")
+    assert any(f["code"] == "censoring" for f in told["findings"])
+    now = _answered(_waiting("이탈"), "이탈", None, intent_horizon="now")
+    assert _cell(now, "censoring")["v"] == "na"
+    assert not any(q["id"] == "censoring" for r in (told, now) for q in r["questions"])
+
+
+def test_no_date_column_leaves_censoring_unknown_not_ok():
+    r = _run(_clean().drop(columns="가입일"))
+    assert (_cell(r, "censoring")["v"], _cell(r, "censoring")["by"]) == ("unknown", "assumed")
+    assert r["verdict"]["level"] == "pass" and not any("날짜 열이 없어" in a for a in r["assumptions"])
+    r = _run(_clean().drop(columns="가입일").rename(columns={"이탈": "30일내이탈"}), "30일내이탈")
+    assert any("날짜 열이 없어" in a for a in r["assumptions"])  # 기다려야 하는 결과면 가정으로도 알린다
+
+
+def test_a_broken_censoring_check_is_not_ok(monkeypatch):
+    monkeypatch.setattr(shape, "unsettled", lambda *a: 1 / 0)
+    r = _run(_waiting(), "30일내이탈")
+    assert (_cell(r, "censoring")["v"], _cell(r, "censoring")["by"]) == ("unknown", "not_checked")
+
+
+def test_unsettled_rows_are_not_told_twice_as_drift():
+    """끝 구간이 비어 앞뒤 모양이 달라진 것은 한 번만 말한다."""
+    r = _run(_waiting("이탈", days=110), "이탈")
+    assert _shown(_cell(r, "censoring"))
+    assert not [f for f in r["findings"] if f["code"] == "drift" and "이탈" in f["columns"]]
+
+
+def test_season_is_told_apart_when_last_year_is_there():
+    rng, n = np.random.default_rng(5), 4000
+    when = pd.Series(pd.Timestamp("2025-12-31") - pd.to_timedelta(rng.integers(0, 1000, n), unit="D"))
+    draw, winter = rng.random(n), when.dt.month.isin([11, 12])
+    season = pd.Series(np.where(draw < np.where(winter, 0.05, 0.3), "Y", "N"))
+    assert shape.unsettled(season, when)["state"] == "ok"  # 해마다 떨어지는 때다
+    last = pd.Series(np.where(draw < np.where(when > "2025-10-31", 0.05, 0.3), "Y", "N"))
+    assert shape.unsettled(last, when)["state"] == "issue"  # 올해만 떨어졌다
+    rising = pd.Series(np.where(draw < np.where(when > "2025-10-31", 0.6, 0.3), "Y", "N"))
+    assert shape.unsettled(rising, when)["state"] == "ok"  # 늘어난 것은 덜 정해진 것이 아니다
+
+
+def test_a_slight_or_thin_fall_is_not_called_ok():
+    """행이 적거나 조금만 줄어 걸지 못한 것을 '문제없음'으로 닫지 않는다."""
+    rng = np.random.default_rng(11)
+    age = pd.Series(rng.integers(0, 1095, 2000))
+    when, share = pd.Timestamp("2025-12-31") - pd.to_timedelta(age, unit="D"), (age / 120).clip(0, 1)
+    cost = pd.Series(500 + 300 * share + rng.normal(0, 40, 2000))  # 바탕값이 커서 비율로는 조금 준 합계
+    assert shape.unsettled(cost, pd.Series(when))["state"] == "unknown"
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        age = pd.Series(rng.integers(0, 1095, 800))
+        when = pd.Series(pd.Timestamp("2025-12-31") - pd.to_timedelta(age, unit="D"))
+        y = pd.Series(np.where(rng.random(800) < 0.3 * (age / 120).clip(0, 1), "Y", "N"))
+        assert shape.unsettled(y, when)["state"] != "ok", seed
+
+
+def test_too_few_rows_in_the_window_stay_unknown():
+    df = _clean().rename(columns={"이탈": "3일내이탈"})
+    r = _run(df, "3일내이탈")
+    assert (_cell(r, "censoring")["v"], _cell(r, "censoring")["by"]) == ("unknown", "assumed")
 
 
 def test_duplicate_rows_hidden_by_an_id_are_found():
@@ -281,7 +385,8 @@ def test_new_general_traps_are_visible():
     _no_finding_lost(r)
 
 
-def test_outcome_rate_falling_only_at_the_end_is_censoring():
+def test_outcome_rate_falling_only_at_the_end_is_shown():
+    """한 해가 안 되는 자료는 계절과 가릴 수 없다 — 드러내고 묻되 판정은 올리지 않는다."""
     rng = np.random.default_rng(4)
     df = _clean()
     when = pd.to_datetime(df["가입일"])
@@ -289,7 +394,7 @@ def test_outcome_rate_falling_only_at_the_end_is_censoring():
     p = np.where(late > 0.875, 0.1, np.where(late > 0.75, 0.35, 0.6))
     df["승인여부"] = np.where(rng.random(N) < p, "Y", "N")
     r = _run(df.drop(columns="이탈"), "승인여부")
-    assert _cell(r, "censoring")["v"] == "issue"
+    assert _shown(_cell(r, "censoring")) and any(q["id"] == "censoring" for q in r["questions"])
 
 
 def test_clean_table_with_steady_outcome_is_not_censoring():

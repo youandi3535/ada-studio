@@ -1101,6 +1101,10 @@ def _pick_in_bundle(parts: list[Part], sheet: str | None) -> tuple[Any, dict[str
         joined.append(done)
         if offer["undated"]:
             undated.update(dict.fromkeys(done["columns"], j["part"]))
+    # 이은 표에서 칸 수가 맞지 않던 줄도 잊지 않는다 — 기준 표만 멀쩡하면 경고 없이 넘어간다
+    info["ragged_rows"] = (info.get("ragged_rows") or 0) + sum(
+        by_name[j["part"]].info.get("ragged_rows") or 0 for j in recipe["join"]
+    )
     used = {*recipe["stack"], *(j["part"] for j in recipe["join"])}
     for o in offers:
         o["used"] = o["part"] in used
@@ -1284,6 +1288,8 @@ def _convert_text(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]]:
             "count": int(counts[bad].sum()),
             "examples": [v for v, b in zip(written, bad, strict=False) if b][:5],
         }
+        spots = np.flatnonzero(bad[codes])  # 어느 행의 어떤 글자였는지 — 칸이 밀린 행인지는 이것을 보아야 안다
+        note["bad_numbers"]["cells"] = {"rows": spots.tolist(), "texts": [written[k] for k in codes[spots]]}
     hidden.update({v: int(n) for v, n, m in zip(vals, counts, maybe, strict=False) if m})
     if hidden:
         note["hidden_missing"] = hidden
@@ -1510,6 +1516,9 @@ def read_table(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any,
     for i, c in enumerate(list(raw.columns)):
         s = raw.iloc[:, i] if wide else raw.pop(c)
         columns[c], note = _convert_column(s, decimal_comma=info.get("delimiter") == ";")
+        cells = (note.get("bad_numbers") or {}).pop("cells", None)
+        if cells:
+            info.setdefault("blanked_text", {})[str(c)] = cells
         if note:
             notes[str(c)] = note
     info["columns"] = notes

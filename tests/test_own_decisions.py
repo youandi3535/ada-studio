@@ -383,7 +383,7 @@ async def test_only_columns_that_matter_are_asked_about_twice():
             return {str(i): {"fixed": "x", "when": "before"} for i in (1, 2)}
 
         out = await decide(ask, report, [q], Masker({}), "")
-        assert out["future_cols"]["value"] == [NOTHING] and not any(k.startswith("leak:") for k in out)
+        assert out["future_cols"]["guess"] == [NOTHING] and not any(k.startswith("leak:") for k in out)
         return asked
 
     assert await asked_about(df) == [["접속일수", "문의횟수"]] * 2

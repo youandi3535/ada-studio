@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Collection
 from typing import Any
 
 import numpy as np
@@ -9,13 +11,14 @@ import pandas as pd
 
 from ada.security.pii_masking import mask_text, pii_kind
 from pipelines.tabular_ml.diagnosis import row_checks
-from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_rows
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import clean_rows, shifted_rows
 from pipelines.tabular_ml.diagnosis.column_names import said, shown
 from pipelines.tabular_ml.diagnosis.copy_checks import find_copies
 from pipelines.tabular_ml.diagnosis.diagnosis_format import Plan
 from pipelines.tabular_ml.diagnosis.diagnosis_report import PURPOSE, TABLE, UNKNOWN, DiagnosisReport, names_of
-from pipelines.tabular_ml.diagnosis.meaning_questions import looks_personal, names_what
+from pipelines.tabular_ml.diagnosis.meaning_questions import looks_personal, names_person, names_what
 from pipelines.tabular_ml.diagnosis.target_checks import MIN_ROWS
+from pipelines.tabular_ml.diagnosis.value_shape_checks import find_test_rows
 from pipelines.tabular_ml.diagnosis.working_table import WorkingTable
 
 MANY_COPIES = 0.01  # 복사된 행이 이보다 많으면 어떻게 할지 꼭 묻는다
@@ -82,7 +85,7 @@ def ask_combine(r: DiagnosisReport, info: dict[str, Any]) -> None:
             ]
             title = f"'{part}' 표를 기준 표 아래에 이어 붙일까요?"
         else:
-            why = o["why"] + " 이 파일 없이 분석합니다. 필요하면 피처 만들기 단계에서 씁니다."
+            why = o["why"] + " 이 파일 없이 분석합니다."
             options = [
                 ("skip", "알겠습니다 — 이 파일 없이 진행합니다"),
                 ("stop", "멈추기 — 파일을 고쳐 다시 올리겠습니다"),
@@ -106,10 +109,22 @@ def ask_combine(r: DiagnosisReport, info: dict[str, Any]) -> None:
         )
 
 
+_HOME = re.compile(
+    r"(?i)(?:배송|배달|수령|수취|거주|주거|발송)\s*(?:지|처|장소|위치|주소)$"
+    r"|(?:받는|사는)\s*(?:곳|장소)$|자택|집 ?(?:주소|위치)|\b(?:home|shipping|delivery|mailing) (?:address|location)$"
+)
+
+
+def means_personal(meaning: str) -> bool:
+    """사람이 적은 뜻이 개인의 이름이나 주소를 말하는지. '봉우리 이름'처럼 무엇의 이름인지만 모르는 것은 아니다."""
+    return names_person(meaning) or bool(_HOME.search(meaning)) or pii_kind(meaning, _PLAIN_WORDS) is not None
+
+
 def ask_names(r: DiagnosisReport, df: pd.DataFrame, pii: dict[str, str]) -> dict[str, str]:
     """몇 가지 값만 반복되는 '이름·주소' 열은 분류 값일 수도 있다 — 기본은 가리고 빼되, 되돌릴 수 있게 한다.
 
     AI 는 값을 보지 못하므로, 값의 모양까지 개인정보 같으면 AI 가 풀지 못하고 사람만 풀 수 있다.
+    아니라고 답한 뒤에 뜻을 사람 이름·주소로 고쳐 적었으면, 말없이 빼지 않고 꼭 다시 묻는다.
     """
     kept = {}
     for name, kind in pii.items():
@@ -123,14 +138,20 @@ def ask_names(r: DiagnosisReport, df: pd.DataFrame, pii: dict[str, str]) -> dict
         )
         sure = names_what(name) == "person" or by_values
         few = distinct <= 50 and distinct * 3 <= len(df)
+        twice = f"pii:{name}" in r.again
         # 번호·이메일이 섞인 열은 되돌릴 수 없다
-        if distinct and (few or not sure) and not any(mask_text(v) != v for v in map(str, column.unique()[:5000])):
+        if (
+            distinct
+            and (few or not sure or twice)
+            and not any(mask_text(v) != v for v in map(str, column.unique()[:5000]))
+        ):
             seen = f"값 {distinct:,}가지가 {'반복됩니다' if few else '적혀 있습니다'}"
             answer = r.ask(
                 f"pii:{name}", f"'{name}' 은(는) 개인의 {kind}인가요?",
                 f"{seen}. {kind}처럼 보여 가리고 분석에서 뺐습니다. 직급·지역·상품 같은 분류 값이면 알려 주세요.",
                 [("personal", "네, 개인정보입니다(뺍니다)"), ("keep", "아니요, 분류 값입니다(분석에 씁니다)")],
-                blocking=not sure, default="personal" if sure else None, group="pii", column=shown(name),
+                blocking=not sure or twice, default="personal" if sure and not twice else None,
+                group="pii", column=shown(name),
                 reason=f"{kind} · 값 {distinct:,}가지", safe="personal",
             )  # fmt: skip
             if answer == "keep":
@@ -165,6 +186,77 @@ def ask_totals(r: DiagnosisReport, df: pd.DataFrame, info: dict[str, Any], plan:
         )  # fmt: skip
         plan["drop_hidden_totals"] = answer != "keep"
         r.find(2, "hidden_totals", "info", f"앞 행들의 합과 같은 행이 {len(hidden)}개 있습니다.")
+
+
+def ask_test_rows(r: DiagnosisReport, table: pd.DataFrame, plan: Plan, pii: Collection[str] = ()) -> None:
+    """시험 삼아 넣은 것으로 보이는 행을 뺄지 묻는다. 실제 기록인지는 만든 사람만 안다. pii: 값을 숨길 열."""
+    found = find_test_rows(table)
+    if not found:
+        return
+    n = len(found["rows"])
+    where = list(found["where"].items())[:3]
+    seen = ", ".join(f"'{shown(c)}'" + ("" if c in pii else f" = '{v}'") for c, v in where)
+    answer = r.ask(
+        "test_rows", f"시험 삼아 넣은 행인가요? ({n:,}행)",
+        f"{seen} 처럼 적힌 행이 {n:,}개 있습니다. 시험으로 넣은 값이면 실제 기록과 섞여 결과를 흐립니다.",
+        [("drop", "네, 시험으로 넣은 행입니다 — 빼고 분석합니다"),
+         ("keep", "아니요, 실제 기록입니다 — 그대로 둡니다"),
+         (UNKNOWN, "모름 — 그대로 둡니다")],
+        blocking=True, unknown_ok="실제 기록으로 보고 그대로 둡니다.", changes=("drop",),
+        for_person="실제 기록인지 시험 입력인지는 표를 만든 사람이 압니다.",
+    )  # fmt: skip
+    plan["drop_test_rows"] = answer == "drop"
+    r.find(2, "test_rows", "info", f"시험 삼아 넣은 것으로 보이는 행 {n:,}개가 있습니다({seen}).")
+
+
+def ask_shifted_rows(
+    r: DiagnosisReport, table: pd.DataFrame, info: dict[str, Any], plan: Plan, pii: Collection[str] = ()
+) -> None:
+    """칸이 옆으로 밀린 것으로 보이는 행을 뺄지 묻는다. 밀린 값은 다른 열의 값이라 그대로 배우면 안 된다.
+
+    pii: 값을 보이지 않을 열 — 이름·연락처가 옆 열로 밀렸으면 어느 열인지만 말한다.
+    """
+    found = shifted_rows(table, info)
+    if not found:
+        return
+    n, seen = len(found["rows"]), ""
+    if found["where"]:
+        column, value, home = found["where"]
+        what = "값이" if {column, home} & set(pii) else f"값으로 보이는 '{value[:30]}' 이(가)"
+        seen = f"예를 들어 '{shown(column)}' 칸에 '{shown(home)}' 의 {what} 있습니다. "
+    answer = r.ask(
+        "shifted_rows", f"칸이 옆으로 밀린 행인가요? ({n:,}행)",
+        f"{seen}값 속의 쉼표에서 칸이 갈라지면 그 뒤의 값이 모두 옆 열로 밀립니다. "
+        "그대로 두면 다른 열의 값을 배웁니다.",
+        [("drop", "네, 밀린 행입니다 — 빼고 분석합니다"),
+         ("keep", "아니요, 제대로 적힌 행입니다 — 그대로 둡니다"),
+         (UNKNOWN, "모름 — 그대로 둡니다")],
+        blocking=True, unknown_ok="밀린 행인지 확인하지 못한 채 그대로 둡니다.", changes=("drop",),
+        for_person="원본 파일을 보아야 알 수 있습니다.",
+    )  # fmt: skip
+    plan["drop_shifted_rows"] = answer == "drop"
+    level = "info" if answer in ("drop", "keep") else "caution"
+    r.find(
+        2, "shifted_rows", level,
+        f"칸이 옆으로 밀린 것으로 보이는 행 {n:,}개가 있습니다. {seen}".strip(),
+        "원본에서 그 줄의 쉼표를 확인해 고쳐 올리면 가장 정확합니다.",
+    )  # fmt: skip
+
+
+def ask_summary(r: DiagnosisReport) -> None:
+    """요약 통계만 적힌 표로 보이지만 확실하지 않을 때 — 맞다고 하면 분석을 멈춘다."""
+    answer = r.ask(
+        "summary_table", "여러 건을 요약한 통계표인가요?",
+        "평균·표준편차·최소·최대처럼 여러 건을 한 줄로 요약한 값으로 보입니다. 요약표로는 한 건씩 맞히는 예측을 "
+        "배울 수 없습니다.",
+        [("summary", "네, 요약한 통계표입니다"),
+         ("records", "아니요, 한 줄이 한 대상(설비·매장 등)의 기록입니다"),
+         (UNKNOWN, "모름 — 한 줄을 한 대상으로 보고 진행합니다")],
+        blocking=True, unknown_ok="한 줄을 한 대상의 기록으로 보고 진행합니다.",
+        for_person="한 줄이 무엇인지는 표를 만든 사람이 압니다.",
+    )  # fmt: skip
+    if answer == "summary":
+        r.stop("요약 통계표입니다. 요약하기 전의 원자료 — 한 줄이 한 건인 표 — 를 올려 주세요.")
 
 
 def ask_fill_down(r: DiagnosisReport, table: pd.DataFrame, plan: Plan) -> None:

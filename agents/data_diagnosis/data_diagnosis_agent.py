@@ -383,7 +383,7 @@ class DataDiagnosisAgent(ToolUsingAgent):
             run.agent_part = {k: v for k, v in run.agent_part.items() if k != "cut"}
         if target and run.looked_for and target != run.looked_for and looked_into(run.agent_part):
             target_changed = True  # 앞 차례에 바꿨지만 답 때문에 멈춰, 새 열로는 아직 조사하지 못했다
-        unfinished = not looked_into(run.agent_part)
+        unfinished = not looked_into(run.agent_part) or not target and _voted_unseen(previous, run)
         if not moved:
             run.decided = still_decided(previous, answers, target_changed=target_changed, look_again=unfinished)
         if run.table_by_ai and "sheet" not in answers:
@@ -1353,10 +1353,20 @@ def _left_to_ai(state: PipelineState, previous: dict[str, Any]) -> bool:
     return cut and state.target_column != (previous.get("plan") or {}).get("target")  # 올릴 때 고른 열은 그대로 쓴다
 
 
+def _voted_unseen(previous: dict[str, Any], run: Checkup) -> bool:
+    """적어 준 글 때문에 AI 가 맞힐 열을 바꾸고 멈춰, 바뀐 열로는 아직 조사하지 못했는지."""
+    vote = ((previous.get("decided") or {}).get("target") or {}).get("value")
+    return bool(previous.get("before_ai") and vote and run.looked_for and vote != run.looked_for)
+
+
 def _must_ask_first(report: dict[str, Any], decided: Decisions) -> bool:
-    """조사하기 전에 사람의 답부터 받아야 하는지. 예측할 열은 조사한 뒤에 한 번 더 보므로 기다린다."""
+    """조사하기 전에 사람의 답부터 받아야 하는지.
+
+    예측할 열은 조사한 뒤에 한 번 더 보고, 나중에 적는 열은 조사를 마치고 다른 질문과 한 번에 묻는다.
+    """
+    later = ("target", "future_cols")
     return any(
-        q["blocking"] and q["answer"] is None and q["id"] in decided and q["id"] != "target" and not waits_till_end(q)
+        q["blocking"] and q["answer"] is None and q["id"] in decided and q["id"] not in later and not waits_till_end(q)
         for q in report["questions"]
     )
 

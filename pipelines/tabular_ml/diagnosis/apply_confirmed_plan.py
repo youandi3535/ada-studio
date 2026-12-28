@@ -18,13 +18,16 @@ from pipelines.tabular_ml.diagnosis.copy_checks import find_copies
 from pipelines.tabular_ml.diagnosis.diagnosis_format import Plan
 from pipelines.tabular_ml.diagnosis.row_checks import find_unlabeled_totals
 from pipelines.tabular_ml.diagnosis.target_meaning import apply_target_rule
+from pipelines.tabular_ml.diagnosis.value_shape_checks import find_shifted_rows, find_test_rows
 
 _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 
 
 def clean_rows(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
-    """표 아래 설명 줄과, 빼기로 한 합계 행을 뺀다."""
+    """표 아래 설명 줄과, 빼기로 한 합계 행·칸이 밀린 행을 뺀다. 모두 읽은 그대로의 표에서 센 번호다."""
     drop = set(info.get("note_rows") or [])
+    if plan.get("drop_shifted_rows") and (shifted := shifted_rows(df, info)):
+        drop |= set(df.index[shifted["rows"]])
     if plan.get("drop_totals", True):
         drop |= set(info.get("total_rows") or [])
     out = df.drop(index=[i for i in drop if i in df.index]).reset_index(drop=True) if drop else df
@@ -33,6 +36,22 @@ def clean_rows(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFra
         if hidden:
             out = out.drop(index=hidden).reset_index(drop=True)
     return out
+
+
+def drop_test_rows(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
+    """사람이 시험 삼아 넣은 행이라고 한 것을 뺀다. 합계 행처럼 표에서 다시 찾아, 언제 적용해도 같은 행이 빠진다."""
+    found = find_test_rows(df) if plan.get("drop_test_rows") else None
+    return without_rows(df, found["rows"]) if found else df
+
+
+def shifted_rows(df: pd.DataFrame, info: dict[str, Any]) -> dict[str, Any] | None:
+    """칸이 밀린 행. df 는 읽은 그대로의 표다 — 읽으며 빈칸으로 바꾼 글자는 읽은 기록에서 찾는다."""
+    found = find_shifted_rows(df, info.get("blanked_text"))
+    if not found:
+        return None
+    other = {*(info.get("note_rows") or []), *(info.get("total_rows") or [])}  # 설명 줄과 합계 행은 따로 다룬다
+    rows = [int(i) for i in found["rows"] if df.index[i] not in other]
+    return {**found, "rows": rows} if rows else None
 
 
 def fill_down(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
@@ -150,7 +169,9 @@ def without_rows(df: pd.DataFrame, rows: np.ndarray) -> pd.DataFrame:
 
 RowStep = Callable[[pd.DataFrame, dict[str, Any], Plan], pd.DataFrame]
 # 표를 정리하는 순서는 여기 하나뿐이다. 진단도 이 순서대로 한 걸음씩 묻고 적용한다
-ROW_STEPS: tuple[RowStep, ...] = (clean_rows, fill_down, read_points, read_numbers, clean_values, drop_copies)
+ROW_STEPS: tuple[RowStep, ...] = (
+    clean_rows, drop_test_rows, fill_down, read_points, read_numbers, clean_values, drop_copies,
+)  # fmt: skip
 
 
 def rows_for_diagnosis(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
