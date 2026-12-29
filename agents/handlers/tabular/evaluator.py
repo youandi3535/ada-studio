@@ -188,6 +188,7 @@ def _compute_cv_stats_leakage_safe(state: Any, model_name: str, params: dict) ->
         from agents.handlers.tabular.preprocessor import fit_transform_train_val
         from agents.training_executor import split_xy
         from pipelines.factory import PipelineFactory
+        from pipelines.tabular_ml.pipeline import decided_task
 
         target = getattr(state, "target_column", None)
         df_raw = load_dataframe_from_state(state, prefer_processed=False)
@@ -220,7 +221,9 @@ def _compute_cv_stats_leakage_safe(state: Any, model_name: str, params: dict) ->
             x_va, y_va = split_xy(df_va_proc, target)
             if x_tr is None or x_va is None or len(x_tr) == 0 or len(x_va) == 0:
                 return {}  # 비정상 → 폴백
-            model = pipeline.train(x_tr, y_tr, model_name=model_name, params=params or {})
+            model = pipeline.train(
+                x_tr, y_tr, model_name=model_name, params=params or {}, task=decided_task(state, y_tr)
+            )
             m = pipeline.evaluate(model, x_va, y_va, task=task)
             fold_metrics.append({k: float(v) for k, v in m.items() if isinstance(v, (int, float))})
             all_keys.update(fold_metrics[-1].keys())
@@ -322,6 +325,7 @@ def _compute_test_metrics(state: Any, model_name: str, params: dict) -> dict[str
         from agents.handlers.table_and_chart_io import load_dataframe_from_state
         from agents.training_executor import split_xy
         from pipelines.factory import PipelineFactory
+        from pipelines.tabular_ml.pipeline import decided_task
 
         n_tr, n_val = bounds
         n_trval = n_tr + n_val
@@ -348,7 +352,9 @@ def _compute_test_metrics(state: Any, model_name: str, params: dict) -> dict[str
         task = _resolve_task_for_cv(state)
 
         # best_model 을 train+val 에 재적합 후 test 1회 평가.
-        model = pipeline.train(X_fit, y_fit, model_name=model_name, params=params or {})
+        model = pipeline.train(
+            X_fit, y_fit, model_name=model_name, params=params or {}, task=decided_task(state, y_fit)
+        )
         metrics = pipeline.evaluate(model, X_test, y_test, task=task) or {}
         return dict(metrics)
     except Exception:

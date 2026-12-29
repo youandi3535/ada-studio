@@ -18,6 +18,7 @@ from pipelines.tabular_ml.diagnosis.diagnosis_format import Plan
 from pipelines.tabular_ml.diagnosis.diagnosis_report import PURPOSE, TABLE, UNKNOWN, DiagnosisReport, names_of
 from pipelines.tabular_ml.diagnosis.meaning_questions import looks_personal, names_person, names_what
 from pipelines.tabular_ml.diagnosis.target_checks import MIN_ROWS
+from pipelines.tabular_ml.diagnosis.value_checks import find_reversals
 from pipelines.tabular_ml.diagnosis.value_shape_checks import find_test_rows
 from pipelines.tabular_ml.diagnosis.working_table import WorkingTable
 
@@ -207,6 +208,36 @@ def ask_test_rows(r: DiagnosisReport, table: pd.DataFrame, plan: Plan, pii: Coll
     )  # fmt: skip
     plan["drop_test_rows"] = answer == "drop"
     r.find(2, "test_rows", "info", f"시험 삼아 넣은 것으로 보이는 행 {n:,}개가 있습니다({seen}).")
+
+
+def ask_reversals(r: DiagnosisReport, table: pd.DataFrame, plan: Plan, pii: Collection[str] = ()) -> None:
+    """음수로 적은 취소·반품 행을 뺄지 묻는다. 그대로 두면 '마이너스 주문'을 배우고, 실제 값이면 빼면 안 된다."""
+    found = find_reversals(table, r.answered("reversals"))
+    if not found or set(found["columns"]) & set(pii):
+        return
+    n, columns = len(found["rows"]), found["columns"]
+    names = names_of([shown(c) for c in columns])
+    pairs = (
+        f" 그 가운데 {found['paired']:,}건은 다른 칸이 같고 부호만 반대인 행이 따로 있습니다."
+        if found["paired"]
+        else ""
+    )
+    text = f"{names} 이(가) 음수인 행이 {n:,}개 있습니다.{pairs}"
+    answer = r.ask(
+        "reversals", f"음수로 적힌 {n:,}행은 취소·반품을 적은 행인가요?",
+        f"{text} 취소나 반품을 적은 행이면 실제로 있었던 거래와 섞여 결과를 흐립니다.",
+        [("drop", "네, 취소·반품을 적은 행입니다 — 빼고 분석합니다"),
+         ("keep", "실제 값입니다 — 그대로 둡니다"),
+         ("wrong", "잘못 적은 값입니다 — 그 칸을 빈 값으로 둡니다"),
+         (UNKNOWN, "모름 — 그대로 둡니다")],
+        blocking=True, unknown_ok="음수가 무엇인지 확인하지 못한 채 그대로 둡니다.", changes=("drop", "wrong"),
+        for_person="음수를 무엇에 쓰는지는 표를 만든 사람이 압니다.",
+    )  # fmt: skip
+    plan["drop_reversals"] = columns if answer == "drop" else []
+    plan["reversals"] = {"columns": columns, "answer": answer}
+    after = "취소된 원래 행은 그대로 남아 있습니다. 그것까지 빼려면 원본에서 지워 올려 주세요." if pairs else ""
+    level = "info" if answer in ("drop", "keep", "wrong") else "caution"
+    r.find(2, "reversals", level, text, after, columns)
 
 
 def ask_shifted_rows(

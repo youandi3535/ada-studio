@@ -15,7 +15,7 @@ from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
 # C′-1: EDA 규칙 인사이트 계산을 모듈 함수로 추출(노드 + prefetch 선계산 공유).
 #   df + target_column 만 의존(주제·방향 무관) → 2단계 주제 선택 중 백그라운드 선계산 가능.
-def compute_eda_rule_insights(df, target_column) -> list[str]:
+def compute_eda_rule_insights(df, target_column, task: str = "auto") -> list[str]:
     """EDA 규칙 기반 인사이트(결측·상관·클래스분포·분포비대칭 4축) → 자연어 문장 리스트."""
     import pandas as _pd  # noqa: F401
 
@@ -77,7 +77,8 @@ def compute_eda_rule_insights(df, target_column) -> list[str]:
             tgt = target_column
             if tgt and tgt in df.columns:
                 target = df[tgt]
-                if target.dtype.kind in "biOu" or target.nunique(dropna=True) < 10:
+                # 크기로 맞히기로 한 숫자(마리 수 등)에는 종류의 불균형을 말하지 않는다
+                if task != "regression" and (target.dtype.kind in "biOu" or target.nunique(dropna=True) < 10):
                     vc = target.value_counts(normalize=True, dropna=True)
                     if len(vc) >= 2:
                         top_r, bot_r = float(vc.iloc[0]), float(vc.iloc[-1])
@@ -206,7 +207,7 @@ class EDAAgent(BaseAgent):
             #   df 기반 규칙 인사이트(결측·상관·클래스·skew)를 즉시 publish → 모달 5초 후 실제 분석 글 표시.
             #   이후 아래에서 차트/LLM 윤색이 끝나면 정밀 인사이트로 교체 publish 한다(무중단).
             try:
-                _early = compute_eda_rule_insights(df, state.target_column)
+                _early = compute_eda_rule_insights(df, state.target_column, state.task)
                 if _early:
                     _safe_publish_stage_partial(
                         state.job_id,
@@ -262,7 +263,7 @@ class EDAAgent(BaseAgent):
                         _safe_publish_stage_partial(state.job_id, {"eda_status": f"과거 EDA 템플릿 재사용 — {_steps}"})
             except Exception:
                 pass
-            insights = compute_eda_rule_insights(df, state.target_column)
+            insights = compute_eda_rule_insights(df, state.target_column, state.task)
             if insights:
                 # C′-1: prefetch 가 주제 선택 중 미리 만든 EDA 윤색 인사이트가 있으면 LLM 스킵.
                 #   EDA 인사이트는 방향/주제와 무관(df+category+target만 의존) → resume 전 선계산 → 120~160초 절감.

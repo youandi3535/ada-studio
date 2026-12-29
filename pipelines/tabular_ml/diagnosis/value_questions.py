@@ -77,6 +77,10 @@ def ask_values(
     t.plan["odd_dates"] = {"future": [], "reversed": []}
     if aim and aim == wanted and t.table[aim].isna().any():  # 원래 빈칸은 '아니오'나 0 일 수 있다
         t.plan["target_unknown"] = {"column": aim, "codes": [], "range": None}
+    told = t.plan.get("reversals") or {}
+    for name in told.get("columns") or []:  # 잘못 적은 음수라고 했으면, 아래에서 이 열을 더 보든 말든 빈 값으로 둔다
+        if told["answer"] == "wrong" and name in t.table:
+            _limit(t, name, {"low": 0.0, "high": np.inf})
     words = ((t.info.get("columns") or {}).get(aim) or {}).get("maybe_missing") if aim else None
     for word, times in (words or {}).items():  # 정답에 적힌 '모름' 은 한 종류가 아니라 모르는 값일 수 있다
         answer = _ask_code(
@@ -386,6 +390,7 @@ def _ask_range(
     수량에 -5 도 있고 1,000,000 도 있으면 까닭이 다르므로 따로 묻는다. 앞에서 물은 값은 빼고 다음 것을 찾는다.
     """
     asked: list[list[float]] = []
+    counted = _without_reversals(t, name, counted)
     kept = {"low": False, "high": False}  # 앞에서 '실제 값'이라고 한(또는 아직 답하지 않은) 값이 그쪽에 있는지
     finders = (  # 질문 번호는 종류마다 고정한다. 앞 종류가 나중에 생겨도 답이 다른 질문으로 옮겨 가지 않는다
         (f"range:{name}", lambda c: checks.find_impossible(c, name)),
@@ -418,6 +423,15 @@ def _ask_range(
             _limit(t, name, bad)
         counted = counted.without([*under, *over])
     return [max(low for low, _ in asked), min(high for _, high in asked)] if asked else None
+
+
+def _without_reversals(t: WorkingTable, name: str, counted: checks.Counted) -> checks.Counted:
+    """취소·반품인지 이미 물은 음수는 다시 묻지 않는다."""
+    told = t.plan.get("reversals") or {}
+    below = counted.values[counted.values < 0]
+    if name not in (told.get("columns") or []) or not len(below):
+        return counted
+    return counted.without(below)
 
 
 def _as_written(t: WorkingTable, name: str, values: list[float]) -> list[float]:

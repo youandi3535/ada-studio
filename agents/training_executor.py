@@ -18,6 +18,7 @@ from ada.core.state import PipelineState
 from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent, reloop_seed
 from pipelines.factory import PipelineFactory
+from pipelines.tabular_ml.pipeline import decided_task
 
 
 def split_xy(df: Any, target: str | None) -> tuple[Any, Any]:
@@ -97,6 +98,7 @@ class TrainingExecutorAgent(BaseAgent):
                 X, y = split_xy(df, state.target_column)
             except ValueError as e:
                 return state.with_update(error=f"학습 정답 열 확인 실패: {e}", next_agent="error_recovery")
+            task = decided_task(state, y)
             n_values = df[state.target_column].nunique(dropna=True)
             if n_values < 2:  # 값이 한 가지면 어떤 모델이든 점수가 1.0 으로 나와 결과가 무의미하다
                 return state.with_update(
@@ -130,14 +132,12 @@ class TrainingExecutorAgent(BaseAgent):
                     y,
                     test_size=0.2,
                     random_state=reloop_seed(state),
-                    stratify=y if state.category == "tabular_ml" and len(set(y.tolist())) <= 20 else None,
+                    stratify=y if task == "classification" else None,
                 )
 
             # pipeline 은 모델별 학습 함수 안에서 개별 생성한다.
             #   PipelineFactory.create() 인스턴스는 mlflow_run_id 등 호출별 상태를 보유하므로
             #   병렬 학습에서 공유하면 run_id race 가 난다 → 모델당 1개 인스턴스로 격리.
-            task = "classification" if state.category == "tabular_ml" and len(set(y.tolist())) <= 20 else "regression"
-
             trained: list[dict[str, Any]] = []
             train_insights: list[str] = []
             n_models = len(state.model_candidates)
@@ -183,7 +183,7 @@ class TrainingExecutorAgent(BaseAgent):
             def _train_light_sync(model_name: str, params: dict[str, Any]) -> dict[str, Any]:
                 # 모델별 pipeline 인스턴스 — mlflow_run_id race 차단(병렬 안전).
                 p = PipelineFactory.create(state.category)
-                model = p.train(X_tr, y_tr, model_name=model_name, params=params)
+                model = p.train(X_tr, y_tr, model_name=model_name, params=params, task=task)
                 metrics = p.evaluate(model, X_val, y_val, task=task)
                 info: dict[str, Any] = {
                     "model_name": model_name,

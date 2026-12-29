@@ -24,7 +24,7 @@ from pipelines.tabular_ml.diagnosis.column_names import named_like
 from pipelines.tabular_ml.diagnosis.diagnosis_report import TARGET, UNKNOWN, DiagnosisReport, names_of
 
 MIN_PER_CLASS = 20
-MAX_KINDS = 20  # 종류가 이보다 많으면 지금의 학습으로는 배우지 못한다. 크기는 값이 이보다 많아야 한다
+MAX_KINDS = 20  # 종류가 이보다 많으면 지금의 학습으로는 배우지 못한다
 TOO_FEW = 5  # 나눠 배우고 확인할 수 없는 건수
 OTHER = "기타"
 
@@ -216,27 +216,21 @@ class _Meaning:
         options = [("classification", f"종류입니다 — {kinds}가지 가운데 하나를 맞힙니다")]
         if bins:
             options.append(("bins", f"크기입니다 — 구간({' / '.join(bins.values())})으로 나눠 맞힙니다"))
-        amount = "크기입니다 — 숫자 그대로 맞힙니다" + (" (지금은 할 수 없습니다)" if short else "")
-        options.append(("regression", amount))
+        options.append(("regression", "크기입니다 — 숫자 그대로 맞힙니다"))
         sure = short and not named
         default = None if sure else "classification" if short else "regression"
         answer = self.ask(
             "target_kind", f"'{self.name}' 의 숫자는 종류인가요, 크기인가요?",
-            "1·2·3 이 등급 이름이면 '종류', 횟수나 금액처럼 많고 적음이면 '크기'입니다."
-            + (f" 값이 {kinds}가지뿐이라 숫자 그대로는 배울 수 없습니다." if short else ""),
+            "1·2·3 이 등급 이름이면 '종류', 횟수나 금액처럼 많고 적음이면 '크기'입니다.",
             options, blocking=not (short and named), default=default,
-            changes=("bins",),  # 마리 수를 '적음·많음'으로 바꾸면 맞히는 것이 달라진다 — AI 혼자 정하지 않는다
+            # 마리 수를 '적음·많음'이나 이름표로 바꾸면 맞히는 것이 달라진다 — 숫자 그대로 두는 답만 AI 가 정한다
+            changes=("bins", "classification"),
             assumed=f"'{self.name}' 의 숫자는 종류로 보았습니다.",
         )  # fmt: skip
         if answer == "bins" and bins:
             edges = list(bins)
             names = {as_text(v): bins[next(e for e in edges if v <= e)] for v in y.unique()}
             self.rename(names)
-        elif answer == "regression" and short:
-            self.r.stop(
-                f"'{self.name}' 은(는) 값이 {kinds}가지뿐이라 숫자 그대로 맞히는 분석은 아직 할 수 없습니다. "
-                "구간으로 나눠 맞히기를 고르거나 값이 더 다양한 열을 골라 주세요."
-            )
         elif answer == "classification" and not whole:
             self.rule["text"] = True  # 1.5 처럼 소수로 적힌 종류는 글자로 적어야 배운다
         return "regression" if answer == "regression" else "classification"

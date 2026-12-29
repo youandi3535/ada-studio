@@ -84,7 +84,7 @@ def test_few_numbers_kind_or_amount(name, blocks):
     table, info, r = _run(y, {"target_kind": "bins"}, name)
     assert r["verdict"]["level"] != "hold" and 2 <= len(_kinds(table, info, r)) <= 3
     _, _, r = _run(y, {"target_kind": "regression"}, name)
-    assert r["stopped_by_answer"]  # 지금의 학습은 20가지 이하를 크기로 배우지 못한다
+    assert not r["stopped_by_answer"] and r["target"]["type"] == "regression"  # 몇 가지뿐이어도 숫자 그대로 배운다
 
 
 def test_yes_no_and_amounts_are_not_asked():

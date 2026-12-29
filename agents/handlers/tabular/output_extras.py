@@ -111,6 +111,7 @@ def reload_model_and_data(state: Any):
 
         from agents.handlers.table_and_chart_io import load_dataframe_from_state
         from agents.training_executor import split_xy
+        from pipelines.tabular_ml.pipeline import decided_task
         from tools.file_store import get_store
 
         bm = getattr(state, "best_model", None) or {}
@@ -132,7 +133,7 @@ def reload_model_and_data(state: Any):
             y,
             test_size=0.2,
             random_state=42,
-            stratify=y if len(set(y.tolist())) <= 20 else None,
+            stratify=y if decided_task(state, y) == "classification" else None,
         )
         return model_obj, X_val, y_val
     except Exception as exc:
@@ -1017,6 +1018,7 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
         from sklearn.model_selection import train_test_split
 
         from agents.handlers.table_and_chart_io import load_dataframe_from_state
+        from pipelines.tabular_ml.pipeline import decided_task
 
         df_raw = load_dataframe_from_state(state)
         tgt = state.target_column
@@ -1054,7 +1056,7 @@ def _analysis_payload(state: Any) -> dict[str, Any]:
                 idx,
                 test_size=0.2,
                 random_state=42,
-                stratify=y_full if len(set(y_full.tolist())) <= 20 else None,
+                stratify=y_full if decided_task(state, y_full) == "classification" else None,
             )
             cand_val = df_label.drop(columns=[tgt]).iloc[idx_val].reset_index(drop=True)
             # 안전망: 복원한 행의 타깃이 reload 한 y_val 과 일치할 때만 사용

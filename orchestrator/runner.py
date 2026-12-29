@@ -880,7 +880,7 @@ async def _prefetch_eda_insights(job_id: str) -> dict:
     if eda_insights_cache_get(state.job_id, state.category, state.target_column):
         return {"status": "already_cached"}
     df = load_dataframe_from_state(state)
-    insights = compute_eda_rule_insights(df, state.target_column)
+    insights = compute_eda_rule_insights(df, state.target_column, state.task)
     if not insights:
         return {"status": "no_insights"}
     upgraded = await EDAAgent()._dynamic_insights(

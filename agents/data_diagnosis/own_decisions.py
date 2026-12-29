@@ -62,6 +62,11 @@ RELEASED = (
     "계산으로는 정답이 새는 열로 보이는데 AI 는 예측하기 전에 아는 값이라고 보았습니다({}). "
     "의심을 거두는 것은 사람이 확인합니다 — 예측하기 전에 아는 값인가요?"
 )
+PART_ONLY = (
+    "다른 열과 함께 볼 때만 답이 계산되는 열이라, 그 열 하나를 빼면 이 열은 쓸 수 있습니다. 쓸 열을 잘못 빼지 않도록 "
+    "AI 혼자 빼지 않습니다. AI 쪽 기록: {}"
+)
+ADVISED = "AI 는 나중에 아는 값으로 보았습니다. 쓸 수 있는 열을 잘못 빼지 않도록 사람이 확인합니다."
 FLIPPED = "조사할 때는 결과가 나온 뒤에 적는 값이라고 보았다가 이번에는 미리 안다고 했습니다."
 STRONG = "혼자서 정답을 절반 넘게 맞히는 열이라, AI 가 '{}'(으)로 본 것을 그대로 따르지 않고 사람이 확인합니다."
 MARKER_KEPT = (
@@ -384,6 +389,26 @@ def _doubt_known(said: Decisions, questions: list[dict[str, Any]], report: dict[
     for key, d in said.items():
         doubtful = d["value"] == "known" and key in firm
         out[key] = {**d, "value": None, "why": RELEASED.format(d.get("why") or "")} if doubtful else d
+    return _keep_parts(out, found, firm_facts)
+
+
+def _keep_parts(said: Decisions, found: dict[str, Any], firm: set[str]) -> Decisions:
+    """식이나 짝을 이룬다는 것만으로 의심한 열은, 정답을 가장 잘 맞히는 하나를 뺄 때만 AI 의 말을 따른다.
+
+    수량 = 금액 ÷ 단가 에서 금액을 빼면 단가로는 답을 계산할 수 없다. 단가까지 빼면 쓸 수 있는 열을 잃는다.
+    하나를 빼고 다시 진단하면 나머지의 질문은 사라지고, 그래도 남으면 사람이 정한다.
+    어느 열이 답에서 나온 값인지 뚜렷하지 않으면(혼자서 절반을 못 맞히거나 다음 열과 비슷하면) 모두 사람이 정한다.
+    """
+    scores, alone = found.get("scores") or {}, {s["column"] for s in found.get("leaks") or []} | firm
+    out = dict(said)
+    for group in ((found.get("formula") or {}).get("columns") or [], found.get("pair") or []):
+        ranked = sorted((scores.get(c, 0.0) for c in group), reverse=True)
+        clear = len(ranked) > 1 and ranked[0] >= max(HALF, 2 * ranked[1])
+        first = max(group, key=lambda c: scores.get(c, 0.0)) if clear else None
+        for c in group:
+            d = out.get(f"leak:{c}")
+            if d and d["value"] in ("later", UNKNOWN) and c != first and c not in alone:
+                out[f"leak:{c}"] = {**d, "value": None, "why": PART_ONLY.format(d.get("why") or ""), "part": True}
     return out
 
 
@@ -946,16 +971,19 @@ async def _choose_late(
     for c in same:
         why[c] = f"이름에 적힌 때가 맞힐 값과 같은데 미리 안다고 보았습니다. {why.get(c, '')}".strip()
     torn += [c for c in [*early, *same, *blind] if c not in torn]
-    # 혼자서 정답을 절반 넘게 맞히는 열을 AI 혼자 빼면 가장 좋은 열을 조용히 잃는다(콜센터 대기 시간) — 사람이 정한다.
-    # '미리 안다'는 쪽은 계산이 의심한 열이면 이미 사람이 본다(_doubt_known) — 나머지는 AI 가 먼저 정한다
-    strong = [c for c in columns if alone[c] >= HALF and c not in torn and f"leak:{c}" in out]
-    for c in strong:
+    # AI 의 말만으로 열을 빼지 않는다 — 쓸 수 있는 열을 조용히 잃는다(콜센터 대기 시간 · 납품 단가). 어차피 사람이
+    # 닫는 질문이라, AI 가 나중 값으로 본 열은 그 질문의 맨 앞에 까닭과 함께 보인다
+    advised = [c for c in columns if c not in torn and f"leak:{c}" in out]
+    for c in advised:
         out.pop(f"leak:{c}")
-        why[c] = f"{STRONG.format('나중에 아는 값')} {why.get(c, '')}".strip()
-    torn += strong
+        said = STRONG.format("나중에 아는 값") if alone[c] >= HALF else ADVISED
+        why[c] = f"{said} {why.get(c, '')}".strip()
+    torn += advised
     text = " / ".join(f"'{c}' {why.get(c, '')}".strip() for c in torn[:4])
     # 사람에게 넘기더라도, 남기거나 그대로 둔 열의 안내는 함께 보인다
     out["future_cols"] = {"value": None, "why": f"{SPLIT} {text} {none['why']}", "seen": torn} if torn else none
+    if advised:
+        out["future_cols"]["late"] = advised
     if scanned:  # 나머지 입력 열을 훑어본 것 — 장부에 'AI 가 훑어봄'으로 남는다(판정은 바꾸지 않는다)
         out["future_cols"]["scan"] = scanned
     # 답을 믿을 수 없으면(가짜 열을 놓침) 그 열들은 '확인 못 함'으로 장부에 그대로 드러난다

@@ -180,6 +180,10 @@ def _te_apply(df, step, state):
     if n_classes < 2:
         return df, {}
 
+    # 크기로 맞히는 값(금액·마리 수)은 종류마다 열을 만들지 않고 평균 하나로 바꾼다
+    amount = getattr(state, "task", None) == "regression"
+    folds = KFold if amount else StratifiedKFold
+
     out = df.copy()
     encoders_by_col: dict = {}
 
@@ -188,12 +192,12 @@ def _te_apply(df, step, state):
             continue
         x_col = out[col].astype(str)
 
-        if n_classes == 2:
+        if n_classes == 2 or amount:
             global_m = float(y.mean())
             te_vals = np.full(len(out), global_m)
             mapping: dict = {}
             try:
-                kf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
+                kf = folds(n_splits=n_splits, shuffle=True, random_state=42)
                 for tr_idx, val_idx in kf.split(out, y):
                     tr_x = x_col.iloc[tr_idx]
                     tr_y = y.iloc[tr_idx]
@@ -2281,7 +2285,8 @@ def apply_split(
     target = getattr(state, "target_column", None)
 
     # 자동 stratify 결정 (분류 + 고유값 ≤ 50) — 1차 split 용 (전체 df 기준)
-    if stratify is None and target and target in df.columns:
+    amount = getattr(state, "task", None) == "regression"  # 크기로 맞히는 값은 종류별로 고르게 나눌 것이 없다
+    if stratify is None and target and target in df.columns and not amount:
         try:
             n_unique = int(df[target].nunique(dropna=True))
             if 1 < n_unique <= 50:
@@ -2309,7 +2314,7 @@ def apply_split(
     #    으로 holdout 의 target 컬럼을 참조한다.
     if len(df_holdout) >= 2:
         holdout_stratify = None
-        if target and target in df_holdout.columns:
+        if target and target in df_holdout.columns and not amount:
             try:
                 n_unique_h = int(df_holdout[target].nunique(dropna=True))
                 # 각 클래스가 양쪽(val/test)에 최소 1개씩 가려면 표본/클래스 충분 필요.

@@ -277,6 +277,72 @@ def find_impossible(c: Counted, name: str) -> dict[str, Any] | None:
     return None
 
 
+# 세거나 값을 매긴 것 — 되돌리는 거래를 음수로 적곤 한다(길이·나이의 음수는 잘못 적은 값이라 여기에 없다)
+_TRADED = re.compile(
+    r"(?i)수량|물량|개수|건수|판매|주문|출고|입고|금액|매출|매입|결제|공급가|부가세|세액|"
+    r"(?:^|_)(?:qty|quantity|units?|sold|orders?|amount|amt|sales|revenue|payment|total|subtotal|vat|tax)(?:$|_)"
+)
+_AGAINST = re.compile(  # 견준 값 — 기준보다 적거나 이르면 원래 음수다
+    r"(?i)대비|초과|미달|과부족|지연|오차|over_?under|(?:^|_)(?:vs|gap|variance|surplus|delay|delayed)(?:$|_)"
+)
+_REVERSED_SHARE = 0.3  # 음수가 이보다 흔하면 되돌린 몇 건이 아니라 원래 부호가 있는 값이다
+
+
+def find_reversals(df: pd.DataFrame, answered: bool = False) -> dict[str, Any] | None:
+    """취소·반품을 음수로 적은 것으로 보이는 행. {"columns", "rows": 몇 번째 행들, "paired": 짝이 있는 행 수} 또는 None.
+
+    대부분 양수인 수량·금액 열에 음수가 여럿이거나, 이름과 무관하게 글자 열이 모두 같고 부호만 반대인 행이
+    음수마다 있을 때. 손익·온도처럼 원래 음수가 나오는 이름과, 한 값만 되풀이되는 음수(-1 표시)는 보지 않는다.
+    answered: 이미 답한 질문이다 — 뜻을 안 뒤에도 같은 열을 찾아, 답을 조용히 버리지 않는다.
+    """
+    n, columns, paired = len(df), [], 0
+    words = [
+        c for c in df.columns
+        if not pd.api.types.is_numeric_dtype(df[c]) and 1 < df[c].nunique() <= 0.5 * n and not _dated(df[c])
+    ]  # fmt: skip
+    who = df[words].astype(str).agg("|".join, axis=1) if words else None
+
+    def signed(c: str) -> bool:
+        return bool(_AGAINST.search(c) or (_SIGNED.search(c) if answered else named_like(_SIGNED, c)))
+
+    for c in df.columns:
+        s = df[c]
+        if not pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s) or signed(str(c)):
+            continue
+        below = (s < 0).to_numpy()
+        count = int(below.sum())
+        if not count or count > _REVERSED_SHARE * n or (s > 0).sum() < 0.5 * n:
+            continue
+        twins = _mirrored(s, below, who) if who is not None else 0
+        one_mark = s[below].value_counts().iloc[0] > 0.8 * count and count > 1
+        if twins or ((_TRADED.search(str(c)) or named_like(_TRADED, str(c))) and count >= 3 and not one_mark):
+            columns.append(str(c))
+            paired = max(paired, twins)
+    if not columns:
+        return None
+    return {"columns": columns, "rows": np.flatnonzero((df[columns] < 0).any(axis=1)), "paired": paired}
+
+
+def _dated(s: pd.Series) -> bool:
+    """날짜를 적은 열 — 되돌린 날은 처음 거래한 날과 다르다."""
+    if pd.api.types.is_datetime64_any_dtype(s):
+        return True
+    text = s.dropna().astype(str).head(200)
+    return bool(len(text)) and text.str.match(r"\s*\d{2,4}\s*[-/.년]\s*\d{1,2}\s*[-/.월]\s*\d{1,4}").mean() > 0.8
+
+
+def _mirrored(s: pd.Series, below: np.ndarray, who: pd.Series) -> int:
+    """부호만 반대이고 글자 열이 모두 같은 행이 있는 음수의 수. 음수의 절반 넘게 그렇고 우연으로 볼 수 없을 때만."""
+    if below.sum() < 2:
+        return 0
+    key = pd.Series(list(zip(who, s.abs(), strict=True)), index=s.index)
+    good = key[~below]
+    hit = int(key[below].isin(set(good)).sum())
+    by_chance = float(good.duplicated(keep=False).mean())  # 되돌린 것이 아닌 행끼리도 이만큼은 겹친다
+    share = hit / int(below.sum())
+    return hit if share > 0.5 and share >= 3 * by_chance else 0
+
+
 def _runs_on(c: Counted, bad: np.ndarray) -> bool:
     """범위를 벗어난 값이 범위 안의 값과 끊기지 않고 이어지는지."""
     good, spread = c.values[~bad], _spread(c.values[~bad], c.times[~bad])

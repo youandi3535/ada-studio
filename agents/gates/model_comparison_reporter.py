@@ -6,6 +6,7 @@ from typing import Any
 
 from ada.core.state import PipelineState
 from agents.gates._base_gate import BaseGate
+from pipelines.tabular_ml.pipeline import main_metric
 
 _CUSTOM_OPTION: dict[str, Any] = {
     "id": 3,
@@ -28,10 +29,7 @@ class ModelComparisonReporterAgent(BaseGate):
     gate_code = "G5"
 
     async def _propose(self, state: PipelineState) -> list[dict[str, Any]]:
-        objective_metric = {
-            "tabular_ml": "val_f1",
-        }.get(state.category, "val_f1")
-        direction = "min" if objective_metric == "val_rmse" else "max"
+        objective_metric, direction = main_metric(state), "max"
 
         # baseline(Dummy/LR 등)은 G5 추천 카드에서 제외. baseline 은 비교용이지
         #   사용자가 채택할 최종 모델이 아니다(특히 baseline 미달 케이스에서 Dummy 가 1·2위로 떠

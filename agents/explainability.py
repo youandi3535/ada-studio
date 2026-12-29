@@ -546,11 +546,14 @@ class ExplainabilityAgent(BaseAgent):
             )
 
             from pipelines.factory import PipelineFactory
+            from pipelines.tabular_ml.pipeline import decided_task
 
             params = (getattr(state, "best_params", None) or {}).get(model_name, {}) or {}
             y = df[state.target_column].loc[X.index]
             p = PipelineFactory.create(state.category)
-            model = p.train(X.values, y.values, model_name=model_name, params=params)
+            model = p.train(
+                X.values, y.values, model_name=model_name, params=params, task=decided_task(state, y.values)
+            )
 
             recovery.update(
                 {

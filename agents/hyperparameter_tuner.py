@@ -15,18 +15,11 @@ from typing import Any
 from ada.core.state import PipelineState
 from agents._progress import safe_publish_stage_partial as _safe_publish_stage_partial
 from agents.base import BaseAgent, reloop_seed
+from pipelines.tabular_ml.pipeline import decided_task
 
 _SEARCH_SPACE_MODULES: dict[str, str] = {
     "tabular_ml": "pipelines.tabular_ml.search_space",
 }
-
-
-def _resolve_task(category: str, y: Any) -> str:
-    try:
-        n_unique = len(set(y.tolist() if hasattr(y, "tolist") else list(y)))
-    except Exception:
-        n_unique = 99
-    return "classification" if n_unique <= 20 else "regression"
 
 
 class HyperparameterTunerAgent(BaseAgent):
@@ -70,7 +63,7 @@ class HyperparameterTunerAgent(BaseAgent):
                 )
 
             best_params: dict[str, dict[str, Any]] = {}
-            task = _resolve_task(state.category, y)
+            task = decided_task(state, y)
             n_models = len(state.model_candidates)
             # G4 모달 라이브 피드: 튜닝 진입 시점 status + 모델별 진행 publish.
             _safe_publish_stage_partial(
@@ -277,7 +270,7 @@ class HyperparameterTunerAgent(BaseAgent):
                         raise optuna.exceptions.TrialPruned() from e
 
                 try:
-                    model = pipeline.train(X, y, model_name=model_name, params=params)
+                    model = pipeline.train(X, y, model_name=model_name, params=params, task=task)
                     metrics = pipeline.evaluate(model, X, y, task=task)
                     if task == "classification":
                         return float(metrics.get("val_f1", 0.0))

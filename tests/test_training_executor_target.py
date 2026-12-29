@@ -61,3 +61,34 @@ def test_training_executor_stops(monkeypatch, target, values):
     assert new_state.next_agent == "error_recovery"
     assert new_state.error
     assert not new_state.trained_models
+
+
+def test_a_count_is_learned_as_an_amount_when_stage_one_said_so(monkeypatch):
+    """마리 수처럼 값이 몇 가지뿐이고 한 번만 나온 값이 있어도, 숫자로 정했으면 숫자로 배운다."""
+    from agents import training_executor
+    from agents.handlers import table_and_chart_io
+    from agents.training_executor import TrainingExecutorAgent
+
+    rng = np.random.default_rng(1)
+    size = rng.normal(26, 2, 200)
+    count = rng.poisson(np.exp((size - 25) / 3))
+    count[0] = 17  # 한 번만 나온 값 — 종류로 보면 나눌 수 없다
+    df = pd.DataFrame({"size": size, "y": count})
+    monkeypatch.setattr(table_and_chart_io, "load_dataframe_from_state", lambda state, **_: df)
+    monkeypatch.setattr(training_executor, "_safe_publish_stage_partial", lambda *a, **k: None)
+    monkeypatch.setattr(TrainingExecutorAgent, "_spawn_insight_polish", lambda self, *a, **k: None)
+
+    out = asyncio.run(TrainingExecutorAgent()(_state("y").with_update(task="regression")))
+
+    assert not out.error and len(out.trained_models) == 1
+    assert "val_r2" in out.trained_models[0]["metrics"] and "val_f1" not in out.trained_models[0]["metrics"]
+
+
+def test_group_means_of_an_amount_make_one_column():
+    from agents.handlers.tabular.preprocessor import _te_apply
+
+    rng = np.random.default_rng(2)
+    df = pd.DataFrame({"place": rng.choice(list("abcdef"), 300), "y": rng.poisson(3, 300)})
+    out, made = _te_apply(df, {"columns": ["place"], "params": {}}, _state("y").with_update(task="regression"))
+    assert list(out.columns) == ["y", "place__te"] and out["place__te"].between(1.5, 5).all()
+    assert set(made["target_encoder"]["encoders_by_col"]["place"]["mapping"]) == set("abcdef")

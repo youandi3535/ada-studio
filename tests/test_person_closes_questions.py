@@ -370,3 +370,155 @@ def test_other_words_for_an_address_are_personal_too(words):
     from pipelines.tabular_ml.diagnosis.table_questions import means_personal
 
     assert means_personal(words) and not means_personal("배송 지연") and not means_personal("받는 금액")
+
+
+# ── 취소·반품 전표 ─────────────────────────────────────────────
+def _orders(n=600, seed=0):
+    rng = np.random.default_rng(seed)
+    unit = rng.choice([2400, 5200, 6800], n)
+    df = pd.DataFrame(
+        {
+            "거래처": [f"C{i}" for i in rng.integers(0, 150, n)],
+            "품목": rng.choice(["각얼음", "얼음컵"], n),
+            "기온": rng.normal(15, 6, n).round(1),
+            "unit_price": unit,
+            "box_qty": rng.integers(1, 60, n),
+        }
+    )
+    back = df.iloc[rng.choice(n, 15, replace=False)].assign(box_qty=lambda d: -d["box_qty"])
+    out = pd.concat([df, back], ignore_index=True)
+    return out.assign(supply_amt=out["unit_price"] * out["box_qty"])
+
+
+def test_negative_orders_are_asked_as_cancellations_once():
+    df = _orders()
+    d = diagnose(df, {}, target="box_qty")
+    q = _question(d, "reversals")
+    assert q["blocking"] and q["for_person"] and "15건은 다른 칸이 같고 부호만 반대" in q["why"]
+    assert not [x for x in d["questions"] if x["id"].startswith("range:")]  # 같은 음수를 열마다 또 묻지 않는다
+    cell = next(c for c in d["ledger"]["cells"] if c["p"] == "reversals")
+    assert cell["v"] == "unknown"
+
+
+@pytest.mark.parametrize(("answer", "rows", "learned"), [("drop", 600, 600), ("keep", 615, 615), ("wrong", 615, 600)])
+def test_the_answer_about_cancellations_reaches_the_later_stages(answer, rows, learned):
+    from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
+
+    df = _orders()
+    d = diagnose(df, {}, target="box_qty", answers={"reversals": answer})
+    after = apply_plan(df, {}, {**d["plan"], "exclude": [], "rename": {}})
+    assert d["table"]["rows"] == rows and len(after) == learned
+    assert (after["box_qty"].min() < 0) == (answer == "keep")
+
+
+def test_wrong_negatives_are_blanked_even_when_units_differ():
+    """단위 열에 따라 크기가 달라 값을 더 보지 않는 열이어도, '잘못 적은 값'이라는 답은 그대로 쓴다."""
+    rng = np.random.default_rng(6)
+    unit = rng.choice(["kg", "g"], 600)
+    df = _table().assign(
+        단위=unit, 출고수량=np.where(unit == "kg", rng.integers(1, 60, 600), rng.integers(9000, 40000, 600))
+    )
+    df.loc[df.index[:5], "출고수량"] = [-3, -8, -11, -14, -20]
+    d = diagnose(df, {}, target="불량여부", answers={"reversals": "wrong"})
+    assert d["plan"]["valid_range"]["출고수량"][0] == 0
+
+
+@pytest.mark.parametrize(
+    "name", ["손익금액", "입고지연일수", "delay_total", "기온", "목표대비건수", "전월대비증감", "balance_amt"]
+)
+def test_values_that_may_be_negative_are_not_cancellations(name):
+    df = _table()
+    df[name] = np.random.default_rng(3).normal(40, 25, len(df)).round()
+    assert _question(diagnose(df, {}, target="불량여부"), "reversals") is None
+
+
+def test_a_repeated_minus_one_and_a_wrong_price_are_not_cancellations():
+    df = _table().assign(판매수량=np.random.default_rng(3).integers(1, 90, 600), 단가=1500)
+    df["단가"] = np.random.default_rng(4).integers(1000, 9000, 600)
+    df.loc[df.index[:20], "판매수량"] = -1
+    df.loc[df.index[30:34], "단가"] = [-1200, -3400, -8000, -2100]
+    assert _question(diagnose(df, {}, target="불량여부"), "reversals") is None
+
+
+def test_the_answer_stays_when_the_meaning_is_told_later():
+    df = _orders()
+    told = {"box_qty": "순주문 상자 수", "supply_amt": "환불을 뺀 순매출"}
+    told = {f"meaning:{c}": m for c, m in told.items()}
+    d = diagnose(df, {}, target="box_qty", answers={"reversals": "drop", **told})
+    assert d["table"]["rows"] == 600
+
+
+# ── 쓸 수 있는 열을 AI 혼자 빼지 않는다 ────────────────────────
+def test_a_price_is_kept_when_the_amount_made_from_it_is_dropped():
+    from agents.data_diagnosis.own_decisions import _keep_parts
+
+    found = {"formula": {"columns": ["supply_amt", "unit_price"]}, "scores": {"supply_amt": 0.69, "unit_price": 0.03}}
+    said = {f"leak:{c}": {"value": "later", "why": "계산 요소"} for c in ("supply_amt", "unit_price")}
+    out = _keep_parts(said, found, set())
+    assert out["leak:supply_amt"]["value"] == "later" and out["leak:unit_price"]["value"] is None
+    only = _keep_parts({"leak:unit_price": said["leak:unit_price"]}, found, set())
+    assert only["leak:unit_price"]["value"] is None  # 금액은 그대로 둔 채 단가만 빼지 않는다
+    assert _keep_parts(said, found, {"unit_price"})["leak:unit_price"]["value"] == "later"  # 따로 의심한 사실이 있다
+
+
+def test_no_part_is_dropped_when_it_is_unclear_which_came_from_the_answer():
+    from agents.data_diagnosis.own_decisions import _keep_parts
+
+    found = {"formula": {"columns": ["unit_price", "supply_amt"]}, "scores": {"unit_price": 0.4, "supply_amt": 0.3}}
+    out = _keep_parts({"leak:unit_price": {"value": "later", "why": ""}}, found, set())
+    assert out["leak:unit_price"]["value"] is None and out["leak:unit_price"]["part"]
+    tie = {**found, "scores": {"unit_price": 0.6, "supply_amt": 0.55}}
+    assert _keep_parts({"leak:unit_price": {"value": "later", "why": ""}}, tie, set())["leak:unit_price"]["part"]
+
+
+def test_the_price_is_used_and_still_shown_to_the_person():
+    df = _orders()
+    kept = {"value": None, "why": "계산 요소", "part": True}
+    decided = {"leak:supply_amt": {"value": "later", "why": ""}, "leak:unit_price": kept}
+    d = diagnose(df, {}, target="box_qty", answers={"reversals": "drop"}, decided=decided, ask_when=True)
+    assert "supply_amt" in d["plan"]["exclude"] and "unit_price" not in d["plan"]["exclude"]
+    assert _question(d, "leak:unit_price") is None
+    q = _question(d, "future_cols")
+    assert "AI 는 나중 값으로 봄" in q["options"][1]["label"] and q["options"][1]["value"] == "unit_price"
+    assert "빼지 않았습니다" in q["why"]
+
+
+# ── 이름 ───────────────────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("name", "guess"),
+    [("spine", "등 부분의 상태"), ("plate", "접시"), ("turn", "회전"), ("Mask", "마스크 착용"), ("make", "제작 수치"),
+     ("mix", "혼합 지수"), ("spine_width", "등 부분 상태")],
+)  # fmt: skip
+def test_a_word_that_cannot_be_checked_is_asked(name, guess):
+    assert not name_tells(name, guess)
+
+
+@pytest.mark.parametrize(
+    ("name", "guess"),
+    [("oven_temperature_c", "오븐 온도"), ("harvest_yr", "수확 연도"), ("flour_type", "밀가루 종류"),
+     ("zip", "우편번호"), ("tank.id", "수조 식별 번호"), ("is_online", "온라인 거래 여부"),
+     ("cement_kg_m3", "시멘트의 양")],
+)  # fmt: skip
+def test_plain_words_are_still_not_asked(name, guess):
+    assert name_tells(name, guess)
+
+
+# ── 횟수를 숫자 그대로 ─────────────────────────────────────────
+def test_a_count_with_few_values_is_learned_as_an_amount():
+    from types import SimpleNamespace
+
+    from pipelines.tabular_ml.pipeline import TabularMLPipeline, decided_task
+
+    rng = np.random.default_rng(5)
+    size = rng.normal(26, 2, 400).round(1)
+    df = pd.DataFrame({"너비": size, "수컷수": rng.poisson(np.exp((size - 24) / 3))})
+    d = diagnose(df, {}, target="수컷수", answers={"target_kind": "regression"})
+    assert not d["stopped_by_answer"] and d["target"]["type"] == "regression" and df["수컷수"].nunique() <= 20
+    q = _question(diagnose(df, {}, target="수컷수"), "target_kind")
+    assert not any("할 수 없습니다" in o["label"] for o in q["options"])
+    y = df["수컷수"].to_numpy()
+    task = decided_task(SimpleNamespace(task="regression"), y)
+    assert task == "regression" and decided_task(SimpleNamespace(task="auto"), y) == "classification"
+    pipe = TabularMLPipeline()
+    model = pipe.train(df[["너비"]], y, "Ridge", {}, task=task)
+    assert "val_r2" in pipe.evaluate(model, df[["너비"]], y, task) and len(set(model.predict(df[["너비"]]))) > 20

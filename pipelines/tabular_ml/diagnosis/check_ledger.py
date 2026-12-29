@@ -48,6 +48,7 @@ PROPERTIES: tuple[tuple[str, str, str, bool, str], ...] = (
     ("total_rows", "table", "S2", True, "합계·소계 행"),
     ("test_rows", "table", "S2", True, "시험 삼아 넣은 행"),
     ("shifted_rows", "table", "S2", True, "칸이 옆으로 밀린 행"),
+    ("reversals", "table", "S2", True, "취소·반품을 음수로 적은 행"),
     ("duplicates", "table", "S9", True, "똑같은 행"),
     ("row_unit", "table", "S9", False, "한 행이 무엇 하나인가·같은 대상의 반복"),
     ("time_column", "table", "S9", True, "행의 때를 적은 열"),
@@ -71,6 +72,7 @@ LOOKED = {
     "pii": "이름과 값의 모양을 봄", "range": "나머지와 동떨어진 값을 봄", "analyzable": "행·입력·맞힐 값의 수를 셈",
     "sheet_header": "시트와 머리줄을 읽음", "total_rows": "합계 이름표와 앞 행들의 합을 봄",
     "test_rows": "'테스트'·TEST-01 같은 드문 값을 봄", "shifted_rows": "옆 열의 값이 들어 있는 행을 봄",
+    "reversals": "수량·금액의 음수와 부호만 반대인 행을 봄",
     "duplicates": "똑같은 행을 셈",
     "row_unit": "되풀이되는 번호·이름을 봄", "test_split": "나눔을 뜻하는 낱말뿐인 열을 봄",
     "target_blank": "맞힐 값의 빈칸을 셈",
@@ -83,7 +85,7 @@ FINDING_PROP = {
     "number_date": "type", "date_mixed": "type", "unread_date": "type", "mixed_times": "type", "zones": "type",
     "mixed_units": "unit", "unit_by_column": "unit", "unit_mix": "unit", "pct_mix": "unit",
     "unit_shift": "unit_shift", "label_variants": "label_variants", "code_label_mix": "code_label_mix",
-    "test_rows": "test_rows", "shifted_rows": "shifted_rows",
+    "test_rows": "test_rows", "shifted_rows": "shifted_rows", "reversals": "reversals",
     "broken_dates": "type", "one_value_pile": "hidden_missing",
     "two_in_one": "multi_value", "multi_value": "multi_value", "pii": "pii",
     "outliers": "range", "impossible": "range", "infinite": "range", "future_date": "range",
@@ -123,7 +125,8 @@ QUESTION_PROP = {
     "scale": "unit", "pii": "pii", "code": "hidden_missing", "blank_words": "hidden_missing", "range": "range",
     "future": "range", "reversed": "range", "meaning": "meaning", "nameless": "meaning",
     "leak": "known_at_prediction", "total_rows": "total_rows", "hidden_totals": "total_rows",
-    "test_rows": "test_rows", "shifted_rows": "shifted_rows", "summary_table": "analyzable",
+    "test_rows": "test_rows", "shifted_rows": "shifted_rows", "reversals": "reversals",
+    "summary_table": "analyzable",
     "sheet": "sheet_header", "header_guess": "sheet_header", "header_maybe": "sheet_header", "copies": "duplicates",
     "entity": "row_unit", "hidden_entity": "row_unit", "row_time": "time_column", "row_date": "time_column",
     "target": "target",
@@ -669,7 +672,7 @@ def build_ledger(
 
 
 # 의심한 것이 문제가 아니라고 한 답
-_NO_PROBLEM = {("test_rows", "keep"), ("shifted_rows", "keep"), ("grid", "records"),
+_NO_PROBLEM = {("test_rows", "keep"), ("shifted_rows", "keep"), ("reversals", "keep"), ("grid", "records"),
                ("total_rows", "keep"), ("hidden_totals", "keep"), ("pii", "keep"),
                ("summary_table", "records")}  # fmt: skip
 

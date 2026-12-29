@@ -24,6 +24,29 @@ def _is_classification(y: Any) -> bool:
         return False
 
 
+def decided_task(state: Any, y: Any) -> str:
+    """classification | regression — 1단계가 정한 것(``state.task``)을 따르고, 없을 때만 값의 종류 수로 짐작한다.
+
+    마리 수·횟수처럼 값이 몇 가지뿐인 숫자도 크기로 맞히기로 했으면 크기로 배운다.
+    """
+    task = getattr(state, "task", None)
+    if task in ("classification", "regression"):
+        return task
+    return "classification" if _is_classification(y) else "regression"
+
+
+def main_metric(state: Any) -> str:
+    """모델을 견주는 대표 점수(둘 다 높을수록 좋다). 분류는 val_f1, 크기로 맞히기는 val_r2.
+
+    1단계가 분석 종류를 정하지 않았으면 학습이 실제로 낸 점수를 보고 정한다.
+    """
+    task = getattr(state, "task", None)
+    if task in ("classification", "regression"):
+        return "val_f1" if task == "classification" else "val_r2"
+    made = [m.get("metrics") or {} for m in getattr(state, "trained_models", None) or []]
+    return "val_r2" if any("val_r2" in m for m in made) and not any("val_f1" in m for m in made) else "val_f1"
+
+
 def _build_model(model_name: str, task: str, params: dict[str, Any]) -> Any:
     # 베이스라인 3종: Dummy / LogisticRegression / Ridge.
     # "강모델이 더미보다 얼마나 나은가" 격차가 모델 가치를 정의.
@@ -109,8 +132,11 @@ class TabularMLPipeline(BasePipeline):
         "CatBoost",
     )
 
-    def train(self, X_train: Any, y_train: Any, model_name: str, params: dict[str, Any]) -> Any:
-        task = "classification" if _is_classification(y_train) else "regression"
+    def train(
+        self, X_train: Any, y_train: Any, model_name: str, params: dict[str, Any], task: str | None = None
+    ) -> Any:
+        """task: 1단계가 정한 classification | regression. 없으면 값의 종류 수로 짐작한다."""
+        task = task or ("classification" if _is_classification(y_train) else "regression")
         with self._start_mlflow_run(tags={"model": model_name, "task": task}):
             try:
                 import mlflow  # noqa: WPS433
@@ -128,6 +154,7 @@ class TabularMLPipeline(BasePipeline):
         y_train: Any,
         specs: list[dict[str, Any]],
         n_jobs: int = -1,
+        task: str | None = None,
     ) -> list[dict[str, Any]]:
         """여러 모델을 joblib Parallel 로 동시 학습.
 
@@ -140,6 +167,7 @@ class TabularMLPipeline(BasePipeline):
             specs: [{"model_name": str, "params": dict}, ...]
                                순차 호출 시 동일한 단위 입력.
             n_jobs: joblib 워커 수. -1 면 가용 CPU 전체. 기본 -1.
+            task: 1단계가 정한 classification | regression. 없으면 값의 종류 수로 짐작한다.
 
         Returns:
             [{"model_name": str, "params": dict, "model": fitted_obj, "error": str | None}, ...]
@@ -157,7 +185,7 @@ class TabularMLPipeline(BasePipeline):
         """
         from joblib import Parallel, delayed
 
-        task = "classification" if _is_classification(y_train) else "regression"
+        task = task or ("classification" if _is_classification(y_train) else "regression")
 
         def _fit_one(spec: dict[str, Any]) -> dict[str, Any]:
             model_name = spec.get("model_name")
@@ -325,8 +353,9 @@ class TabularMLPipeline(BasePipeline):
                 "val_rmse": float(np.sqrt(mean_squared_error(y_val, y_pred))),
                 "val_r2": float(r2_score(y_val, y_pred)),
                 "val_mae": float(mean_absolute_error(y_val, y_pred)),
-                "val_mape": float(mean_absolute_percentage_error(y_val, y_pred)),
             }
+            if np.all(np.asarray(y_val) != 0):  # 0 이 있으면 0 으로 나누게 되어 뜻 없는 큰 수가 나온다
+                metrics["val_mape"] = float(mean_absolute_percentage_error(y_val, y_pred))
             # 잔차 통계 — 모델 진단 보조 (편향/이상치 감지)
             try:
                 residuals = np.asarray(y_val) - np.asarray(y_pred)

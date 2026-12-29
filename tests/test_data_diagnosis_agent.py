@@ -1011,12 +1011,17 @@ async def test_ai_picks_the_table_in_a_file(monkeypatch, put):
 
 
 async def test_new_target_drops_what_the_ai_settled_for_the_old_one(monkeypatch, put):
-    # 짧은 이름(fee)은 AI 가 이름으로 읽은 뜻이 짐작일 뿐이라 AI 혼자 빼지 않는다 — 뜻이 분명한 긴 이름으로 본다
+    # 나중 값이라는 AI 의 말만으로는 빼지 않고, 사람이 닫는 질문에 까닭과 함께 보인다
     said = {**MEANINGS, "monthly_fee": "매달 내는 이용 요금"}
     body = _frame().rename(columns={"fee": "monthly_fee"}).to_csv(index=False).encode()
     agent, _ = _agent(monkeypatch, [LOOK, FINISH], late=("monthly_fee",), picks={"close_code": "나중에"}, meanings=said)
     out = await agent(_state(put(body)))
-    assert "monthly_fee" in saved_diagnosis(out)["plan"]["exclude"]
+    first = saved_diagnosis(out)
+    assert "close_code" in first["plan"]["exclude"] and "monthly_fee" not in first["plan"]["exclude"]
+    labels = {o["value"]: o["label"] for o in _question(out, "future_cols")["options"]}
+    assert "나중 값으로 봄" in labels["monthly_fee"] and first["decided"]["future_cols"]["value"] is None
+    out = await agent(_reply(out, {"future_cols": ["__none__"]}))
+    assert out.current_gate is None and "monthly_fee" not in saved_diagnosis(out)["plan"]["exclude"]
     moved = {**FINISH, "finish": {**FINISH["finish"], "target": "spend"}}
     agent, prompts = _agent(monkeypatch, [LOOK, moved], meanings=said)
     out = await agent(out.with_update(target_column="spend"))
@@ -1352,7 +1357,13 @@ def test_every_question_has_a_way_for_the_ai_to_judge():
         "unit", "wide_series",
     }  # fmt: skip
     own_way = {"sheet", "target", "future_cols", "meaning", "nameless"}  # 따로 묻는 길이 있는 것
-    person_only = {"row_date", "summary_table", "test_rows", "shifted_rows"}  # 표를 만든 사람만 안다(for_person)
+    person_only = {
+        "row_date",
+        "summary_table",
+        "test_rows",
+        "shifted_rows",
+        "reversals",
+    }  # 표를 만든 사람만 안다(for_person)
     not_must = {"understanding", "collection", "blank_words", "target_spelling", "censoring"}  # 기본값으로 두는 것
     found = set()
     for f in Path("pipelines/tabular_ml/diagnosis").glob("*.py"):
