@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from pipelines.tabular_ml.diagnosis.english_word_meanings import left_out
+from pipelines.tabular_ml.diagnosis.english_word_meanings import left_out, words_for
 
 _WORDS = frozenset(
     """
@@ -222,6 +222,8 @@ _MEASURED = frozenset(
     "volume speed velocity pressure voltage power energy area duration frequency noise torque".split()
 )
 _ANYWHERE = frozenset("id no num avg max min pct yn".split())
+# 이어 주기만 하는 말 — 뜻에 나오지 않아도 된다
+_GLUE = frozenset("a an and at by for from had has have in is of on or per the to was were with".split())
 _PART = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[가-힣]+|\d+[A-Za-z]+|\d+|[A-Za-z]+")
 _HANGUL = re.compile(r"[가-힣]+")
 # 뒤에 붙어 무엇의 값인지는 바꾸지 않는 말 — 뜻에 그대로 나오지 않아도 된다
@@ -309,6 +311,9 @@ def name_tells(name: str, meaning: str) -> bool:
         return False
     said = re.sub(r"\s+", "", meaning)
     missing, found = left_out(english, said)
+    # 옮길 말을 모르는 낱말은 맞춰 볼 수 없다 — 흔한 낱말이라는 것만으로 짐작이 맞다고 보지 않는다(spine = '등 부분')
+    blind = {w for p in english if (w := p.lower()) not in _GLUE and words_for(w) is None}
+    missing = [*missing, *sorted(blind)]
     # 짧은 이름은 낱말이 모두, 긴 이름은 반 넘게 뜻에 나와야 한다(옮기며 한두 낱말을 줄이는 일은 흔하다)
     if missing and (len(missing) + found <= 2 or found <= len(missing)):
         return False

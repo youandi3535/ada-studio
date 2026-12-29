@@ -97,7 +97,7 @@ def charts(df: Any, state: Any) -> tuple[list[str], list[dict]]:
             p = _build_target_feature_chart(df, target, num_cols, state)
             if p:
                 paths.append(p)
-                meta.append(_target_meta(df, target, num_cols, p))
+                meta.append(_target_meta(df, target, num_cols, p, state))
         except Exception:
             pass
 
@@ -179,14 +179,21 @@ def _corr_meta(corr: Any, path: str) -> dict:
     }
 
 
-def _target_meta(df: Any, target: str, num_cols: Any, path: str) -> dict:
+def _shown_as_kinds(state: Any, y: Any) -> bool:
+    """맞힐 값을 종류별로 나눠 그릴지 — 1단계가 정한 분석 종류를 따른다."""
+    from pipelines.tabular_ml.pipeline import decided_task
+
+    return decided_task(state, y.dropna()) == "classification"
+
+
+def _target_meta(df: Any, target: str, num_cols: Any, path: str, state: Any = None) -> dict:
     """target 관계 — 분류면 그룹별 격차 최대 신호 (범주형 포함), 회귀면 최대 상관."""
     finding = f"{target} 와 피처 관계"
     x_col = None
     numbers: list[dict] = []
     try:
         n_unique = int(df[target].nunique(dropna=True))
-        is_classification = n_unique <= 20
+        is_classification = _shown_as_kinds(state, df[target])
 
         if is_classification and n_unique == 2:
             # 이진 분류 — 범주형 피처 중 양성률 격차 최대 (예: Sex 74% vs 19%)
@@ -255,10 +262,9 @@ def _build_target_feature_chart(df: Any, target: str, num_cols: Any, state: Any)
     if not feature_cols:
         return None
 
-    # 분류/회귀 추정 — target unique 수
+    # 분류/회귀 — 1단계가 정한 것을 따르고, 없으면 target unique 수로 짐작한다
     try:
-        n_unique = int(df[target].nunique(dropna=True))
-        is_classification = n_unique <= 20
+        is_classification = _shown_as_kinds(state, df[target])
     except Exception:
         is_classification = False
 

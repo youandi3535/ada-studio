@@ -18,6 +18,8 @@ class Plan(TypedDict, total=False):
     drop_hidden_totals: bool
     drop_test_rows: bool  # 시험 삼아 넣은 행('테스트' · TEST-01)을 뺀다 — 사람이 그렇다고 했을 때만
     drop_shifted_rows: bool  # 칸이 옆으로 밀린 행을 뺀다 — 사람이 그렇다고 했을 때만
+    drop_reversals: list[str]  # 이 열이 음수인 행(취소·반품 전표)을 뺀다 — 사람이 그렇다고 했을 때만
+    reversals: dict[str, Any]  # 음수로 적은 행을 물은 열과 답 {"columns", "answer"} — 같은 음수를 열마다 또 묻지 않는다
     fill_down: list[str]  # 위 칸의 값으로 채울 열
     point_thousands: dict[
         str, str

@@ -114,7 +114,7 @@ def test_blank_targets_are_still_asked_when_bad_values_are_removed(rng):
     amount[:400] = np.nan
     amount[400:405] = [-5000, -3200, -410, -77, -12500]
     df = table(rng, 구매금액=amount).drop(columns="결과")
-    answers = {"range:구매금액": "missing"}
+    answers = {"reversals": "wrong"}  # 음수는 취소·반품이 아니라 잘못 적은 값이다
     r = diagnose(df, {}, target="구매금액", answers=answers)
     assert "target_blank" in ids(r, blocking=True)
     r = diagnose(df, {}, target="구매금액", answers={**answers, "target_blank": "zero"})

@@ -276,6 +276,7 @@ _CARRIED_PLAN = (
     "as_number",
     "drop_test_rows",
     "drop_shifted_rows",
+    "drop_reversals",
     "missing_codes",
     "valid_range",
     "unit_scale",

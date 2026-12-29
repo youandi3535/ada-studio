@@ -31,7 +31,7 @@ class _DummyPipeline:
         score = 0.5 + min(params.get("n_estimators", 100), 500) / 1000.0
         return {"fold_scores": [score, score, score], "mean": score, "std": 0.0}
 
-    def train(self, X: Any, y: Any, model_name: str, params: dict[str, Any]) -> Any:
+    def train(self, X: Any, y: Any, model_name: str, params: dict[str, Any], task: str | None = None) -> Any:
         class _M:
             def predict(self, X):
                 return np.zeros(len(X))

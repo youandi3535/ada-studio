@@ -44,6 +44,12 @@ def drop_test_rows(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.Dat
     return without_rows(df, found["rows"]) if found else df
 
 
+def drop_reversals(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFrame:
+    """사람이 취소·반품을 적은 행이라고 한 것(그 열이 음수인 행)을 뺀다."""
+    columns = [c for c in plan.get("drop_reversals") or [] if c in df.columns and is_number(df[c])]
+    return without_rows(df, np.flatnonzero((df[columns] < 0).any(axis=1))) if columns else df
+
+
 def shifted_rows(df: pd.DataFrame, info: dict[str, Any]) -> dict[str, Any] | None:
     """칸이 밀린 행. df 는 읽은 그대로의 표다 — 읽으며 빈칸으로 바꾼 글자는 읽은 기록에서 찾는다."""
     found = find_shifted_rows(df, info.get("blanked_text"))
@@ -170,7 +176,7 @@ def without_rows(df: pd.DataFrame, rows: np.ndarray) -> pd.DataFrame:
 RowStep = Callable[[pd.DataFrame, dict[str, Any], Plan], pd.DataFrame]
 # 표를 정리하는 순서는 여기 하나뿐이다. 진단도 이 순서대로 한 걸음씩 묻고 적용한다
 ROW_STEPS: tuple[RowStep, ...] = (
-    clean_rows, drop_test_rows, fill_down, read_points, read_numbers, clean_values, drop_copies,
+    clean_rows, drop_test_rows, drop_reversals, fill_down, read_points, read_numbers, clean_values, drop_copies,
 )  # fmt: skip
 
 

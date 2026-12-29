@@ -38,8 +38,9 @@ class BasePipeline(abc.ABC):
         y_train: Any,
         model_name: str,
         params: dict[str, Any],
+        task: str | None = None,
     ) -> Any:
-        """모델 학습 후 학습된 모델 객체 반환."""
+        """모델 학습 후 학습된 모델 객체 반환. task: 앞 단계가 정한 분석 종류(없으면 정답을 보고 정한다)."""
 
     @abc.abstractmethod
     def predict(self, model: Any, X: Any) -> Any:

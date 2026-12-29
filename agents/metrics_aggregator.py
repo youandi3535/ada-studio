@@ -11,16 +11,13 @@ from typing import Any
 
 from ada.core.state import PipelineState
 from agents.base import BaseAgent
-
-CATEGORY_OBJECTIVE = {
-    "tabular_ml": ("val_f1", "max"),
-}
+from pipelines.tabular_ml.pipeline import main_metric
 
 
 class MetricsAggregatorAgent(BaseAgent):
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
-            metric_key, direction = CATEGORY_OBJECTIVE.get(state.category, ("val_f1", "max"))
+            metric_key, direction = main_metric(state), "max"
             # best_model 선정에서 baseline(Dummy/LR/Ridge 등) 제외.
             #   baseline 은 비교용(improvement_over_baseline)이지 추천 대상이 아니다. baseline 이
             #   metric 1등이어도 추천되면 (1) 무의미하고 (2) "모델이 기준선조차 못 이김"이라는

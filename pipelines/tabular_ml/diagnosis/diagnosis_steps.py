@@ -64,7 +64,7 @@ _QUESTION_STEP = {
     "sheet": "S1", "combine": "S1",
     "header_guess": "S2", "header_maybe": "S2", "row_names_maybe": "S2", "last_name_missing": "S2",
     "side_by_side": "S2", "long_table": "S2", "merged_numbers": "S2", "comma": "S2", "total_rows": "S2",
-    "hidden_totals": "S2", "fill": "S2", "test_rows": "S2", "shifted_rows": "S2",
+    "hidden_totals": "S2", "fill": "S2", "test_rows": "S2", "shifted_rows": "S2", "reversals": "S2",
     "dateorder": "S3", "datemixed": "S3", "number": "S3", "point": "S3", "unit": "S3", "datenumber": "S3",
     "pii": "S4",
     "summary_table": "S12",
@@ -83,7 +83,7 @@ _QUESTION_STEP = {
 # 찾은 것의 코드 → 단계. 없으면 옛 번호(1~8)로 짐작한다
 _FINDING_STEP = {
     "not_tables": "S1", "joined": "S1", "not_combined": "S1", "combine_skipped": "S1", "key_twice": "S1",
-    "test_rows": "S2", "shifted_rows": "S2", "broken_dates": "S3", "one_value_pile": "S10",
+    "test_rows": "S2", "shifted_rows": "S2", "reversals": "S2", "broken_dates": "S3", "one_value_pile": "S10",
     "encoding": "S2", "no_header": "S2", "header_maybe": "S2", "hidden_cells": "S2", "note_rows": "S2",
     "total_rows": "S2", "hidden_totals": "S2", "reshaped": "S2", "upside_down": "S2", "skipped": "S2",
     "number_date": "S3", "date_mixed": "S3", "unread_date": "S3", "mixed_values": "S3", "mixed_types": "S3",

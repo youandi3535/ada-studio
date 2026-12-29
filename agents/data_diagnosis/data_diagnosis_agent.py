@@ -1362,9 +1362,10 @@ def _voted_unseen(previous: dict[str, Any], run: Checkup) -> bool:
 def _must_ask_first(report: dict[str, Any], decided: Decisions) -> bool:
     """조사하기 전에 사람의 답부터 받아야 하는지.
 
-    예측할 열은 조사한 뒤에 한 번 더 보고, 나중에 적는 열은 조사를 마치고 다른 질문과 한 번에 묻는다.
+    예측할 열은 조사한 뒤에 한 번 더 보고, 나중에 적는 열과 취소·반품 행(드문 몇 행이라 조사를 바꾸지 않는다)은
+    조사를 마치고 다른 질문과 한 번에 묻는다.
     """
-    later = ("target", "future_cols")
+    later = ("target", "future_cols", "reversals")
     return any(
         q["blocking"] and q["answer"] is None and q["id"] in decided and q["id"] not in later and not waits_till_end(q)
         for q in report["questions"]

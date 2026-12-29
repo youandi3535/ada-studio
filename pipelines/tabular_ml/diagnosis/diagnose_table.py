@@ -33,6 +33,7 @@ from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import (
     clean_rows,
     clean_values,
     drop_copies,
+    drop_reversals,
     drop_test_rows,
     fill_down,
     read_numbers,
@@ -86,6 +87,7 @@ from pipelines.tabular_ml.diagnosis.table_questions import (
     ask_copies,
     ask_fill_down,
     ask_names,
+    ask_reversals,
     ask_shifted_rows,
     ask_summary,
     ask_table,
@@ -297,6 +299,7 @@ def _diagnose(
         "sheet_header",
         "total_rows",
         "test_rows",
+        "reversals",
         "duplicates",
     }  # 실제로 돌린 표 전체 점검
     if can_see_shift(df) and not info.get("ragged_rows"):  # 칸 수가 맞지 않은 줄이 있으면 밀리지 않았다고 할 수 없다
@@ -493,6 +496,8 @@ def _settle_rows(
     t.apply(clean_rows)
     ask_test_rows(r, t.table, t.plan, pii)
     t.apply(drop_test_rows)
+    ask_reversals(r, t.table, t.plan, pii)
+    t.apply(drop_reversals)
     if t.info.get("note_rows"):
         r.find(2, "note_rows", "info", f"표 아래 설명 줄 {len(t.info['note_rows'])}개를 뺐습니다.")
     ask_fill_down(r, t.table, t.plan)

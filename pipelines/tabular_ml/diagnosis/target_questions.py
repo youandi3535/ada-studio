@@ -212,18 +212,38 @@ def _ask_when_known(
     # AI 의 판단이 엇갈렸거나 훑어보다 표시한 열도 의심이다 — 접힌 목록 속에 묻히지 않게 앞에 둔다
     looked = r.decided.get("future_cols") or {}
     torn = {*(looked.get("seen") or []), *(c for c, v in (looked.get("scan") or {}).items() if v[0] != "before")}
+    advised = set(looked.get("late") or [])
+    # 식의 한 부분이라 AI 가 빼자고 했지만 따르지 않은 열도 사람이 다시 볼 수 있게 앞에 둔다
+    back = {c: r.decided[f"leak:{c}"] for c in inputs if f"leak:{c}" in r.decided}
+    torn |= {c for c, d in back.items() if d.get("value") is None}
+    parts = [c for c, d in back.items() if d.get("part") and d.get("value") is None]
+    advised |= set(parts)
     listed = sorted(inputs, key=lambda c: (c not in hints, c not in torn, -power.get(c, 0.0)))
 
     def label(c: str) -> str:
         guess = "" if meaning_of(c) or not guesses.get(c) else f" — AI 짐작: {guesses[c][:40]}"
         score = f" (맞힌 정도 {power[c]:.0%})" if c in power else ""
-        return f"{shown(c)}{guess}{score}{' · 의심됨' if c in hints else ' · AI 판단 엇갈림' if c in torn else ''}"
+        doubt = (
+            "의심됨"
+            if c in hints
+            else "AI 는 나중 값으로 봄"
+            if c in advised
+            else "AI 판단 엇갈림"
+            if c in torn
+            else ""
+        )
+        return f"{shown(c)}{guess}{score}{f' · {doubt}' if doubt else ''}"
 
     why = "결과가 나온 뒤에야 적히는 열(해지 사유, 걸린 시간, 처리 결과 등)을 고르면 분석에서 뺍니다."
     if power:
         why += " 정답을 잘 맞히는 열부터 보여 드립니다."
     if hints:
         why += " 의심한 이유: " + " / ".join(f"'{c}' {hints[c]}" for c in list(hints)[:4])
+    if parts:
+        why += (
+            f" {names_of([shown(c) for c in parts])} 은(는) AI 가 나중에 아는 값으로 보았지만, "
+            "쓸 수 있는 열일 수도 있어 빼지 않았습니다. 결과가 나온 뒤에 적는 값이면 골라 주세요."
+        )
     if out.get("too_good"):
         why += " 지금 열들을 합치면 답을 거의 완벽하게 맞혀, 나중에 적는 열이 섞였을 수 있습니다."
     none = f"없습니다 — {'아래 열은 ' if more else ''}모두 예측하기 전에 이미 압니다"
