@@ -57,7 +57,6 @@ STEPS: tuple[Step, ...] = (
 )  # fmt: skip
 
 STEP_IDS = tuple(s["id"] for s in STEPS)
-BY_ID = {s["id"]: s for s in STEPS}
 
 # 질문 번호의 앞부분(':' 앞) → 단계
 _QUESTION_STEP = {
@@ -139,18 +138,11 @@ def known_finding(code: str) -> bool:
     return code in _FINDING_STEP
 
 
-# 단계 상태 — 앞일수록 나쁘다. 문제가 없어 보여도 '끝(done)'은 그 단계가 실제로 판정을 마쳤을 때만 쓴다
-STATUS_ORDER = (
-    "rejected",  # 이 단계에서 거절
-    "waiting",  # 꼭 답해야 하는 질문이 남음
-    "held",  # 고른 답 때문에 이 단계에서 멈춤
-    "skipped",  # AI 가 이 단계를 판정하지 못함(연결 끊김 등)
-    "not_reached",  # 앞에서 멈춰 이 단계까지 오지 못함
-    "time_cut",  # 시간이 모자라 일부만 판정함
-    "single_vote",  # 두 번 물어야 할 판단을 한 번만 물음
-    "assumed",  # 답이 없어 가정으로 진행함
-    "done",
-)
+# 단계 상태. 여러 개에 해당하면 먼저 적은 것이 된다.
+#   rejected 이 단계에서 거절 · waiting 꼭 답해야 하는 질문이 남음 · held 고른 답 때문에 이 단계에서 멈춤
+#   skipped AI 가 판정하지 못함(연결 끊김 등) · not_reached 앞에서 멈춰 이 단계까지 오지 못함
+#   time_cut 시간이 모자라 일부만 판정함 · single_vote 두 번 물어야 할 판단을 한 번만 물음
+#   assumed 답이 없어 가정으로 진행함 · done 그 단계가 실제로 판정을 마침(문제가 없어 보인다는 뜻이 아니다)
 PROBLEMS = ("rejected", "waiting", "held", "skipped", "not_reached", "time_cut")
 # 표·행·타겟·입력을 바꾸는 판단이 나는 단계 — 여기서 판정이 덜 끝나면 '통과'라고 하지 않는다
 ALTERS_STEPS = ("S2", "S3", "S8", "S9", "S10", "S11")

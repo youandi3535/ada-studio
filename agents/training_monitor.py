@@ -32,7 +32,6 @@ HIGHER_IS_BETTER: tuple[str, ...] = (
     "val_auc",
     "val_pr_at_10",
 )
-LOWER_IS_BETTER: tuple[str, ...] = ("val_rmse", "val_mae", "val_mape", "val_loss")
 
 
 def _memory_percent() -> float | None:

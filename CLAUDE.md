@@ -24,6 +24,9 @@
 
 ## 2. 역할별 수정 허용 영역
 
+**코드 작성 규칙과 검사는 HJ·NY 에게 똑같이 적용한다.** 규칙·검사·도구를 새로 넣거나 고칠 때는
+NY 의 영역과 NY 의 컴퓨터(도커 없음)에서도 그대로 되는지 같은 변경에서 확인한다. 아래에서 다른 것은 고칠 수 있는 폴더뿐이다.
+
 `.github/CODEOWNERS` 와 같은 내용이다. 바꿀 때는 두 파일을 함께 고친다.
 
 ### HJ — 전체
@@ -36,6 +39,8 @@
 - `pipelines/tabular_ml/`
 - `tests/handlers/tabular/`
 - `requirements/handlers-tabular.txt`
+- `tests/old_rule_breaks.json` — 자기가 고친 줄을 지우거나 옮긴 경로를 바꿀 때만. 줄을 더하지 않는다
+  (이 파일만 CODEOWNERS 에 없다 — NY 가 고쳐도 HJ 가 검토한다)
 
 ---
 
@@ -90,6 +95,7 @@ git checkout -b feat/{역할}-{주제}
   ruff check agents/handlers/tabular/
   ruff format agents/handlers/tabular/
   pytest tests/handlers/tabular/ -q
+  pytest tests/test_code_rules.py tests/test_naming_rules.py -q   # 코드 기준. HJ·NY 모두
   ```
 
 ### 5-3. 끝 (push 전)
@@ -105,7 +111,7 @@ git push origin feat/{역할}-{주제}
 
 ## 6. 안전망
 
-1. **pre-commit 훅** (`.pre-commit-config.yaml`) — 커밋 시점 ruff 등 검사
+1. **pre-commit 훅** (`.pre-commit-config.yaml`) — 커밋 시점 ruff·코드 기준 검사. 컴퓨터마다 한 번 설치한다(README '개발')
 2. **CODEOWNERS** (`.github/CODEOWNERS`) — PR 리뷰어 자동 지정
 3. **CI** (`.github/workflows/ci.yml`) — 머지 전 ruff, pytest
 
@@ -117,12 +123,15 @@ git push origin feat/{역할}-{주제}
 
 ### 7-1. 요청 해석
 - ❌ "내 코드 정리해줘" → 프로젝트 전체로 넓혀 해석하지 않는다
-- ✅ 경로가 있는 요청: "`agents/handlers/tabular/profiler.py` 정리해줘"
+- ✅ 경로가 있는 요청: "`agents/handlers/tabular/preprocessor.py` 정리해줘"
 - 경로가 없으면 자기 영역으로 한정하거나 사용자에게 경로를 묻는다
 
-### 7-2. 새 파일
+### 7-2. 새 코드와 새 파일
+- **코드를 쓰기 전에 `docs/CONVENTIONS.md` 를 읽고 0절의 차례(찾기 → 자리 → 이름 → 시험 → 옛것 지우기 → 검사)를 따른다.**
+  작업 사본(`.debate/`)에서도 똑같이 지킨다.
+- 옛 위반 목록에 새 줄을 더해 검사를 통과시키지 않는다. 검사에 걸리면 코드를 고친다.
 - 새 파일은 자기 영역 안에만 만든다. 위치가 애매하면 사용자에게 묻는다.
-- 이름은 `docs/CONVENTIONS.md` 1절을 따른다 (하는 일이 바로 보이게, 번호 금지, `agent` 는 진짜 에이전트에만).
+- 이름은 `docs/CONVENTIONS.md` 2절을 따른다 (하는 일이 바로 보이게, 번호 금지, `agent` 는 진짜 에이전트에만).
 
 ### 7-3. 의존성
 - `pip install` 하면서 `requirements/*.txt` 에 자동으로 추가하지 않는다.
@@ -134,7 +143,7 @@ git push origin feat/{역할}-{주제}
 
 - `README.md` — 프로젝트 개요와 로컬 실행
 - `AGENTS.md` — 규칙 목록
-- `docs/CONVENTIONS.md` — 이름·모양 규칙, 바꾸지 않는 이름
+- `docs/CONVENTIONS.md` — 새 코드를 넣는 차례, 자리·이름·중복·길이·시험 규칙, 바꾸지 않는 이름
 - `.github/CODEOWNERS` — 영역 지정
 - `pyproject.toml` — ruff 설정
 - `.pre-commit-config.yaml` — 커밋 시점 검사
@@ -162,8 +171,9 @@ git push origin feat/{역할}-{주제}
 
 ### 9-2. 매 수정 후 (Claude 가 직접)
 1. `python -m py_compile <수정파일>` → 문법 확인
-2. 수정 내용을 grep/Read 로 확인
-3. 결과를 9-3 표로 한글 보고
+2. 코드 기준 확인: `pytest tests/test_code_rules.py tests/test_naming_rules.py tests/test_frozen_names.py -q`
+3. 수정 내용을 grep/Read 로 확인
+4. 결과를 9-3 표로 한글 보고
 
 ### 9-3. 보고 양식
 
@@ -171,9 +181,10 @@ git push origin feat/{역할}-{주제}
 |---|---|---|---|
 | 1 | 코드 문법 | py_compile | OK |
 | 2 | 린트 | ruff check <바꾼 경로> | 통과 |
-| 3 | 테스트 | pytest (관련 경로) | 통과 |
-| 4 | 컨테이너 | docker ps (ada-frontend, ada-api) | 실행 중 |
-| 5 | 서비스 응답 | localhost:8501/_stcore/health, localhost:8000/health | HTTP 200 |
+| 3 | 코드 기준 | 이름·자리·중복·길이 시험 | 통과 |
+| 4 | 테스트 | pytest (관련 경로) | 통과 |
+| 5 | 컨테이너 | docker ps (ada-frontend, ada-api) | 실행 중 |
+| 6 | 서비스 응답 | localhost:8501/_stcore/health, localhost:8000/health | HTTP 200 |
 
 frontend 만 바꿨으면 마지막 줄에 "웹 화면 새로고침(F5) 한 번이면 반영됨" 을 쓴다.
 

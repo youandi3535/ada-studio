@@ -109,6 +109,17 @@ repos:
   # ─────────────────────────────────────────────────────────
   - repo: local
     hooks:
+      # 코드 기준(docs/CONVENTIONS.md) 검사. HJ·NY 모두 커밋할 때마다 저장소 전체를 본다.
+      # pytest 만 있으면 되므로 프로젝트 라이브러리를 읽는 tests/conftest.py 는 부르지 않는다.
+      - id: code-rules
+        name: "코드 기준 (이름·자리·중복·길이)"
+        entry: python -m pytest -q --noconftest -p no:cacheprovider tests/test_code_rules.py tests/test_naming_rules.py
+        language: python
+        additional_dependencies: ["pytest==8.2.1"]
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+
       - id: ensure-post-merge-hook
         name: "post-merge 훅 자동 설치 확인"
         entry: bash -c 'if [ ! -f .git/hooks/post-merge ]; then pre-commit install --hook-type post-merge 2>/dev/null && echo "✅ post-merge 훅 설치됨 (이후 git pull 마다 자동 동기화)"; fi'
