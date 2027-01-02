@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections.abc import Iterable
 
-from pipelines.tabular_ml.diagnosis.english_word_meanings import left_out, words_for
+from tools.english_word_meanings import find_left_out_words, get_korean_words
 
 _WORDS = frozenset(
     """
@@ -273,7 +275,36 @@ _VAGUE_HANGUL = frozenset(
 )
 
 
-def _known(word: str) -> bool:
+def find_one_letter_apart(names: Iterable[str]) -> dict[str, list[str]]:
+    """{열: 그 열을 가르는 글자들} — costC · costS · costH 처럼 한 글자만 다르고 나머지가 같은 열.
+
+    무엇을 가르는지가 그 글자에만 있는데, 글자만으로는 자동차인지 콘로 호수인지 알 수 없다. 축(x · y · z)과
+    섭씨 · 화씨는 뺀다.
+    """
+    groups: dict[tuple[str, str], dict[str, str]] = {}
+    for name in names:
+        for m in _PART.finditer(name):
+            rest = name[: m.start()], name[m.end() :]
+            letter = m.group()
+            if re.fullmatch("[A-Za-z]", letter) and _PART.search("".join(rest)):
+                groups.setdefault(rest, {})[name] = letter
+    out: dict[str, list[str]] = {}
+    for group in groups.values():
+        letters = {x.lower() for x in group.values()}
+        if len(letters) > 1 and not any(letters <= plain for plain in (set("xyz"), set("cf"))):
+            out.update({name: list(group.values()) for name in group})
+    return out
+
+
+def is_ambiguous_name(name: str) -> bool:
+    """이름 하나가 여러 뜻으로 읽히는지(신장 · 상태 · status). 짐작이 그럴듯해도 사람에게 묻는다."""
+    parts = [p.lower() for p in _PART.findall(name) if not p.isdigit()]
+    alone = parts[0] if len(parts) == 1 else ""
+    many = _SAME_SOUND | _VAGUE_HANGUL | _VAGUE
+    return not {alone, alone.removesuffix("s")}.isdisjoint(many) or not _TWO_WAYS.isdisjoint(parts)
+
+
+def _is_known_word(word: str) -> bool:
     """누구나 아는 낱말인지. 흔한 꼬리(s · ed · ing)를 뗀 모양도 본다."""
     word = word.lower()
     if word in _WORDS:
@@ -294,7 +325,7 @@ def name_tells(name: str, meaning: str) -> bool:
     words = [w for w in re.split(r"[\W_]+", bare) if w]
     while len(words) > 1 and (words[-1].lower() in _UNITS | _HANGUL_UNITS or words[-1].isdigit()):
         words.pop()
-    while len(words) > 1 and words[-1].lower() in _LATIN_UNITS and _measures(words[-2]):
+    while len(words) > 1 and words[-1].lower() in _LATIN_UNITS and _is_measuring_word(words[-2]):
         words.pop()
     words = [w for w in words if w.lower() not in _ANYWHERE]
     parts = [p for w in words for p in _PART.findall(w)]
@@ -303,24 +334,39 @@ def name_tells(name: str, meaning: str) -> bool:
     if not english and not hangul:
         return False
     alone = english[0].lower() if len(english) == 1 and not hangul else ""
-    if not all(map(_known, english)) or alone and not _VAGUE.isdisjoint({alone, alone.removesuffix("s")}):
+    if not all(map(_is_known_word, english)) or alone and not _VAGUE.isdisjoint({alone, alone.removesuffix("s")}):
         return False
     if not _TWO_WAYS.isdisjoint(p.lower() for p in english):
         return False
     if len(hangul) == 1 and not english and hangul[0] in _SAME_SOUND | _VAGUE_HANGUL:
         return False
     said = re.sub(r"\s+", "", meaning)
-    missing, found = left_out(english, said)
+    missing, found = find_left_out_words(english, said)
     # 옮길 말을 모르는 낱말은 맞춰 볼 수 없다 — 흔한 낱말이라는 것만으로 짐작이 맞다고 보지 않는다(spine = '등 부분')
-    blind = {w for p in english if (w := p.lower()) not in _GLUE and words_for(w) is None}
+    blind = {w for p in english if (w := p.lower()) not in _GLUE and get_korean_words(w) is None}
     missing = [*missing, *sorted(blind)]
     # 짧은 이름은 낱말이 모두, 긴 이름은 반 넘게 뜻에 나와야 한다(옮기며 한두 낱말을 줄이는 일은 흔하다)
     if missing and (len(missing) + found <= 2 or found <= len(missing)):
         return False
-    return all(_said_in(p, said) or _spelled_out(p, said) for p in hangul)
+    return all(_is_said_in(p, said) or _is_spelled_out(p, said) for p in hangul)
 
 
-def _measures(word: str) -> bool:
+def is_shortened_from(name: str, full: str) -> bool:
+    """줄임말의 첫 조각이 원래 말에서 글자를 차례로 뽑은 것인지(TL ← Traglast, LKR 은 Lager 가 아니다)."""
+    plain = unicodedata.normalize("NFKD", full.lower().replace("ß", "ss"))
+    letters = "".join(ch for ch in plain if ch.isalpha() and not unicodedata.combining(ch))
+    wide = re.sub("([aou])\u0308", r"\1e", plain)  # ü 를 ue 로 풀어 줄이기도 한다
+    wide = "".join(ch for ch in wide if ch.isalpha() and not unicodedata.combining(ch))
+    first = next((w.lower() for w in re.split(r"[\W_\d]+", name) if w), "")
+
+    def is_inside_text(text: str) -> bool:
+        rest = iter(text)
+        return bool(text) and text[0] == first[0] and all(ch in rest for ch in first)
+
+    return bool(first) and (is_inside_text(letters) or is_inside_text(wide))
+
+
+def _is_measuring_word(word: str) -> bool:
     """뒤에 단위가 올 만한 말인지 — 한글로 적은 이름이거나, 재는 것을 뜻하는 영어 낱말."""
     return bool(_HANGUL.fullmatch(word)) or word.lower() in _MEASURED
 
@@ -330,11 +376,11 @@ def _join_fits(join: str, meaning: str) -> bool:
     return join not in _JOIN_SAYS or any(w in meaning for w in _JOIN_SAYS[join])
 
 
-def _without(meaning: str, word: str) -> str:
+def _remove_word(meaning: str, word: str) -> str:
     return meaning.replace(word, "") if word else meaning
 
 
-def _spelled_out(word: str, said: str) -> bool:
+def _is_spelled_out(word: str, said: str) -> bool:
     """한글 이름이 누구나 아는 낱말만으로 남김없이 나뉘고, 그 낱말이 모두 뜻에 나오는지.
 
     하나라도 빠지면 이름과 짐작이 다른 값을 말하는 것일 수 있다(배송비용 = '배송에 걸린 날 수'). 붙는 말(수 · 총)은
@@ -349,7 +395,7 @@ def _spelled_out(word: str, said: str) -> bool:
             part[-1] in _JOINS
             and len(part) > 1
             and part[:-1] in said
-            and _join_fits(part[-1], _without(said, part[:-1]))
+            and _join_fits(part[-1], _remove_word(said, part[:-1]))
         )
 
     reach = {0: False}  # 여기까지 나뉘었다 → 뜻에 나온 낱말이 있나
@@ -360,18 +406,18 @@ def _spelled_out(word: str, said: str) -> bool:
             part = word[i:j]
             if part in _HANGUL_WORDS and is_said(part):
                 reach[j] = True
-            elif part in _JOINS and _join_fits(part, _without(said, word[:i])):
+            elif part in _JOINS and _join_fits(part, _remove_word(said, word[:i])):
                 reach[j] = reach.get(j, False) or reach[i]
     return reach.get(len(word), False)
 
 
-def _said_in(word: str, meaning: str) -> bool:
+def _is_said_in(word: str, meaning: str) -> bool:
     """한글 이름이 뜻에 그대로 나오는지. 머리글자만 흩어져 있으면(평잔 → 평균 잔액) 줄임말을 풀어 본 짐작이다."""
     if word in meaning:
         return True
     ending = _ENDINGS.search(word)
     # 앞말에 든 글자(회원의 '원', 수술의 '수')를 붙는 말의 짝으로 보지 않게 앞말은 지우고 맞춰 본다
-    if ending and not _join_fits(ending[0], _without(meaning, word[: ending.start()])):
+    if ending and not _join_fits(ending[0], _remove_word(meaning, word[: ending.start()])):
         return False
     word = _ENDINGS.sub("", word)
     if len(word) < 2:

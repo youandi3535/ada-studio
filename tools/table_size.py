@@ -27,6 +27,7 @@ MAX_COLUMNS = 100
 MAX_ROWS = 500_000
 MAX_CELLS = 4_000_000
 MAX_MEMORY = GIB  # 예상 메모리 상한(바이트)
+MAX_FILE_BYTES = 100 * 1024 * 1024  # 파일 하나의 크기 상한(100 MiB)
 
 # 바이트 = 기본 + 파일 바이트마다 + 칸마다 + 칸마다×열 수 (맥에서 잰 최대 상주 메모리에 맞춤)
 _BASE = 219_400_000
@@ -63,6 +64,12 @@ def fits_sides(rows: int, columns: int) -> bool:
     return rows <= MAX_ROWS and columns <= MAX_COLUMNS
 
 
+def _with_size(e: Exception, rows: int, columns: int, memory: int, rough: bool) -> Exception:
+    """크기 때문에 거절한 까닭에 그 크기를 붙인다 — 화면이 어느 기준을 넘었는지 그린다."""
+    e.size = (rows, columns, memory, rough)  # type: ignore[attr-defined]
+    return e
+
+
 def check_shape(
     rows: int,
     columns: int,
@@ -81,26 +88,30 @@ def check_shape(
     """
     about = "약 " if rough else ""
     slack = _SLACK if rough else 1.0
+    need = estimate_memory(rows, columns, file_bytes, excel=excel)
+
+    def refuse(text: str) -> Exception:
+        return _with_size(error(text), rows, columns, need, rough)
+
     if sides and columns > MAX_COLUMNS:
-        raise error(
+        raise refuse(
             f"열이 {about}{columns:,}개라, 받을 수 있는 범위(2~{MAX_COLUMNS}개)를 넘습니다. "
             "분석에 쓰지 않을 열을 빼고 다시 올려 주세요."
         )
     if rows > MAX_ROWS * slack:
-        raise error(
+        raise refuse(
             f"행이 {about}{rows:,}개라, 받을 수 있는 범위(최대 {MAX_ROWS:,}개)를 넘습니다. "
             "기간·대상을 좁히거나 행 일부를 뽑아 다시 올려 주세요."
         )
     cells = rows * columns
     if cells > MAX_CELLS * slack:
-        raise error(
+        raise refuse(
             f"칸이 {about}{cells:,}개(행 {rows:,} × 열 {columns:,})라, "
             f"받을 수 있는 범위(최대 {MAX_CELLS:,}칸)를 넘습니다. "
             "쓰지 않을 열을 빼거나 행을 줄여 다시 올려 주세요."
         )
-    need = estimate_memory(rows, columns, file_bytes, excel=excel)
     if memory and need > MAX_MEMORY * slack:
-        raise error(
+        raise refuse(
             f"이 표를 읽고 진단하려면 메모리가 약 {need / GIB:.2f} GiB 들 것으로 계산되어, "
             f"받을 수 있는 범위({MAX_MEMORY / GIB:.0f} GiB 이하)를 넘습니다. "
             "긴 글이 든 열을 빼거나 행을 줄여 다시 올려 주세요."
@@ -267,11 +278,17 @@ def check_before_reading(body: bytes, fmt: str, error: type[Exception]) -> None:
     need = rough.memory()
     if need > MAX_MEMORY * _SLACK:
         several = "엑셀의 모든 시트를 합쳐 " if len(rough.every) > 1 else ""
-        raise error(
-            f"{several}이 표를 읽고 진단하려면 메모리가 약 {need / GIB:.2f} GiB 들 것으로 계산되어, "
-            f"받을 수 있는 범위({MAX_MEMORY / GIB:.0f} GiB 이하)를 넘습니다. "
-            + ("분석할 시트만 남겨 " if several else "긴 글이 든 열을 빼거나 행을 줄여 ")
-            + "다시 올려 주세요."
+        raise _with_size(
+            error(
+                f"{several}이 표를 읽고 진단하려면 메모리가 약 {need / GIB:.2f} GiB 들 것으로 계산되어, "
+                f"받을 수 있는 범위({MAX_MEMORY / GIB:.0f} GiB 이하)를 넘습니다. "
+                + ("분석할 시트만 남겨 " if several else "긴 글이 든 열을 빼거나 행을 줄여 ")
+                + "다시 올려 주세요."
+            ),
+            rough.rows,
+            rough.cols,
+            need,
+            True,
         )
 
 

@@ -119,6 +119,12 @@ def compute_eda_rule_insights(df, target_column, task: str = "auto") -> list[str
     return insights
 
 
+def task_of_whole_table(state: PipelineState) -> str:
+    """EDA 가 보는 표에서의 분석 종류. '그 값인지 아닌지'로 맞히기로 했어도 EDA 는 원래 크기를 그대로 보고 그린다."""
+    diagnosis = ((state.category_extras or {}).get("tabular") or {}).get("diagnosis") or {}
+    return "regression" if (diagnosis.get("target") or {}).get("event") else state.task
+
+
 def _eda_insights_cache_key(job_id: str) -> str:
     return f"ada:g2_eda_ins:{job_id}"
 
@@ -184,7 +190,7 @@ class EDAAgent(BaseAgent):
             charts: list[str] = []
             _safe_publish_stage_partial(state.job_id, {"eda_status": "데이터셋 로드 중…", "eda_phase": "load"})
             try:
-                df = load_dataframe_from_state(state)
+                df = load_dataframe_from_state(state, for_learning=False)
             except Exception as e:
                 self.logger.warning("eda_load_failed", error=str(e))
                 _safe_publish_stage_partial(
@@ -207,7 +213,7 @@ class EDAAgent(BaseAgent):
             #   df 기반 규칙 인사이트(결측·상관·클래스·skew)를 즉시 publish → 모달 5초 후 실제 분석 글 표시.
             #   이후 아래에서 차트/LLM 윤색이 끝나면 정밀 인사이트로 교체 publish 한다(무중단).
             try:
-                _early = compute_eda_rule_insights(df, state.target_column, state.task)
+                _early = compute_eda_rule_insights(df, state.target_column, task_of_whole_table(state))
                 if _early:
                     _safe_publish_stage_partial(
                         state.job_id,
@@ -224,7 +230,7 @@ class EDAAgent(BaseAgent):
             handler = get_handler(state.category, "charts")
             if handler is not None:
                 try:
-                    result = handler(df, state) or []
+                    result = handler(df, state.with_update(task=task_of_whole_table(state))) or []
                     # (paths, meta) 튜플 반환 허용.
                     # meta: list[dict] (EDAChart 필드 — x/finding/numbers/title_ko 등).
                     # 기존 핸들러 (paths 만 반환) 는 그대로 호환.
@@ -263,7 +269,7 @@ class EDAAgent(BaseAgent):
                         _safe_publish_stage_partial(state.job_id, {"eda_status": f"과거 EDA 템플릿 재사용 — {_steps}"})
             except Exception:
                 pass
-            insights = compute_eda_rule_insights(df, state.target_column, state.task)
+            insights = compute_eda_rule_insights(df, state.target_column, task_of_whole_table(state))
             if insights:
                 # C′-1: prefetch 가 주제 선택 중 미리 만든 EDA 윤색 인사이트가 있으면 LLM 스킵.
                 #   EDA 인사이트는 방향/주제와 무관(df+category+target만 의존) → resume 전 선계산 → 120~160초 절감.

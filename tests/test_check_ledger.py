@@ -11,10 +11,8 @@ import pandas as pd
 import pytest
 
 from ada.security.pii_masking import find_pii_columns
-from agents.data_diagnosis.own_decisions import CANARY, _read_scan
-from pipelines.tabular_ml.diagnosis import check_ledger as cl, value_shape_checks as shape
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
-from pipelines.tabular_ml.diagnosis.diagnosis_steps import known_finding
+from pipelines.tabular_ml.diagnosis import check_ledger as cl, date_value_checks, value_shape_checks
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from tools.table_reader import read_table
 
 N = 1200
@@ -36,7 +34,9 @@ def _clean(seed: int = 7) -> pd.DataFrame:
 
 def _run(df: pd.DataFrame, target: str = "이탈") -> dict:
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    return diagnose(table, info, target=target, pii=find_pii_columns(table))  # 운영처럼 개인정보를 먼저 찾아 넘긴다
+    return diagnose_table(
+        table, info, target=target, pii=find_pii_columns(table)
+    )  # 운영처럼 개인정보를 먼저 찾아 넘긴다
 
 
 def _cell(report: dict, p: str, col: str | None = None) -> dict:
@@ -52,6 +52,16 @@ def _names(rng: np.random.Generator) -> list[str]:
 def _shown(cell: dict) -> bool:
     """사람 눈에 드러난 칸 — 문제로 찍혔거나, 계산이 의심해 질문·확인으로 남긴 칸."""
     return cell["v"] == "issue" or (cell["v"] == "unknown" and cell["by"] not in ("not_checked",))
+
+
+def _list_ledger_gaps(r):
+    """모든 (열 성질 × 열)과 표 성질에 칸이 하나씩 있고, 확인 못 한 칸이 'ok' 가 아니어야 한다. 어긋난 것 목록."""
+    have = {(c["p"], c["col"]) for c in r["ledger"]["cells"]}
+    want = {(p, c["name"]) for p in cl.COLUMN_PROPS for c in r["columns"]} | {(p, None) for p in cl.TABLE_PROPS}
+    unseen = [
+        (c["p"], c["col"]) for c in r["ledger"]["cells"] if c["v"] == "ok" and c["by"] in ("not_checked", "too_many")
+    ]
+    return [*sorted(want - have, key=str), *unseen]
 
 
 def _no_finding_lost(r: dict) -> None:
@@ -71,7 +81,7 @@ def _no_finding_lost(r: dict) -> None:
 
 def test_every_property_has_a_cell_for_every_column_and_nothing_unchecked_is_ok():
     r = _run(_clean())
-    assert cl.check_complete(r["ledger"], [c["name"] for c in r["columns"]]) == []
+    assert _list_ledger_gaps(r) == []
     _no_finding_lost(r)
     small = _run(_clean().head(150))  # 1,000행 미만 — 주의 발견이 '기타' 칸으로 드러난다
     _no_finding_lost(small)
@@ -81,7 +91,7 @@ def test_every_property_has_a_cell_for_every_column_and_nothing_unchecked_is_ok(
 def test_clean_table_passes_and_only_ai_cells_stay_open():
     r = _run(_clean())
     assert r["verdict"]["level"] == "pass", r["verdict"]
-    assert cl.ledger_effect(r["ledger"], r["inputs"]) == []
+    assert cl.list_caution_reasons(r["ledger"], r["inputs"]) == []
     open_ = {c["p"] for c in r["ledger"]["cells"] if c["by"] == "not_checked" and c["v"] != "na"}
     assert open_ <= {"meaning", "known_at_prediction"}  # AI 가 볼 칸만 남는다 — 계산 칸은 모두 판정됨
     assert _cell(r, "time_column")["v"] == "ok" and r["plan"]["time_column"] == "가입일"
@@ -125,7 +135,7 @@ def test_each_trap_shows_up_as_an_issue_cell(trap, cell):
     r = _run(df)
     got = _cell(r, *cell)
     assert _shown(got), got
-    assert cl.check_complete(r["ledger"], [c["name"] for c in r["columns"]]) == []
+    assert _list_ledger_gaps(r) == []
     _no_finding_lost(r)
 
 
@@ -149,7 +159,7 @@ def _waiting(target: str = "30일내이탈", days: int = 30) -> pd.DataFrame:
 def _answered(df: pd.DataFrame, target: str, answer: str | None, **more: str) -> dict:
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
     answers = {**more, **({"censoring": answer} if answer else {})}
-    return diagnose(table, info, target=target, answers=answers)
+    return diagnose_table(table, info, target=target, answers=answers)
 
 
 def test_rows_still_inside_the_target_window_raise_caution():
@@ -203,7 +213,7 @@ def test_no_date_column_leaves_censoring_unknown_not_ok():
 
 
 def test_a_broken_censoring_check_is_not_ok(monkeypatch):
-    monkeypatch.setattr(shape, "unsettled", lambda *a: 1 / 0)
+    monkeypatch.setattr(date_value_checks, "find_unsettled_rows", lambda *a: 1 / 0)
     r = _run(_waiting(), "30일내이탈")
     assert (_cell(r, "censoring")["v"], _cell(r, "censoring")["by"]) == ("unknown", "not_checked")
 
@@ -220,11 +230,11 @@ def test_season_is_told_apart_when_last_year_is_there():
     when = pd.Series(pd.Timestamp("2025-12-31") - pd.to_timedelta(rng.integers(0, 1000, n), unit="D"))
     draw, winter = rng.random(n), when.dt.month.isin([11, 12])
     season = pd.Series(np.where(draw < np.where(winter, 0.05, 0.3), "Y", "N"))
-    assert shape.unsettled(season, when)["state"] == "ok"  # 해마다 떨어지는 때다
+    assert date_value_checks.find_unsettled_rows(season, when)["state"] == "ok"  # 해마다 떨어지는 때다
     last = pd.Series(np.where(draw < np.where(when > "2025-10-31", 0.05, 0.3), "Y", "N"))
-    assert shape.unsettled(last, when)["state"] == "issue"  # 올해만 떨어졌다
+    assert date_value_checks.find_unsettled_rows(last, when)["state"] == "issue"  # 올해만 떨어졌다
     rising = pd.Series(np.where(draw < np.where(when > "2025-10-31", 0.6, 0.3), "Y", "N"))
-    assert shape.unsettled(rising, when)["state"] == "ok"  # 늘어난 것은 덜 정해진 것이 아니다
+    assert date_value_checks.find_unsettled_rows(rising, when)["state"] == "ok"  # 늘어난 것은 덜 정해진 것이 아니다
 
 
 def test_a_slight_or_thin_fall_is_not_called_ok():
@@ -233,13 +243,13 @@ def test_a_slight_or_thin_fall_is_not_called_ok():
     age = pd.Series(rng.integers(0, 1095, 2000))
     when, share = pd.Timestamp("2025-12-31") - pd.to_timedelta(age, unit="D"), (age / 120).clip(0, 1)
     cost = pd.Series(500 + 300 * share + rng.normal(0, 40, 2000))  # 바탕값이 커서 비율로는 조금 준 합계
-    assert shape.unsettled(cost, pd.Series(when))["state"] == "unknown"
+    assert date_value_checks.find_unsettled_rows(cost, pd.Series(when))["state"] == "unknown"
     for seed in range(5):
         rng = np.random.default_rng(seed)
         age = pd.Series(rng.integers(0, 1095, 800))
         when = pd.Series(pd.Timestamp("2025-12-31") - pd.to_timedelta(age, unit="D"))
         y = pd.Series(np.where(rng.random(800) < 0.3 * (age / 120).clip(0, 1), "Y", "N"))
-        assert shape.unsettled(y, when)["state"] != "ok", seed
+        assert date_value_checks.find_unsettled_rows(y, when)["state"] != "ok", seed
 
 
 def test_too_few_rows_in_the_window_stay_unknown():
@@ -286,39 +296,16 @@ def test_text_and_dates_only_is_rejected():
         "답변": [f"고객님 불편을 드려 죄송합니다 {i}" for i in range(N)],
     })  # fmt: skip
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    r = diagnose(table, info)
+    r = diagnose_table(table, info)
     assert r["verdict"]["level"] == "reject"
 
 
 def test_a_broken_detector_leaves_its_cells_unchecked(monkeypatch):
-    monkeypatch.setattr(shape, "multi_value", lambda s: 1 / 0)
+    monkeypatch.setattr(value_shape_checks, "find_multi_values", lambda s: 1 / 0)
     r = _run(_clean())
     cell = _cell(r, "multi_value", "지역")
     assert cell["by"] == "not_checked" and cell["v"] == "unknown"
-    assert cl.check_complete(r["ledger"], [c["name"] for c in r["columns"]]) == []
-
-
-def test_settle_writes_what_ai_saw_without_changing_the_verdict():
-    r = _run(_clean())
-    scan = {"소득": ("before", "표시하지 않음"), "체중": ("after", "결과 뒤")}
-    out = cl.settle(r["ledger"], meanings={"나이": {"meaning": "나이(세)", "sure": True}}, scan=scan,
-                    time_cut_steps=["S11"], skipped_steps=[])  # fmt: skip
-    cells = {(c["p"], c["col"]): c for c in out["cells"]}
-    assert cells[("meaning", "나이")]["by"] == "ai" and cells[("meaning", "나이")]["v"] == "ok"
-    assert cells[("known_at_prediction", "체중")] | {} and cells[("known_at_prediction", "체중")]["by"] == "ai_scan"
-    assert cells[("known_at_prediction", "나이")]["by"] == "time_cut"
-    assert cl.ledger_effect(out, r["inputs"]) == []  # AI 만 본 칸은 판정을 올리지 않는다
-
-
-def test_scan_answer_is_trusted_only_when_the_canary_is_marked():
-    ids = {"s1": "소득", "s2": CANARY[0], "s3": "체중"}
-    assert _read_scan({"scan": {"after": [], "unsure": []}}, ids) is None
-    got = _read_scan({"scan": {"after": ["s2", "s3"], "unsure": []}}, ids)
-    assert got == {
-        "소득": ["before", "표시하지 않음(미리 아는 값으로 봄)"],
-        "체중": ["after", "결과가 나온 뒤에 적히는 값으로 표시"],
-    }
-    assert _read_scan({}, ids) is None
+    assert _list_ledger_gaps(r) == []
 
 
 def test_calc_cells_do_not_depend_on_column_names_or_row_order():
@@ -339,20 +326,14 @@ def test_calc_cells_do_not_depend_on_column_names_or_row_order():
     assert calc(a, names) == calc(b, {})
 
 
-def test_finding_codes_used_by_the_ledger_are_real_codes():
-    codes = [*cl.FINDING_PROP, *cl.NOTE_ONLY]
-    assert all(known_finding(code) for code in codes), [c for c in codes if not known_finding(c)]
-    assert all(known_finding(code) for code in cl.RECORD_ONLY)
-
-
 def test_stage_record_carries_plan_ledger_and_steps_without_personal_values():
-    from pipelines.tabular_ml.diagnosis.data_description import stage_record
+    from pipelines.tabular_ml.diagnosis.data_description import build_stage_record, describe_data
 
     df = _clean()
     df["고객명"] = _names(np.random.default_rng(3))
     r = _run(df)
-    r.update(description="표 설명", notes={})
-    rec = stage_record(r)
+    r.update(description=describe_data(r), notes={})
+    rec = build_stage_record(r)
     assert rec["plan"]["time_column"] == "가입일" and rec["inputs"] == r["inputs"]
     assert [s["step_id"] for s in rec["steps"]][:2] == ["G0", "S1"]
     assert len(rec["ledger"]["cells"]) == len(r["ledger"]["cells"])
@@ -412,15 +393,15 @@ def _monthly(rows: int = 150) -> pd.DataFrame:
 
 def test_a_large_crosstab_report_is_rejected_but_a_raw_table_with_one_total_line_is_not():
     df = _monthly()
-    report = diagnose(df.copy(), {"total_rows": [149], "header_row": 3, "sheet": "s"}, target="12월")
+    report = diagnose_table(df.copy(), {"total_rows": [149], "header_row": 3, "sheet": "s"}, target="12월")
     assert report["verdict"]["level"] == "reject"
     assert "summary_report" in {f["code"] for f in report["findings"]}
-    raw = diagnose(df.copy(), {"total_rows": [149], "sheet": "s"}, target="12월")
+    raw = diagnose_table(df.copy(), {"total_rows": [149], "sheet": "s"}, target="12월")
     assert "summary_report" not in {f["code"] for f in raw["findings"]}
 
 
 def test_ai_cannot_close_the_long_table_question_and_the_ledger_shows_it():
-    r = diagnose(_clean(), {"long_table": True}, target="이탈")
+    r = diagnose_table(_clean(), {"long_table": True}, target="이탈")
     q = next(q for q in r["questions"] if q["id"] == "long_table")
     assert q["for_person"] and q["answer"] is None and r["verdict"]["level"] == "hold"
     assert _shown(_cell(r, "analyzable"))

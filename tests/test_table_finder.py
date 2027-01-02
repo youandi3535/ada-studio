@@ -135,8 +135,10 @@ def _zip(files):
 def test_files_of_the_same_shape_can_be_joined():
     body = _zip({f"{m}월.csv": _people(150, m) for m in (1, 2, 3)})
     _, info = read_table(body, "zip")
-    assert _names(info) == ["1월.csv", "2월.csv", "3월.csv", JOINED] and info["table_question"]["default"] == JOINED
-    df, info = read_table(body, "zip", sheet=JOINED)
+    # 압축 파일도 따로 올린 파일들과 같은 길로 간다 — 열이 모두 같으면 묻지 않고 이어 붙인다
+    assert _names(info)[:3] == ["1월.csv", "2월.csv", "3월.csv"] and not info["table_question"]["must"]
+    assert [x["rows"] for x in info["stacked"]] == [150, 150, 150]
+    df, info = read_table(body, "zip", sheet=JOINED)  # 예전에 적어 둔 이름도 그대로 열린다
     assert len(df) == 450 and df["파일"].value_counts().to_dict() == {"1월.csv": 150, "2월.csv": 150, "3월.csv": 150}
     assert info["source_column"] == "파일"
 
@@ -270,7 +272,6 @@ def test_long_table_whose_value_column_has_an_unusual_name():
 
 
 def test_old_sheet_names_inside_a_zip():
-    pytest.importorskip("openpyxl")
 
     def book(**sheets):
         out = io.BytesIO()

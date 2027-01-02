@@ -11,90 +11,51 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
-import math
 import re
 import zipfile
-from collections.abc import Callable
 from typing import Any
 
+from ada.security.pii_masking import hide_personal_headers, without_people
 from tools import table_size
 from tools.file_bundle import read_manifest
-from tools.number_spelling import (
-    MONEY,
-    european_amounts,
-    lengthened,
-    limit_in,
-    plain_spelling,
-    plus_is_a_grade,
-    points_are_thousands,
-    signs_first,
-)
 from tools.table_combine import (
     base_of,
     combine_name,
+    copied_from,
+    described_columns,
     join_one,
     label_of,
     offers_for,
     parse_combine,
-    plain,
+    rewritten_rows,
     stack_gap,
+    stacked_files,
 )
 from tools.table_finder import (
-    STATUS_WORD,
     UNDER,
     Part,
     drop_repeated_headers,
     has_second_header,
     has_titled_section,
     join_parts,
-    looks_like_data,
     pick_table,
+    renamed_alike,
     split_grid,
 )
-
-# pandas 가 원래 빈 값으로 보는 글자 + 엑셀 수식 오류
-_BLANK_TOKENS = {
-    "", "na", "n/a", "#n/a", "#n/a n/a", "#na", "nan", "-nan", "null", "none", "<na>",
-    "1.#ind", "1.#qnan", "-1.#ind", "-1.#qnan", "#div/0!", "#ref!", "#value!", "#name?", "#num!", "#null!",
-    "-", "--", "---", "?", "??", ".", "n.a.", "nil", "\\n",
-}  # fmt: skip
-# 글자 열에서는 '보험 있음/없음' 처럼 실제 값일 수 있어, 숫자 열일 때만 빈 값으로 본다
-_MAYBE_BLANK_TOKENS = {
-    "없음", "미상", "모름", "알수없음", "알 수 없음", "해당없음", "해당 없음", "무응답",
-    "미입력", "미기재", "미응답", "불명", "정보없음", "확인불가",
-    "unknown", "missing", "n/d", "nd", "unk", "not available", "undefined",
-}  # fmt: skip
-
-_UNITS = (
-    "억원|만원|천원|원|억|만|천|달러|usd|krw|유로|엔|%|퍼센트|kg|mg|g|톤|t|km/h|mph|km|cm|mm|m2|m|㎡|평|℃|°c|도|"
-    "세|살|개월|개|명|건|회|시간|분|초|일|년|층|ml|l|lbs|lb|oz|in|ft|"
-    f"eur|gbp|jpy|cny|inr|파운드|위안|{MONEY}"
+from tools.table_keys import key_label, normalize_column_name
+from tools.table_text import (
+    DATABASE_BLANK,
+    column_word,
+    convert_column,
+    find_total_and_note_rows,
+    names_for_short_header,
+    read_header,
+    unique_names,
 )
-_PLAIN = r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?(?:[eE][-+]?\d+)?|[-+]?\.\d+(?:[eE][-+]?\d+)?"
-_NUM = re.compile(rf"(?:{_PLAIN})\Z")
-_PAREN_NUM = re.compile(r"\((\d[\d,]*(?:\.\d+)?)\)\Z")
-_UNIT_NUM = re.compile(
-    rf"(?P<pre>(?:[A-Z]{{0,2}}{MONEY}|(?:usd|eur|gbp|krw|jpy|cny|inr)(?=\s))?)\s*(?P<num>{_PLAIN})\s*(?P<suf>(?:{_UNITS})?)\Z",
-    re.I,
-)
-_KOREAN_AMOUNT = re.compile(r"\d[\d,]*\s*(?:조|억|만|천)\s*\d[\d,]*\s*(?:억|만|천)?\s*원?\Z")  # 12억 3,000만
-_DECIMAL_COMMA = re.compile(r"[-+]?\d+(?:,\d+)?\Z")
 
-_TOTAL_CELL = re.compile(r"(?:합\s*계|소\s*계|총\s*계|총\s*합|누\s*계|^계|(?:^|\s)(?:sub|grand\s*)?total)\s*\Z", re.I)
-_WHOLE_CELL = re.compile(
-    r"(?:전체|전국|평균|average|avg|mean|all|overall)\s*\Z", re.I
-)  # 숫자로 확인될 때만 합계 행으로 본다
-# 뒤에 다른 말이 붙은 이름표 — 'Total Care' 같은 상품 이름일 수 있어 숫자로 확인될 때만 합계 행으로 본다
-_MAYBE_TOTAL = re.compile(
-    r"(?:(?:합\s*계|소\s*계|총\s*계|총\s*합|누\s*계)\s*[(\[\-:：]|(?:sub|grand\s*)?total\b)", re.I
-)
-_NOTE_CELL = re.compile(r"(?:※|\*\s|주\s*[:)]|자료\s*:|출처\s*:|비고\s*:|note\s*:|source\s*:)", re.I)
-
-_DATABASE_BLANK = re.compile(r"(?m)(?:^|(?<=[,;\t|]))\\N(?=[,;\t|\r\n]|\Z)")
-_EXACT = 10**15  # 소수로 바꾸면 끝자리가 뭉개져 서로 다른 번호가 같아지는 크기
-_MIN_NUMERIC_SHARE = 0.95  # 이 비율 이상이 숫자면 숫자 열로 본다(나머지는 '섞인 값'으로 알린다)
 _EXCEL_ROW_LIMITS = (1_048_576, 65_536)
 
 
@@ -104,17 +65,15 @@ class TableReadError(ValueError):
     def __init__(self, message: str = "", file: str | None = None) -> None:
         super().__init__(message)
         self.file = file
+        self.size: tuple[int, int, int, bool] | None = None  # 크기 때문이면 (행, 열, 메모리, 어림인지)
 
 
-# ---------------------------------------------------------------------------
-# 글자 해독
-# ---------------------------------------------------------------------------
-def _decode(body: bytes) -> tuple[str, str]:
+def _decode_text(body: bytes) -> tuple[str, str]:
     if body.startswith((b"\xff\xfe", b"\xfe\xff")):
         return body.decode("utf-16"), "utf-16"
     for enc in ("utf-8-sig", "cp949"):
         try:
-            return _newlines(body.decode(enc)), enc.replace("-sig", "")
+            return _fix_line_breaks(body.decode(enc)), enc.replace("-sig", "")
         except UnicodeDecodeError:
             continue
     text = body.decode("utf-8", errors="replace")
@@ -129,330 +88,11 @@ def _decode(body: bytes) -> tuple[str, str]:
         return body.decode("latin-1"), "latin-1(추정)"
 
 
-def _newlines(text: str) -> str:
+def _fix_line_breaks(text: str) -> str:
     """줄바꿈이 CR 하나뿐인 옛 매킨토시 파일."""
     return text if "\n" in text else text.replace("\r", "\n")
 
 
-def _is_number(text: str) -> bool:
-    return bool(_NUM.match(text))
-
-
-def _is_amount(text: str) -> bool:
-    """숫자이거나, 돈·단위 표시가 붙은 숫자인지."""
-    return _is_number(text) or bool(_UNIT_NUM.match(text))
-
-
-def _is_money(text: str) -> bool:
-    return bool(re.search(MONEY, text)) and _is_amount(text)
-
-
-def _is_blank(text: str) -> bool:
-    low = text.strip().lower()
-    return low in _BLANK_TOKENS or low in _MAYBE_BLANK_TOKENS
-
-
-# ---------------------------------------------------------------------------
-# 제목 줄 찾기
-# ---------------------------------------------------------------------------
-def _header_from_numbers(row: list[str]) -> bool:
-    """숫자만 있는 줄이 제목(0,1,2… 또는 연도 나열)인지."""
-    try:
-        vals = [int(c) for c in row]
-    except ValueError:
-        return False
-    steps = [b - a for a, b in zip(vals, vals[1:], strict=False)]
-    years = len(vals) >= 3 and all(1900 <= v <= 2100 for v in vals) and all(s > 0 for s in steps)
-    return len(vals) >= 2 and (all(s == 1 for s in steps) or years)
-
-
-def _in_order(numbers: list[str]) -> bool:
-    try:
-        vals = [float(v.replace(",", "")) for v in numbers]
-    except ValueError:
-        return False
-    steps = [b - a for a, b in zip(vals, vals[1:], strict=False)]
-    return len(vals) >= 3 and (all(s > 0 for s in steps) or all(s < 0 for s in steps))
-
-
-def _evenly_spaced(numbers: list[str]) -> bool:
-    """400,410,420 / 0.5,1.0,1.5 / 2023,2022,2021 — 제목으로 쓰는 숫자는 간격이 일정하다."""
-    try:
-        vals = [float(v.replace(",", "")) for v in numbers]
-    except ValueError:
-        return False
-    steps = [b - a for a, b in zip(vals, vals[1:], strict=False)]
-    return len(vals) >= 3 and steps[0] != 0 and all(abs(s - steps[0]) <= 1e-9 * max(1.0, abs(steps[0])) for s in steps)
-
-
-_TOTAL_WORD = re.compile(r"(?i)^(?:합계|총계|소계|총합|합|계|전체|평균|(?:grand |sub)?total|sum|average|mean)$")
-
-
-def _unlike_the_rows_below(cells: list[list[str]], numeric: list[int]) -> str | None:
-    """첫 줄이 아래와 딴판인지. far(값은 0~1 인데 첫 줄만 400, 410) | even(첫 줄만 간격이나 차례가 고르다) | None."""
-    top, below = cells[0], cells[1:]
-    if len(below) < 5 or len(numeric) < 3 or any(_TOTAL_WORD.match(v) for v in top):
-        return None  # '합계'로 시작하는 줄은 제목이 아니라 합계 행이다
-    far = 0
-    for j in numeric:
-        values = [float(r[j].replace(",", "")) for r in below if _is_plain_number(r[j])]
-        if len(values) >= 5 and _is_plain_number(top[j]):
-            low, high, v = min(values), max(values), float(top[j].replace(",", ""))
-            far += max(low - v, v - high) > high - low
-    if far >= 0.8 * len(numeric) and len({top[j] for j in numeric}) == len(numeric):
-        return "far"
-    for enough, regular in ((4, _evenly_spaced), (6, _in_order)):
-        if len(numeric) >= enough and regular([top[j] for j in numeric]):
-            if not any(regular([r[j] for j in numeric]) for r in below):
-                return "even"
-    return None
-
-
-def _is_plain_number(text: str) -> bool:
-    try:
-        return math.isfinite(float(text.replace(",", "")))
-    except ValueError:
-        return False
-
-
-def _first_row_is_header(cells: list[list[str]], numeric: list[int], info: dict[str, Any] | None = None) -> bool:
-    """첫 줄에 이미 숫자가 있을 때(연도가 제목인 표 등) 그 줄이 제목인지."""
-    top = cells[0]
-    index = [r[0] for r in cells[1:]]
-    if 0 in numeric and len(numeric) > 1 and not top[0] and len(set(index)) == len(index):
-        # 첫 열이 행 번호라 그 제목만 비어 있는 파일(판다스 to_csv) — 나머지 칸으로 판단한다
-        if all(v.isdigit() for v in index):
-            if _header_from_numbers(index) and index[0] in ("0", "1") and all(top[1:]):
-                return True
-            return _first_row_is_header([r[1:] for r in cells], [j - 1 for j in numeric if j], info)
-    named = [j for j in numeric if not _is_number(top[j])]
-    if any(_is_blank(top[j]) or any(r[j] == top[j] for r in cells[1:]) for j in named):
-        return False  # 빈 값이거나 아래에서도 나오는 글자면 자료다
-    numbers = [top[j] for j in numeric if _is_number(top[j])]
-    if named and len(set(top)) == len(top):  # 숫자 열의 첫 줄에만 글자가 있다
-        # 숫자가 더 많고 그 글자가 '측정불가' 같은 말이면 제목이 아니라 자료다. 400,410,420 처럼 차례대로면 제목이다
-        if len(named) >= len(numbers) or not any(STATUS_WORD.search(top[j]) for j in named) or _in_order(numbers):
-            return True
-    if (
-        not named and len(numbers) >= 3
-    ):  # 첫 줄이 아래와 딴판이거나, 분류 열의 첫 글자가 아래에 안 나오면 숫자 제목일 수 있다
-        unlike = None if _header_from_numbers(numbers) else _unlike_the_rows_below(cells, numeric)
-        clue = bool(unlike)
-        for j in set(range(len(top))) - set(numeric):
-            below = [r[j] for r in cells[1:]]
-            clue = clue or (bool(top[j]) and top[j] not in below and len(set(below)) <= 0.5 * len(below))
-        if (
-            unlike == "far" or clue and unlike != "even" and _evenly_spaced(numbers)
-        ):  # 400,410,420 처럼 고르면 제목으로 본다
-            if info is not None:  # 짐작으로 정한 제목이다 — 사람이 확인하게 알린다
-                info["header_guess"] = " ".join(top)[:80]
-            return True
-        if clue and info is not None and _in_order(numbers) and not _header_from_numbers([top[j] for j in numeric]):
-            info["header_maybe"] = " ".join(top)[:80]  # 자료로 읽지만 제목일 수도 있다 — 사람이 확인하게 알린다
-    header = _header_from_numbers([top[j] for j in numeric])
-    if (
-        header
-        and info is not None
-        and len(numeric) <= 6
-        and all(any(r[j] == top[j] for r in cells[1:]) for j in numeric)
-    ):
-        info["header_guess"] = " ".join(top)[:80]  # 1,2,3 이 아래에도 흔한 값이면 우연히 차례대로인 자료일 수 있다
-    return header
-
-
-def _title_below(
-    cells: list[list[str]], top: int, full: Callable[[list[str]], bool], body: list[list[str]]
-) -> int | None:
-    """자료처럼 생긴 줄(조회기간, 2024-01-01, 2024-12-31) 아래에 진짜 제목이 따로 있으면 그 위치. 없으면 None.
-
-    제목은 모든 칸이 차 있고, 자료처럼 생기지 않았고, 그 이름들이 아래 자료에 값으로 다시 나오지 않는 줄이다.
-    """
-    for i in range(top + 1, min(top + 6, len(cells) - 1)):
-        if full(cells[i]) and not looks_like_data(cells[i], body) and looks_like_data(cells[i + 1], body):
-            rest = [r for r in body if r != cells[i]]  # 쪽마다 되풀이한 제목 줄은 자료가 아니다
-            again = any(cells[i][j] == r[j] for r in rest for j in range(len(r)))
-            return None if again else i
-    return None
-
-
-def _find_header(rows: list[list[str]], width: int, info: dict[str, Any] | None = None) -> int | None:
-    """제목 줄의 위치. 제목 줄이 없으면 None.
-
-    숫자 열이 있으면 '숫자가 시작되는 줄 바로 위에서, 모든 칸이 차 있고 서로 다른 줄'을 제목으로 본다.
-    """
-    if not rows:
-        return None
-    cells = [[str(c).strip() for c in (r + [""] * width)[:width]] for r in rows]
-    # 엑셀에서 내보낸 표에는 처음부터 끝까지 빈 열이 오른쪽에 딸려 온다 — 이름이 없다고 제목 줄을 놓치지 않게 빼고 본다
-    used = [j for j in range(width) if any(r[j] for r in cells[:30])]
-    cells, width = [[r[j] for j in used] for r in cells], len(used)
-    body = cells[min(10, len(cells) // 2) :]
-    numeric = []
-    for j in range(width):
-        filled = [r[j] for r in body if not _is_blank(r[j])]
-        if filled and sum(_is_number(v) for v in filled) / len(filled) > 0.8:
-            numeric.append(j)
-
-    def full(r: list[str]) -> bool:
-        return all(r) and len(set(r)) == width
-
-    sizes = sorted(sum(map(bool, r)) for r in body)
-    usual = sizes[len(sizes) // 2] if sizes else 1  # 자료 한 줄에 보통 채워진 칸 수
-    data = next(  # 날짜·번호가 시작되는 줄. '조회일, 2024-12-01' 처럼 표 위에 적은 설명은 칸이 적다
-        (i for i, r in enumerate(cells[:30]) if sum(map(bool, r)) >= 0.6 * usual and looks_like_data(r, body)), None
-    )
-    title = None if data is None else _title_below(cells, data, full, body)
-    if numeric:
-        first = next(
-            (i for i, r in enumerate(cells[:30]) if sum(_is_number(r[j]) for j in numeric) / len(numeric) >= 0.5), None
-        )
-        if data is not None and (first is None or data < first):  # 숫자 열의 앞쪽이 비어 있는 자료다
-            if title is not None:
-                return title
-            first = data
-            if first == 0:
-                return None
-        if first is None:
-            return 0
-        if first == 0:
-            return 0 if _first_row_is_header(cells, numeric, info) else None
-        above = [i for i in range(first) if full(cells[i])]
-        if above:
-            return above[-1]
-        # 빈 제목 칸이 있는 표 — 가장 많이 채워진 줄 중 숫자에 가장 가까운 줄
-        counts = [sum(1 for c in cells[i] if c) for i in range(first)]
-        best = max(counts)
-        return max(i for i, n in enumerate(counts) if n == best)
-    # 글자만 있는 표 — 첫 줄의 값이 아래에서도 반복되면 제목이 아니라 자료다
-    if title is not None:
-        return title
-    if data == 0:
-        return None
-    start = next((i for i, r in enumerate(cells[:30]) if full(r)), None)
-    if start is None:  # 이름이 빈 칸이 있는 제목 — 아래 줄들만큼 채워졌고 서로 다른 첫 줄
-        start = next(
-            (
-                i
-                for i, r in enumerate(cells[:30])
-                if sum(map(bool, r)) >= max(2, usual) and len({c for c in r if c}) == sum(map(bool, r))
-            ),
-            0,
-        )
-    if data is not None and data <= start:  # 제목보다 위에서 이미 자료가 시작됐다
-        return max(range(data), key=lambda i: sum(map(bool, cells[i])))
-    below = cells[start + 1 :]
-    named = [j for j in range(width) if cells[start][j]]
-    # 쪽이 바뀌며 제목 줄이 드물게 다시 나왔다 — 그 이름들이 다른 줄에는 한 번도 값으로 나오지 않는다
-    other = [r for r in below if sum(r[j] == cells[start][j] for j in named) < 2]
-    if len(below) - len(other) <= 0.05 * len(below) and not any(r[j] == cells[start][j] for r in other for j in named):
-        below = other
-    if len(below) >= 5 and named:
-        repeated = sum(any(r[j] == cells[start][j] for r in below) for j in named)
-        if repeated >= max(1, (len(named) + 1) // 2):
-            return None
-    return start
-
-
-_UNIT_WORDS = frozenset("원 천원 만원 백만원 억원 달러 세 명 개 건 회 % kg g cm mm m km ℃ 0/1 y/n".split())
-
-
-def _names_above_units(rows: list[list[str]], k: int, width: int, info: dict[str, Any]) -> list[str]:
-    """제목 줄의 이름들. 바로 위에 진짜 제목이 있고 k 줄은 '(원)', '(세)' 같은 단위뿐이면 위 줄을 쓴다."""
-    row = (rows[k] + [""] * width)[:width]
-    filled = [c.strip() for c in row if c.strip()]
-    units = sum(bool(re.fullmatch(r"[(\[].{0,12}[)\]]", c)) or c.lower() in _UNIT_WORDS for c in filled)
-    if k > 0 and filled and (units == len(filled) or (units >= 2 and units >= 0.5 * len(filled))):
-        above = (rows[k - 1] + [""] * width)[:width]
-        if all(c.strip() for c in above) and len(set(above)) == width:
-            info["unit_row"] = " ".join(filled)[:80]
-            return above
-    return row
-
-
-def _two_row_names(rows: list[list[str]], width: int) -> tuple[int, list[str]] | None:
-    """'2023년' 아래 '매출·비용' 처럼 두 줄로 적은 제목. (아래 줄의 위치, 합친 이름들)."""
-    cells = [[str(c).strip() for c in (r + [""] * width)[:width]] for r in rows[:30]]
-    for i in range(min(6, len(cells) - 2)):
-        top, sub = cells[i], cells[i + 1]
-        groups = {c for c in top if c}
-        if len(groups) < 2 or any(_is_number(c) or _is_blank(c) or _is_money(c) for c in sub if c):
-            continue
-        if looks_like_data(sub, cells[i + 2 :]):
-            continue
-        if all(sub) and len(set(sub)) == width:  # 아랫줄만으로 이름이 된다
-            continue
-        names, group = [], ""
-        for a, b in zip(top, sub, strict=True):
-            group = a or group
-            names.append(a if not b or a == b else f"{group} {b}".strip())
-        if not all(names) or len(set(names)) != width or sum(not a for a in top) + sum(not b for b in sub) == 0:
-            continue
-        below = cells[i + 2 :]
-        filled = [[r[j] for r in below if not _is_blank(r[j])] for j in range(width)]
-        numeric = [j for j, v in enumerate(filled) if len(v) >= 2 and sum(map(_is_amount, v)) > 0.8 * len(v)]
-        if numeric and sum(bool(sub[j]) for j in numeric) >= 0.5 * len(numeric):
-            return i + 1, names
-    return None
-
-
-def _header(rows: list[list[str]], width: int, info: dict[str, Any]) -> tuple[int | None, list[str]]:
-    """(제목 줄의 위치 — 없으면 None, 열 이름들)."""
-    two = _two_row_names(rows, width)
-    if two:
-        info["two_row_header"] = True
-        skipped = rows[: two[0] - 1]
-        k, names = two
-    else:
-        k = _find_header(rows, width, info)
-        names = _names_above_units(rows, k, width, info) if k is not None else [f"열{j + 1}" for j in range(width)]
-        skipped = rows[: max(0, (k or 0) - bool(info.get("unit_row")))]
-    info["skipped_lines"] = [" ".join(c for c in r if c.strip())[:80] for r in skipped][:5]
-    names, info["renamed_columns"] = _unique_names(names)
-    return k, names
-
-
-def _names_for_short_header(header: list[str], rows: list[list[str]], width: int, info: dict[str, Any]) -> list[str]:
-    """이름이 자료보다 하나 적다 — 첫 칸(줄 이름)의 이름이 없는 것인지, 마지막 칸의 이름이 빠진 것인지 가린다.
-
-    R 같은 프로그램은 줄 이름을 적으면서 그 열의 이름은 적지 않는다. 그대로 읽으면 모든 이름이 한 칸씩 밀린다.
-    """
-    full = [r for r in rows if len(r) == width]
-    first, last = [r[0].strip() for r in full], [r[-1].strip() for r in full]
-    names = [c.strip() for c in header]
-    if not any(last):  # 줄 끝에 구분 기호가 하나 더 있을 뿐이다
-        return _unique_names([*names, ""])[0]
-    distinct = len(first) >= 3 and all(first) and len(set(first)) == len(first)
-    numbered = distinct and all(v.isdigit() for v in first) and len({int(v) - i for i, v in enumerate(first)}) == 1
-    starts_with_number_name = bool(
-        re.search(r"(?i)(?:^|[_\s-])(?:id|no|num|index|idx|key)$|번호$|순번$|^(?:이름|name)$", names[0])
-    )
-    if distinct and not starts_with_number_name and (numbered or not all(_is_number(v) for v in first)):
-        info["row_names" if numbered else "row_names_maybe"] = names[0]
-        return _unique_names(["줄 이름", *names])[0]
-    info["last_name_missing"] = names[-1]
-    return _unique_names([*names, "이름 없는 열"])[0]
-
-
-def _unique_names(names: list[str]) -> tuple[list[str], list[str]]:
-    seen: dict[str, int] = {}
-    out, renamed = [], []
-    for j, raw in enumerate(names):
-        base = re.sub(r"\s+", " ", str(raw)).strip() or f"Unnamed: {j}"
-        name = base
-        while name in seen:
-            seen[base] += 1
-            name = f"{base}.{seen[base]}"
-        seen.setdefault(base, 0)
-        seen.setdefault(name, 0)
-        if name != base:
-            renamed.append(name)
-        out.append(name)
-    return out, renamed
-
-
-# ---------------------------------------------------------------------------
-# 형식별 읽기 → (글자 그대로의 표, 읽은 내역)
-# ---------------------------------------------------------------------------
 def _read_html(text: str, info: dict[str, Any]) -> Any:
     """웹 표. 사내 시스템이 '.xls' 이름으로 내주는 파일은 속이 웹 표인 경우가 많다."""
     import pandas as pd
@@ -521,7 +161,7 @@ _JSON_START = re.compile(r"\s*(?:\{\s*[\"}]|\[\s*[\[{])")
 
 
 def _text_parts(body: bytes, info: dict[str, Any]) -> list[Part]:
-    if _JSON_START.match(_decode(body)[0][:2000]):  # 이름만 CSV 이고 속은 JSON 인 파일
+    if _JSON_START.match(_decode_text(body)[0][:2000]):  # 이름만 CSV 이고 속은 JSON 인 파일
         info["format"] = "json"
         return _json_parts(body, info)
     raw = _read_text(body, info)
@@ -575,7 +215,7 @@ def _all_fit(rows: list[tuple[int, list[str]]], width: int) -> bool:
 def _read_text(body: bytes, info: dict[str, Any]) -> Any:
     import pandas as pd
 
-    text, info["encoding"] = _decode(body)
+    text, info["encoding"] = _decode_text(body)
     if not text.strip():
         raise TableReadError("빈 파일입니다.")
     if re.match(r"\s*<(?:!doctype|!--|html|head|meta|body|table|\?xml)", text[:200], re.I):
@@ -583,7 +223,7 @@ def _read_text(body: bytes, info: dict[str, Any]) -> Any:
 
     _reject_settings(text)
     if "\\N" in text:  # 데이터베이스가 빈 값으로 내보낸 \N — 역슬래시를 먼저 풀면 글자 'N'이 되어 버린다
-        text = _DATABASE_BLANK.sub("", text)
+        text = DATABASE_BLANK.sub("", text)
 
     head = text[:200_000]
     if len(text) > len(head):
@@ -624,9 +264,9 @@ def _read_text(body: bytes, info: dict[str, Any]) -> Any:
     info["delimiter"] = sep
 
     lines = [r for _, r in rows]
-    k, names = _header(lines, width, info)
+    k, names = read_header(lines, width, info)
     if k is not None and len(lines[k]) == width - 1 and not info.get("two_row_header"):
-        names = _names_for_short_header(lines[k], lines[k + 1 :], width, info)
+        names = names_for_short_header(lines[k], lines[k + 1 :], width, info)
     start_line = rows[k][0] if k is not None else rows[0][0]
     info["header_row"] = start_line + 1 if k is not None else None
     data_line = rows[k + 1][0] if k is not None and k + 1 < len(rows) else (start_line if k is None else None)
@@ -693,7 +333,7 @@ def _grid_to_table(grid: Any, info: dict[str, Any]) -> Any:
         return str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
 
     sample = [[txt(v) for v in r] for r in grid.head(400).itertuples(index=False)]
-    k, names = _header(sample, grid.shape[1], info)
+    k, names = read_header(sample, grid.shape[1], info)
     info["header_row"] = int(grid.index[k]) + 1 if k is not None else None
     out = grid.iloc[(k + 1) if k is not None else 0 :].reset_index(drop=True)
     out.columns = names
@@ -721,7 +361,7 @@ def _excel_parts(body: bytes, info: dict[str, Any]) -> list[Part]:
         name = str(key)
         hidden, xml = layout.get(name, (False, b""))
         own = {**info, "skipped_lines": [], "hidden_sheet": hidden, "hidden_rows": _hidden_rows(xml, len(grid))}
-        own["merged_cells"], own["merged_numbers"] = _fill_merged(xml, grid)
+        own["merged_cells"], own["merged_numbers"], own["merged_at"] = _fill_merged(xml, grid)
         if len(grid) in _EXCEL_ROW_LIMITS:
             own["truncated"] = f"엑셀 한 시트의 최대 행 수({len(grid):,})와 같아, 자료가 잘렸을 수 있습니다."
         several = _grids_to_parts(split_grid(grid, own), name, "part", own)
@@ -767,8 +407,11 @@ def _hidden_rows(xml: bytes, rows: int) -> int:
     return sum(r <= rows for r in found)
 
 
-def _fill_merged(xml: bytes, grid: Any) -> tuple[int, int]:
-    """세로로 병합된 칸은 첫 칸에만 값이 있다 — 아래 칸까지 같은 값으로 채운다. (채운 병합 수, 그중 숫자였던 수)."""
+def _fill_merged(xml: bytes, grid: Any) -> tuple[int, int, str]:
+    """세로로 병합된 칸은 첫 칸에만 값이 있다 — 아래 칸까지 같은 값으로 채운다.
+
+    (채운 병합 수, 그중 숫자였던 수, 숫자였던 곳).
+    """
 
     def column(letters: str) -> int:
         n = 0
@@ -776,14 +419,24 @@ def _fill_merged(xml: bytes, grid: Any) -> tuple[int, int]:
             n = n * 26 + ord(ch) - 64
         return n - 1
 
+    def title(col: int, top: int) -> str:
+        # 가장 가까운 위쪽 글자가 그 표의 제목이다. '(분)'·'단위: 분' 은 제목이 아니다
+        above = (str(x).strip() for x in grid.iloc[:top, col][::-1] if isinstance(x, str) and x.strip())
+        return next((x for x in above if not re.match(r"[(\[]|단위", x)), "")[:30]
+
     filled = numbers = 0
+    places: dict[str, str] = {}  # {제목: 엑셀 칸} — 어느 칸을 말하는지 알아야 답할 수 있다
     for m in re.finditer(rb'<(?:\w+:)?mergeCell ref="([A-Z]+)(\d+):[A-Z]+(\d+)"', xml):
         col, top, bottom = column(m[1].decode()), int(m[2]) - 1, int(m[3])
         if bottom - top > 1 and top < len(grid) and col < grid.shape[1]:
             grid.iloc[top:bottom, col] = grid.iat[top, col]
             filled += 1
-            numbers += isinstance(grid.iat[top, col], (int, float)) and grid.iat[top, col] == grid.iat[top, col]
-    return filled, numbers
+            if isinstance(grid.iat[top, col], (int, float)) and grid.iat[top, col] == grid.iat[top, col]:
+                numbers += 1
+                letters = m[1].decode()
+                places.setdefault(title(col, top) or f"{letters}열", f"{letters}{top + 1}~{letters}{bottom}")
+    shown = [f"'{name}' 의 {cells}" for name, cells in list(places.items())[:3]]
+    return filled, numbers, ", ".join(shown)
 
 
 def _write_out_nested(df: Any) -> Any:
@@ -803,7 +456,7 @@ def _write_out_nested(df: Any) -> Any:
     return df
 
 
-def _whole(digits: str) -> int | str:
+def _convert_long_number(digits: str) -> int | str:
     """긴 번호는 글자로 둔다 — 빈칸이 섞이면 소수로 바뀌면서 서로 다른 번호가 같아진다."""
     return digits if len(digits.lstrip("-")) >= 16 else int(digits)
 
@@ -837,12 +490,12 @@ def _keyed_rows(obj: dict[str, Any]) -> list[dict[str, Any]] | None:
 
 def _json_parts(body: bytes, info: dict[str, Any]) -> list[Part]:
     """JSON 안의 모든 표. 목록이 여럿이면 하나만 조용히 고르지 않고 모두 내놓는다."""
-    text, info["encoding"] = _decode(body)
+    text, info["encoding"] = _decode_text(body)
     try:
-        obj = json.loads(text, parse_int=_whole)
+        obj = json.loads(text, parse_int=_convert_long_number)
     except json.JSONDecodeError:
         try:  # 한 줄에 하나씩 적은 JSON
-            obj = [json.loads(line, parse_int=_whole) for line in text.splitlines() if line.strip()]
+            obj = [json.loads(line, parse_int=_convert_long_number) for line in text.splitlines() if line.strip()]
         except json.JSONDecodeError as e:
             raise TableReadError("JSON 형식이 깨져 있어 읽을 수 없습니다.") from e
     obj = (_keyed_rows(obj) or obj) if isinstance(obj, dict) else obj
@@ -863,7 +516,7 @@ def _records_to_table(obj: Any, info: dict[str, Any]) -> Any:
     except Exception as e:  # noqa: BLE001
         raise TableReadError("JSON 안에서 표 모양의 자료를 찾지 못했습니다.") from e
     df = df.reset_index(drop=True)
-    df.columns, info["renamed_columns"] = _unique_names([str(c) for c in df.columns])
+    df.columns, info["renamed_columns"] = unique_names([str(c) for c in df.columns])
     return _write_out_nested(df)
 
 
@@ -993,10 +646,32 @@ def _find_parts(body: bytes, fmt: str) -> list[Part]:
             raise  # 프로그램이 빠진 것이지 파일 탓이 아니다
         except Exception as e:  # noqa: BLE001
             raise TableReadError("parquet 파일을 열 수 없습니다. 파일이 깨졌거나 형식이 다릅니다.") from e
-        raw.columns, info["renamed_columns"] = _unique_names([str(c) for c in raw.columns])
+        raw.columns, info["renamed_columns"] = unique_names([str(c) for c in raw.columns])
     else:
         raise TableReadError(f"표로 읽을 수 없는 파일 형식입니다: {fmt}")
     return [Part("", "file", raw, info)]
+
+
+def _hide_headers(raw: Any, info: dict[str, Any], key: bytes) -> None:
+    """열 이름 자리에 적힌 개인정보를 가린다. 읽은 내역에 적어 둔 이름도 함께 바꾼다."""
+    if not hasattr(raw, "columns"):
+        return
+    safe = hide_personal_headers(raw.columns, key)
+    if info.get("header_two"):  # 첫 기록을 열 이름으로 읽었을 수 있다 — 사람 이름이 열 이름으로 나가지 않게
+        below = [raw.iloc[:, i].dropna().unique()[:500] for i in range(raw.shape[1])]
+        over = info.get("header_over") or []
+        # 제목은 값이 있는 열에만 차례로 붙는다. 빈 열이 끼어 있어도 옆 열의 제목을 쓰지 않는다
+        full = [any(str(x).strip() for x in v) for v in below]
+        titles = iter(over if sum(full) == len(over) else [""] * len(safe))
+        over = [next(titles) if f else "" for f in full]
+        safe = without_people(safe, over, below, column_word)
+    changed = {str(a): b for a, b in zip(raw.columns, safe, strict=True) if a != b}
+    if changed:
+        raw.columns = safe
+        info["hidden_headers"] = (info.get("hidden_headers") or 0) + len(changed)
+        renamed = info.get("renamed_columns")
+        if isinstance(renamed, list):
+            info["renamed_columns"] = [changed.get(str(x), x) if isinstance(x, str) else x for x in renamed]
 
 
 def read_raw(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any, dict[str, Any]]:
@@ -1005,10 +680,15 @@ def read_raw(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any, d
     함께 올린 파일 묶음이면 sheet 는 기준 표 이름이거나 합치는 법(``tools.table_combine``)이다.
     """
     parts = _find_parts(body, fmt)
-    if parts and parts[0].info.get("bundle"):
+    key = hashlib.sha256(body).digest()
+    for p in parts:
+        _hide_headers(p.raw, p.info, key)
+    parts, meanings, told_in = _read_descriptions(parts)
+    if parts and (parts[0].info.get("bundle") or _belong_together(parts, sheet)):
         raw, info = _pick_in_bundle(parts, sheet)
     else:
         raw, info = pick_table(parts, sheet, TableReadError)
+    _hide_headers(raw, info, key)  # 뒤집은 표는 첫 열의 값이 열 이름이 된다
     per_cell = info.get("format") in ("xlsx", "xls", "parquet") or fmt.lower().lstrip(".") == "zip"
     chosen = sheet is not None
     try:
@@ -1016,12 +696,57 @@ def read_raw(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any, d
     except TableReadError as e:
         if info.get("combined"):
             text = str(e).replace(" 다시 올려 주세요.", " 다시 올리거나, 잇는 표를 줄여 주세요.")
-            raise TableReadError(f"표를 합치면 {text}") from e
+            joined = TableReadError(f"표를 합치면 {text}")
+            joined.size = getattr(e, "size", None)
+            raise joined from e
         raise
+    if meanings := {c: t for c, t in meanings.items() if c in set(map(str, raw.columns))}:
+        info["described"] = {"files": told_in, "columns": meanings}
+        if combined := info.get("combined"):
+            combined["not_tables"] = [n for n in combined.get("not_tables") or [] if n not in told_in]
     if later:  # 이 표는 열이 너무 많다 — 범위 안의 다른 표를 고르게 한다(고른 뒤 다시 본다)
         info["table_question"] = {**(info.get("table_question") or {}), "must": True}
         info["columns_unchecked"] = True
     return raw, info
+
+
+def _read_descriptions(parts: list[Part]) -> tuple[list[Part], dict[str, str], list[str]]:
+    """열의 뜻을 적은 파일·시트를 가려낸다. (나머지 표, {열 이름: 적힌 뜻}, 설명표 이름). 기록이 아니라 잇지 않는다."""
+    meanings: dict[str, str] = {}
+    told_in: list[str] = []
+    for p in sorted(parts, key=lambda p: len(p.raw)):
+        rest = [q for q in parts if q is not p and q.name not in told_in and len(q.raw) >= len(p.raw)]
+        found = described_columns(p.raw, [c for q in rest for c in q.raw.columns]) if rest else {}
+        if found:
+            meanings = {**found, **meanings}
+            told_in.append(p.name)
+    return [p for p in parts if p.name not in told_in], meanings, told_in
+
+
+_LOOK_AT_SHEETS = 8  # 엑셀 시트끼리 이어지는지는 큰 것부터 이만큼만 견준다
+
+
+def _belong_together(parts: list[Part], sheet: str | None) -> bool:
+    """압축 파일이나 엑셀 한 권에 든 표들을 따로 올린 파일들처럼 다룰지.
+
+    파일을 여럿 압축했으면 언제나 그렇다. 엑셀 시트는 서로 이어지는 표가 하나라도 있을 때다. 어느 표를 기준으로
+    골랐는지에 따라 달라지면 안 된다 — 고른 표에 이을 열이 없다고 나머지를 말없이 버리게 된다.
+    """
+    if parse_combine(sheet):
+        return True
+    usable = [p for p in parts if p.kind in ("sheet", "file") and p.raw.shape[1] >= 2 and len(p.raw)]
+    if len(usable) < 2 or len(usable) != len({p.name for p in usable}):
+        return False
+    if sheet and all(p.name != sheet for p in usable):  # 뒤집은 표나 이어 붙인 표를 골랐다
+        return False
+    if len({p.info.get("member") for p in usable}) >= 2:
+        return True
+    big = sorted(usable, key=lambda p: (p.hidden, -len(p.raw) * p.raw.shape[1]))[:_LOOK_AT_SHEETS]
+    return any(
+        o["kind"] in ("join", "child", "many", "format")
+        for i, base in enumerate(big[:-1])
+        for o in offers_for(base.raw, [(p.name, p.raw) for p in big[i + 1 :]], None, base.name)
+    )
 
 
 def _not_tables(parts: list[Part], usable: list[Part]) -> list[str]:
@@ -1036,7 +761,7 @@ def _not_tables(parts: list[Part], usable: list[Part]) -> list[str]:
         for sh in sheets:
             n = str(sh.get("name"))
             if not any(x == n or x.startswith(n + UNDER) for x in names):
-                out.append(f"{member}{UNDER}{n}")
+                out.append(n if member == "None" else f"{member}{UNDER}{n}")
     return sorted(set(out))
 
 
@@ -1046,9 +771,7 @@ def _pick_in_bundle(parts: list[Part], sheet: str | None) -> tuple[Any, dict[str
     AI 가 혼자 하는 것은 열 구성이 똑같은 표 이어 붙이기뿐이다. 다른 표를 잇는 것은 사람이 확인한다.
     """
     usable = [p for p in parts if p.raw.shape[1] >= 2 and len(p.raw)] or parts
-    groups: dict[frozenset[str], list[Part]] = {}
-    for p in usable:
-        groups.setdefault(frozenset(plain(c) for c in p.raw.columns), []).append(p)
+    groups, copies = _group_same_columns(usable)
     # 같은 열인데 한쪽에서만 비어 있는 무리(평가용 파일의 맞힐 값)는 이어 붙인 표를 고를 거리로 내놓지 않는다 — 묻는다
     stacks = [g for g in groups.values() if len(g) >= 2 and not any(stack_gap(g[0].raw, p.raw, p.name) for p in g[1:])]
     tables = [
@@ -1061,15 +784,17 @@ def _pick_in_bundle(parts: list[Part], sheet: str | None) -> tuple[Any, dict[str
         tables.append({"name": name, "label": label_of(name) + " (이어 붙임)", "kind": "joined",
                        "rows": sum(len(p.raw) for p in g), "cols": g[0].raw.shape[1], "hidden": False,
                        "columns": [str(x)[:30] for x in g[0].raw.columns[:20]]})  # fmt: skip
-    biggest = max(usable, key=lambda p: (not p.hidden, len(p.raw) * p.raw.shape[1]))
-    whole = next((g for g in stacks if len(g) == len(usable)), None)
+    biggest = max(
+        (p for p in usable if p.name not in copies), key=lambda p: (not p.hidden, len(p.raw) * p.raw.shape[1])
+    )
+    whole = next((g for g in stacks if any(p is biggest for p in g)), None)  # 나뉘어 적힌 기준 표
     if whole:  # 이어 붙이면 범위를 넘는다 — 묻지 않고 거절하지 말고, 하나를 고를 수 있게 한다(고른 표로 다시 본다)
         rows, cols = sum(len(p.raw) for p in whole), whole[0].raw.shape[1] + 1  # 출처 열 하나가 더해진다
         if rows > table_size.MAX_ROWS or rows * cols > table_size.MAX_CELLS:
             whole = None
     if sheet is None:  # 모든 파일의 열 구성이 똑같으면 묻지 않고 이어 붙인다
         sheet_used = combine_name({"stack": [p.name for p in whole]}) if whole else biggest.name
-        must = whole is None
+        must = whole is None or len(whole) < len(usable)
     else:
         sheet_used, must = sheet, False
     recipe = parse_combine(sheet_used) or {"stack": [sheet_used], "join": []}
@@ -1081,26 +806,15 @@ def _pick_in_bundle(parts: list[Part], sheet: str | None) -> tuple[Any, dict[str
     others = [p for p in usable if p.name not in recipe["stack"]]
     if len(mates) > 1:
         raw, info = join_parts(mates)
+        files, repeated = stacked_files(raw, info["source_column"])
+        again = rewritten_rows(raw, info["source_column"])
     else:
         raw, info = mates[0].raw, dict(mates[0].info)
-    totals = lambda df: sum(_find_total_and_note_rows(df)[:2], [])  # noqa: E731 — 붙는 표의 합계·설명 줄
-    offers = offers_for(raw, [(p.name, p.raw) for p in others], totals)
-    joined, undated = [], {}
-    for j in recipe["join"]:
-        offer = next(
-            (o for o in offers if o["part"] == j["part"] and o["kind"] == "join" and o["key"] == j["key"]), None
-        )
-        if offer is None:
-            raise TableReadError(
-                f"'{j['part']}' 표를 '{j['key']}' 열로 이을 수 없게 되었습니다. 파일을 다시 올려 주세요."
-            )
-        try:
-            raw, done = join_one(raw, by_name[j["part"]].raw, j["key"], j["part"], totals)
-        except ValueError as e:
-            raise TableReadError(str(e)) from e
-        joined.append(done)
-        if offer["undated"]:
-            undated.update(dict.fromkeys(done["columns"], j["part"]))
+        files, repeated, again = [], 0, []
+    totals = lambda df: sum(find_total_and_note_rows(df)[:2], [])  # noqa: E731 — 붙는 표의 합계·설명 줄
+    base_name = " › ".join(recipe["stack"])
+    offers = offers_for(raw, [(p.name, p.raw) for p in others], totals, base_name)
+    joined, undated, raw, offers = _join_chosen_tables(recipe, offers, raw, by_name, totals, others, base_name)
     # 이은 표에서 칸 수가 맞지 않던 줄도 잊지 않는다 — 기준 표만 멀쩡하면 경고 없이 넘어간다
     info["ragged_rows"] = (info.get("ragged_rows") or 0) + sum(
         by_name[j["part"]].info.get("ragged_rows") or 0 for j in recipe["join"]
@@ -1116,11 +830,16 @@ def _pick_in_bundle(parts: list[Part], sheet: str | None) -> tuple[Any, dict[str
         table_question={
             "must": must,
             "default": sheet_used,
-            "why": f"파일 {n}개를 받았습니다. 맞힐 값(타겟)이 든 표를 기준으로 고르면,"
+            "why": (f"파일 {n}개를 받았습니다" if n > 1 else f"표가 {len(usable)}개 들어 있습니다")
+            + ". 맞힐 값(타겟)이 든 표를 기준으로 고르면,"
             " 나머지 표는 이을 수 있는지 하나씩"
-            " 확인합니다.",
+            " 확인합니다." + "".join(f" {t}" for t in copies.values()),
         },
+        copies=copies,
         combine_offers=offers,
+        stacked=files,
+        stacked_again=repeated,
+        stacked_rewritten=again,
         combined={
             "base": base_of(sheet_used),
             "joined": joined,
@@ -1133,351 +852,70 @@ def _pick_in_bundle(parts: list[Part], sheet: str | None) -> tuple[Any, dict[str
     return raw.reset_index(drop=True), info
 
 
-# ---------------------------------------------------------------------------
-# 글자 → 숫자 해석 (바꾼 내역을 note 에 적는다)
-# ---------------------------------------------------------------------------
-def _clean_number(text: str) -> str:
-    m = _PAREN_NUM.match(text)
-    return "-" + m.group(1).replace(",", "") if m else text.replace(",", "")
+def _join_chosen_tables(
+    recipe: Any, offers: list[dict[str, Any]], raw: Any, by_name: Any, totals: Any, others: Any, base_name: Any
+) -> tuple[list[dict[str, Any]], dict[str, str], Any, list[dict[str, Any]]]:
+    """고른 대로 표를 하나씩 옆으로 잇는다."""
+    joined, undated = [], {}
+    # 다른 표를 거쳐 이어지는 표도 있다(주문 → 고객 → 할인). 이을 수 있는 것부터 잇고, 남은 표는 이은 표와 다시 견준다
+    todo = list(recipe["join"])
+    while todo:
+        ready = {
+            o["part"]: (o, j) for j in todo for o in offers
+            if o["part"] == j["part"] and o["kind"] == "join" and o["key"] == j["key"]
+        }  # fmt: skip
+        if not ready:
+            j = todo[0]
+            raise TableReadError(
+                f"'{j['part']}' 표를 '{key_label(j['key'])}' 열로 이을 수 없게 되었습니다. 파일을 다시 올려 주세요."
+            )
+        offer, j = next(iter(ready.values()))
+        todo.remove(j)
+        try:
+            raw, done = join_one(
+                raw,
+                by_name[j["part"]].raw,
+                j["key"],
+                j["part"],
+                totals,
+                j.get("other_key"),
+                j.get("zeros", False),
+                j.get("once", False),
+                j.get("period"),
+            )
+        except ValueError as e:
+            raise TableReadError(str(e)) from e
+        joined.append(done)
+        if offer["undated"]:
+            undated.update(dict.fromkeys(done["columns"], j["part"]))
+        settled = {x["part"] for x in joined}
+        rest = offers_for(raw, [(p.name, p.raw) for p in others if p.name not in settled], totals, base_name)
+        again = {o["part"]: o for o in rest}
+        # 먼저 정한 표와의 관계는 그대로 두고, 이을 길이 없던 표만 새로 본다
+        offers = [again[o["part"]] if o["part"] in again and o["kind"] not in ("join", "stack") else o for o in offers]
+    return joined, undated, raw, offers
 
 
-_OPEN_DATE = re.compile(r"9999[-/.]?12[-/.]?31(?:[ T].*)?\Z")
-_LOOKS_DATE = re.compile(r"(?:19|20)\d\d[-/.]?\d{1,2}[-/.]?\d{1,2}(?:[ T].*)?\Z")
-
-
-def _convert_text(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]]:
-    """글자 열 하나를 해석한다. 같은 값은 한 번만 계산한다(유일값 기준)."""
-    import numpy as np
-    import pandas as pd
-
-    codes, uniques = pd.factorize(s, use_na_sentinel=False)
-    vals = ["" if u is None or u is pd.NaT or (isinstance(u, float) and u != u) else str(u).strip() for u in uniques]
-    counts = np.bincount(codes, minlength=len(vals))
-    note: dict[str, Any] = {}
-    blank = np.array([v.lower() in _BLANK_TOKENS for v in vals], dtype=bool)
-    spaces = sum(int(n) for u, v, n in zip(uniques, vals, counts, strict=False) if not v and isinstance(u, str) and u)
-    maybe = np.array([v.lower() in _MAYBE_BLANK_TOKENS or v == "none" for v in vals], dtype=bool)
-    blank &= ~maybe  # 'None' 은 프로그램이 적은 빈 값, 소문자 'none' 은 사람이 적은 '없음'일 수 있다
-    seen = [v if b or m else plain_spelling(v) for v, b, m in zip(vals, blank, maybe, strict=True)]
-    others = [v for v, b, m in zip(vals, blank, maybe, strict=False) if not (b or m)]
-    if others and not any(ch.isalnum() for v in others for ch in v):
-        blank &= np.array([not v for v in vals], dtype=bool)  # '+'·'-' 로 적은 양성·음성 — '-' 는 빈 값이 아니다
-    endless = np.array([bool(_OPEN_DATE.match(v)) for v in vals], dtype=bool)
-    if endless.any():  # 날짜 열의 9999-12-31 은 '아직 끝나지 않음' 표시다
-        rest = [
-            bool(_LOOKS_DATE.match(v)) for v, b, e in zip(vals, blank | maybe, endless, strict=False) if not (b or e)
-        ]
-        if not rest or sum(rest) >= 0.95 * len(rest):
-            note["open_date"] = int(counts[endless].sum())
-            blank |= endless
-            vals = ["" if e else v for v, e in zip(vals, endless, strict=False)]
-    hidden = {v: int(n) for v, n, b in zip(vals, counts, blank, strict=False) if b and v}
-    if spaces:
-        hidden["(빈칸 글자)"] = spaces
-    real = ~(blank | maybe)
-    total = int(counts[real].sum())
-
-    def as_text() -> tuple[Any, dict[str, Any]]:
-        if hidden:
-            note["hidden_missing"] = hidden
-        soft = {v: int(n) for v, n, m in zip(vals, counts, maybe, strict=False) if m}
-        if soft:
-            note["maybe_missing"] = soft
-        table = np.array([np.nan if b else v for v, b in zip(written, blank, strict=False)], dtype=object)
-        return pd.Series(table[codes], index=s.index, name=s.name, dtype=object), note
-
-    if total == 0:
-        if maybe.any():
-            return as_text()
-        if hidden:
-            note["hidden_missing"] = hidden
-        return pd.Series(np.nan, index=s.index, name=s.name, dtype=float), note
-
-    low = {v.lower() for v, r in zip(vals, real, strict=False) if r}
-    if low <= {"true", "false"} and not (blank | maybe).any():
-        return pd.Series(np.array([v.lower() == "true" for v in vals])[codes], index=s.index, name=s.name), note
-
-    def share(mask: np.ndarray) -> float:
-        return float(counts[mask & real].sum()) / total
-
-    written = vals
-    vals = _usual_numbers(seen, real, note, european=decimal_comma)  # 글자로 남길 열은 적힌 그대로(written) 둔다
-    # 대부분은 한 번에 판별된다
-    quick = pd.to_numeric(pd.Series(vals, dtype=object), errors="coerce").notna().to_numpy()
-    plain = np.array(
-        [
-            q or _is_number(v) or bool(_PAREN_NUM.match(v)) or v.lower().lstrip("+-") in ("inf", "infinity")
-            for v, q in zip(vals, quick, strict=False)
-        ]
-    )
-    # 10E0·12E3 처럼 부호도 소수점도 없이 E 가 낀 값은 제품 번호일 수 있다 — 10 이나 12000 으로 바꾸지 않는다
-    scientific = re.compile(r"\d[eE][-+]|\.\d*[eE]")
-    if any(re.fullmatch(r"\d+[eE]\d+", v) for v in vals) and not any(scientific.search(v) for v in vals):
-        note["code_like"] = True
-        return as_text()
-    cleaned = [_clean_number(v) if p else None for v, p in zip(vals, plain, strict=False)]
-    if decimal_comma:
-        dc = np.array([bool(_DECIMAL_COMMA.match(v)) for v in vals])
-        if share(dc | plain) >= _MIN_NUMERIC_SHARE and any(
-            "," in v and len(v.rsplit(",", 1)[1]) != 3 for v, d in zip(vals, dc, strict=False) if d
-        ):
-            plain = plain | dc
-            cleaned = [v.replace(",", ".") if d else c for v, d, c in zip(vals, dc, cleaned, strict=False)]
-            note["decimal_comma"] = True
-
-    limits = [None if p or not r else limit_in(v) for v, p, r in zip(vals, plain, real, strict=True)]
-    ends = np.array([x is not None for x in limits], dtype=bool)
-    # 숫자 사이에 낀 '<0.1'·'10+' 는 빈 값이 아니라 그만큼 작거나 크다는 값이다. 모두 20+·30+ 이면 분류다
-    if ends.any() and plus_is_a_grade([v for v, r in zip(vals, real, strict=True) if r]):
-        return as_text()
-    if ends.any() and share(plain) >= 0.5 and share(plain | ends) >= _MIN_NUMERIC_SHARE:
-        note["limits"] = {
-            "count": int(counts[ends].sum()),
-            "examples": [v for v, e in zip(vals, ends, strict=True) if e][:5],
-        }
-        cleaned = [x if x is not None else c for x, c in zip(limits, cleaned, strict=True)]
-        plain = plain | ends
-
-    if share(plain) < _MIN_NUMERIC_SHARE:
-        units = [m if (m := _UNIT_NUM.match(v)) else None for v in vals]
-        amount = np.array([bool(_KOREAN_AMOUNT.match(v)) for v in vals])
-        has = np.array([m is not None for m in units]) | amount
-        if share(has) >= 0.9:
-            by_unit: dict[str, int] = {}
-            for m, n, r in zip(units, counts, real, strict=False):
-                if m is not None and r:
-                    u = (m.group("pre") + m.group("suf")).lower()
-                    by_unit[u] = by_unit.get(u, 0) + int(n)
-            if share(amount):
-                by_unit["억·만 섞어 쓴 금액"] = int(counts[amount & real].sum())
-            major = {u: n for u, n in by_unit.items() if n / total > 0.05 or (u and n >= 5)}
-            if len(major) == 1 and "" not in major:
-                unit = next(iter(major))
-                plain = np.array([m is not None and (m.group("pre") + m.group("suf")).lower() == unit for m in units])
-                cleaned = [
-                    m.group("num").replace(",", "") if m is not None and p else None
-                    for m, p in zip(units, plain, strict=False)
-                ]
-                note["unit"] = unit
-            elif len(major) > 1:
-                note["mixed_units"] = {u or "(단위 없음)": n for u, n in sorted(major.items(), key=lambda kv: -kv[1])}
-                return as_text()
-        if share(plain) < _MIN_NUMERIC_SHARE:
-            n_num = int(counts[plain & real].sum())
-            if n_num and share(plain) >= 0.3:  # 숫자와 글자가 크게 섞인 열
-                note["mixed_types"] = {"number": n_num, "text": total - n_num}
-                if any(p and "." in v for v, p in zip(vals, plain, strict=False)):
-                    note["mixed_types"]["decimals"] = 1
-            return as_text()
-
-    digits = [
-        re.sub(r"\D", "", v) if p and re.fullmatch(r"[-+]?\d+", v) else "" for v, p in zip(vals, plain, strict=False)
-    ]
-    lead0 = np.array([len(d) > 1 and d[0] == "0" for d in digits])
-    same_length = len({len(d) for d, r in zip(digits, real, strict=True) if r}) == 1
-    if share(lead0) > 0.05 or (lead0 & real).any() and same_length and len(max(digits, key=len)) >= 3:
-        note["leading_zero"] = True
-        return as_text()
-    if any(len(d) >= 16 for d in digits):
-        note["long_number"] = True
-        return as_text()
-
-    bad = real & ~plain
-    if bad.any():
-        note["bad_numbers"] = {
-            "count": int(counts[bad].sum()),
-            "examples": [v for v, b in zip(written, bad, strict=False) if b][:5],
-        }
-        spots = np.flatnonzero(bad[codes])  # 어느 행의 어떤 글자였는지 — 칸이 밀린 행인지는 이것을 보아야 안다
-        note["bad_numbers"]["cells"] = {"rows": spots.tolist(), "texts": [written[k] for k in codes[spots]]}
-    hidden.update({v: int(n) for v, n, m in zip(vals, counts, maybe, strict=False) if m})
-    if hidden:
-        note["hidden_missing"] = hidden
-    if any(_PAREN_NUM.match(v) for v in vals) or any(v[:1] == "(" for v, p in zip(written, plain, strict=True) if p):
-        note["paren_negative"] = True
-    if any("," in v for v, p in zip(vals, plain, strict=False) if p) and not note.get("decimal_comma"):
-        note["thousands"] = True
-        if decimal_comma and all(_DECIMAL_COMMA.match(v) for v in vals if "," in v):
-            note["comma_unsure"] = True  # 쉼표 뒤가 모두 세 자리라 소수점인지 천 단위인지 알 수 없다
-    nums = pd.to_numeric(
-        pd.Series([c if p else None for c, p in zip(cleaned, plain, strict=False)], dtype=object), errors="coerce"
-    )
-    if (
-        nums.notna().all()
-        and np.isfinite(nums).all()
-        and all("." not in str(c) and "e" not in str(c).lower() for c in cleaned)
-    ):
-        nums = nums.astype("int64")
-    return pd.Series(nums.to_numpy()[codes], index=s.index, name=s.name), note
-
-
-def _usual_numbers(texts: list[str], real: Any, note: dict[str, Any], *, european: bool) -> list[str]:
-    """열 전체를 보아야 알 수 있는 숫자 표기를 흔한 표기로 바꾼다. 바꾼 것은 note 에 적는다."""
-    values = [t for t, r in zip(texts, real, strict=True) if r]
-    if not any(ch.isdigit() for t in values[:200] for ch in t):
-        return texts
-    for code, change in (("sign_last", signs_first), ("shortened", lengthened), ("euro_amount", european_amounts)):
-        new = change(values)
-        if new and sum(_is_number(t) for t in new) >= _MIN_NUMERIC_SHARE * len(new):
-            values, note[code] = new, True
-    points = points_are_thousands(values, european=european)
-    if points == "yes":
-        values, note["point_thousands"] = [t.replace(".", "") for t in values], True
-    elif points:
-        note["point_unsure"] = points.removeprefix("maybe_")
-    back = iter(values)
-    return [next(back) if r else t for t, r in zip(texts, real, strict=True)]
-
-
-def _convert_column(s: Any, *, decimal_comma: bool) -> tuple[Any, dict[str, Any]]:
-    import datetime as dt
-    from decimal import Decimal
-
-    import numpy as np
-    import pandas as pd
-
-    if isinstance(s.dtype, pd.CategoricalDtype) or pd.api.types.is_string_dtype(s.dtype) and s.dtype != object:
-        s = s.astype(object)
-    if s.dtype != object:
-        if pd.api.types.is_extension_array_dtype(s.dtype) and not isinstance(s.dtype, pd.DatetimeTZDtype):
-            if pd.api.types.is_bool_dtype(s.dtype):
-                return (s.astype(bool) if s.notna().all() else s.astype(object).where(s.notna(), np.nan)), {}
-            if pd.api.types.is_integer_dtype(s.dtype) and s.isna().any() and (s.abs() >= _EXACT).any():
-                return s.astype(object).map(str, na_action="ignore").astype(object), {"long_number": True}
-            if pd.api.types.is_numeric_dtype(s.dtype):
-                return s.astype("int64" if s.notna().all() and pd.api.types.is_integer_dtype(s.dtype) else float), {}
-        if isinstance(s.dtype, pd.DatetimeTZDtype):
-            return s.dt.tz_localize(None), {}
-        return s, {}
-
-    kinds = {type(v) for v in s if v is not None and not (isinstance(v, float) and v != v) and v is not pd.NaT}
-    if kinds and not any(issubclass(k, str) for k in kinds):
-        if all(issubclass(k, (bool, np.bool_)) for k in kinds):
-            return (s.astype(bool) if s.notna().all() else s), {}
-        whole = all(issubclass(k, (int, np.integer)) and not issubclass(k, bool) for k in kinds)
-        if whole and any(abs(int(v)) >= _EXACT for v in s if isinstance(v, (int, np.integer))):
-            return s.map(lambda v: str(int(v)) if isinstance(v, (int, np.integer)) else np.nan), {"long_number": True}
-        if all(issubclass(k, (int, float, np.number, Decimal)) and not issubclass(k, bool) for k in kinds):
-            return pd.to_numeric(s.map(lambda v: float(v) if isinstance(v, Decimal) else v), errors="coerce"), {}
-        if all(issubclass(k, (dt.datetime, dt.date, np.datetime64)) for k in kinds):
-            endless = int(s.map(lambda v: getattr(v, "year", 0) == 9999).sum())
-            local = s.map(lambda v: v.replace(tzinfo=None) if getattr(v, "tzinfo", None) else v)  # 적힌 그곳의 시각
-            return pd.to_datetime(local, errors="coerce"), {"open_date": endless} if endless else {}
-
-    nested = any(issubclass(k, (list, dict, tuple, set, np.ndarray)) for k in kinds)
-    if kinds - {str}:
-
-        def txt(v: Any) -> Any:
-            if v is None or (isinstance(v, float) and v != v) or v is pd.NaT:
-                return ""
-            if isinstance(v, float) and v.is_integer() and abs(v) < 1e15:
-                return str(int(v))
-            return str(v)
-
-        s = s.map(txt)
-    out, note = _convert_text(s, decimal_comma=decimal_comma)
-    if nested:
-        note["nested"] = True
-    return out, note
-
-
-def _adds_up(raw: Any, column: int, marked: Any, skip: Any) -> bool:
-    """표시된 행의 숫자가 나머지 행들의 합이나 평균과 맞는지 — 바로 앞·뒤 묶음, 또는 다른 열이 같은 묶음끼리."""
-    import numpy as np
-    import pandas as pd
-
-    n = len(raw)
-    if n > 200_000:
-        return False
-    numbers, keys = [], []
-    for j in range(raw.shape[1]):
-        if j == column:
-            continue
-        s = raw.iloc[:, j]
-        v = pd.to_numeric(s.astype(str).str.replace(",", "", regex=False), errors="coerce")
-        if v.notna().mean() >= 0.8 and s.nunique() > 0.2 * n:
-            numbers.append(v.to_numpy(dtype=float))
-        elif 1 < s.nunique() <= n / 2:
-            keys.append(j)
-    if not numbers:
-        return False
-    use = ~skip
-    spot = np.flatnonzero(marked & use)
-
-    def close(a: Any, b: Any) -> Any:
-        return np.abs(a - b) <= np.maximum(0.006 * np.abs(b), 0.06)
-
-    def share(parts: Any, rows: Any) -> float:
-        """parts: 행마다 묶음 번호(표시된 행은 자기가 맡은 묶음). 맞는 비율 — 숫자 열 가운데 가장 좋은 것."""
-        best = 0.0
-        for v in numbers:
-            d = pd.DataFrame({"p": parts, "v": v, "m": marked})[use]
-            g = d[~d["m"]].groupby("p")["v"].agg(["sum", "mean", "size"])
-            goal = d[d["m"]].join(g, on="p")
-            ok = (close(goal["sum"], goal["v"]) | close(goal["mean"], goal["v"])) & (goal["size"] >= 2)
-            best = max(best, float(ok.sum()) / max(len(rows), 1))
-        return best
-
-    before = np.cumsum(np.r_[0, marked[:-1]])  # 소계가 묶음의 끝에 있는 표
-    after = np.cumsum(marked)  # 소계가 묶음의 처음에 있는 표
-    tries = [before, after, np.zeros(n, dtype=int)]
-    if keys:
-        tries.append(raw.iloc[:, keys].astype(str).groupby(list(raw.columns[keys]), sort=False).ngroup().to_numpy())
-    return max(share(t, spot) for t in tries) >= 0.8
-
-
-def _find_total_and_note_rows(raw: Any) -> tuple[list[int], list[int], list[str]]:
-    """이름표가 붙은 합계 행과 표 아래 각주 행의 위치, 합계처럼 적혔지만 숫자로 확인되지 않은 이름."""
-    import numpy as np
-    import pandas as pd
-
-    n = len(raw)
-    total = np.zeros(n, dtype=bool)
-    filled = np.zeros(n, dtype=int)
-    first_filled: Any = None
-    unsure: list[str] = []
-    # 맨 아래 줄을 볼 때 각주처럼 칸이 거의 빈 줄은 세지 않는다
-    filled_rows = raw.notna().to_numpy() & (raw != "").to_numpy()
-    filled_rows = filled_rows.sum(axis=1) >= 2
-    if not filled_rows.any():
-        filled_rows[:] = True
-    for j, c in enumerate(raw.columns):
-        s = raw[c]
-        if s.dtype != object:
-            filled += s.notna().to_numpy()
-            continue
-        codes, uniques = pd.factorize(s, use_na_sentinel=False)
-        texts = ["" if u is None or (isinstance(u, float) and u != u) else str(u).strip() for u in uniques]
-        filled += np.array([bool(t) for t in texts])[codes]
-        labels = [t.rstrip(" :：.") for t in texts]  # '합계:' 도 '합계'다
-        named = np.array([0 < len(t) < 20 and bool(_TOTAL_CELL.search(t)) for t in labels], dtype=bool)[codes]
-        whole = np.array([0 < len(t) < 20 and bool(_WHOLE_CELL.search(t)) for t in texts], dtype=bool)[codes]
-        if 0 < named.mean() <= 0.3:
-            total |= named
-        elif named.any():
-            whole |= named  # 너무 많으면 소계인지 원래 있는 값인지 숫자로 확인한다
-        whole &= ~total
-        if whole.any() and whole.mean() <= 0.7:
-            bottom = whole.sum() == 1 and int(np.flatnonzero(whole)[0]) == int(np.flatnonzero(~total & filled_rows)[-1])
-            if bottom or _adds_up(raw, j, whole, total):
-                total |= whole
-        maybe = np.array([0 < len(t) < 40 and bool(_MAYBE_TOTAL.match(t)) for t in texts], dtype=bool)[codes] & ~total
-        if maybe.any() and maybe.mean() <= 0.3:
-            if _adds_up(raw, j, maybe, total):
-                total |= maybe
+def _group_same_columns(usable: list[str]) -> tuple[dict[frozenset[str], list[Part]], dict[str, str]]:
+    """열 구성이 같은 파일끼리 묶고, 다른 파일에 모두 들어 있는 옛 파일을 가려낸다."""
+    groups: dict[frozenset[str], list[Part]] = {}
+    for p in usable:
+        groups.setdefault(frozenset(normalize_column_name(c) for c in p.raw.columns), []).append(p)
+    for names in sorted(groups, key=lambda k: -sum(len(p.raw) for p in groups[k])):  # 이름만 바뀐 열이 있는 파일
+        for more in [k for k in groups if k != names and names in groups]:
+            if renamed_alike(groups[names][0].raw, groups[more][0].raw):
+                groups[names] += groups.pop(more)
+    copies: dict[str, str] = {}  # 다른 파일에 줄이 모두 들어 있는 옛 파일 → 그 까닭. 이어 붙이면 두 번 세게 된다
+    for names, g in groups.items():
+        kept: list[Part] = []
+        for p in sorted(g, key=lambda p: -len(p.raw)):
+            why = next((t for k in kept if (t := copied_from(k.raw, p.raw, p.name, k.name))), "")
+            if why:
+                copies[p.name] = why
             else:
-                times = np.bincount(codes[maybe], minlength=len(texts))  # 여러 번 나오면 합계가 아니라 이름이다
-                unsure += [t for t, n_rows in zip(texts, times, strict=True) if n_rows == 1]
-        if j == 0:
-            first_filled = np.array([bool(_NOTE_CELL.match(t)) for t in texts], dtype=bool)[codes]
-    note = np.zeros(n, dtype=bool)
-    if raw.shape[1] >= 3:
-        lonely = (filled == 1) & ~total
-        if lonely.mean() <= 0.05:
-            note |= lonely
-    if first_filled is not None and first_filled.mean() <= 0.05:
-        note |= first_filled & (filled <= max(1, raw.shape[1] // 2))
-    return np.flatnonzero(total).tolist(), np.flatnonzero(note).tolist(), unsure[:20]
+                kept.append(p)
+        groups[names] = [p for p in g if p.name not in copies]
+    return groups, copies
 
 
 def read_table(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any, dict[str, Any]]:
@@ -1509,13 +947,13 @@ def read_table(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any,
             raw = raw.loc[~rows_blank.to_numpy(), keep].reset_index(drop=True)
     if raw.shape[1] < 2:
         raise TableReadError("열이 하나뿐이라 표로 읽을 수 없습니다.")
-    info["total_rows"], info["note_rows"], info["maybe_totals"] = _find_total_and_note_rows(raw)
+    info["total_rows"], info["note_rows"], info["maybe_totals"] = find_total_and_note_rows(raw)
 
     columns, notes, index = {}, {}, raw.index
     wide = raw.shape[1] > 300  # 하나씩 떼어 내면 메모리를 아끼지만, 열이 많으면 떼어 낼 때마다 표 전체를 손본다
     for i, c in enumerate(list(raw.columns)):
         s = raw.iloc[:, i] if wide else raw.pop(c)
-        columns[c], note = _convert_column(s, decimal_comma=info.get("delimiter") == ";")
+        columns[c], note = convert_column(s, decimal_comma=info.get("delimiter") == ";")
         cells = (note.get("bad_numbers") or {}).pop("cells", None)
         if cells:
             info.setdefault("blanked_text", {})[str(c)] = cells

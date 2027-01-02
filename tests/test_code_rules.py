@@ -49,11 +49,10 @@ def test_new_code_keeps_the_rule(rule):
 
 
 def test_old_breaks_only_shrink():
-    """main 에 있는 목록과 견준다. main 에 아직 목록이 없거나 git 이 없으면 견줄 것이 없다."""
+    """main 에 있는 목록과 견준다."""
     place = f"origin/main:tests/{OLD_BREAKS.name}"
     shown = subprocess.run(["git", "show", place], cwd=finders.ROOT, capture_output=True, text=True, check=False)
-    if shown.returncode:
-        pytest.skip("견줄 main 의 목록이 없다")
+    assert shown.returncode == 0, f"견줄 main 의 목록을 못 읽었다. git fetch origin main 을 먼저 한다: {shown.stderr}"
     before, now = json.loads(shown.stdout), _read_old_breaks()
     for rule, old in before.items():
         count = len if rule in LENGTH_RULES else lambda breaks: sum(breaks.values())

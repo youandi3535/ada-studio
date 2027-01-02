@@ -9,7 +9,7 @@ from typing import Any
 
 from ada.core.logger import get_logger
 from pipelines.tabular_ml.diagnosis import measure_data_signals
-from pipelines.tabular_ml.diagnosis.column_rename import renamed
+from pipelines.tabular_ml.diagnosis.column_rename import convert_to_new_name
 from pipelines.tabular_ml.diagnosis.facts_from_diagnosis import Facts, facts_from_diagnosis
 
 log = get_logger("data_profile_and_card")
@@ -62,7 +62,9 @@ def build_profile_and_card(df: Any, state: Any, domain: dict[str, Any]) -> tuple
     card: dict[str, Any] | None = None
     try:
         diagnosis = ((state.category_extras or {}).get("tabular") or {}).get("diagnosis") or {}
-        pii = [renamed(diagnosis.get("plan"), c) for c in diagnosis.get("pii") or {}]  # 표의 열 이름은 바뀌어 있다
+        pii = [
+            convert_to_new_name(diagnosis.get("plan"), c) for c in diagnosis.get("pii") or {}
+        ]  # 표의 열 이름은 바뀌어 있다
         card = _build_data_card(df, state, pii, domain, facts)
     except Exception as e:  # noqa: BLE001
         log.warning("data_card_build_failed", error=str(e))
@@ -86,12 +88,7 @@ def contribute_dataset_and_domain(
     # 컬럼·dtype·shape — data_card.schema 우선
     schema_card = (data_card or {}).get("schema") or {}
     dtypes = dict(schema_card.get("dtypes") or profile.get("dtypes") or {})
-    try:
-        n_rows, n_cols = int(df.shape[0]), int(df.shape[1])
-    except Exception:
-        identity = (data_card or {}).get("identity") or {}
-        n_rows = int(identity.get("row_count", 0))
-        n_cols = int(identity.get("col_count", 0))
+    n_rows, n_cols = df.shape
 
     # 통계 — data_card.dictionary 에서 추출
     dictionary = (data_card or {}).get("dictionary") or {}
@@ -119,8 +116,8 @@ def contribute_dataset_and_domain(
     sample_head: list[dict[str, Any]] = []
     try:
         sample_head = masker.rows(df.head(5).astype(object).fillna("").astype(str).to_dict(orient="records"))
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001 — 보기 줄이 없어도 나머지는 쓴다
+        log.warning("sample_rows_failed", error=type(e).__name__)
 
     # 시간 컬럼 — data_card.temporal_drift 활용
     temporal = (data_card or {}).get("temporal_drift") or {}
@@ -176,12 +173,9 @@ def sanitize_for_serialization(obj: Any) -> Any:
     msgpack 이 인식하지 못하는 numpy.int64/float64/bool_, numpy.ndarray, pandas.Timestamp 등을 정리.
     Celery 의 result_serializer='json' 환경에서도 안전.
     """
-    try:
-        import numpy as _np
-        import pandas as _pd
-    except Exception:
-        _np = None  # type: ignore
-        _pd = None  # type: ignore
+    import numpy as _np
+    import pandas as _pd
+
     if obj is None or isinstance(obj, (str, bool)):
         return obj
     if isinstance(obj, int) and not isinstance(obj, bool):
@@ -211,7 +205,8 @@ def sanitize_for_serialization(obj: Any) -> Any:
     # 마지막 폴백 — 알 수 없는 객체는 문자열로
     try:
         return str(obj)
-    except Exception:
+    except Exception as e:  # noqa: BLE001 — 글로 바꿀 수 없는 객체
+        log.warning("value_not_serialized", kind=type(obj).__name__, error=type(e).__name__)
         return None
 
 

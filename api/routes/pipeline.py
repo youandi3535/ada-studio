@@ -3,6 +3,7 @@
 POST /pipeline/start         → 새 job 시작
 GET  /pipeline/status/{job}  → 진행 상황
 POST /pipeline/context/{job} → 분석하는 동안 사람이 적어 준 글 받기
+POST /pipeline/checks/{job}  → 1단계의 세부 단계 하나에 한 확인 받기
 POST /pipeline/resume/{job}  → 게이트 응답 후 재개 (같은 답은 한 번만)
 POST /pipeline/cancel/{job}  → 분석 그만두기
 GET  /pipeline/result/{job}  → 최종 결과
@@ -32,8 +33,18 @@ from api.schemas.pipeline import (
     PipelineStartRequest,
     PipelineStartResponse,
     PipelineStatusResponse,
+    StepCheckRequest,
 )
-from orchestrator.run_control import EXPIRED, KEEP_SEC, ask_to_cancel, give_back_turn, newest, take_turn
+from orchestrator.run_control import (
+    EXPIRED,
+    KEEP_SEC,
+    STILL_RUNNING,
+    ask_to_cancel,
+    give_back_turn,
+    is_running,
+    newest,
+    take_turn,
+)
 from orchestrator.saved_state import has_full_state, load_full_state, save_full_state
 
 log = get_logger("api.pipeline")
@@ -159,7 +170,7 @@ async def tell_about_data(job_id: str, req: PersonNotesRequest, db: AsyncSession
     job = await db.scalar(select(Job).where(Job.id == uuid.UUID(job_id)))
     if job is None:
         raise HTTPException(404, detail="job not found")
-    from orchestrator.runner import get_redis
+    from ada.core.job_progress import get_redis
     from tools.person_notes import save_notes
 
     try:
@@ -174,6 +185,70 @@ async def tell_about_data(job_id: str, req: PersonNotesRequest, db: AsyncSession
     return {"job_id": job_id, "version": notes.version}
 
 
+@router.post("/checks/{job_id}")
+async def check_step(job_id: str, req: StepCheckRequest, db: AsyncSession = Depends(get_db)) -> dict:
+    """1단계의 세부 단계 하나에 사람이 한 확인을 적고, 새 확인 상태를 돌려준다. 진단이 도는 동안에도 받는다."""
+    job = await db.scalar(select(Job).where(Job.id == uuid.UUID(job_id)))
+    if job is None:
+        raise HTTPException(404, detail="job not found")
+    if job.status == "cancelled":
+        raise HTTPException(409, detail="그만둔 분석입니다. 파일을 다시 올려 시작해 주세요.")
+    from ada.core.substep_records import SubstepRecords
+    from agents.data_diagnosis.substep_review import WrongCheckError, describe_review, mark_step
+    from tools.file_store import get_store
+
+    records = SubstepRecords(get_store(), job_id)
+    try:
+        mark_step(records, req.step, req.state, req.note, req.seen)
+    except WrongCheckError as e:
+        raise HTTPException(409, detail=str(e)) from e
+    return describe_review(records)
+
+
+def _add_progress(job_id: str, data: dict) -> None:
+    """실행기가 알리는 진행률과, 단계가 도는 동안 조금씩 보내는 화면 값."""
+    import json
+
+    from ada.core.job_progress import get_redis
+
+    try:
+        rc = get_redis()
+        progress, partial = rc.get(f"ada:progress:{job_id}"), rc.get(f"ada:stage_partial:{job_id}")
+        pr, partial = json.loads(progress or "{}"), json.loads(partial or "{}")
+    except Exception as e:  # noqa: BLE001 — 진행률이 없어도 나머지 화면은 보인다
+        log.warning("progress_not_read", error=type(e).__name__)
+        return
+    if pr:
+        data.update(current_agent=pr.get("agent"), progress_pct=pr.get("progress"), progress_ts=pr.get("ts"))
+    # eta_* : 단계를 시작할 때 어림한 남은 시간. 화면이 첫 1초부터 쓴다
+    data.update({k: pr[k] for k in ("eta_sec", "eta_base_ts") if pr.get(k) is not None})
+    data.update({f"pipeline_{k}": pr[k] for k in ("status", "error") if pr.get(k)})
+    if partial:
+        data["stage_partial"] = partial
+
+
+def _refresh_review(job_id: str, data: dict) -> None:
+    """화면에 내려보낼 1단계 화면 값에 지금의 확인을 넣는다.
+
+    화면 값은 진단하는 쪽이 만들어 그 뒤에 한 확인이 없고, 예전에 만든 화면 값에는 확인 자리가 아예 없다.
+    """
+    views = [(data.get("diagnosis") or {}).get("view"), (data.get("stage_partial") or {}).get("diagnosis_view")]
+    views = [v for v in views if v and not (v.get("finished") and v.get("review"))]
+    if not views:
+        return
+    from ada.core.substep_records import SubstepRecords
+    from agents.data_diagnosis.substep_review import describe_review
+    from tools.file_store import get_store
+
+    try:
+        review = describe_review(SubstepRecords(get_store(), job_id))
+    except Exception as e:  # noqa: BLE001 — 기록을 읽지 못하면 진단하는 쪽이 만든 값을 그대로 보인다
+        log.warning("review_not_refreshed", error=type(e).__name__)
+        return
+    for view in views:
+        view["review"] = review
+
+
 @router.post("/resume/{job_id}")
 async def resume(job_id: str, req: PipelineResumeRequest, db: AsyncSession = Depends(get_db)) -> dict:
     job = await db.scalar(select(Job).where(Job.id == uuid.UUID(job_id)))
@@ -181,11 +256,14 @@ async def resume(job_id: str, req: PipelineResumeRequest, db: AsyncSession = Dep
         raise HTTPException(404, detail="job not found")
     if job.status == "cancelled":
         raise HTTPException(409, detail="그만둔 분석입니다. 파일을 다시 올려 시작해 주세요.")
-    from orchestrator.runner import get_redis, resume_pipeline_task
+    from ada.core.job_progress import get_redis
+    from orchestrator.runner import resume_pipeline_task
 
     r = get_redis()
     if not has_full_state(r, job_id):  # Redis 가 비었어도 파일에 남아 있으면 이어 간다
         raise HTTPException(410, detail=EXPIRED)
+    if req.gate == "G1" and is_running(r, job_id):  # 줄 세워 두면 한참 뒤에 지난 질문의 답으로 적용된다
+        raise HTTPException(409, detail=STILL_RUNNING)
     if not take_turn(r, job_id, req.turn):
         return {"job_id": job_id, "gate": req.gate, "queued": False, "reason": "already"}
     r.delete(f"ada:cancel:{job_id}")  # 멈춘 줄 알고 끝냈던 작업을 사람이 다시 이어 간다
@@ -220,7 +298,7 @@ async def cancel(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
         raise HTTPException(404, detail="job not found")
     if job.is_terminal:
         return {"job_id": job_id, "status": job.status}
-    from orchestrator.runner import get_redis
+    from ada.core.job_progress import get_redis
 
     job.status, job.current_gate = "cancelled", None
     job.updated_at = datetime.now(timezone.utc)
@@ -395,40 +473,8 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
     except Exception:  # noqa: BLE001
         pass
 
-    try:
-        import json as _json
-
-        import redis as _redis
-
-        from ada.core.config import settings as _settings
-
-        rc = _redis.Redis.from_url(_settings.redis_url)
-        raw = rc.get(f"ada:progress:{job_id}")
-        if raw:
-            pr = _json.loads(raw)
-            data["current_agent"] = pr.get("agent")
-            data["progress_pct"] = pr.get("progress")
-            data["progress_ts"] = pr.get("ts")
-            # 단계 baseline ETA — orchestrator.runner.publish_progress 가 단계 시작 시점에 publish.
-            # 프론트 _stageEta 가 이 값을 우선 사용하여 첫 1초부터 합리적 ETA 표시.
-            if pr.get("eta_sec") is not None:
-                data["eta_sec"] = pr.get("eta_sec")
-            if pr.get("eta_base_ts") is not None:
-                data["eta_base_ts"] = pr.get("eta_base_ts")
-            if pr.get("status"):
-                data["pipeline_status"] = pr.get("status")
-            if pr.get("error"):
-                data["pipeline_error"] = pr.get("error")
-        # stage 2~6 의 long-phase agent 가 publish 한 인크리멘털 상태.
-        # eda_agent / methodology_proposer / ... 의 _emit 가 ada:stage_partial:{job_id} 에 누적.
-        try:
-            raw_sp = rc.get(f"ada:stage_partial:{job_id}")
-            if raw_sp:
-                data["stage_partial"] = _json.loads(raw_sp)
-        except Exception:  # noqa: BLE001
-            pass
-    except Exception:  # noqa: BLE001
-        pass
+    _add_progress(job_id, data)
+    _refresh_review(job_id, data)
 
     if job.status in ("failed", "completed") and not data.get("pipeline_status"):
         data["pipeline_status"] = job.status

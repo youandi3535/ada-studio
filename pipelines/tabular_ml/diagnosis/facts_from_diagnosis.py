@@ -10,8 +10,8 @@ from typing import Any, TypedDict
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import describe_columns
-from pipelines.tabular_ml.diagnosis.column_rename import renamed
-from pipelines.tabular_ml.diagnosis.target_checks import look_for_leak, target_type
+from pipelines.tabular_ml.diagnosis.column_rename import convert_to_new_name
+from pipelines.tabular_ml.diagnosis.target_checks import get_target_type, look_for_leak
 
 
 class Facts(TypedDict):
@@ -26,12 +26,22 @@ def facts_from_diagnosis(df: pd.DataFrame, state: Any) -> Facts:
     target = state.target_column if state.target_column in df.columns else None
     diagnosis = ((getattr(state, "category_extras", None) or {}).get("tabular") or {}).get("diagnosis") or {}
     plan = diagnosis.get("plan") or {}
-    if target and renamed(plan, plan.get("target")) == target and (diagnosis.get("target") or {}).get("type"):
-        dates = [renamed(plan, c["name"]) for c in diagnosis.get("columns") or [] if c.get("kind") == "date"]
-        times = dict.fromkeys([renamed(plan, plan.get("time_column")), *dates])
+    if (
+        target
+        and convert_to_new_name(plan, plan.get("target")) == target
+        and (diagnosis.get("target") or {}).get("type")
+    ):
+        dates = [
+            convert_to_new_name(plan, c["name"]) for c in diagnosis.get("columns") or [] if c.get("kind") == "date"
+        ]
+        times = dict.fromkeys([convert_to_new_name(plan, plan.get("time_column")), *dates])
         return {
             "task": diagnosis["target"]["type"],
-            "ids": [renamed(plan, c) for c in plan.get("id_columns") or [] if renamed(plan, c) in df.columns],
+            "ids": [
+                convert_to_new_name(plan, c)
+                for c in plan.get("id_columns") or []
+                if convert_to_new_name(plan, c) in df.columns
+            ],
             # 정답이 새는 것이 확실한 열은 사람이 하나씩 확인해 뺐다. 남은 열은 '예측할 때 이미 아는 값'이라고 답했거나,
             # 정답과 관계가 깊을 뿐이라고 본 열이다
             "leaks": [],
@@ -43,7 +53,7 @@ def facts_from_diagnosis(df: pd.DataFrame, state: Any) -> Facts:
     task = None
     leaks = []
     if target:
-        task = state.task if state.task in ("classification", "regression") else target_type(work[target])
+        task = state.task if state.task in ("classification", "regression") else get_target_type(work[target])
         for c in columns:
             if c["role"] == "input" and c["name"] != target and len(df) >= 100:
                 score, why = look_for_leak(work, c["name"], target, task)

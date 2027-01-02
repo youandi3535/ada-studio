@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from ada.security.pii_masking import find_pii_columns
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from tools.table_reader import read_table
 
 # 자료 번호 → 고칠 묶음 (4: 이상한 값·중복·반복·시간)
@@ -36,7 +36,7 @@ def case(number: str, expect: str):
 # ---------------------------------------------------------------------------
 def run(df: pd.DataFrame, target: str | None = None, **kw: Any) -> dict[str, Any]:
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    return diagnose(table, info, target=target, pii=find_pii_columns(table), **kw)
+    return diagnose_table(table, info, target=target, pii=find_pii_columns(table), **kw)
 
 
 def codes(r):

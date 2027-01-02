@@ -9,56 +9,49 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-import warnings
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy.stats import mannwhitneyu
 
-MAX_UNIQUES = 5000  # 유일값을 이만큼만 본다(많이 나온 값부터)
+from pipelines.tabular_ml.diagnosis.calculation_cache import cache_by_content
+from pipelines.tabular_ml.diagnosis.column_checks import find_dates_with_others
+from pipelines.tabular_ml.diagnosis.column_names import get_person_meaning
+from pipelines.tabular_ml.diagnosis.date_value_checks import (
+    FULL_DATE,
+    Result,
+    convert_to_time,
+    count_unique_texts,
+    explain_long_hours,
+)
+
 _SEPARATORS = (";", "|", "/", ",")
+
+
 _SERIAL = re.compile(r"[A-Za-z]{1,2}[\s_-]?\d+\Z")  # P1 · S-07: 무엇의 번호인지 말해 주지 않는 부호
+
+
 _NUMBERISH = re.compile(r"[-+]?[\d.,%\s]+\Z")
+
+
 _DIGIT_CODE = re.compile(r"\d{1,3}\Z")
+
+
 _WORDISH = re.compile(r"[^\W\d_]+(?:[\s\-][^\W\d_]+)*\Z")  # 숫자 없는 낱말(한글·영문)
+
+
 _SPLIT_WORDS = {
     "train", "training", "test", "testing", "valid", "validation", "val", "dev", "holdout", "eval", "evaluation",
     "학습", "훈련", "평가", "검증", "시험", "테스트",
 }  # fmt: skip
-_HORIZON = re.compile(
-    r"(\d+)\s*(일|주|개월|달|년|시간|분|d|day|days|w|wk|week|weeks|m|mo|month|months|y|yr|year|years|h|hr|hour|hours)"
-    r"(?![a-z])",
-    re.I,
-)
-_DAYS_PER = {"일": 1, "d": 1, "day": 1, "days": 1, "주": 7, "w": 7, "wk": 7, "week": 7, "weeks": 7,
-             "개월": 30, "달": 30, "m": 30, "mo": 30, "month": 30, "months": 30,
-             "년": 365, "y": 365, "yr": 365, "year": 365, "years": 365,
-             "시간": 1 / 24, "h": 1 / 24, "hr": 1 / 24, "hour": 1 / 24, "hours": 1 / 24, "분": 1 / 1440}  # fmt: skip
 
-Result = tuple[bool, str] | None
+
 _FEWEST_PAIRED = 5  # 짝지은 표로 볼 가장 적은 대상 수
 
 
-def as_time(s: pd.Series) -> pd.Series:
-    """날짜로 읽은 열은 그대로, 글자면 날짜로 읽어 본다(못 읽는 값은 빈 값)."""
-    if pd.api.types.is_datetime64_any_dtype(s):
-        return s
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        return pd.to_datetime(s, errors="coerce", format="mixed")
-
-
-def _uniques(s: pd.Series) -> pd.Series:
-    """많이 나온 값부터 유일값과 그 횟수(글자). 빈 값은 뺀다."""
-    counts = s.dropna().astype(str).str.strip()
-    counts = counts[counts != ""].value_counts()
-    return counts.head(MAX_UNIQUES)
-
-
-def multi_value(s: pd.Series) -> Result:
+def find_multi_values(s: pd.Series) -> Result:
     """한 칸에 여러 값을 구분자로 이어 적었나 — 나눈 조각이 다른 칸에서도 되풀이되어 나와야 한다."""
-    u = _uniques(s)
+    u = count_unique_texts(s)
     if len(u) < 5:  # 값 종류가 이만큼 적으면 조각이 되풀이되는 모양이 나올 수 없다
         return False, ""
     vals = list(u.index)
@@ -83,9 +76,9 @@ def multi_value(s: pd.Series) -> Result:
     return False, ""
 
 
-def code_label_mix(s: pd.Series) -> Result:
+def find_code_label_mix(s: pd.Series) -> Result:
     """같은 열에 숫자 코드('01')와 글 이름('건강보험')이 함께 쓰였나."""
-    u = _uniques(s)
+    u = count_unique_texts(s)
     if len(u) < 2:  # 값이 한 가지면 섞일 것이 없다
         return False, ""
     total = int(u.sum())
@@ -99,16 +92,17 @@ def code_label_mix(s: pd.Series) -> Result:
     return False, ""
 
 
-def label_variants(s: pd.Series) -> Result:
+def find_label_variants(s: pd.Series) -> Result:
     """같은 값을 대소문자·띄어쓰기·기호·전각만 다르게 적었나(정규화 키가 겹침). 숫자 모양 값은 보지 않는다."""
-    u = _uniques(s)
+    u = count_unique_texts(s)
     if len(u) < 2:  # 값이 한 가지면 섞일 것이 없다
         return False, ""
     keys: dict[str, list[str]] = {}
     for v in u.index:
         if _NUMBERISH.match(v):
             continue
-        k = re.sub(r"[\s_.\-·/]", "", unicodedata.normalize("NFKC", v).casefold())
+        # 숫자와 숫자 사이의 기호는 뜻이 있다 — R7.11.2 와 R7.1.12, 1-12 와 11-2 는 다른 값이다
+        k = re.sub(r"(?<!\d)[\s_.\-·/]+|[\s_.\-·/]+(?!\d)", "", unicodedata.normalize("NFKC", v).casefold())
         if k:
             keys.setdefault(k, []).append(v)
     same = [vs for vs in keys.values() if len(vs) > 1]
@@ -117,7 +111,7 @@ def label_variants(s: pd.Series) -> Result:
     return False, ""
 
 
-def pct_mix(x: pd.Series) -> Result:
+def find_percent_mix(x: pd.Series) -> Result:
     """비율을 0~1 과 0~100 두 방식으로 섞어 적었나 — 두 무리가 100배 관계이고 그 사이(1~3)가 비어 있다."""
     v = pd.to_numeric(x, errors="coerce").dropna()
     v = v[np.isfinite(v)]
@@ -139,7 +133,7 @@ _SHIFTS = (("×10", lambda a: a * 10), ("×100", lambda a: a * 100), ("×1000", 
            ("섭씨→화씨(×1.8+32)", lambda a: a * 1.8 + 32))  # fmt: skip
 
 
-def unit_shift(x: pd.Series, order: pd.Series | None = None, chunks: int = 20) -> Result:
+def find_unit_shift(x: pd.Series, order: pd.Series | None = None, chunks: int = 20) -> Result:
     """시간(또는 행) 순서를 따라 어느 지점부터 값의 수준이 단위가 바뀐 것처럼(×10·×100·×1000·°C→°F) 뛰었나."""
     v = pd.to_numeric(x, errors="coerce")
     if order is not None:
@@ -151,12 +145,16 @@ def unit_shift(x: pd.Series, order: pd.Series | None = None, chunks: int = 20) -
     if v.nunique() < 10:  # 몇 가지 값만 쓰는 열(점수·개수)은 수준이 '단위만큼' 뛰는 모양을 가릴 수 없다
         return False, ""
     meds = np.array([float(np.median(part)) for part in np.array_split(v.to_numpy(), chunks)])
-    for j in range(3, chunks - 2):
+    for j in range(2, chunks - 1):
         left, right = float(np.median(meds[:j])), float(np.median(meds[j:]))
         gap = abs(right - left)
         if gap == 0:
             continue
         steady = max(np.abs(meds[:j] - left).max(), np.abs(meds[j:] - right).max()) < 0.25 * gap
+        if not steady and meds.min() > 0:  # 한쪽으로 길게 퍼진 열은 큰 쪽의 흔들림도 그만큼 크다 — 몇 배인지로 본다
+            times = np.log(meds)
+            a, b = float(np.median(times[:j])), float(np.median(times[j:]))
+            steady = max(np.abs(times[:j] - a).max(), np.abs(times[j:] - b).max()) < 0.25 * abs(b - a)
         if not steady:
             continue
         lo, hi = (left, right) if left < right else (right, left)
@@ -172,7 +170,8 @@ def unit_shift(x: pd.Series, order: pd.Series | None = None, chunks: int = 20) -
     return False, ""
 
 
-def swapped_pairs(df: pd.DataFrame, names: list[str]) -> dict[str, tuple[bool, str]]:
+@cache_by_content
+def find_swapped_pairs(df: pd.DataFrame, names: list[str]) -> dict[str, tuple[bool, str]]:
     """일부 행에서 두 숫자 열의 값이 서로 뒤바뀌었나 — 그 행은 지금은 두 값 모두 튀고, 맞바꾸면 둘 다 흔한 값이 된다.
 
     두 열의 값 분포가 비슷하면 맞바꿔도 달라지는 것이 없어 찾지 않는다(가릴 수 없다).
@@ -192,9 +191,11 @@ def swapped_pairs(df: pd.DataFrame, names: list[str]) -> dict[str, tuple[bool, s
         for b in keys[i + 1 :]:
             (ma, sa), (mb, sb) = scale[a], scale[b]
             x, y = nums[a], nums[b]
-            now = (x - ma).abs() / sa + (y - mb).abs() / sb
-            swapped = (y - ma).abs() / sa + (x - mb).abs() / sb
-            hit = (now >= 6) & (swapped <= 3) & (swapped * 3 < now)
+            if abs(ma - mb) < 3 * max(sa, sb):  # 흔한 값의 자리가 겹치는 두 열(비·비 예보)은 뒤바뀌었는지 알 수 없다
+                continue
+            odd_a, odd_b = (x - ma).abs() / sa, (y - mb).abs() / sb
+            now, swapped = odd_a + odd_b, (y - ma).abs() / sa + (x - mb).abs() / sb
+            hit = (odd_a >= 3) & (odd_b >= 3) & (swapped <= 3) & (swapped * 3 < now)
             n, both = int(hit.sum()), int((x.notna() & y.notna()).sum())
             if n >= max(5, 0.005 * both):
                 why = f"'{a}' 와 '{b}' 의 값이 {n:,}행({n / both:.0%})에서 서로 뒤바뀐 것으로 보입니다."
@@ -202,7 +203,7 @@ def swapped_pairs(df: pd.DataFrame, names: list[str]) -> dict[str, tuple[bool, s
     return out
 
 
-def numeric_code(x: pd.Series) -> Result:
+def find_numeric_code(x: pd.Series) -> Result:
     """숫자로 읽었지만 번호(코드)일 수 있나 — 몇십 가지 이하의 세 자리 이상 정수, 띄엄띄엄, 10의 배수가 드묾."""
     v = pd.to_numeric(x, errors="coerce").dropna()
     if len(v) < 50:  # 값이 이만큼 적으면 크기인지 번호인지 모양으로 가릴 수 없다 — 다른 근거에 맡긴다
@@ -223,9 +224,35 @@ def numeric_code(x: pd.Series) -> Result:
     return False, ""
 
 
+_NUMBER_NAME = re.compile(r"(?i)번호|코드|우편|(?:^|_)(?:zip|postal|code|cd|id)(?:$|_)|_(?:no|num)$|(?:zip|post)code")
+
+
+def find_lost_zeros(x: pd.Series, name: str) -> Result:
+    """번호를 숫자로 저장해 앞자리 0 이 사라졌나 — 거의 모두 같은 자릿수인데 몇 개만 짧은 번호 열(04524 → 4524)."""
+    v = pd.to_numeric(x, errors="coerce").dropna()
+    if (
+        len(v) < 50
+        or not _NUMBER_NAME.search(f"{name} {get_person_meaning(name) or ''}")
+        or (v < 0).any()
+        or (v % 1 != 0).any()
+    ):
+        return False, ""
+    u = np.sort(v.unique())
+    size = v.astype("int64").astype(str).str.len()
+    full, short = int(size.max()), size < size.max()
+    in_order = u.max() - u.min() < 2 * len(u)  # 1번부터 차례로 붙인 번호는 앞쪽이 짧은 것이 당연하다
+    if full < 4 or in_order or size.min() < full - 3 or not 0.002 <= short.mean() <= 0.35:
+        return False, ""
+    seen = ", ".join(str(int(a)) for a in v[short].unique()[:3])
+    return True, (
+        f"거의 모두 {full}자리 번호인데 {int(short.sum()):,}건({short.mean():.1%})은 짧습니다(예: {seen}). "
+        "숫자로 저장하면서 앞자리 0 이 사라졌을 수 있습니다."
+    )
+
+
 def split_marker(s: pd.Series) -> Result:
     """학습/평가 나눔을 적은 열인가(값이 모두 나눔을 뜻하는 낱말)."""
-    u = _uniques(s)
+    u = count_unique_texts(s)
     if not 2 <= len(u) <= 4:  # 나눔 표시는 2~4 가지 값뿐이다
         return False, ""
     words = {re.sub(r"[\s_\-]", "", v.casefold()) for v in u.index}
@@ -234,161 +261,7 @@ def split_marker(s: pd.Series) -> Result:
     return False, ""
 
 
-def horizon_days(name: str) -> float | None:
-    """맞힐 값 이름에 적힌 지켜보는 기간(예: '30일 내 재구매' → 30). 없으면 None."""
-    m = _HORIZON.search(str(name))
-    return float(m.group(1)) * _DAYS_PER[m.group(2).lower()] if m else None
-
-
-_YES = {"y", "yes", "예", "네", "true", "t", "o", "1", "있음", "유", "발생"}
-_TAILS = (0.025, 0.05, 0.1, 0.2)  # 이름에 기간이 없으면 전체 기간의 끝 2.5~20% 를 차례로 본다
-_FEWEST_BEFORE, _FEWEST_EVENTS = 50, 8  # 앞 구간의 행, 끝 구간에서 나왔어야 할 사건 — 이보다 적으면 줄었는지 알 수 없다
-_FALLS, _FALLS_NAMED = 0.6, 0.8  # 앞의 이 배율 아래로 줄어야 한다(이름에 기간이 적혀 있으면 조금만 줄어도 본다)
-_HINT, _HINT_CHANCE = 0.9, 0.05  # 걸 만큼은 아니어도 이만큼 줄어든 기색이 있으면 '문제없음'이라고 하지 않는다
-_CHANCE = 0.01  # 우연일 확률의 상한(본 구간 수로 나눠 쓴다)
-_WORTH_ASKING = 0.01  # 기간이 덜 지난 행이 이보다 적으면 결과를 바꾸지 못해 묻지 않는다
-
-
-def _event(y: pd.Series) -> tuple[Any, bool]:
-    """두 값 가운데 '일어남'을 뜻하는 값과, 그것이 분명한지. 낱말 → 드문 쪽 → 분명하지 않음(많은 쪽)."""
-    count = y.value_counts()
-    for v in count.index:
-        if re.sub(r"\.0$", "", str(v).strip().casefold()) in _YES:
-            return v, True
-    return count.index[-1], bool(count.iloc[-1] <= 0.4 * len(y))
-
-
-def _fell(tail: np.ndarray, before: np.ndarray, counted: bool) -> tuple[float, float, float]:
-    """(끝 구간, 앞 구간, 우연히 이만큼 줄었을 확률) — 줄어든 쪽 한 방향만 본다."""
-    a, b = float(tail.mean()), float(before.mean())
-    if not counted:
-        return a, b, float(mannwhitneyu(tail, before, alternative="less").pvalue)
-    p = (tail.sum() + before.sum()) / (len(tail) + len(before))
-    spread = math.sqrt(max(p * (1 - p), 1e-12) * (1 / len(tail) + 1 / len(before)))
-    return a, b, 0.5 * math.erfc((b - a) / spread / math.sqrt(2))
-
-
-def _held_up(tail: np.ndarray, before: np.ndarray, counted: bool) -> bool:
-    """끝 구간이 앞의 ``_FALLS`` 배보다 분명히 높은가 — 그래야 '줄지 않았다'고 말할 수 있다(적은 자료로 닫지 않는다)."""
-    floor = _FALLS * float(before.mean())
-    spread = math.sqrt(floor * (1 - floor)) if counted else float(tail.std())
-    return (float(tail.mean()) - floor) * math.sqrt(len(tail)) > 1.645 * spread
-
-
-def unsettled(y: pd.Series, when: pd.Series, horizon: float | None = None) -> dict[str, Any]:
-    """자료를 뽑을 때 결과가 아직 정해지지 않은 최근 행이 있나 — 끝 구간의 결과가 바로 앞보다 뚜렷이 줄었나.
-
-    {"state", "why"} 와, 찾았으면 {"after", "rows", "days", "before", "tail", "p"}.
-    state: issue(줄었고 계절로 설명되지 않음) | candidate(줄었지만 계절·우연한 변화와 가릴 수 없음)
-           | unknown(가릴 만큼 자료가 없거나, 조금 줄어든 기색만 있음) | ok(견줄 만큼 있고 줄지 않음)
-    이름에 적힌 기간(horizon, 일)이 있다는 것만으로 걸지 않는다 — 기간이 다 지난 뒤에 뽑은 자료일 수 있다.
-    """
-    dated = not pd.api.types.is_numeric_dtype(when)
-    if dated:
-        t = as_time(when)
-        age = (t.max() - t).dt.total_seconds() / 86400
-    else:  # 일차·회차 — 며칠인지 알 수 없어 달력(이름 속 기간·한 해 전)과 견주지 않는다
-        t, horizon = when, None
-        age = (when.max() - when).astype(float)
-    keep = age.notna()
-    t, age, y = t[keep], age[keep].to_numpy(), y[keep]
-    if len(y) < 50:
-        return {"state": "unknown", "why": "날짜가 적힌 행이 적어, 결과가 덜 정해진 행이 있는지 가릴 수 없습니다."}
-
-    def start(days: float) -> str:
-        return (t.max() - pd.Timedelta(days=days)).strftime("%Y-%m-%d") if dated else f"{t.max() - days:g}"
-
-    blank = y.isna().to_numpy()
-    edge = np.quantile(age, 0.1)
-    last = age <= edge
-    if blank.sum() >= 5 and blank[last].mean() >= max(3 * blank.mean(), 0.2) and blank[last].sum() >= 0.5 * blank.sum():
-        return {
-            "state": "issue", "after": start(edge), "days": round(float(edge), 1), "rows": int(blank[last].sum()),
-            "why": f"맞힐 값이 빈 행이 가장 최근 날짜 쪽에 몰려 있습니다({blank[last].mean():.0%}). "
-                   "아직 결과가 나오지 않은 행일 수 있습니다.",
-        }  # fmt: skip
-    age, y = age[~blank], y[~blank]
-    kinds, sure = y.nunique(), True
-    if kinds < 2:
-        return {"state": "unknown", "why": "맞힐 값이 한 가지뿐이라 끝 구간과 견줄 수 없습니다."}
-    counted = kinds == 2
-    if counted:
-        event, sure = _event(y)
-        v, what = (y == event).to_numpy(float), f"맞힐 값 '{event}' 의 비율"
-    elif pd.api.types.is_numeric_dtype(y) and float(y.min()) >= 0:
-        v, what = y.to_numpy(float), "맞힐 값의 평균"
-    else:
-        what = "맞힐 값에 음수가 있어" if pd.api.types.is_numeric_dtype(y) else "맞힐 값의 종류가 여럿이라"
-        return {"state": "unknown", "why": f"{what}, 최근 행의 결과가 덜 정해졌는지 계산으로 가릴 수 없습니다."}
-
-    span = float(age.max())
-    named = [horizon / k for k in (1, 2, 4)] if horizon and horizon < 0.9 * span else []
-    looks = [(w, float(horizon or 0)) for w in named] + [(span * f, span * f) for f in _TAILS]
-    hits, settled_named, seen, hints = [], False, [], []
-    for days, begin in looks:
-        tail = v[age < days]
-        before = v[(age >= begin) & (age < (max(5 * begin, begin + 180) if dated else 5 * begin))]
-        enough = len(tail) * before.mean() >= _FEWEST_EVENTS if counted and len(before) else len(tail) >= 20
-        if len(before) < _FEWEST_BEFORE or not enough or before.mean() <= 0:
-            continue
-        by_name = days in named
-        seen.append(days)
-        if days == horizon:
-            settled_named = _held_up(tail, before, counted)
-        a, b, p = _fell(tail, before, counted)
-        rare = p < _CHANCE / (len(named) if by_name else len(_TAILS))
-        year = v[(age >= 365) & (age < 365 + days)] if dated else v[:0]
-        if a > (_FALLS_NAMED if by_name else _FALLS) * b or not rare:
-            # 조금 줄었거나, 많이 줄어 보이지만 자료가 적다 — '문제없음'으로 닫지 않는다(한 해 전에도 그랬으면 계절이다)
-            low = (rare and a <= _HINT * b) or (p < _HINT_CHANCE and not _held_up(tail, before, counted))
-            if low and not (len(year) >= 30 and year.mean() <= _HINT * b):
-                hints.append((days, a, b))
-            continue
-        sort = "issue" if by_name and sure else "candidate"
-        if len(year) >= 30 and year.mean() > 0:  # 한 해 전 같은 때도 이만큼 낮았으면 계절이다
-            _, was, chance = _fell(tail, year, counted)
-            if a <= _FALLS * was and chance < _CHANCE:
-                sort = "issue" if sure and (counted or horizon) else "candidate"
-            elif was <= 0.8 * b:
-                continue
-        hits.append({"state": sort, "days": days, "rows": len(tail), "before": b, "tail": a, "p": p})
-    shown = "{:.1%}" if counted else "{:,.3g}"
-    if hits:
-        best = max(hits, key=lambda h: (h["state"] == "issue", h["days"]))
-        why = (
-            f"{start(best['days'])} 뒤의 {best['rows']:,}행에서 {what}이 뚜렷이 낮습니다(앞 "
-            f"{shown.format(best['before'])} → {shown.format(best['tail'])}). 자료를 뽑을 때 아직 결과가 정해지지 않은 "
-            "행일 수 있습니다(관찰 기간 미달)."
-        )
-        if best["state"] == "candidate":
-            why += " 계절이나 다른 변화 때문일 수도 있어 계산만으로는 가리지 못했습니다."
-        return {
-            "state": best["state"], "why": why, "after": start(best["days"]), "days": round(best["days"], 1),
-            "rows": best["rows"], "before": float(f"{best['before']:.4g}"), "tail": float(f"{best['tail']:.4g}"),
-            "p": float(f"{best['p']:.2g}"),
-        }  # fmt: skip
-    if horizon and not settled_named:
-        rows = int((age < horizon).sum())
-        why = (
-            f"맞힐 값의 기간({horizon:g}일)이 지나지 않았을 수 있는 마지막 {rows:,}행({rows / len(y):.1%})은 "
-            "자료가 적거나 차이가 뚜렷하지 않아, 결과가 확정됐는지(관찰 기간 미달인지) 가리지 못했습니다."
-            if rows
-            else f"맞힐 값의 기간({horizon:g}일) 안에 있는 최근 행은 맞힐 값이 모두 비어 있습니다."
-        )
-        return {"state": "unknown", "why": why, "after": start(horizon), "days": horizon, "rows": rows,
-                "ask": rows >= _WORTH_ASKING * len(y)}  # fmt: skip
-    if not seen:
-        return {"state": "unknown", "why": "자료가 적어, 최근 행의 결과가 덜 정해졌는지 가릴 수 없습니다."}
-    if hints:
-        days, a, b = hints[-1]
-        return {"state": "unknown", "why": f"{start(days)} 뒤의 행에서 {what}이 조금 낮습니다(앞 {shown.format(b)} → "
-                f"{shown.format(a)}). 결과가 덜 정해진 것인지 우연·다른 변화인지 가리지 못했습니다."}  # fmt: skip
-    unit = "일" if dated else ""
-    return {"state": "ok", "why": f"끝 구간(가장 짧게는 마지막 {min(seen):.0f}{unit})의 결과가 앞보다 뚜렷이 줄지 "
-            "않았습니다. 이보다 짧거나 적게 줄어든 것은 알 수 없습니다."}  # fmt: skip
-
-
-def duplicate_rows(df: pd.DataFrame, ignore: list[str]) -> Result:
+def find_duplicate_rows(df: pd.DataFrame, ignore: list[str]) -> Result:
     """번호 열을 빼고 보면 똑같은 행이 있나."""
     cols = [c for c in df.columns if c not in ignore]
     if len(cols) < 2 or len(df) < 10:
@@ -400,29 +273,7 @@ def duplicate_rows(df: pd.DataFrame, ignore: list[str]) -> Result:
     return False, ""
 
 
-def later_dates(df: pd.DataFrame, time_column: str, dates: list[str]) -> dict[str, str]:
-    """행의 때(time_column)보다 거의 늘 늦게 적히는 날짜 열 — 결과가 나온 뒤에 적는 값일 수 있다."""
-    if pd.api.types.is_numeric_dtype(df[time_column]):  # 연도·회차는 날짜와 견줄 수 없다
-        return {}
-    base = as_time(df[time_column])
-    out = {}
-    for c in dates:
-        if c == time_column:
-            continue
-        other = as_time(df[c])
-        both = base.notna() & other.notna()
-        if both.sum() < 20:
-            continue
-        later = float((other[both] > base[both]).mean())
-        if later >= 0.9:
-            out[c] = (
-                f"'{c}' 는 행의 때('{time_column}')보다 {later:.0%}의 행에서 늦습니다 — "
-                "결과가 나온 뒤에 적는 값일 수 있습니다."
-            )
-    return out
-
-
-def text_in_number(note: dict[str, Any], show: bool = True) -> Result:
+def find_text_in_number(note: dict[str, Any], show: bool = True) -> Result:
     """표를 읽으며 숫자 열 안에서 본 글자·표기(읽기 기록에서 옮긴다 — 다시 세지 않는다).
 
     show: 그 글자를 보일지. 개인정보 열이 있는 표는 밀려 온 이름일 수 있어 보이지 않는다.
@@ -435,6 +286,10 @@ def text_in_number(note: dict[str, Any], show: bool = True) -> Result:
         said.append(f"숫자 {mixed['number']:,}개와 글자 {mixed['text']:,}개가 섞여 글자 열로 남김")
     if note.get("decimal_comma"):
         said.append("쉼표를 소수점으로 읽음")
+    if mixed := note.get("decimal_mixed"):
+        said.append(
+            f"소수점을 쉼표로 적은 값 {mixed['count']:,}개를 소수로 읽음(예: {', '.join(mixed['examples'][:2])})"
+        )
     if note.get("comma_unsure") or note.get("point_unsure"):
         said.append("쉼표·마침표가 소수점인지 천 단위인지 확실하지 않음")
     return (True, "; ".join(said) + ".") if said else (False, "")
@@ -456,7 +311,7 @@ def is_pair_matrix(df: pd.DataFrame) -> bool:
         if len(both) < _FEWEST_PAIRED or len(both) < 0.8 * len(df) or rows.duplicated().any():
             continue
         others = [k for k, n in enumerate(names) if n not in both and k != i]
-        if not all(_only_numbers_rows(df.iloc[:, k]) for k in others):
+        if not all(_is_only_row_numbers(df.iloc[:, k]) for k in others):
             continue
         inside = df.iloc[:, [k for k, n in enumerate(names) if n in both]]
         filled = int(inside.notna().sum().sum())
@@ -464,14 +319,14 @@ def is_pair_matrix(df: pd.DataFrame) -> bool:
         if not filled or int(numbers.notna().sum().sum()) < 0.8 * filled:
             continue
         # 짧은 부호(참가자 P1~P60 과 문제 P1~P60)는 글자가 같아도 다른 대상일 수 있다 — 자기 자신과의 칸이 한 값일 때만
-        if all(_SERIAL.match(n) for n in both) and not _one_diagonal(numbers, rows):
+        if all(_SERIAL.match(n) for n in both) and not _has_one_diagonal(numbers, rows):
             continue
         return True
     for first in (0, 1):  # 이름을 적지 않은 대칭표. 맨 앞에 번호 열이 있을 수 있다
         size = df.shape[1] - first
         if size < _FEWEST_PAIRED or size != len(df):
             continue
-        if first and not (_only_numbers_rows(df.iloc[:, 0]) or _only_labels(df.iloc[:, 0])):
+        if first and not (_is_only_row_numbers(df.iloc[:, 0]) or _is_only_labels(df.iloc[:, 0])):
             continue  # 맨 앞 열이 맞힐 값이나 특징일 수 있다(합격 · 매출)
         inside = df.iloc[:, first:].apply(pd.to_numeric, errors="coerce").to_numpy(float)
         if np.isnan(inside).any() or len(np.unique(np.diag(inside))) != 1 or len(np.unique(inside)) < 3:
@@ -481,48 +336,83 @@ def is_pair_matrix(df: pd.DataFrame) -> bool:
     return False
 
 
-def _one_diagonal(inside: pd.DataFrame, rows: pd.Series) -> bool:
+def _has_one_diagonal(inside: pd.DataFrame, rows: pd.Series) -> bool:
     """행 이름과 열 이름이 같은 칸(자기 자신과의 짝)이 모두 한 값이거나 비어 있는지."""
     at = {str(c).strip(): k for k, c in enumerate(inside.columns)}
     own = [inside.iat[inside.index.get_loc(i), at[n]] for i, n in rows.items() if n in at]
     return len({v for v in own if pd.notna(v)}) <= 1
 
 
-def _only_labels(s: pd.Series) -> bool:
+def _is_only_labels(s: pd.Series) -> bool:
     """줄마다 다른 글자 이름만 있는 열인지."""
     v = s.astype(str).str.strip()
     return bool(s.notna().all() and v.is_unique and pd.to_numeric(v, errors="coerce").isna().all())
 
 
-def _only_numbers_rows(s: pd.Series) -> bool:
+def _is_only_row_numbers(s: pd.Series) -> bool:
     """빈 열이거나 줄마다 1씩 느는 번호 열인지 — 분석에 쓸 것이 없는 열이다."""
     v = pd.to_numeric(s.dropna(), errors="coerce")
     return v.empty or bool(v.notna().all() and len(v) == len(s) and (v.diff().dropna() == 1).all())
 
 
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}"
+
+
 _SHORT_DATE = re.compile(  # 엑셀이 '10/1' · '3-5' · 'SEPT2' 를 날짜로 바꿔 적는 꼴 — 해가 없거나 0시가 붙는다
     rf"(?i)(?:\d{{1,2}}월 ?\d{{1,2}}일|\d{{1,2}}[- ]{_MONTH}|{_MONTH}[- ]\d{{1,4}}|\d{{4}}-\d\d-\d\d 00:00:00)\Z"
 )
+
+
 _PAIR = re.compile(r"\d{1,4}\s*[-/.]\s*\d{1,3}\Z")
-_FULL_DATE = re.compile(r"\d{4}\s*[-/.년]\s*\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|(?:19|20)\d{6}\Z")
 
 
-def broken_dates(s: pd.Series) -> Result:
+@cache_by_content
+def find_stuck_run(s: pd.Series) -> dict[str, Any] | None:
+    """값이 갑자기 멈춰 같은 값만 이어지는 자리. {"value", "first", "last", "rows"} — 줄 번호는 1부터.
+
+    값의 종류가 많은 숫자 열만 본다. 같은 값이 이어지는 일이 흔한 열(묶음마다 한 값·정렬된 열)은 멈춘 것이 아니다.
+    """
+    x = pd.to_numeric(s, errors="coerce").to_numpy(dtype=float)
+    if len(x) < 100 or pd.Series(x).nunique() < 20:
+        return None
+    new = np.r_[True, x[1:] != x[:-1]] | np.isnan(x)
+    start = np.flatnonzero(new)
+    size = np.diff(np.r_[start, len(x)])
+    order = np.argsort(size)[::-1]
+    # 멈춤은 여러 번일 수 있다 — 세 번까지는 그 다음으로 긴 자리와 견준다
+    times = max(
+        (m for m in (1, 2, 3) if m < len(order) and size[order[m - 1]] >= max(10, 4 * size[order[m]])), default=0
+    )
+    stops = [int(k) for k in order[:times] if x[start[k]] != 0]
+    if not stops:
+        return None
+    k = stops[0]
+    return {
+        "times": len(stops),
+        "value": float(x[start[k]]),
+        "first": int(start[k]) + 1,
+        "last": int(start[k] + size[k]),
+        "rows": int(size[k]),
+    }
+
+
+def find_broken_dates(s: pd.Series) -> Result:
     """날짜 열이 아닌데 일부 값만 '10월 01일' · '5-Mar' 로 적혔나 — 표 프로그램이 '10/1' 같은 값을 날짜로 바꾼 흔적이다.
 
     나머지 값이 숫자가 든 짧은 부호(20/1 · A-3)일 때만 그렇게 본다. '미정'과 날짜가 섞인 열은 원래 날짜를 적는 열이다.
     """
     if pd.api.types.is_datetime64_any_dtype(s):
         return False, ""
-    u = _uniques(s)
+    if hours := explain_long_hours(s):
+        return True, hours
+    u = count_unique_texts(s)
     turned = [v for v in u.index if _SHORT_DATE.match(v)]
     rest = [v for v in u.index if not _SHORT_DATE.match(v)]
     # 값 종류가 적으면, 나머지가 날짜로 바뀌기 쉬운 숫자 짝(20/1 · 3-5)일 때만 본다
     if not turned or len(rest) < 5 and not (len(rest) >= 2 and all(_PAIR.match(v) for v in rest)):
         return False, ""
     total, n = int(u.sum()), int(u[turned].sum())
-    coded = [v for v in rest if len(v) <= 20 and re.search(r"\d", v) and not _FULL_DATE.search(v)]
+    coded = [v for v in rest if len(v) <= 20 and re.search(r"\d", v) and not FULL_DATE.search(v)]
     if n < 3 or n >= 0.5 * total or int(u[coded].sum()) < 0.6 * int(u[rest].sum()):
         return False, ""
     return True, (
@@ -533,12 +423,14 @@ def broken_dates(s: pd.Series) -> Result:
 
 
 _SCIENCE = re.compile(r"[1-9](?:\.\d+)?E[+-]?\d{1,3}\Z")  # 1.00E+03 · 2E+05
+
+
 _CODE = re.compile(r"(?=.*\d)(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9\-_./]{1,19}\Z")  # 3C1 · A-102
 
 
-def broken_codes(s: pd.Series) -> Result:
+def find_broken_codes(s: pd.Series) -> Result:
     """부호를 적는 열인데 일부 값만 '1.00E+03' 처럼 적혔나 — 표 프로그램이 '1E3' 같은 부호를 숫자로 바꾼 흔적이다."""
-    u = _uniques(s)
+    u = count_unique_texts(s)
     turned = [v for v in u.index if _SCIENCE.match(v) and ("+" in v or "." in v)]
     coded = [v for v in u.index if v not in turned and _CODE.match(v)]
     total, n = int(u.sum()), int(u[turned].sum())
@@ -551,15 +443,45 @@ def broken_codes(s: pd.Series) -> Result:
     )
 
 
-def broken_values(s: pd.Series) -> Result:
+_WITH_UNIT = re.compile(
+    r"(?i)\s*(\d+(?:\.\d+)?)\s*(년|개월|달|주일|주|일|시간|분|초|years?|yrs?|months?|mos?|weeks?|days?|hours?|hrs?|mins?|secs?|"
+    r"[ymwdhs]|km|cm|mm|m|kg|mg|g|t|lbs?|oz|ft|in|ml|l)(?![A-Za-z])"
+)
+
+
+def explain_written_amounts(s: pd.Series) -> str:
+    """'3년 2개월' · '8개월' · '20일' 처럼 단위를 섞어 글자로 적은 양. 그대로면 크기를 견줄 수 없다. 아니면 빈 글."""
+    if pd.api.types.is_datetime64_any_dtype(s) or pd.api.types.is_numeric_dtype(s):
+        return ""
+    u = count_unique_texts(s)
+    texts = [str(v) for v in u.index[:5000]]
+    first: dict[tuple[str, ...], str] = {}  # 단위의 짜임(년·개월 / 개월 / 일)마다 처음 나온 값
+    fits = 0
+    for v in texts:
+        units = tuple(x.lower() for _, x in _WITH_UNIT.findall(v))
+        if units and not _WITH_UNIT.sub("", v).strip():
+            fits += 1
+            first.setdefault(units, v)
+    if len(u) < 10 or fits < 0.9 * len(texts) or len(first) < 2 and len(next(iter(first))) < 2:
+        return ""
+    return (
+        f"{', '.join(repr(t) for t in list(first.values())[:3])} 처럼 숫자와 단위를 글자로 섞어 적음. 이대로는 서로 "
+        f"다른 글자 {len(u):,}가지일 뿐이라 크기를 견줄 수 없음. 숫자로 쓰려면 한 단위로 맞춰야 함"
+    )
+
+
+def find_broken_values(s: pd.Series) -> Result:
     """표 프로그램이 값을 다른 것으로 바꿔 적은 흔적 — 날짜나 지수."""
     if pd.api.types.is_datetime64_any_dtype(s):
         return False, ""
-    found = broken_dates(s)
-    return found if found[0] else broken_codes(s)
+    for look in (find_broken_dates, find_dates_with_others):
+        found = look(s)
+        if found and found[0]:
+            return found
+    return find_broken_codes(s)
 
 
-def cut_number(s: pd.Series) -> Result:
+def find_cut_numbers(s: pd.Series) -> Result:
     """긴 번호의 뒷자리가 0 으로 뭉개졌나 — 1.23457E+11 로 저장된 번호를 다시 읽으면 앞 여섯 자리만 남는다."""
     u = pd.to_numeric(s, errors="coerce").dropna().unique()
     if len(u) < 5 or not np.isfinite(u).all() or (np.abs(u) < 1e11).any() or not np.allclose(u, np.round(u)):
@@ -579,11 +501,11 @@ _PILE_TIMES, _PILE_SHARE = 5, 0.01  # 두 번째로 흔한 값의 몇 배, 전�
 _DEFAULT_LEAST, _DEFAULT_SHARE, _DEFAULT_TIMES = 30, 0.05, 10  # 손대지 않은 기본값으로 의심할 만큼 몰렸나
 
 
-def _decimals(v: float) -> int:
+def _count_decimals(v: float) -> int:
     return len(f"{v:.10f}".rstrip("0").partition(".")[2])
 
 
-def one_value_pile(values: np.ndarray, times: np.ndarray) -> dict[str, Any] | None:
+def find_one_value_pile(values: np.ndarray, times: np.ndarray) -> dict[str, Any] | None:
     """한 값에 유난히 몰렸고, 그 값이 빈칸을 평균으로 채운 흔적으로 보이나. 값(오름차순)과 횟수를 받는다.
 
     {"value", "times", "share", "sure", "why"}. sure: 나머지 값의 평균과 같거나 그 값만 소수점이 길다.
@@ -603,11 +525,11 @@ def one_value_pile(values: np.ndarray, times: np.ndarray) -> dict[str, Any] | No
         return None
     mean = float(np.average(others, weights=w))
     spread = math.sqrt(float(np.average((others - mean) ** 2, weights=w)))
-    longest = max(_decimals(x) for x in others[:2000])
+    longest = max(_count_decimals(x) for x in others[:2000])
     middle = float(np.repeat(others, w)[int(w.sum()) // 2]) if w.sum() <= 1_000_000 else mean
     if abs(v - mean) <= 0.02 * spread:
         why = f"나머지 값의 평균({mean:.6g})과 거의 같습니다"
-    elif _decimals(v) >= longest + 2:
+    elif _count_decimals(v) >= longest + 2:
         why = "다른 값보다 소수점 아래가 훨씬 깁니다"
     elif abs(v - middle) <= 0.02 * spread:
         return {"value": v, "times": n, "share": n / total, "sure": False, "why": "나머지 값의 가운데 값과 같습니다"}
@@ -623,14 +545,21 @@ _TEST_WORD = re.compile(
     r"(?i)(?:test(?:user|data|_?account)?|dummy(?:data)?|테스트(?:용|계정|데이터|주문|고객|행|입력)?|더미(?:데이터)?|demo(?:data)?)"
     r"[\s_\-#.:]*\d*\Z"
 )
+
+
 # '본사교육용' · '시연용 장비' — 무엇에 쓴 행인지 적은 말. 쓰임새를 나눈 열(주택용·일반용·교육용)은 뺀다
 _NOT_REAL = re.compile(
     r"(?:.{0,12}[\s_\-(]?)?(?:테스트|시험|연습|교육|훈련|실습|시연|데모|견본|샘플|점검|검수|개발)용\)?(?:[\s_\-(].{0,8})?\Z"
 )
+
+
 _PURPOSE = re.compile(r"[가-힣]{1,6}용\Z")
+
+
 _TEST_SHARE = 0.05  # 이보다 흔하면 시험 삼아 넣은 행이 아니라 그 열의 한 종류다
 
 
+@cache_by_content
 def find_test_rows(df: pd.DataFrame) -> dict[str, Any] | None:
     """시험 삼아 넣은 것으로 보이는 행 — 드문 칸에 'test' · '테스트' · 'TEST-01' 만 적혀 있다.
 
@@ -664,7 +593,11 @@ _STAT_NAMES = {  # 통계 이름 → 무엇인가. 이름만으로 정하지 않
     "max": r"max(?:imum)?|최대|최댓값|최고", "mean": r"mean|avg|average|평균",
     "std": r"std|sd|stdev|stddev|표준 ?편차", "count": r"count|n|nobs|obs|freq|건수|개수|표본 ?수|빈도|인원|행 ?수",
 }  # fmt: skip
+
+
 _BARE_STAT = re.compile(rf"(?i)(?:{'|'.join(_STAT_NAMES.values())})(?:값|치)?\Z")
+
+
 _STATS = {k: re.compile(rf"(?i)(?:.*[\s_.\-(])?(?:{v})(?:값|치)?\)?\Z") for k, v in _STAT_NAMES.items()}
 
 
@@ -688,7 +621,7 @@ def is_summary_table(df: pd.DataFrame) -> str | None:
             nums[c] = v
         elif df[c].notna().any():
             others.append(c)
-    if not 1 <= len(others) <= 3 or len(nums) < 3 or any(_mostly_dates(df[c]) for c in others):
+    if not 1 <= len(others) <= 3 or len(nums) < 3 or any(_is_mostly_dates(df[c]) for c in others):
         return None  # 줄마다 무엇의 통계인지 적은 이름이 있어야 한다
     if df[others].astype(str).duplicated().any():
         return None  # 같은 이름의 줄이 되풀이된다 — 줄마다 한 건인 기록일 수 있다
@@ -697,10 +630,10 @@ def is_summary_table(df: pd.DataFrame) -> str | None:
         return None
     roles = {k: [c for c in table if rx.match(str(c).strip())] for k, rx in _STATS.items()}
     named = {k: v[0] for k, v in roles.items() if len(v) == 1}
-    left = [c for c in table if c not in named.values() and not _row_number(table[c])]
+    left = [c for c in table if c not in named.values() and not _is_row_number(table[c])]
     # 되풀이되는 글자 열(고장 Y/N)은 맞힐 값일 수 있다
     only_labels = all(df[c].nunique() > 0.5 * len(df) for c in others)
-    if len(set(named) - {"count"}) >= 4 and _stats_hold(table, named):
+    if len(set(named) - {"count"}) >= 4 and _is_stats_order_valid(table, named):
         # 'temp_min' 이나 'defect_count' 는 한 로트의 특징일 수 있다 — 무엇의 통계인지 붙지 않은 이름뿐일 때만 확실하다
         bare = all(_BARE_STAT.match(str(c).strip()) for c in named.values())
         return "sure" if not left and only_labels and bare else "maybe" if len(left) <= 2 else None
@@ -709,7 +642,7 @@ def is_summary_table(df: pd.DataFrame) -> str | None:
     return None
 
 
-def _stats_hold(table: pd.DataFrame, named: dict[str, str]) -> bool:
+def _is_stats_order_valid(table: pd.DataFrame, named: dict[str, str]) -> bool:
     """이름이 말하는 통계대로 크기 순서와 퍼진 정도가 모든 줄에서 맞는지."""
     x = {k: table[c].to_numpy(float) for k, c in named.items()}
     room = 1e-6 + 0.01 * np.max(np.abs(np.stack([x[k] for k in x if k != "count"])), axis=0)  # 반올림한 값
@@ -724,17 +657,21 @@ def _stats_hold(table: pd.DataFrame, named: dict[str, str]) -> bool:
     return not (ends and "std" in x and (x["std"] > 0.71 * (x["max"] - x["min"]) + room).any())
 
 
-def _row_number(v: pd.Series) -> bool:
+def _is_row_number(v: pd.Series) -> bool:
     return bool((v.diff().dropna() == 1).all())
 
 
-def _mostly_dates(s: pd.Series) -> bool:
-    return bool(as_time(s.dropna().astype(str).head(200)).notna().mean() >= 0.8)
+def _is_mostly_dates(s: pd.Series) -> bool:
+    return bool(convert_to_time(s.dropna().astype(str).head(200)).notna().mean() >= 0.8)
 
 
 # ── 칸이 밀린 행 ───────────────────────────────────────────────
 _NO_VALUE = re.compile(r"(?i)(?:n/?a|nan|none|null|nil|unknown|미상|모름|없음|미입력|미정|해당 ?없음|[\W_]+)?\Z")
+
+
 _DAY = re.compile(r"\d{4}[-./]\d{1,2}[-./]\d{1,2}(?:[ T].*)?\Z")
+
+
 _SHIFT_SHARE = 0.2  # 이보다 많으면 밀린 행이 아니라 표의 모양을 잘못 본 것이다
 
 
@@ -743,6 +680,7 @@ def can_see_shift(df: pd.DataFrame) -> bool:
     return len(df) >= 30 and df.shape[1] >= 4
 
 
+@cache_by_content
 def find_shifted_rows(df: pd.DataFrame, blanked: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """칸이 옆으로 한 칸씩 밀린 행 — 값 속의 쉼표에서 칸이 갈라지면 그 뒤의 값이 모두 옆 열로 간다.
 
@@ -756,7 +694,7 @@ def find_shifted_rows(df: pd.DataFrame, blanked: dict[str, Any] | None = None) -
     if not can_see_shift(df):
         return None
     blanked = blanked or {}
-    looks = [_cells(df.iloc[:, i], blanked.get(str(c))) for i, c in enumerate(df.columns)]
+    looks = [_describe_cells(df.iloc[:, i], blanked.get(str(c))) for i, c in enumerate(df.columns)]
     sets = [x["common"] for x in looks]
     best = None
     for step in (1, -1):
@@ -764,17 +702,22 @@ def find_shifted_rows(df: pd.DataFrame, blanked: dict[str, Any] | None = None) -
         first: dict[int, tuple[str, str, str]] = {}
         for k, x in enumerate(looks):
             bad_all += x["bad"][x["codes"]]
-            if not 0 <= k - step < width or not x["bad"].any():
+            if not 0 <= k - step < width:
                 continue
             home = looks[k - step]
             shared = {v for i, c in enumerate(sets) if i != k - step for v in c}
             sharp = np.array([v in home["common"] and v not in shared for v in x["values"]] + [False])
             if home["kind"] == "date":
                 sharp |= x["is_day"]
+            # 글자 열에 옆 열의 낱말이 드물게 있으면(원료 칸의 '2호기') 그 칸도 제 열에 맞지 않는 것이다
+            own = x["common"] if x["kind"] == "text" else ()
+            strange = np.array([bool(own) and v in home["common"] and v not in own for v in x["values"]] + [False])
             fit = sharp | (x["is_number"] if home["kind"] == "number" else False)
-            hit = (x["bad"] & fit)[x["codes"]]
+            bad = x["bad"] | strange
+            bad_all += (strange & ~x["bad"])[x["codes"]]
+            hit = (bad & fit)[x["codes"]]
             fit_all += hit
-            sharp_all += (x["bad"] & sharp)[x["codes"]]
+            sharp_all += (bad & sharp)[x["codes"]]
             for row in np.flatnonzero(hit)[:200]:
                 value = str(x["values"][x["codes"][row]])
                 first.setdefault(int(row), (str(df.columns[k]), value, str(df.columns[k - step])))
@@ -784,7 +727,7 @@ def find_shifted_rows(df: pd.DataFrame, blanked: dict[str, Any] | None = None) -
     return best
 
 
-def _cells(s: pd.Series, blanked: dict[str, Any] | None = None) -> dict[str, Any]:
+def _describe_cells(s: pd.Series, blanked: dict[str, Any] | None = None) -> dict[str, Any]:
     """열 하나의 모양과, 값마다 그 모양에 맞지 않는지. codes: 행 → 값 번호(빈칸은 맨 끝)."""
     if pd.api.types.is_numeric_dtype(s) or pd.api.types.is_datetime64_any_dtype(s):
         kind = "number" if pd.api.types.is_numeric_dtype(s) else "date"

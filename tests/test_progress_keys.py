@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import orchestrator.graph as graph
-from orchestrator.runner import AGENT_PHASE_MAP
+from ada.core.job_progress import AGENT_PHASE_MAP
 
 # 구간표에는 없는 노드(진행률을 따로 내지 않음)와, 노드가 아닌 특수 키
 _NODES_WITHOUT_PHASE = {"report_architect"}

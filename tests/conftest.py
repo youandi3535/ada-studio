@@ -7,6 +7,8 @@ import tempfile
 
 import pytest
 
+from tests.fail_skipped_tests import pytest_make_collect_report, pytest_runtest_makereport  # noqa: F401
+
 os.environ.setdefault("ANTHROPIC_API_KEY", "test-key")
 
 os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/test")
@@ -52,4 +54,4 @@ def _no_saved_ai_answers(monkeypatch):
     def off():
         raise ConnectionError("no saved answers in tests")
 
-    monkeypatch.setattr(saved, "_redis", off)
+    monkeypatch.setattr(saved, "get_redis", off)

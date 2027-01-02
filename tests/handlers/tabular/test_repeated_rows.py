@@ -8,7 +8,7 @@ import pytest
 
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.copy_checks import find_copies, find_same_columns
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.drift_checks import find_drift
 
 
@@ -42,10 +42,10 @@ def test_copied_rows_are_asked_and_only_removed_when_told(share, must):
     d = _houses(g)
     extra = int(len(d) * share)
     df = pd.concat([d, d.iloc[:extra]], ignore_index=True).assign(번호=lambda x: np.arange(len(x)) + 100)
-    r = diagnose(df, {}, target="팔림")
+    r = diagnose_table(df, {}, target="팔림")
     assert _ask(r, "copies")["blocking"] is must
     assert len(apply_plan(df, {}, r["plan"])) == len(df)
-    r = diagnose(df, {}, target="팔림", answers={"copies": "dedupe"})
+    r = diagnose_table(df, {}, target="팔림", answers={"copies": "dedupe"})
     assert len(apply_plan(df, {}, r["plan"])) == len(d)
 
 
@@ -67,7 +67,7 @@ def test_rows_that_meet_by_chance_are_not_copies(seed):
     found = find_copies(few, [])
     assert found is None or not len(found["rows"])
     assert find_copies(_houses(g), []) is None
-    assert "copies" not in _codes(diagnose(few, {}, target="y"))
+    assert "copies" not in _codes(diagnose_table(few, {}, target="y"))
 
 
 def test_same_columns_under_other_names_are_named():
@@ -98,7 +98,7 @@ def _visits(seed, people=200, n=1200):
 
 @pytest.mark.parametrize("seed", range(3))
 def test_people_without_a_number_are_noticed(seed):
-    assert _ask(diagnose(_visits(seed), {}, target="재입원"), "hidden_entity")
+    assert _ask(diagnose_table(_visits(seed), {}, target="재입원"), "hidden_entity")
 
 
 @pytest.mark.parametrize("seed", range(3))
@@ -114,7 +114,7 @@ def test_unrelated_people_are_not_called_repeated(seed):
             "이탈": g.integers(0, 2, n),
         }
     )
-    assert not {"hidden_entity", "entity", "copies"} & _codes(diagnose(d, {}, target="이탈"))
+    assert not {"hidden_entity", "entity", "copies"} & _codes(diagnose_table(d, {}, target="이탈"))
 
 
 def test_numbered_recordings_of_one_person_are_one_entity():
@@ -123,7 +123,7 @@ def test_numbered_recordings_of_one_person_are_one_entity():
     names = [f"S{i:02d}_{k}" for i in range(1, 41) for k in range(1, 7)]
     sick = np.repeat(g.integers(0, 2, 40), 6)
     d = pd.DataFrame({"name": names, "jitter": g.normal(1, 0.2, 240).round(4), "shimmer": g.normal(3, 1, 240).round(4)})
-    r = diagnose(d.assign(status=sick), {}, target="status")
+    r = diagnose_table(d.assign(status=sick), {}, target="status")
     assert any("entity" in f["code"] for f in r["findings"])
 
 
@@ -140,8 +140,8 @@ def test_same_shop_and_day_twice_is_noticed():
     g = np.random.default_rng(4)
     d = _shop_days(g)
     again = d.sample(30, random_state=1).assign(온도=g.normal(20, 8, 30).round(1), 손님=g.poisson(80, 30))
-    assert "time_twice" in _codes(diagnose(pd.concat([d, again], ignore_index=True), {}, target="품절"))
-    assert "time_twice" not in _codes(diagnose(d, {}, target="품절"))
+    assert "time_twice" in _codes(diagnose_table(pd.concat([d, again], ignore_index=True), {}, target="품절"))
+    assert "time_twice" not in _codes(diagnose_table(d, {}, target="품절"))
 
 
 def test_many_orders_on_one_day_are_ordinary():
@@ -154,7 +154,7 @@ def test_many_orders_on_one_day_are_ordinary():
             "반품": g.integers(0, 2, n),
         }
     )
-    assert "time_twice" not in _codes(diagnose(d, {}, target="반품"))
+    assert "time_twice" not in _codes(diagnose_table(d, {}, target="반품"))
 
 
 def test_drift_names_the_moved_column_and_not_the_season():
@@ -182,7 +182,7 @@ def test_the_number_of_a_new_subject_is_not_an_input():
         {"patient_id": pid, "age": np.repeat(rng.integers(30, 80, 300), 2), "dose": rng.normal(5, 1, 600).round(2),
          "y": rng.integers(0, 2, 600)}
     )  # fmt: skip
-    new = diagnose(df, {}, target="y", answers={"entity:patient_id": "new"})
-    same = diagnose(df, {}, target="y", answers={"entity:patient_id": "same"})
+    new = diagnose_table(df, {}, target="y", answers={"entity:patient_id": "new"})
+    same = diagnose_table(df, {}, target="y", answers={"entity:patient_id": "same"})
     assert "patient_id" in new["plan"]["exclude"] and "patient_id" not in same["plan"]["exclude"]
     assert "patient_id" not in new["inputs"] and "patient_id" in same["inputs"]

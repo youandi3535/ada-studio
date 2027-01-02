@@ -11,8 +11,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, has_decimals, is_date, is_number
-from pipelines.tabular_ml.diagnosis.column_names import named_like, said
+from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, has_decimals, is_date, is_number, parse_dates
+from pipelines.tabular_ml.diagnosis.column_names import get_readable_name, is_named_like
 
 _KIND_OF = re.compile(  # 묶음이나 종류의 번호 — 사람·설비처럼 기록이 되풀이되는 대상이 아닐 때가 많다
     r"(?i)상품|제품|품목|품번|모델|매장|점포|지점|지역|부서|우편|행정|학교|학급|카테고리|분류"
@@ -32,14 +32,14 @@ def find_entities(
     for col in usable:
         name, k = col["name"], col["n_unique"]
         named = (
-            name in known or bool(named_like(ENTITY_NAME, name)) and said(name).lower() != "no"
+            name in known or bool(is_named_like(ENTITY_NAME, name)) and get_readable_name(name).lower() != "no"
         )  # 'no' 는 낱말일 수도 있다
         decimal = col["kind"] == "number" and has_decimals(df[name])
         if decimal and not named:  # 잰 값이 우연히 겹친 것이다. 맞힐 열을 바꿔 적은 열이면 더욱 대상이 아니다
             continue
         # 이름에 티가 나지 않는 정수도 대상 번호일 수 있다. 함께 고정된 숫자 속성이 있어야 그렇게 본다
         plain = not named and col["kind"] == "number" and not decimal
-        numbered = plain and 20 <= k and _repeats_like_number(df[name])
+        numbered = plain and 20 <= k and _is_repeating_like_id(df[name])
         if numbered and k >= n / 3:
             found.append(
                 {
@@ -82,12 +82,12 @@ def find_entities(
             strong = numbers >= 1 and len(fixed) >= 2
         else:
             strong |= sum(1 for o in fixed if df[o].nunique() != k) >= 3
-        tied = target in df and name != target and _one_answer_each(df[name], df[target], k)
-        if tied and col["kind"] == "number" and _cut_by_size(df[name], df[target]):
+        tied = target in df and name != target and has_one_answer_each(df[name], df[target], k)
+        if tied and col["kind"] == "number" and _is_cut_by_size(df[name], df[target]):
             # 맞힐 값이 크기의 문턱으로 갈린다(결제액 > 0 → 결제함) — 대상이 아니라 맞힐 값을 바꿔 적은 열이다
             tied = False
         # 이름은 낯설어도 'C0178' 처럼 번호로 적은 값이 되풀이되면 대상의 번호일 수 있다 — 사람에게 묻는다
-        coded = not named and k >= 20 and _written_as_code(df[name])
+        coded = not named and k >= 20 and _is_written_as_code(df[name])
         if strong or named or tied or coded:
             sure = strong or tied or (not has_row_id and name not in known)
             found.append(
@@ -97,13 +97,13 @@ def find_entities(
                     "fixed": fixed,
                     "named": named,
                     "sure": sure,
-                    "firm": sure and (tied or named and not named_like(_KIND_OF, name)),
-                    "must": tied or not named_like(_KIND_OF, name),
+                    "firm": sure and (tied or named and not is_named_like(_KIND_OF, name)),
+                    "must": tied or not is_named_like(_KIND_OF, name),
                     "looks_only": not (strong or named or tied),  # 번호처럼 생겼다는 것밖에 모른다
                 }
             )
     # 다른 대상 열에 딸린 속성(환자 → 그 환자의 소득)은 따로 묻지 않는다. 가짓수가 같으면 번호처럼 생긴 열을 남긴다
-    found.sort(key=lambda e: (-e["count"], not e["named"], _unlike_number(df[e["column"]])))
+    found.sort(key=lambda e: (-e["count"], not e["named"], _score_unlike_number(df[e["column"]])))
     out: list[dict[str, Any]] = []
     for e in found:
         if not any(
@@ -114,7 +114,7 @@ def find_entities(
     return out[:3]
 
 
-def _written_as_code(s: pd.Series) -> bool:
+def _is_written_as_code(s: pd.Series) -> bool:
     """'C0178'·'AA-1042' 처럼 글자를 앞세운 번호, '4604-****-****-6133' 처럼 가린 번호, 해시로 적은 열인지.
 
     가린 번호·해시는 이름에 티가 나지 않아도 같은 카드·사람을 가리킨다. 숫자가 들어 있고 모양(글자·숫자 → x)이
@@ -132,7 +132,7 @@ def _written_as_code(s: pd.Series) -> bool:
     return bool(coded.mean() >= 0.9 and shapes.value_counts(normalize=True).iloc[0] >= 0.9)
 
 
-def _cut_by_size(x: pd.Series, y: pd.Series) -> bool:
+def _is_cut_by_size(x: pd.Series, y: pd.Series) -> bool:
     """맞힐 값이 이 숫자 열의 크기 문턱 몇 개로만 갈리는지(값을 크기순으로 놓으면 답이 가짓수 - 1 번 이하로 바뀐다)."""
     pair = pd.DataFrame({"x": x, "y": y}).dropna()
     if pair.empty:
@@ -141,17 +141,17 @@ def _cut_by_size(x: pd.Series, y: pd.Series) -> bool:
     return int((first != first.shift()).iloc[1:].sum()) <= max(1, first.nunique() - 1)
 
 
-def _unlike_number(s: pd.Series) -> int:
+def _score_unlike_number(s: pd.Series) -> int:
     """대상의 번호처럼 생겼을수록 작은 수 — 글자와 숫자를 섞은 번호, 이어지는 정수, 글, 그 밖의 정수, 소수."""
     values = s.dropna()
     if not is_number(s):
-        return 0 if _written_as_code(s) else 2
+        return 0 if _is_written_as_code(s) else 2
     if has_decimals(s):
         return 4
     return 1 if values.max() - values.min() < 2 * values.nunique() else 3
 
 
-def _repeats_like_number(s: pd.Series) -> bool:
+def _is_repeating_like_id(s: pd.Series) -> bool:
     """거의 다 다른데 몇 개만 되풀이되는 큰 정수 — 잰 값이라면 같은 값만큼 바로 옆 값(1 차이)도 나와야 한다."""
     v = s.dropna().to_numpy(dtype=float)
     seen, count = np.unique(v, return_counts=True)
@@ -168,17 +168,17 @@ def _repeats_like_number(s: pd.Series) -> bool:
     return same >= 10 and same > 5 * np.mean(beside)
 
 
-def _one_answer_each(owner: pd.Series, y: pd.Series, count: int) -> bool:
+def has_one_answer_each(owner: pd.Series, y: pd.Series, count: int) -> bool:
     """정답이 묶음마다 하나로 정해져 있는지. 정답이 한쪽에 쏠려 우연히 같은 경우는 빼고 본다."""
     if count < 20 or y.nunique() < 2:
         return False
 
-    def share(values: pd.Series) -> float:
+    def measure_share(values: pd.Series) -> float:
         g = values.groupby(owner.to_numpy())
         return float((g.nunique()[g.size() > 1] <= 1).mean())
 
     shuffled = pd.Series(np.random.default_rng(0).permutation(y.to_numpy()), index=y.index)
-    return share(y) >= 0.99 and share(shuffled) < 0.7
+    return measure_share(y) >= 0.99 and measure_share(shuffled) < 0.7
 
 
 def find_grid(df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None) -> tuple[str, ...] | None:
@@ -232,13 +232,83 @@ def find_full_cross(df: pd.DataFrame, most: int = 6) -> tuple[str, ...] | None:
     return None
 
 
+_WORKED_OUT = re.compile(  # 한 건에서 잰 값이 아니라 여러 건을 모아야 나오는 값의 이름
+    r"(?i)[율률]$|비율|확률|평균|(?:^|[\W_])(?:rate|prob|probability|mean|avg|average|ratio|pct|percent|share)s?(?:$|[\W_])"
+)
+
+
+def find_worked_out(df: pd.DataFrame, most: int = 4) -> tuple[tuple[str, ...], str] | None:
+    """(나이 x 성별) 처럼 조합마다 하나씩, 여러 건을 모아 계산한 비율·평균을 적은 표인가. (항목들, 그 값의 열).
+
+    find_full_cross 는 조합만 보므로 두 갈래뿐인 항목(성별)이나 줄 수의 절반에 이르는 항목(한 살 간격의 나이)은
+    환자마다 앞뒤로 두 번 잰 기록과 가리지 못해 넘긴다. 여기서는 값도 비율이나 평균으로 보일 때만 말한다.
+    """
+    n = len(df)
+    if not 12 <= n <= 100_000 or any(is_date(df[c]) for c in df.columns):
+        return None
+    levels: dict[str, int] = {}
+    worked_out: list[str] = []
+    for c in map(str, df.columns):
+        kinds = df[c].nunique()
+        if is_number(df[c]) and has_decimals(df[c]):
+            low, high = float(df[c].min()), float(df[c].max())
+            if kinds > 10 and (_WORKED_OUT.search(c) or low >= 0 and high <= 1):
+                worked_out.append(c)
+        elif not is_number(df[c]) and parse_dates(df[c].dropna().head(200))[0] is not None:
+            return None  # 날마다 같은 항목을 재는 일지는 실제 기록이다
+        elif 2 <= kinds <= n // 2 and not df[c].isna().any() and len(levels) < 10:
+            levels[c] = kinds
+    if not worked_out:
+        return None
+    for size in range(2, min(most, len(levels)) + 1):
+        for picked in combinations(levels, size):
+            cells = math.prod(levels[c] for c in picked)
+            if n <= cells <= n / 0.8 and not df.duplicated(list(picked)).any():
+                return picked, worked_out[0]
+    return None
+
+
+_TEST_RESULT = {  # 통계 검정이나 회귀를 마친 뒤에만 나오는 값
+    "p값": re.compile(r"(?i)유의 ?확률|\bp[\s_\-.]?(?:값|val(?:ue)?s?)\b|\Ap\Z|\Apr\(>|\Ap ?> ?\|"),
+    "보정한 p값": re.compile(
+        r"(?i)(?:보정|조정|수정).{0,3}p|\bp[\s_\-.]?adj|\badj\w*[\s_\-.]*p|\bq[\s_\-.]?val|\bfdr\b"
+    ),
+    "검정값": re.compile(
+        r"(?i)검정 ?(?:값|통계량)|\b[tzf][\s_\-.]?(?:값|stat\w*|val(?:ue)?|score)\b|\bstat(?:istic)?\b|\bchi2\b"
+    ),
+    "표준오차": re.compile(r"(?i)표준 ?오차|\bstd[\s_\-.]?err\w*|\bstderr\b|\bstandard error\b|\bs\.?e\.?\Z|\blfcse\b"),
+    "신뢰구간": re.compile(r"(?i)신뢰 ?(?:구간|상한|하한)|\bci[\s_\-.]?(?:low|high|upper|lower|95)|\b95 ?% ?ci\b"),
+    "효과 크기": re.compile(
+        r"(?i)효과 ?크기|배수 ?변화|오즈비|회귀 ?계수|\blog2?[\s_\-.]?f(?:old|c)|\bodds[\s_]?ratio"
+        r"|\bcoef|\Abeta\Z|\Aor\Z"
+    ),
+}
+
+
+def find_test_results(df: pd.DataFrame) -> dict[str, str]:
+    """이미 통계 검정을 마친 결과표에만 나란히 있는 값. {무엇: 열}. 세 가지가 안 되거나 p값이 없으면 빈 것."""
+    found: dict[str, str] = {}
+    for c in map(str, df.columns):
+        if not is_number(df[c]) or not df[c].notna().any():
+            continue
+        name = re.sub(r"_", " ", c)
+        if name == "Se":  # 흙·물 성분표의 셀레늄
+            continue
+        # 보정한 p값의 이름에도 'p값'이 들어 있어 먼저 가린다
+        kind = next((k for k in ("보정한 p값", *_TEST_RESULT) if _TEST_RESULT[k].search(name)), None)
+        if not kind or "p값" in kind and not (df[c].min() >= 0 and df[c].max() <= 1):
+            continue
+        found.setdefault(kind, c)
+    return found if len(found) >= 3 and any("p값" in k for k in found) else {}
+
+
 _COUNTED = re.compile(  # 'account' · 'base_saturation' 처럼 낱말의 일부이거나 다른 말을 꾸미는 이름은 아니다
     r"(?i)(?:사례 ?수|응답 ?(?:자|인원)?(?: ?수)?|표본 ?수|인원(?: ?수)?|건수|빈도)(?:\s?\(.*\))?\Z"
     r"|(?:^|[\s_\-(.])(?:n|base|samples?|sample[\s_]?size|counts?|respondents|freq(?:uency)?)\)?\Z"
 )
 
 
-def _whole(s: pd.Series) -> bool:
+def _is_whole_number(s: pd.Series) -> bool:
     v = pd.to_numeric(s, errors="coerce").dropna()
     return bool(len(v) and (v % 1 == 0).all())
 
@@ -269,7 +339,7 @@ def find_shares(df: pd.DataFrame, columns: list[dict[str, Any]]) -> dict[str, An
                         if min(df[c].nunique() for c in used) < 3:  # 하나만 1 인 표시 열(원핫)은 비율이 아니다
                             continue
                         counted = next((c for c in names if c not in used and _COUNTED.search(c)
-                                        and kinds.get(c) == "number" and _whole(df[c])), None)  # fmt: skip
+                                        and kinds.get(c) == "number" and _is_whole_number(df[c])), None)  # fmt: skip
                         return {"columns": used, "total": whole, "counted": counted}
     return None
 
@@ -295,6 +365,11 @@ def find_fill_down(df: pd.DataFrame) -> list[str]:
     return [c for c, own in starts.items() if at <= set(own.tolist())]
 
 
+def find_summary_rows(df: pd.DataFrame) -> list[int]:
+    """이름표 없이 여러 건을 묶어 적은 줄 — 앞 행들의 합과 같거나, 이름 칸은 비고 숫자만 적힌 행."""
+    return sorted({*find_unlabeled_totals(df), *find_nameless_rows(df)})
+
+
 def find_unlabeled_totals(df: pd.DataFrame) -> list[int]:
     """이름표 없는 합계 행 — 바로 앞 연속 3행 이상의 합과 숫자 열 두 개 이상이 동시에 같다."""
     if len(df) > 3000:
@@ -303,22 +378,62 @@ def find_unlabeled_totals(df: pd.DataFrame) -> list[int]:
     for c in df.columns:
         # 음수와 양수가 섞인 열은 합이 0 근처를 맴돌아 우연히 맞기 쉽다
         if len(nums) < 8 and is_number(df[c]) and df[c].nunique() > 20 and (df[c].dropna() >= 0).mean() >= 0.95:
-            if all(abs(df[c].corr(df[p])) < 0.999 for p in nums):  # 같은 내용의 열은 하나로 센다
+            # 같은 내용의 열은 하나로 센다. 순위로 견준다 — 맨 끝의 큰 합계 하나 때문에 모든 열이 똑같아 보이지 않게
+            if all(abs(df[c].rank().corr(df[p].rank())) < 0.999 for p in nums):
                 nums.append(c)
     if len(nums) < 2:
         return []
     values = df[nums].fillna(0).to_numpy(dtype=float)
     if not np.isfinite(values).all():
         return []
-    out = _rows_equal_to_sum(values)
+    out = _find_rows_equal_to_sum(values)
     # 행을 섞어도 비슷하게 나오면 작은 숫자들이 우연히 맞은 것이다
     rng = np.random.default_rng(0)
-    if out and max(len(_rows_equal_to_sum(rng.permutation(values))) for _ in range(5)) * 2 >= len(out):
+    if out and max(len(_find_rows_equal_to_sum(rng.permutation(values))) for _ in range(5)) * 2 >= len(out):
         return []
-    return _same_span_totals(values, out) if len(out) >= 3 else sorted(out)
+    # 합계는 맨 끝에 하나 있거나 묶음마다 되풀이된다. 한가운데 한 줄만 맞은 것은 우연이다
+    if len(out) == 1 and len(df) > 200 and min(out) < len(df) - 3:
+        return []
+    return _find_same_span_totals(values, out) if len(out) >= 3 else sorted(out)
 
 
-def _same_span_totals(values: np.ndarray, found: dict[int, int]) -> list[int]:
+def find_nameless_rows(df: pd.DataFrame) -> list[int]:
+    """번호·이름·날짜 칸은 모두 비었는데 숫자만 적힌 행 — 합계·평균처럼 여러 건을 묶어 적은 줄로 보인다.
+
+    나머지 줄에는 그 칸이 거의 다 적혀 있을 때만 본다. 숫자뿐인 표에서는 가릴 수 없다.
+    """
+    words = [c for c in df.columns if not is_number(df[c]) and df[c].isna().mean() <= 0.02]
+    numbers = [c for c in df.columns if is_number(df[c])]
+    if len(df) < 20 or len(words) < 2 or len(numbers) < 2:
+        return []
+    alone = df[words].isna().all(axis=1) & (df[numbers].notna().sum(axis=1) >= 2)
+    rows = [int(i) for i in np.flatnonzero(alone.to_numpy())]
+    if len(rows) > max(3, 0.02 * len(df)):
+        return []
+    # 이름만 빠진 진짜 기록일 수 있다 — 나머지 줄의 합이나 평균과 실제로 맞는 것만 묶어 적은 줄로 본다
+    rest = df[numbers].drop(index=df.index[rows]).to_numpy(dtype=float)
+    out, start = [], 0
+    for i in rows:
+        here = df[numbers].iloc[i].to_numpy(dtype=float)
+        part = df[numbers].iloc[start:i].to_numpy(dtype=float)  # 앞의 묶음 줄부터 여기까지
+        if any(_is_summing_up(here, block) for block in (rest, part) if len(block) > 1):
+            out.append(i)
+        start = i + 1
+    return out
+
+
+def _is_summing_up(row: np.ndarray, block: np.ndarray) -> bool:
+    """줄의 숫자 절반 넘게가 그 묶음의 합계나 평균인지(적으며 반올림한 만큼은 봐준다)."""
+    seen = ~np.isnan(row)
+    with np.errstate(all="ignore"):
+        for made in (np.nansum(block, axis=0), np.nanmean(np.where(np.isnan(block), np.nan, block), axis=0)):
+            near = np.abs(row - made) <= np.maximum(0.005 * np.abs(made), 0.051)
+            if (near & seen).sum() >= max(2, 0.5 * seen.sum()):
+                return True
+    return False
+
+
+def _find_same_span_totals(values: np.ndarray, found: dict[int, int]) -> list[int]:
     """합계 행이 여럿 확인됐으면, 같은 간격으로 더한 값과 맞는 작은 합계 행도 함께 찾는다."""
     cum = np.vstack([np.zeros(values.shape[1]), np.cumsum(values, axis=0)])
     rows = set(found)
@@ -329,7 +444,7 @@ def _same_span_totals(values: np.ndarray, found: dict[int, int]) -> list[int]:
     return sorted(rows)
 
 
-def _rows_equal_to_sum(values: np.ndarray) -> dict[int, int]:
+def _find_rows_equal_to_sum(values: np.ndarray) -> dict[int, int]:
     """{합계로 보이는 행: 더한 행 수}."""
     cum = np.vstack([np.zeros(values.shape[1]), np.cumsum(values, axis=0)])
     median = np.median(values, axis=0)

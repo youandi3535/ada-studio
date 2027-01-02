@@ -21,8 +21,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-pytest.importorskip("sklearn")
-
 # 시나리오 → (지표 키, 임계)
 THRESHOLDS: dict[str, tuple[str, float]] = {
     "titanic": ("val_f1", 0.75),

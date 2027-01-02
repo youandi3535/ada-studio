@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile as ReceivedFile  # FastAPI 가 실제로 건네는 파일의 종류
 
 from ada.core.config import settings
 from ada.db.models import Upload
@@ -49,11 +50,11 @@ def _check_magic(content: bytes, ext: str) -> bool:
 async def upload_file(
     file: UploadFile | None = File(None),
     db: AsyncSession = Depends(get_db),
-    files: list[UploadFile] | None = File(None),
+    files: list[UploadFile] = File([]),  # '| None' 을 붙이면 이 FastAPI 판은 여러 파일을 목록으로 읽지 못한다
 ) -> UploadResponse:
     # 함수를 직접 부르면 기본값(File(None))이 그대로 들어온다 — 실제로 받은 파일만 본다
-    file = file if isinstance(file, UploadFile) else None
-    many = [f for f in (files if isinstance(files, list) else []) if isinstance(f, UploadFile)]
+    file = file if isinstance(file, ReceivedFile) else None
+    many = [f for f in (files if isinstance(files, list) else []) if isinstance(f, ReceivedFile)]
     if file is not None:
         many = [file, *many] if many else []
     max_bytes = settings.max_upload_size_mb * 1024 * 1024

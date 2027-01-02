@@ -115,3 +115,17 @@ def test_full_state_survives_redis_loss_and_refills_redis():
     assert saved_state.load_full_state(_Redis(), "없는작업") is None and not saved_state.has_full_state(
         _Redis(), "없는작업"
     )
+
+
+def test_records_pile_up_and_going_back_drops_the_later_ones():
+    state = PipelineState(
+        job_id="j", file_id="f", category="tabular_ml", category_extras={"tabular": {"diagnosis": {}}}
+    )
+    for stage in (1, 2, 3):
+        state = add_stage_record(state, stage, {"n": stage})
+    state = PipelineState(**json.loads(json.dumps(state.model_dump(), default=str)))
+    assert [s for s, _ in records_before(state, 4)] == [1, 2, 3] and [s for s, _ in records_before(state, 3)] == [1, 2]
+    state = add_stage_record(state, 2, {"n": "새로"})
+    assert [(s, r["n"]) for s, r in records_before(state, 9)] == [(1, 1), (2, "새로")]
+    assert "diagnosis" in state.category_extras["tabular"]
+    assert records_before(drop_stage_records(state, 1), 9) == [] and drop_stage_records(state, 3) is state

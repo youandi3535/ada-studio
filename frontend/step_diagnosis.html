@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>1단계 데이터 진단</title>
+<link rel="stylesheet" href="/diagnosis_screen.css">
+<link rel="stylesheet" href="/final_check.css">
+<style>
+:root{--ink:#19395a;--mut:#52647d;--line:#d8e3f2;--blue:#257de0;--bg:#f4f8fd}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;word-break:keep-all}
+header{display:flex;gap:20px;align-items:center;padding:16px 24px 12px;flex-wrap:wrap}
+h1{font-size:21px;margin:0;letter-spacing:-.02em}
+.file{color:var(--mut);font-size:14px}
+.ctl{margin-left:auto;display:flex;gap:8px}
+.start{max-width:560px;margin:40px auto;padding:28px}
+.start h2{margin:0 0 4px}
+.start label{display:block;margin:14px 0 4px;font-weight:600}
+.start input[type=text]{width:100%;border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+.err{background:#fdf4f3;color:#b3261e;padding:8px 24px;font-size:14px}
+</style></head><body>
+<header><h1>1단계 데이터 진단</h1><span class="file" id="file"></span><div class="ctl s1" id="ctl" hidden><button class="btn" id="other">다른 표 열기</button></div></header>
+<div id="err" class="err" role="alert" hidden></div>
+<div class="s1" id="start" hidden><form class="start box" id="open"><h2>진단할 표를 골라 주세요</h2><p class="goal">파일은 이 컴퓨터 밖으로 나가지 않습니다.</p><label for="pick">표 파일</label><input id="pick" type="file" required accept=".csv,.xlsx,.xls,.tsv,.json,.parquet"><label for="goal">알고 싶은 것 (비워도 됩니다)</label><input id="goal" type="text" maxlength="300"><p><button class="go">진단 시작</button></p></form></div>
+<div id="screen"></div>
+<script src="/final_check.js"></script>
+<script src="/diagnosis_screen.js"></script>
+<script>
+const at=i=>document.getElementById(i);
+let opening=false;
+function say(t){at('err').textContent=t;at('err').hidden=!t}
+async function post(url,data,form){
+  const r=await fetch(url,form?{method:'POST',body:form}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const j=await r.json().catch(()=>({}));if(!r.ok){say(j.error||'요청이 받아들여지지 않았습니다.');throw new Error(j.error||r.status)}say('');return j}
+DiagnosisScreen.open(at('screen'),{send:action=>post('/api/action',action),mark:check=>post('/api/checks/mark',check)});
+async function poll(){
+  try{const n=await(await fetch('/api/state')).json(),none=!n.steps.length||opening;
+    say(n.error||'');
+    at('start').hidden=!none;at('screen').hidden=none;at('ctl').hidden=none;
+    at('file').textContent=none?'':n.file+(n.finished?' · 1단계를 마쳤습니다':'');
+    if(!none)DiagnosisScreen.show(n);
+  }catch(e){say('서버와 연결이 끊겼습니다. 다시 잇는 중입니다.')}
+  setTimeout(poll,500)}
+at('other').onclick=()=>{opening=true};
+at('open').onsubmit=async e=>{e.preventDefault();const f=new FormData();f.append('file',at('pick').files[0]);
+  try{await post('/api/open?goal='+encodeURIComponent(at('goal').value),null,f);opening=false;DiagnosisScreen.clear()}catch(_){}};
+poll();
+</script></body></html>

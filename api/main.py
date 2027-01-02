@@ -161,13 +161,9 @@ async def request_id_middleware(request: Request, call_next: Any) -> Any:
 # --- 예외 핸들러 ---------------------------------------------------------------
 @app.exception_handler(RequestValidationError)
 async def validation_exc(request: Request, exc: RequestValidationError) -> JSONResponse:
-    return JSONResponse(
-        status_code=422,
-        content={
-            "error": "validation_error",
-            "details": exc.errors(),
-        },
-    )
+    # 받은 값(input)과 오류 객체(ctx)는 빼고 답한다 — 파일은 JSON 으로 못 적어 500 이 되고, 비밀번호가 되비칠 수 있다
+    details = [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"error": "validation_error", "details": details})
 
 
 @app.exception_handler(Exception)

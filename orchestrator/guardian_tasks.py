@@ -8,8 +8,9 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from ada.core.job_progress import get_redis
 from orchestrator.run_control import EXPIRED, KEEP_SEC, ask_to_cancel
-from orchestrator.runner import celery_app, get_redis
+from orchestrator.runner import celery_app
 
 
 async def _capture(error_message: str, stack_trace: str, source: str) -> None:
@@ -67,7 +68,7 @@ def _analysis_active() -> bool:
     """분석이 진행 중이면 True — 정체 잡 감시가 분석 중에는 건너뛰도록(RAM 양보·활성 잡 보호) 쓴다.
 
     저사양 서버(RAM 7.9GB)는 Ollama 모델(4.7GB)+guardian 임베더가 동시에 못 올라가 모델이
-    swap → prompt_eval 파국. runner.publish_progress 가 분석 중 ada:analysis_active 를 90s TTL 로
+    swap → prompt_eval 파국. job_progress.publish_progress 가 분석 중 ada:analysis_active 를 90s TTL 로
     refresh 하므로, 그 키가 있으면 분석 중으로 보고 스캔을 건너뛴다. 키 없음/조회 실패 시엔 정상 수행.
     TTL 만료로 비정상 종료 시에도 자동 해제 → guardian 이 영구 차단되지 않는다.
     """

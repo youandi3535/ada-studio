@@ -184,12 +184,13 @@ services:
     #   도중 사망·재시작 → 실행 중이던 job 이 고아가 되어 "running" 고착(팝업 글자 0) 되던 원인.
     #   1개씩 처리하면 단일 task 가 2.5GB 예산을 온전히 써 OOM 을 막는다(분석은 큐로 직렬화).
     command: celery -A orchestrator.runner worker -Q pipeline -c 1 -n pipeline@%h --loglevel=info
+    stop_grace_period: 60s   # 끄라고 해도 묻고 있던 AI 의 답까지는 받아 적는다. 1단계는 적은 자리부터 잇는다
     env_file: ../.env
     environment:
       CUDA_VISIBLE_DEVICES: ""
       PYTHONPATH: /app
       TZ: UTC   # 코드가 시간대 없는 UTC 시각을 DB 에 쓴다 — .env 의 TZ 와 무관하게 UTC 고정
-      # G1~G3 분석 LLM 을 이 워커에서 Ollama 로 호출(실시간 글=domain_partial 스트리밍).
+      # G1~G3 분석 LLM 을 이 워커에서 Ollama 로 호출(실시간 글=stage_partial).
       #   .env 의 OLLAMA_BASE_URL 중복/불일치에 영향받지 않도록 api 와 동일하게 명시한다.
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"

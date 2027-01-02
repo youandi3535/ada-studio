@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pipelines.tabular_ml.diagnosis.diagnosis_report import TABLE, UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.diagnosis_report import TABLE, UNKNOWN, DiagnosisReport, join_names
 
 # 읽기 정보의 열쇠, 질문 번호, 질문, 설명, 지금 읽은 대로가 맞다는 답, 아니라는 답, 아닐 때 할 일
 _TWO_WAYS = (
@@ -13,6 +13,18 @@ _TWO_WAYS = (
         "첫 줄({value})이 숫자뿐이라 열 이름인지 자료의 첫 행인지 확실하지 않습니다. 지금은 열 이름으로 읽었습니다.",
         "열 이름입니다", "자료의 첫 행입니다 — 제목 줄을 넣어 다시 올리겠습니다",
         "첫 줄에 열 이름을 적은 제목 줄을 넣어 다시 올려 주세요.",
+    ),
+    (
+        "header_two", "header_two", "열 이름을 적은 줄이 맞나요?",
+        "열 이름처럼 보이는 줄이 두 줄 이어집니다: '{value}'. 지금은 아랫줄을 열 이름으로 읽었습니다.",
+        "아랫줄이 열 이름입니다", "윗줄이 열 이름이고, 아랫줄은 첫 기록입니다",
+        "열 이름 바로 아래에 첫 기록의 숫자가 오게 하거나, 숫자가 없는 칸을 비워 다시 올려 주세요.",
+    ),
+    (
+        "header_up", "header_two", "열 이름을 적은 줄이 맞나요?",
+        "열 이름처럼 보이는 줄이 두 줄 이어집니다: '{value}'. 지금은 윗줄을 열 이름으로 읽었습니다.",
+        "윗줄이 열 이름이고, 아랫줄은 첫 기록입니다", "아랫줄이 열 이름입니다",
+        "열 이름을 적은 줄을 하나만 남겨 다시 올려 주세요.",
     ),
     (
         "header_maybe", "first_row", "첫 줄은 열 이름인가요, 자료인가요?",
@@ -45,8 +57,8 @@ _TWO_WAYS = (
         "대상마다 한 행이 되도록 항목을 열로 펼쳐(피벗) 다시 올려 주세요.",
     ),
     (
-        "merged_numbers", "merged_numbers", "합쳐진 칸의 숫자는 행마다 같은 값인가요?",
-        "합쳐진 칸 {value}곳에 숫자가 있어, 아래 행까지 같은 값으로 채워 읽었습니다.",
+        "merged_numbers", "merged_numbers", "합쳐진 칸의 숫자는 줄마다 같은 값인가요?",
+        "합쳐진 칸 {value}곳에 숫자가 있어({at}), 아래 줄까지 같은 값으로 채워 읽었습니다.",
         "네, 행마다 같은 값입니다", "아니요, 여러 행을 더한 값입니다 — 나눠 적어 다시 올리겠습니다",
         "합쳐진 칸의 합계를 행별 값으로 나눠 적어 다시 올려 주세요.",
     ),
@@ -58,19 +70,21 @@ def ask_reading(r: DiagnosisReport, info: dict[str, Any]) -> None:
     for key, qid, title, why, right, wrong, fix in _TWO_WAYS:
         if not info.get(key):
             continue
-        answer = r.ask(
-            qid, title, why.replace("{value}", str(info[key])), [("right", right), ("wrong", wrong)],
+        at = f"({info['merged_at']})" if info.get("merged_at") else ""
+        answer = r.ask_question(
+            qid, title, why.replace("{value}", str(info[key])).replace("({at})", at),
+            [("right", right), ("wrong", wrong)],
             blocking=True, phase=TABLE,
             # 항목-값 긴 형식을 '그대로 분석'으로 잘못 닫으면 분석할 수 없는 표가 통과한다 — AI 가 대신 정하지 않는다
             for_person="항목-값 긴 형식을 그대로 분석할지는 사람이 정합니다." if key == "long_table" else "",
         )  # fmt: skip
         if answer == "wrong":
-            r.stop(fix)
+            r.stop_analysis(fix)
     notes = info.get("columns") or {}
     commas = [c for c, note in notes.items() if note.get("comma_unsure")]
     if commas:
-        answer = r.ask(
-            "comma", f"{names_of(commas)} 의 쉼표는 천 단위 표시인가요, 소수점인가요?",
+        answer = r.ask_question(
+            "comma", f"{join_names(commas)} 의 쉼표는 천 단위 표시인가요, 소수점인가요?",
             "1,234 는 천이백삼십사일 수도, 1.234 일 수도 있습니다. 지금은 천 단위 표시로 읽었습니다.",
             [("thousand", "천 단위 표시입니다 (1,234 = 천이백삼십사)"),
              ("point", "소수점입니다 (1,234 = 1.234) — 점으로 적어 다시 올리겠습니다"),
@@ -78,7 +92,7 @@ def ask_reading(r: DiagnosisReport, info: dict[str, Any]) -> None:
             blocking=True, phase=TABLE, unknown_ok="천 단위 표시로 보고 진행합니다.",
         )  # fmt: skip
         if answer == "point":
-            r.stop("소수점을 쉼표가 아니라 점(1.234)으로 적어 다시 올려 주세요.")
+            r.stop_analysis("소수점을 쉼표가 아니라 점(1.234)으로 적어 다시 올려 주세요.")
 
 
 def ask_blank_words(r: DiagnosisReport, info: dict[str, Any], plan: dict[str, Any], target: str | None) -> None:
@@ -88,9 +102,9 @@ def ask_blank_words(r: DiagnosisReport, info: dict[str, Any], plan: dict[str, An
     if not found:
         return
     words = list(dict.fromkeys(w for ws in found.values() for w in ws))
-    answer = r.ask(
-        "blank_words", f"'{names_of(words, 3)}' 같은 글자는 빈 값인가요?",
-        f"{names_of(found)} 에 적혀 있습니다. '해당 없음'처럼 뜻이 있으면 그대로 두는 것이 낫습니다.",
+    answer = r.ask_question(
+        "blank_words", f"'{join_names(words, 3)}' 같은 글자는 빈 값인가요?",
+        f"{join_names(found)} 에 적혀 있습니다. '해당 없음'처럼 뜻이 있으면 그대로 두는 것이 낫습니다.",
         [("keep", "뜻이 있는 값입니다 — 그대로 둡니다"), ("missing", "적지 않은 것입니다 — 빈 값으로 둡니다")],
         blocking=False, default="keep", changes=("missing",),
     )  # fmt: skip

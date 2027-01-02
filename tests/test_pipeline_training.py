@@ -1,7 +1,6 @@
 """tests/test_pipeline_training.py — 실제 모델 학습 파이프라인 end-to-end 검증.
 
 train → predict → evaluate 체인을 소규모 합성 데이터로 검증한다.
-미설치 의존성은 pytest.importorskip 으로 자동 스킵.
 MLflow 호출은 _start_mlflow_run 패치로 차단.
 """
 
@@ -91,14 +90,12 @@ class TestTabularMLPipeline:
     # --- XGBoost ---
 
     def test_xgboost_classification(self, pipe, clf_data):
-        pytest.importorskip("xgboost")
         X, y = clf_data
         model = pipe.train(X[:80], y[:80], "XGBoost", {"n_estimators": 10, "random_state": 42})
         metrics = pipe.evaluate(model, X[80:], y[80:], "classification")
         assert 0.0 <= metrics["val_accuracy"] <= 1.0
 
     def test_xgboost_regression(self, pipe, reg_data):
-        pytest.importorskip("xgboost")
         X, y = reg_data
         model = pipe.train(X[:80], y[:80], "XGBoost", {"n_estimators": 10, "random_state": 42})
         metrics = pipe.evaluate(model, X[80:], y[80:], "regression")
@@ -107,14 +104,12 @@ class TestTabularMLPipeline:
     # --- LightGBM ---
 
     def test_lightgbm_classification(self, pipe, clf_data):
-        pytest.importorskip("lightgbm")
         X, y = clf_data
         model = pipe.train(X[:80], y[:80], "LightGBM", {"n_estimators": 10, "random_state": 42, "verbose": -1})
         metrics = pipe.evaluate(model, X[80:], y[80:], "classification")
         assert 0.0 <= metrics["val_accuracy"] <= 1.0
 
     def test_lightgbm_regression(self, pipe, reg_data):
-        pytest.importorskip("lightgbm")
         X, y = reg_data
         model = pipe.train(X[:80], y[:80], "LightGBM", {"n_estimators": 10, "random_state": 42, "verbose": -1})
         metrics = pipe.evaluate(model, X[80:], y[80:], "regression")
@@ -123,14 +118,12 @@ class TestTabularMLPipeline:
     # --- CatBoost ---
 
     def test_catboost_classification(self, pipe, clf_data):
-        pytest.importorskip("catboost")
         X, y = clf_data
         model = pipe.train(X[:80], y[:80], "CatBoost", _CATBOOST_PARAMS)
         metrics = pipe.evaluate(model, X[80:], y[80:], "classification")
         assert 0.0 <= metrics["val_accuracy"] <= 1.0
 
     def test_catboost_regression(self, pipe, reg_data):
-        pytest.importorskip("catboost")
         X, y = reg_data
         model = pipe.train(X[:80], y[:80], "CatBoost", _CATBOOST_PARAMS)
         metrics = pipe.evaluate(model, X[80:], y[80:], "regression")

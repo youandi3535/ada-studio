@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from pipelines.tabular_ml.diagnosis.column_names import MAX_MEANING, clean_meaning, show_meanings, shown
-from pipelines.tabular_ml.diagnosis.diagnosis_steps import step_of_finding, step_of_question
+from pipelines.tabular_ml.diagnosis.column_names import MAX_MEANING, clean_meaning, get_display_name, show_meanings
+from pipelines.tabular_ml.diagnosis.diagnosis_steps import find_step_of_finding, find_step_of_question
 
 UNKNOWN = "unknown"
 ASK_PERSON = "ask_person"  # 안전하게 넘어갈 답이 없어 사람에게 묻는다는 표시
@@ -47,12 +47,14 @@ class DiagnosisReport:
         self.beyond = False  # 자료는 파악했지만 지금 기능으로는 할 수 없는 분석이라 멈췄다
         self.rejects: list[str] = []
 
-    def find(self, step: int, code: str, level: str, text: str, fix: str = "", columns: Iterable[str] = ()) -> None:
+    def add_finding(
+        self, step: int, code: str, level: str, text: str, fix: str = "", columns: Iterable[str] = ()
+    ) -> None:
         """level: info | caution | strong | hold | reject."""
         self.findings.append(
             {
                 "step": step,
-                "step_id": step_of_finding(code, step),
+                "step_id": find_step_of_finding(code, step),
                 "code": code,
                 "level": level,
                 "text": show_meanings(text),
@@ -63,18 +65,18 @@ class DiagnosisReport:
         if level == "reject":
             self.rejects.append(show_meanings(text))
 
-    def stop(self, text: str, *, beyond: bool = False) -> None:
+    def stop_analysis(self, text: str, *, beyond: bool = False) -> None:
         """이 답으로는 분석할 수 없다. 답을 바꾸거나 자료를 고쳐야 풀린다. beyond: 아직 없는 기능 탓이다."""
         self.beyond = self.beyond or beyond
         self.stops.append(show_meanings(text))
         self.holds.append(show_meanings(text))
         self.held_steps.append(self._step)
 
-    def answered(self, qid: str) -> bool:
+    def is_answered(self, qid: str) -> bool:
         """사람이나 AI 가 이미 답했거나, 답한 뒤에 뜻이 바뀌어 다시 물을 질문인지. 의심이 풀려도 없애지 않는다."""
         return self.answers.get(qid) is not None or qid in self.again
 
-    def ask(
+    def ask_question(
         self,
         qid: str,
         title: str,
@@ -139,7 +141,7 @@ class DiagnosisReport:
             before = next((label for v, label in options if v == self.again[qid]), "")
             why = f"앞에서는 '{before}'(이)라고 답하셨는데, 그 뒤에 열의 뜻을 고쳐 주셨습니다. {why}"
             for_person = for_person or "앞서 답하신 것을 바꿀 수 있는 질문입니다."
-        self._step = step_of_question(qid, phase)
+        self._step = find_step_of_question(qid, phase)
         by = None if answer is None else "ai" if seen.get("value") is not None else "person"
         if safe is None and unknown_ok is not None:
             safe = UNKNOWN
@@ -147,7 +149,7 @@ class DiagnosisReport:
             safe = None
         self.questions.append(
             {
-                "id": qid, "step_id": step_of_question(qid, phase),
+                "id": qid, "step_id": find_step_of_question(qid, phase),
                 "title": show_meanings(title), "why": show_meanings(why), "kind": kind,
                 "blocking": blocking, "default": default,
                 "answer": answer,
@@ -158,6 +160,7 @@ class DiagnosisReport:
                 "for_person": for_person, "hard_to_know": hard_to_know,
                 "changes": list(changes), "backed": backed, "calc": calc,
                 "carried": isinstance(raw, list) and CARRIED in raw,
+                "unknown_stops": blocking and unknown_ok is None,  # '모름'을 그대로 답으로 적으면 분석이 끝난다
             }
         )  # fmt: skip
         title = show_meanings(title)
@@ -166,14 +169,14 @@ class DiagnosisReport:
                 who = "AI 도 확실히 정하지 못했습니다" if by == "ai" else "모름"
                 self.assumptions.append(f"{title} → {who}. {unknown_ok}")
         elif blocking and answer == UNKNOWN:
-            self.stop(title)
+            self.stop_analysis(title)
         elif blocking and answer is None:
             self.holds.append(title)
         elif answer is None and assumed:
             self.assumptions.append(show_meanings(assumed))
         return answer if answer is not None else default
 
-    def handed_over(self, qid: str) -> bool:
+    def is_handed_over(self, qid: str) -> bool:
         """AI 도 정하지 못해 사람에게 넘긴 질문인지."""
         return qid in self.decided and self.decided[qid].get("value") is None
 
@@ -184,11 +187,11 @@ class DiagnosisReport:
         for q in self.questions:
             q["blocking"] = q["blocking"] and q["title"] not in later
 
-    def waiting(self, qid: str) -> bool:
+    def is_waiting(self, qid: str) -> bool:
         """꼭 답해야 하는데 아직 답하지 않은 질문인지."""
         return any(q["id"] == qid and q["blocking"] and q["answer"] is None for q in self.questions)
 
 
-def names_of(names: Iterable[str], limit: int = 5) -> str:
-    names = [shown(str(n)) for n in names]
+def join_names(names: Iterable[str], limit: int = 5) -> str:
+    names = [get_display_name(str(n)) for n in names]
     return ", ".join(names[:limit]) + (f" 외 {len(names) - limit}개" if len(names) > limit else "")

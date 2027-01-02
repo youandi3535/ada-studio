@@ -22,7 +22,6 @@ import pytest
 @pytest.mark.integration
 def test_graph_builds_with_all_gates():
     """build_graph 가 5게이트 + 1단계 확인 + 22노드 + 모든 conditional edge 를 무사히 구성."""
-    pytest.importorskip("langgraph")
     from orchestrator.graph import GATE_NODES, INTERRUPT_AFTER, build_graph
 
     # 5게이트가 그래프에 등록 (G2~G6)

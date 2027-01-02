@@ -9,6 +9,7 @@ import pandas as pd
 from scipy.stats import chi2
 
 from pipelines.tabular_ml.diagnosis.column_checks import is_date, is_number
+from pipelines.tabular_ml.diagnosis.date_and_number_patterns import is_broken
 
 
 def find_drift(
@@ -31,23 +32,47 @@ def find_drift(
     out = []
     for c in [*columns, *([target] if target and target not in columns else [])]:
         s = df[c].iloc[rows]
-        bins, k = _bins(s)
-        if k < 2 or (is_number(s) or is_date(s)) and _follows_order(s):
+        bins, k = _split_into_bins(s)
+        if k < 2 or (is_number(s) or is_date(s)) and _is_following_order(s):
             continue
-        p = np.bincount(bins[early], minlength=k) / early.sum()
-        q = np.bincount(bins[late], minlength=k) / late.sum()
+        whole = ~is_broken(s).to_numpy()  # 깨진 글자가 어느 때에만 있으면 값이 달라진 것처럼 보인다
+        if (whole & early).sum() < 20 or (whole & late).sum() < 20:
+            continue
+        p = np.bincount(bins[early & whole], minlength=k) / (early & whole).sum()
+        q = np.bincount(bins[late & whole], minlength=k) / (late & whole).sum()
         p, q = (np.maximum(v, 0.5 / early.sum()) for v in (p, q))
         psi = float(((p - q) * np.log(p / q)).sum())
         if psi < limit + chi2.ppf(0.999, k - 1) * 2 / early.sum():
             continue
         share = np.zeros((blocks, k))
-        np.add.at(share, (block, bins), 1)
-        share /= share.sum(axis=1, keepdims=True)
-        out.append({"column": c, "psi": round(psi, 2), "repeats": _one_way(share, n) < 0.5, "target": c == target})
+        np.add.at(share, (block[whole], bins[whole]), 1)
+        share /= np.maximum(share.sum(axis=1, keepdims=True), 1)
+        out.append(
+            {
+                "column": c,
+                "psi": round(psi, 2),
+                "repeats": _measure_one_way_change(share, n) < 0.5,
+                "target": c == target,
+            }
+        )
     return sorted(out, key=lambda e: (not e["target"], e["repeats"], -e["psi"]))
 
 
-def _bins(s: pd.Series) -> tuple[np.ndarray, int]:
+def is_counting_up(df: pd.DataFrame, time: pd.Series, column: str) -> bool:
+    """대상마다 때를 따라 줄지 않고 커지는 수(몇 번째 치료). 뒤로 갈수록 큰 것이 당연해 '달라졌다'고 하지 않는다."""
+    if not is_number(df[column]):
+        return False
+    ordered = df.assign(_when=time)[df[column].notna() & time.notna()].sort_values("_when", kind="stable")
+    for key in df.columns:
+        if key == column or is_date(df[key]) or not 20 <= df[key].nunique() < 0.8 * len(df):
+            continue
+        step = ordered.groupby(key, sort=False)[column].diff().dropna()
+        if len(step) >= 50 and (step >= 0).mean() >= 0.98 and (step > 0).mean() >= 0.5:
+            return True
+    return False
+
+
+def _split_into_bins(s: pd.Series) -> tuple[np.ndarray, int]:
     """분포를 견줄 칸 — 숫자는 분위수 10칸, 글자는 흔한 값 9개와 나머지, 빈 값은 따로 한 칸."""
     if (is_number(s) or is_date(s)) and s.nunique() > 10:
         v = s.to_numpy(dtype="datetime64[ns]").astype(float) if is_date(s) else s.to_numpy(float, na_value=np.nan)
@@ -65,7 +90,7 @@ def _bins(s: pd.Series) -> tuple[np.ndarray, int]:
     return bins, int(bins.max()) + 1
 
 
-def _follows_order(s: pd.Series) -> bool:
+def _is_following_order(s: pd.Series) -> bool:
     """시간과 함께 커지기만 하는 열(연번·연도·누적)은 변화로 세지 않는다."""
     v = s.dropna().to_numpy()
     v = v.astype("datetime64[ns]").astype(float) if is_date(s) else v.astype(float)
@@ -73,7 +98,7 @@ def _follows_order(s: pd.Series) -> bool:
     return len(up) > 0 and bool((up >= 0).mean() > 0.995 or (up <= 0).mean() > 0.995)
 
 
-def _one_way(share: np.ndarray, n: int) -> float:
+def _measure_one_way_change(share: np.ndarray, n: int) -> float:
     """구간별 분포의 움직임 가운데 '한 번 옮겨 감'(계단이나 비탈)으로 설명되는 비율."""
     middle, b = share.mean(axis=0), len(share)
     x = share - middle

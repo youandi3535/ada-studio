@@ -1,7 +1,7 @@
 """열 이름의 뜻 — 이름만으로 무슨 값인지 알 수 없는 열을 찾고, 사람이 알려 준 뜻을 이름 대신 읽는다.
 
 열 이름 자체는 절대 바꾸지 않는다(답·계획·개인정보 가리기가 모두 이름으로 이어져 있다).
-이름으로 짐작하는 곳은 모두 ``named_like`` 를 거치고, 사람이 뜻을 적은 열은 그 뜻으로 짐작한다.
+이름으로 짐작하는 곳은 모두 ``is_named_like`` 를 거치고, 사람이 뜻을 적은 열은 그 뜻으로 짐작한다.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ _DONT_KNOW = re.compile(
 
 
 @contextmanager
-def using_meanings(meanings: dict[str, str] | None) -> Iterator[None]:
+def use_meanings(meanings: dict[str, str] | None) -> Iterator[None]:
     """이 안에서는 사람이 적은 뜻으로 이름을 읽는다."""
     token = _meanings.set(dict(meanings or {}))
     try:
@@ -42,25 +42,30 @@ def using_meanings(meanings: dict[str, str] | None) -> Iterator[None]:
 
 
 @contextmanager
-def forgetting(name: str) -> Iterator[None]:
+def ignore_meaning_of(name: str) -> Iterator[None]:
     """이 안에서는 이 열만 뜻 없이 이름 그대로 읽는다."""
-    with using_meanings({k: v for k, v in (_meanings.get() or {}).items() if k != name}):
+    with use_meanings({k: v for k, v in (_meanings.get() or {}).items() if k != name}):
         yield
 
 
-def meaning_of(name: str) -> str | None:
+def get_person_meaning(name: str) -> str | None:
     """사람이 적은 뜻. 없으면 None."""
     return (_meanings.get() or {}).get(name)
 
 
-def said(name: str) -> str:
+def get_readable_name(name: str) -> str:
     """이름으로 짐작할 때 읽을 말 — 사람이 적은 뜻이 있으면 그 뜻."""
-    return meaning_of(name) or name
+    return get_person_meaning(name) or name
 
 
-def shown(name: str) -> str:
+def get_known_meanings() -> dict[str, str]:
+    """지금 쓰고 있는 {열: 뜻}."""
+    return _meanings.get() or {}
+
+
+def get_display_name(name: str) -> str:
     """사람에게 보일 이름. 뜻을 알면 함께 적는다."""
-    meaning = meaning_of(name)
+    meaning = get_person_meaning(name)
     return f"{name}({meaning})" if meaning and meaning != name else name
 
 
@@ -70,25 +75,25 @@ def show_meanings(text: str) -> str:
     if not known or "'" not in text:
         return text
     names = "|".join(re.escape(n) for n in sorted(known, key=len, reverse=True))
-    return re.sub(rf"'({names})'", lambda m: f"'{shown(m[1])}'", text)
+    return re.sub(rf"'({names})'", lambda m: f"'{get_display_name(m[1])}'", text)
 
 
-def named_like(pattern: re.Pattern[str], name: str) -> bool:
+def is_named_like(pattern: re.Pattern[str], name: str) -> bool:
     """이름(사람이 뜻을 적었으면 그 뜻)이 이 모양인지."""
-    meaning = meaning_of(name)
-    return any(pattern.search(word) for word in (_ways_to_say(meaning) if meaning else (name,)))
+    meaning = get_person_meaning(name)
+    return any(pattern.search(word) for word in (_list_ways_to_say(meaning) if meaning else (name,)))
 
 
-def plain_meaning(meaning: str) -> str:
+def remove_explanation(meaning: str) -> str:
     """괄호 속 설명과 '입니다' 를 뗀 뜻."""
     short = re.sub(r"\s*[(\[].*?[)\]]", "", meaning).strip()
     return re.sub(r"\s*(?:입니다|이에요|예요|(?<![네책게모타레직])임|이다)\.?$", "", short).strip()
 
 
-def _ways_to_say(meaning: str) -> list[str]:
+def _list_ways_to_say(meaning: str) -> list[str]:
     """사람은 열 이름처럼 짧게 적지 않는다: '환자의 나이 (세)' → 나이, 'age of patient' → age."""
     ways = [meaning]
-    short = plain_meaning(meaning)
+    short = remove_explanation(meaning)
     ways.append(short)
     if re.search(r"[가-힣]", short):
         ways.append(short.split(" ")[-1])  # 우리말은 맨 뒤 낱말이 무엇인지를 말한다
@@ -145,11 +150,11 @@ def find_silent(columns: Iterable[dict[str, Any]]) -> list[str]:
     """이름도 값도 뜻을 말해 주지 않는 열 — '열7' 에 숫자만 들었다. 뜻을 물으면 지어낼 수밖에 없다."""
     facts = {c["name"]: c for c in columns}
 
-    def speaks(c: dict[str, Any]) -> bool:
+    def is_speaking_name(c: dict[str, Any]) -> bool:
         words = [v for v, _ in c.get("top") or [] if re.search(r"[가-힣]{2}|[A-Za-z]{3}", str(v))]
         return c["kind"] == "date" or bool(c.get("pii")) or c["kind"] in ("category", "text") and len(words) >= 2
 
-    return [n for n in find_nameless(facts) if not speaks(facts[n])]
+    return [n for n in find_nameless(facts) if not is_speaking_name(facts[n])]
 
 
 def group_alike(names: list[str], facts: dict[str, dict[str, Any]]) -> list[list[str]]:
@@ -167,11 +172,11 @@ def group_alike(names: list[str], facts: dict[str, dict[str, Any]]) -> list[list
     return sorted(out, key=lambda item: at[item[0]])
 
 
-def family_name(item: list[str]) -> str:
+def get_family_name(item: list[str]) -> str:
     """묶음을 부르는 말."""
     return f"'{item[0]}'" if len(item) == 1 else f"'{item[0]}' … '{item[-1]}' ({len(item)}개가 번호만 다름)"
 
 
-def says_nothing(name: str) -> bool:
+def is_meaningless_name(name: str) -> bool:
     """이 이름 하나만 놓고 보아도 뜻이 없는지. 하나뿐인 x7 도 뜻이 없다(``find_nameless`` 는 여럿일 때만 묻는다)."""
     return name in find_nameless([name, name])

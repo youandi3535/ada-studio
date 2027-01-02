@@ -7,12 +7,14 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
 
-from pipelines.tabular_ml.diagnosis.column_names import named_like
+from pipelines.tabular_ml.diagnosis.calculation_cache import cache_by_content
+from pipelines.tabular_ml.diagnosis.column_names import is_named_like
 
 
 class Counted(NamedTuple):
@@ -25,7 +27,7 @@ class Counted(NamedTuple):
     def total(self) -> int:
         return int(self.times.sum())
 
-    def without(self, codes: list[float]) -> Counted:
+    def drop_codes(self, codes: list[float]) -> Counted:
         keep = ~np.isin(self.values, codes)
         return Counted(self.values[keep], self.times[keep])
 
@@ -46,16 +48,16 @@ _SIGNED = re.compile(
 )
 
 
-def _looks_like_code(v: float) -> bool:
+def _is_code_like(v: float) -> bool:
     """9·88·999·-99.9 처럼 같은 숫자만 되풀이한 값, 또는 -1."""
     digits = f"{abs(v):.10g}".replace(".", "")
     return v == -1 or (set(digits) in ({"9"}, {"8"}, {"7"}) and (len(digits) > 1 or digits == "9"))
 
 
-def _in_code_run(v: float, top: float) -> bool:
+def _is_in_code_run(v: float, top: float) -> bool:
     """가장 바깥 값이 99 일 때의 97·98, 99 옆의 88·77 처럼 표시 여러 개를 나란히 쓴 것."""
     near = v == int(v) and abs(v) > 6 and 0 < abs(top) - abs(v) <= 3
-    return (near or _looks_like_code(v)) and len(f"{abs(v):.15g}") == len(f"{abs(top):.15g}")
+    return (near or _is_code_like(v)) and len(f"{abs(v):.15g}") == len(f"{abs(top):.15g}")
 
 
 def find_missing_codes(c: Counted, name: str = "") -> list[float]:
@@ -64,35 +66,35 @@ def find_missing_codes(c: Counted, name: str = "") -> list[float]:
         return []
     whole = bool((c.values % 1 == 0).all())
     if len(c.values) == 3:  # 0·1·9, 1·2·9 처럼 예/아니오 옆의 9 만 의심한다 (-1·0·1 은 흔한 분류다)
-        two = [v for v in c.values if v == -1 or not _looks_like_code(v)]
+        two = [v for v in c.values if v == -1 or not _is_code_like(v)]
         if two not in ([0, 1], [1, 2]):
             return []
-    strict = not whole or bool(named_like(_PRICE_NAME, name))
-    found = _codes_above(c.values, c.times, strict)
-    found += _codes_below(c.values, c.times, strict, bool(named_like(_SIGNED, name)))
+    strict = not whole or bool(is_named_like(_PRICE_NAME, name))
+    found = _find_codes_above(c.values, c.times, strict)
+    found += _find_codes_below(c.values, c.times, strict, bool(is_named_like(_SIGNED, name)))
     return sorted(found)
 
 
-def _spread(values: np.ndarray, times: np.ndarray) -> float:
+def _measure_spread(values: np.ndarray, times: np.ndarray) -> float:
     """가장 바깥 1%씩을 뺀 나머지 값의 폭."""
     low, high = np.interp(np.array([0.01, 0.99]) * times.sum(), np.cumsum(times), values)
     return max(float(high - low), 1e-12)
 
 
-def _codes_above(uniq: np.ndarray, k: np.ndarray, strict: bool) -> list[float]:
+def _find_codes_above(uniq: np.ndarray, k: np.ndarray, strict: bool) -> list[float]:
     """큰 쪽 끝에서 동떨어진 표시들."""
     n, best = int(k.sum()), []
     for size in range(1, min(4, len(uniq) - 2) + 1):
         tail, rest, rest_k = uniq[-size:], uniq[:-size], k[:-size]
-        coded = _looks_like_code(tail[-1]) and all(_in_code_run(v, tail[-1]) for v in tail[:-1])
+        coded = _is_code_like(tail[-1]) and all(_is_in_code_run(v, tail[-1]) for v in tail[:-1])
         if not coded or tail[0] <= 0:
             break
         times, gap = int(k[-size:].sum()), float(tail[0] - rest[-1])
         steps = np.diff(rest[-6:])
         step = float(steps.max()) if len(steps) else 0.0
         near = float(np.median(rest_k[-5:]))
-        far = gap >= max(_spread(rest, rest_k), step) and gap > 2 * step
-        if far and (times >= 2 or gap >= 5 * _spread(rest, rest_k)):
+        far = gap >= max(_measure_spread(rest, rest_k), step) and gap > 2 * step
+        if far and (times >= 2 or gap >= 5 * _measure_spread(rest, rest_k)):
             best = list(tail)
         elif not strict and gap >= 2 and gap > step and times >= 0.01 * n:
             few = len(rest) <= 12 and rest[0] in (0, 1) and (np.diff(rest) == 1).all()  # 1~5 점 옆의 9
@@ -104,20 +106,20 @@ def _codes_above(uniq: np.ndarray, k: np.ndarray, strict: bool) -> list[float]:
     return [float(v) for v in best]
 
 
-def _codes_below(uniq: np.ndarray, k: np.ndarray, strict: bool, signed: bool) -> list[float]:
+def _find_codes_below(uniq: np.ndarray, k: np.ndarray, strict: bool, signed: bool) -> list[float]:
     """작은 쪽 끝의 음수 표시들(-1·-9·-200·-999)."""
     n, best = int(k.sum()), []
     for size in range(1, min(4, len(uniq) - 2) + 1):
         tail, rest, rest_k = uniq[:size], uniq[size:], k[size:]
         if tail[-1] >= 0:
             break
-        coded = all(_looks_like_code(v) or _in_code_run(v, tail[0]) for v in tail)
+        coded = all(_is_code_like(v) or _is_in_code_run(v, tail[0]) for v in tail)
         times, gap = int(k[:size].sum()), float(rest[0] - tail[-1])
         steps = np.diff(rest[:6])
         step = float(steps.max()) if len(steps) else 0.0
         near = float(np.median(rest_k[:5]))
         enough = times >= max(5, min(0.005 * n, 50))
-        far = gap >= max(_spread(rest, rest_k), step) and gap > 2 * step
+        far = gap >= max(_measure_spread(rest, rest_k), step) and gap > 2 * step
         if not coded:  # -200 처럼 모양으로는 알 수 없는 표시. 나머지가 모두 0 이상인데 음수 하나만 되풀이된다
             whole = size == 1 and rest[0] >= 0 and tail[0] == int(tail[0]) and len(rest) >= 15 and not signed
             if enough and (far or whole and gap > 2 * step and times >= 5 * near):
@@ -125,7 +127,7 @@ def _codes_below(uniq: np.ndarray, k: np.ndarray, strict: bool, signed: bool) ->
             if size > 1:
                 break
             continue
-        if far and (times >= 2 or gap >= 5 * _spread(rest, rest_k)):
+        if far and (times >= 2 or gap >= 5 * _measure_spread(rest, rest_k)):
             best = list(tail)
         elif rest[0] >= 0 and times >= 3 and (enough or not strict and times >= 0.002 * n):
             # 기온처럼 0 아래로 자연스럽게 이어지는 열이면 -1 도 0 보다 드물고, 0 도 가운데 값보다 드물다
@@ -157,16 +159,39 @@ _ZERO_IS_FINE = re.compile(
 )
 
 
+# 센 수의 0 은 '하나도 없음'이다. 아이가 없는 집이 많고 한 명보다 두 명인 집이 많아도 그렇다
+_COUNTS = re.compile(
+    r"(?i)(?:(?<![점지교우])수|인원|보유|운동일)(?:\s*[(\[].*|[_ ]?[명대건회개일])?\Z"
+    r"|(?:^|[\W_])(?:n|cnt|count|visits)\Z"
+)
+
+
+def _is_apart_from_scale(zeros: int, rest: np.ndarray, times: np.ndarray) -> bool:
+    """1·2·3 … 으로 매긴 점수에서 0 만 따로 솟았나 — 0 이 많고, 1 은 드물고, 그 위에서 다시 많아진다.
+
+    횟수라면 0 에서 멀어질수록 줄어든다. 사이가 꺼졌다면 0 은 점수가 아니라 '매기지 않음'일 수 있다.
+    """
+    whole = 4 <= len(rest) <= 10 and np.array_equal(rest, np.arange(1, len(rest) + 1))
+    return bool(whole and zeros >= 2 * times[0] and times[1:].max() >= 1.5 * times[0] and zeros >= 30)
+
+
 def find_zero_as_missing(c: Counted, name: str) -> str | None:
     """0 이 '재지 않음'일 수 있는지. sure: 이름으로 보아 0 이 될 수 없다 / maybe: 0 만 홀로 떨어져 있다 / None."""
     at = np.searchsorted(c.values, 0.0)
-    if at >= len(c.values) or c.values[at] != 0 or at > 0 or named_like(_ZERO_IS_FINE, name):
+    if at >= len(c.values) or c.values[at] != 0 or at > 0:
         return None
     zeros, rest, k = int(c.times[0]), c.values[1:], c.times[1:]
-    if zeros < 2 or k.sum() < 30 or len(rest) < 10:
+    if zeros < 2 or k.sum() < 30:
+        return None
+    fine = is_named_like(_ZERO_IS_FINE, name)
+    several = fine or re.match(r"(?i)(?:n|num|number)[\W_]", name)
+    counted = _COUNTS.search(name) or several and not is_named_like(_SCALE_NAME, name)
+    if _is_apart_from_scale(zeros, rest, k) and not counted:
+        return "maybe"
+    if len(rest) < 10 or fine:
         return None
     low, mid, high = float(rest[0]), *np.interp(np.array([0.5, 0.99]) * k.sum(), np.cumsum(k), rest)
-    if named_like(_NEVER_ZERO, name):
+    if is_named_like(_NEVER_ZERO, name):
         return "sure" if low >= 0.02 * mid else None
     step = float(np.median(np.diff(rest[:10])))
     # 나머지 값이 0 에서 멀리 떨어져 모여 있어야 한다. 금액처럼 0 근처까지 이어지는 열은 0 이 실제 값이다
@@ -249,7 +274,7 @@ def find_impossible(c: Counted, name: str) -> dict[str, Any] | None:
     if not len(c.values):
         return None
     for pattern, low, high, what, sure in _RULES:
-        if not named_like(pattern, name) or (high == np.inf and named_like(_SIGNED, name)):
+        if not is_named_like(pattern, name) or (high == np.inf and is_named_like(_SIGNED, name)):
             continue
         usual = np.interp(0.95 * c.total, np.cumsum(c.times), c.values)
         if what == _PERCENT and usual <= 1:  # 0~1 로 적은 비율
@@ -260,14 +285,14 @@ def find_impossible(c: Counted, name: str) -> dict[str, Any] | None:
             return None
         # 이름만 보고 정한 범위는 벗어난 값이 여럿이면 이름을 잘못 읽은 것일 수 있다.
         # 나머지와 자연스럽게 이어지는 값(미리 내서 음수인 연체일수, 백 년 넘은 회사)도 잘못 적은 값이 아니다
-        natural = _runs_on(c, bad)
+        natural = _is_running_on(c, bad)
         if count > 0.05 * c.total and (high != np.inf or what in _BY_NAME_ONLY):
             # 콘크리트의 재령(일)·계약 개월처럼 이름은 같아도 다른 값일 수 있다 — 동떨어진 값이 아니면 확인만 받는다
             sure, good = False, c.values[~bad]
             gap = max(good[0] - c.values[c.values < good[0]].max(initial=-np.inf),
                       c.values[c.values > good[-1]].min(initial=np.inf) - good[-1],
                       key=lambda g: g if np.isfinite(g) else -1.0)  # fmt: skip
-            natural = natural or gap < 2 * _spread(good, c.times[~bad])
+            natural = natural or gap < 2 * _measure_spread(good, c.times[~bad])
         sure = (
             sure and not natural and count <= 0.3 * c.total and (what not in _BY_NAME_ONLY or count <= 0.01 * c.total)
         )
@@ -288,6 +313,65 @@ _AGAINST = re.compile(  # 견준 값 — 기준보다 적거나 이르면 원래
 _REVERSED_SHARE = 0.3  # 음수가 이보다 흔하면 되돌린 몇 건이 아니라 원래 부호가 있는 값이다
 
 
+_DAY = {"분": 1440.0, "시간": 24.0, "초": 86400.0}
+
+
+def explain_over_midnight(values: Any) -> tuple[str, float, float] | None:
+    """음수마다 하루를 더하면 모두 나머지 값의 자리에 드는가 — 자정을 넘긴 두 시각을 그냥 뺀 값이다.
+
+    (단위, 더한 뒤 가장 작은 값, 가장 큰 값). 음수가 하루의 절반보다 0 에 가까우면 이른 것(-5분)일 수 있어 보지 않는다.
+    """
+    v = np.asarray(list(values), dtype=float)
+    v = v[np.isfinite(v)]
+    low, high = v[v < 0], v[v >= 0]
+    if len(np.unique(low)) < 5 or len(high) < 10:
+        return None
+    if -low.max() <= high.max():  # 판 값만큼 되돌려 준 돈도 하루를 더하면 우연히 맞을 수 있다
+        return None
+    for unit, day in _DAY.items():
+        moved = low + day
+        if low.max() < -day / 2 and moved.min() >= 0 and moved.max() <= 1.2 * high.max() and high.max() < day:
+            return unit, float(moved.min()), float(moved.max())
+    return None
+
+
+# 거래의 종류(취소·출고)를 적은 열이면 그 종류가 원래 음수다 — 적는 버릇이 다른 것이 아니다
+_KIND_OF_DEAL = re.compile(r"(?i)구분|유형|종류|상태|거래|type|kind|status")
+_TAKEN_BACK = re.compile(r"(?i)취소|반품|환불|출고|차감|cancel|return|refund|void|credit")
+
+
+def find_signs_by_kind(df: pd.DataFrame, amounts: Iterable[str]) -> list[dict[str, Any]]:
+    """한 사람·한 곳의 줄만 모두 음수이고, 부호를 떼면 나머지와 같은 범위인 숫자 열 — 그곳만 부호를 달리 적었다."""
+
+    def is_number_column(s: pd.Series) -> bool:
+        return pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
+
+    out, kinds = [], None
+    for c in amounts:
+        if not is_number_column(df[c]):
+            continue
+        s = df[c].dropna().astype(float)
+        minus = s < 0
+        rows = int(minus.sum())
+        if not 10 <= rows <= 0.4 * len(s) or s[~minus].nunique() < 5:
+            continue
+        if s[minus].abs().between(s[~minus].min(), s[~minus].max()).mean() < 0.95:
+            continue
+        if kinds is None:
+            kinds = [
+                k for k in df.columns
+                if not is_number_column(df[k]) and not _KIND_OF_DEAL.search(str(k)) and 4 <= df[k].nunique() <= 200
+            ]  # fmt: skip
+        for k in kinds:
+            at = df.loc[s.index, k]
+            who = at[minus].unique()
+            if len(who) == 1 and not _TAKEN_BACK.search(str(who[0])) and minus[at == who[0]].mean() >= 0.95:
+                out.append({"column": c, "by": k, "kind": str(who[0]), "rows": rows})
+                break
+    return out
+
+
+@cache_by_content
 def find_reversals(df: pd.DataFrame, answered: bool = False) -> dict[str, Any] | None:
     """취소·반품을 음수로 적은 것으로 보이는 행. {"columns", "rows": 몇 번째 행들, "paired": 짝이 있는 행 수} 또는 None.
 
@@ -298,32 +382,37 @@ def find_reversals(df: pd.DataFrame, answered: bool = False) -> dict[str, Any] |
     n, columns, paired = len(df), [], 0
     words = [
         c for c in df.columns
-        if not pd.api.types.is_numeric_dtype(df[c]) and 1 < df[c].nunique() <= 0.5 * n and not _dated(df[c])
+        if not pd.api.types.is_numeric_dtype(df[c]) and 1 < df[c].nunique() <= 0.5 * n and not _is_date_column(df[c])
     ]  # fmt: skip
     who = df[words].astype(str).agg("|".join, axis=1) if words else None
 
-    def signed(c: str) -> bool:
-        return bool(_AGAINST.search(c) or (_SIGNED.search(c) if answered else named_like(_SIGNED, c)))
+    def has_both_signs(c: str) -> bool:
+        return bool(_AGAINST.search(c) or (_SIGNED.search(c) if answered else is_named_like(_SIGNED, c)))
 
     for c in df.columns:
         s = df[c]
-        if not pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s) or signed(str(c)):
+        if not pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s) or has_both_signs(str(c)):
             continue
         below = (s < 0).to_numpy()
         count = int(below.sum())
         if not count or count > _REVERSED_SHARE * n or (s > 0).sum() < 0.5 * n:
             continue
-        twins = _mirrored(s, below, who) if who is not None else 0
+        if explain_over_midnight(s.dropna()):
+            continue
+        twins = _count_mirrored(s, below, who) if who is not None else 0
         one_mark = s[below].value_counts().iloc[0] > 0.8 * count and count > 1
-        if twins or ((_TRADED.search(str(c)) or named_like(_TRADED, str(c))) and count >= 3 and not one_mark):
+        if twins or ((_TRADED.search(str(c)) or is_named_like(_TRADED, str(c))) and count >= 3 and not one_mark):
             columns.append(str(c))
             paired = max(paired, twins)
+    if columns and not answered:  # 한 사람이 부호만 달리 적은 것이면 되돌린 거래가 아니다
+        other_way = {x["column"] for x in find_signs_by_kind(df, columns)}
+        columns = [c for c in columns if c not in other_way]
     if not columns:
         return None
     return {"columns": columns, "rows": np.flatnonzero((df[columns] < 0).any(axis=1)), "paired": paired}
 
 
-def _dated(s: pd.Series) -> bool:
+def _is_date_column(s: pd.Series) -> bool:
     """날짜를 적은 열 — 되돌린 날은 처음 거래한 날과 다르다."""
     if pd.api.types.is_datetime64_any_dtype(s):
         return True
@@ -331,7 +420,7 @@ def _dated(s: pd.Series) -> bool:
     return bool(len(text)) and text.str.match(r"\s*\d{2,4}\s*[-/.년]\s*\d{1,2}\s*[-/.월]\s*\d{1,4}").mean() > 0.8
 
 
-def _mirrored(s: pd.Series, below: np.ndarray, who: pd.Series) -> int:
+def _count_mirrored(s: pd.Series, below: np.ndarray, who: pd.Series) -> int:
     """부호만 반대이고 글자 열이 모두 같은 행이 있는 음수의 수. 음수의 절반 넘게 그렇고 우연으로 볼 수 없을 때만."""
     if below.sum() < 2:
         return 0
@@ -343,9 +432,9 @@ def _mirrored(s: pd.Series, below: np.ndarray, who: pd.Series) -> int:
     return hit if share > 0.5 and share >= 3 * by_chance else 0
 
 
-def _runs_on(c: Counted, bad: np.ndarray) -> bool:
+def _is_running_on(c: Counted, bad: np.ndarray) -> bool:
     """범위를 벗어난 값이 범위 안의 값과 끊기지 않고 이어지는지."""
-    good, spread = c.values[~bad], _spread(c.values[~bad], c.times[~bad])
+    good, spread = c.values[~bad], _measure_spread(c.values[~bad], c.times[~bad])
     if len(good) < 10:
         return False
     below, above = c.values[bad & (c.values < good[0])][::-1], c.values[bad & (c.values > good[-1])]
@@ -365,7 +454,7 @@ _SCALE_NAME = re.compile(
 
 def find_off_scale(c: Counted, name: str) -> dict[str, Any] | None:
     """1~5 점처럼 정해진 눈금 밖의 값(0점·6점·55점)."""
-    if not named_like(_SCALE_NAME, name) or not 4 <= len(c.values) <= 20 or (c.values % 1 != 0).any():
+    if not is_named_like(_SCALE_NAME, name) or not 4 <= len(c.values) <= 20 or (c.values % 1 != 0).any():
         return None
     for low, high in ((1, 3), (1, 4), (1, 5), (0, 5), (1, 7), (1, 10), (0, 10)):
         on = (c.values >= low) & (c.values <= high)
@@ -377,7 +466,7 @@ def find_off_scale(c: Counted, name: str) -> dict[str, Any] | None:
     return None
 
 
-def outside(c: Counted, low: float, high: float) -> dict[str, Any] | None:
+def find_out_of_range(c: Counted, low: float, high: float) -> dict[str, Any] | None:
     """AI 가 열의 뜻을 보고 말한 범위를 벗어난 값. 많이 벗어났는지는 부르는 쪽이 본다."""
     bad = (c.values < low) | (c.values > high)
     count = int(c.times[bad].sum())
@@ -401,9 +490,9 @@ def find_far_off(c: Counted) -> dict[str, Any] | None:
         return None
     scale = len(rest) <= 12 and (np.diff(rest) == 1).all()  # 1~5 점 같은 눈금
 
-    wide, ratio = 1.5 * _spread(rest, k), 1.5 * _spread(np.log(rest), k) if rest[0] > 0 else 0.0
+    wide, ratio = 1.5 * _measure_spread(rest, k), 1.5 * _measure_spread(np.log(rest), k) if rest[0] > 0 else 0.0
 
-    def beyond(tail: np.ndarray, edge: float) -> list[float]:
+    def list_beyond_gap(tail: np.ndarray, edge: float) -> list[float]:
         """바깥쪽으로 가며 값이 듬성듬성 이어지면 꼬리다. 크게 끊긴 자리부터가 동떨어진 값이다."""
         for i, v in enumerate(tail):
             # 소득처럼 한쪽으로 길게 늘어진 값은 로그로 보아도 멀어야 한다
@@ -413,7 +502,7 @@ def find_far_off(c: Counted) -> dict[str, Any] | None:
         return []
 
     under, over = c.values[c.values < low][::-1], c.values[c.values > high]
-    bad = beyond(under, float(rest[0])) + beyond(over, float(rest[-1]))
+    bad = list_beyond_gap(under, float(rest[0])) + list_beyond_gap(over, float(rest[-1]))
     if not bad or rest[0] <= 0 and not scale and (rest == 0).any() and k[rest == 0][0] > 0.2 * c.total:
         return None  # 0 이 대부분인 열(자본 이득 등)은 드문 큰 값이 원래 멀리 있다
     count = int(c.times[np.isin(c.values, bad)].sum())
@@ -436,7 +525,8 @@ _CREATININE = re.compile(r"(?i)크레아티닌|creatinine")
 _RATIOS: tuple[tuple[float, float, str, re.Pattern[str] | None], ...] = (
     (1000.0, 0.0, "1,000배(킬로그램·그램, 천 원·원 등)", None),
     (100.0, 0.0, "100배(미터·센티미터, 비율·퍼센트 등)", None),
-    (10.0, 0.0, "10배(센티미터·밀리미터 등)", None),
+    (10.0, 0.0, "10배(센티미터·밀리미터)", _LENGTH),
+    (10.0, 0.0, "10배", None),
     (10000.0, 0.0, "10,000배(만 원·원 등)", None),
     (1_000_000.0, 0.0, "1,000,000배(백만 원·원 등)", None),
     (60.0, 0.0, "60배(분·초, 시간·분)", None),
@@ -479,18 +569,18 @@ def find_unit_mix(c: Counted, name: str = "") -> dict[str, Any] | None:
     cut = int(np.argmax(np.where(ok, gaps, -1)))
     gap = float(gaps[cut])
     a, b = slice(0, cut + 1), slice(cut + 1, None)
-    if gap < 0.15 or gap < 2.5 * max(_widest_inside(logs[a], times[a]), _widest_inside(logs[b], times[b])):
+    if gap < 0.15 or gap < 2.5 * max(_measure_widest_gap(logs[a], times[a]), _measure_widest_gap(logs[b], times[b])):
         return None
     small, large = int(below[cut]), n - int(below[cut])
-    middle_b, width_b = _shape(logs[b], times[b])
+    middle_b, width_b = _measure_center_and_spread(logs[b], times[b])
     for factor, plus, how, only in _RATIOS:
-        if only is not None and not named_like(only, name):
+        if only is not None and not is_named_like(only, name):
             continue
-        middle_a, width_a = _shape(np.log(values[a] * factor + plus), times[a])
+        middle_a, width_a = _measure_center_and_spread(np.log(values[a] * factor + plus), times[a])
         slack = min(0.35, 0.06 + 1.6 * (width_a**2 / small + width_b**2 / large) ** 0.5)
         # 큰 무리만 그 비율로 나누어떨어지면(원으로 적은 금액은 모두 만 단위, 만 원으로 적은 것은 아님) 단위의 흔적이다
-        whole = factor >= 10 and not plus and _divisible(values[b], times[b], factor) >= 0.95
-        traced = whole and _divisible(values[a], times[a], factor) < 0.5
+        whole = factor >= 10 and not plus and _measure_divisible_share(values[b], times[b], factor) >= 0.95
+        traced = whole and _measure_divisible_share(values[a], times[a], factor) < 0.5
         same_shape = min(small, large) >= 12 and 0.8 <= (width_a + 0.005) / (width_b + 0.005) <= 1.25
         if same_shape and (gap >= _FAR_APART or traced):
             # 천 원·만 원처럼 큰 비율에 끝자리 흔적까지 있으면 우연일 때가 드물어 조금 더 넓힌다
@@ -502,19 +592,19 @@ def find_unit_mix(c: Counted, name: str = "") -> dict[str, Any] | None:
     return None
 
 
-def _divisible(values: np.ndarray, times: np.ndarray, by: float) -> float:
+def _measure_divisible_share(values: np.ndarray, times: np.ndarray, by: float) -> float:
     """by 로 나누어떨어지는 값의 비율."""
     return float(times[values % by == 0].sum() / times.sum())
 
 
-def _widest_inside(logs: np.ndarray, times: np.ndarray) -> float:
+def _measure_widest_gap(logs: np.ndarray, times: np.ndarray) -> float:
     """한 무리의 가운데 90% 안에서 가장 넓은 빈틈."""
     part = np.cumsum(times) / times.sum()
     inside = (part[:-1] >= 0.05) & (part[:-1] <= 0.95)
     return float(np.max(np.diff(logs), where=inside, initial=0.0))
 
 
-def _shape(logs: np.ndarray, times: np.ndarray) -> tuple[float, float]:
+def _measure_center_and_spread(logs: np.ndarray, times: np.ndarray) -> tuple[float, float]:
     """(가운데, 흩어진 정도)."""
     q1, middle, q3 = np.interp(np.array([0.25, 0.5, 0.75]) * times.sum(), np.cumsum(times) - times / 2, logs)
     return float(middle), float(q3 - q1) / 1.35
@@ -525,7 +615,14 @@ def _shape(logs: np.ndarray, times: np.ndarray) -> tuple[float, float]:
 # ---------------------------------------------------------------------------
 def find_cap(c: Counted) -> int | None:
     """가장 큰 값에 유난히 많이 몰려 있으면 그 건수 — '그 이상'을 한 값으로 적은 것일 수 있다."""
-    if len(c.values) < 50:
+    if len(c.values) < 10:
         return None
+    if len(c.values) < 50:  # 센 수처럼 값의 종류가 적은 열. 줄어들던 끝에서 마지막 값만 다시 치솟았는지 본다
+        steps, before = np.diff(c.values[-4:]), int(c.times[-4:-1].max())
+        fading = before <= 0.5 * int(c.times[:-1].max()) and np.allclose(steps, steps[0])
+        last = int(c.times[-1])
+        jump = last >= 2 * before and last - before >= 6 * np.sqrt(before)  # 우연히 오르내리는 폭을 훌쩍 넘었나
+        # 100점 만점의 100 은 잘라 적은 값이 아니라 그 잣대의 끝이다
+        return last if fading and jump and c.values[-1] != 100 and last >= max(20, 0.01 * c.total) else None
     top, near = int(c.times[-1]), float(np.median(c.times[-11:-1]))
     return top if top >= max(20, 0.005 * c.total) and top >= 10 * near else None

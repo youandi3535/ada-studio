@@ -9,12 +9,10 @@ import pytest
 from ada.core.state import PipelineState
 from ada.security.pii_masking import find_pii_columns
 from agents.data_diagnosis.ai_report import columns_to_confirm
-from agents.data_diagnosis.column_meanings import _read_item, correct, with_told
-from agents.data_diagnosis.own_decisions import decide, next_questions
-from agents.data_diagnosis.person_answers import merge_answers, new_meanings, still_decided
-from pipelines.tabular_ml.diagnosis import check_ledger
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
-from pipelines.tabular_ml.diagnosis.meaning_questions import MAX_CONFIRM, spread_meanings
+from agents.data_diagnosis.column_meanings import _read_item, apply_person_answers
+from pipelines.tabular_ml.diagnosis.data_description import build_stage_record, describe_data
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
+from pipelines.tabular_ml.diagnosis.meaning_questions import MAX_CONFIRM, spread_group_meanings
 from pipelines.tabular_ml.diagnosis.plain_names import name_tells
 from tools.person_notes import PersonNotes
 
@@ -43,7 +41,7 @@ AGE = {"drv_age": {"guess": "운전자 나이", "family": []}}
 
 def run(df, answers=None, **kw):
     kw.setdefault("target", "fail_14d")
-    return diagnose(df, {}, answers=answers or {}, pii=find_pii_columns(df[["drv_age", "region"]]), **kw)
+    return diagnose_table(df, {}, answers=answers or {}, pii=find_pii_columns(df[["drv_age", "region"]]), **kw)
 
 
 def ask(r, qid):
@@ -84,20 +82,6 @@ def test_question_shows_the_guess_and_only_the_person_can_answer(df):
     assert ask(r, "meaning:region") is None
 
 
-async def test_ai_never_closes_it_and_the_investigation_goes_on(df):
-    r = run(df, guesses=GUESSES, confirm=AGE, unsure=["region"])
-    asked = {"meaning:drv_age", "meaning:region"}
-    assert not asked & {q["id"] for q in next_questions(r, {}, before=True, target_set=True)}
-    later = [q for q in next_questions(r, {}, before=False, target_set=True) if q["id"] in asked]
-    assert len(later) == 2
-
-    async def never(*_):
-        raise AssertionError("AI 에게 묻지 않는다")
-
-    out = await decide(never, r, later, None, "")
-    assert all(d["value"] is None for d in out.values())
-
-
 def test_agreeing_uses_the_meaning_in_later_checks(df):
     r = run(df, {"meaning:drv_age": "운전자 나이"}, guesses=GUESSES, confirm=AGE)
     assert r["plan"]["meanings"] == {"drv_age": "운전자 나이"}
@@ -120,7 +104,7 @@ def test_guess_that_would_be_personal_is_asked_and_dropped_when_right(df):
 
 def test_told_meaning_replaces_the_guess():
     known = {"columns": {"a": {**read("drv_age", "운전자 나이"), "unit": "살"}, "b": read("EXC_F", "초과 여부")}}
-    out = with_told(known, {"meaning:a": "운전자 나이 (살)", "meaning:b": "초과 횟수"})["columns"]
+    out = apply_person_answers(known, {"meaning:a": "운전자 나이 (살)", "meaning:b": "초과 횟수"})["columns"]
     assert (out["a"]["state"], out["a"]["basis"], out["a"]["unit"], out["a"]["type"]) == (
         "sure",
         "person",
@@ -134,28 +118,14 @@ def test_told_meaning_replaces_the_guess():
     }  # fmt: skip
 
 
-def test_only_a_different_meaning_is_judged_again():
-    previous = {
-        "answers": {},
-        "understood": {"columns": {"a": {"meaning": "나이", "unit": "살"}, "b": {"meaning": "수"}}},
-    }
-    said = {"meaning:a": "나이 (살)", "meaning:b": "unknown", "sheet": "x"}
-    assert new_meanings(previous, said) == []
-    assert new_meanings(previous, {**said, "meaning:b": "점수"}) == ["b"]
-
-
 def test_ledger_does_not_call_an_unconfirmed_column_fine(df):
     r = run(df, guesses=GUESSES)
-    cells = lambda open_: {  # noqa: E731
-        c["p"]: c
-        for c in check_ledger.settle(
-            r["ledger"], meanings={"region": {"meaning": "지역", "sure": False, "open": open_}}, scan={},
-            time_cut_steps=[], skipped_steps=[],
-        )["cells"]
-        if c["col"] == "region"
-    }  # fmt: skip
-    assert cells(False)["hidden_missing"]["v"] == "ok"
-    assert cells(True)["hidden_missing"]["v"] == "unknown" and "확인되지 않아" in cells(True)["hidden_missing"]["why"]
+    for state, seen in (("sure", "ok"), ("guess", "unknown")):
+        r["understood"] = {"about": {}, "columns": {"region": {**read("region", "지역"), "state": state}}}
+        r["description"] = describe_data(r)
+        cells = {c["p"]: c for c in build_stage_record(r)["ledger"]["cells"] if c["col"] == "region"}
+        assert cells["hidden_missing"]["v"] == seen
+    assert "확인되지 않아" in cells["hidden_missing"]["why"]
 
 
 # ── 검증에서 찾은 구멍 ─────────────────────────────────────────────
@@ -187,26 +157,10 @@ def test_hangul_abbreviation_is_not_clear():
     assert not name_tells("평잔", "평균 잔액") and name_tells("연체일수", "연체 일수")
 
 
-def _group():
-    names = ["vib1", "vib2", "vib3"]
-    facts = {c: {"name": c, "kind": "number", "n_unique": 60, "role": "input", "top": []} for c in names}
-    said = {"meaning": "진동", "type": "amount", "from": "values"}
-    return _read_item(said, names, facts, set(), PersonNotes())
-
-
-def test_one_answer_covers_a_numbered_group():
-    known = {"columns": _group()}
-    assert list(columns_to_confirm(known)) == ["vib1"]  # 묶음은 한 번만 묻는다
-    assert all(k["open"] for k in known["columns"].values())
-    out = with_told(known, {"meaning:vib1": "전압"})["columns"]
-    assert {k["meaning"] for k in out.values()} == {"전압"} and not any(k["open"] for k in out.values())
-    assert new_meanings({"understood": known}, {"meaning:vib1": "전압"}) == ["vib1", "vib2", "vib3"]
-
-
 def test_withdrawn_answer_returns_to_a_guess():
     known = {"columns": {"a": read("drv_age", "운전자 나이")}}
-    told = with_told(known, {"meaning:a": "운전 경력"})
-    back = with_told(told, {})["columns"]["a"]
+    told = apply_person_answers(known, {"meaning:a": "운전 경력"})
+    back = apply_person_answers(told, {})["columns"]["a"]
     assert (back["meaning"], back["state"], back["ask"]) == ("운전자 나이", "guess", True)
 
 
@@ -219,7 +173,7 @@ def test_guesses_over_the_cap_are_disclosed():
     rng = np.random.default_rng(1)
     names = [f"q{chr(97 + i // 26)}{chr(97 + i % 26)}x" for i in range(MAX_CONFIRM + 5)]
     df = pd.DataFrame({c: rng.normal(size=N) for c in names} | {"y": rng.integers(0, 2, N)})
-    r = diagnose(df, {}, answers={}, pii={}, target="y", confirm={c: {"guess": f"측정값 {c}"} for c in names})
+    r = diagnose_table(df, {}, answers={}, pii={}, target="y", confirm={c: {"guess": f"측정값 {c}"} for c in names})
     assert sum(q["group"] == "meaning" for q in r["questions"]) == MAX_CONFIRM
     assert any("뜻을 확인받지 못한 열" in a for a in r["assumptions"])
 
@@ -234,31 +188,6 @@ def test_personal_guess_stays_out_until_the_person_says(df):
     assert "mk1" not in ask(run(df, guesses=guesses), "meaning:cnm")["reason"]
     told = run(df, {"meaning:cnm": "시험 기계 종류"}, guesses=guesses)
     assert "cnm" not in told["pii"] and "cnm" in told["inputs"]
-
-
-def _state(answers):
-    return PipelineState(
-        job_id="t", file_id="f", category="tabular", target_column="y",
-        gate_responses={"G1": {"user_choice": {"answers": answers}}},
-    )  # fmt: skip
-
-
-def test_new_meaning_drops_what_the_old_meaning_settled():
-    previous = {
-        "answers": {"range:drv_age=meaning": "keep", "code:drv_age=99": "keep", "range:drv_age_max": "keep"},
-        "understood": {"columns": {"drv_age": read("drv_age", "운전자 나이")}}, "plan": {"target": "y"},
-        "columns": [{"name": "y"}], "questions": [],
-        "decided": {"leak:drv_age": {"value": "known"}, "leak:drv_age_max": {"value": "known"}},
-    }  # fmt: skip
-    answers, _, _ = merge_answers(_state({"meaning:drv_age": "운전 경력"}), previous)
-    assert set(answers) - {"target"} == {"meaning:drv_age", "range:drv_age_max"}  # 이름이 비슷한 다른 열은 그대로
-    assert list(still_decided(previous, answers, target_changed=False)) == ["leak:drv_age_max"]
-
-
-def test_repeating_the_same_meaning_is_not_asked_again():
-    known = {"columns": {"region": {**read("region", "거주 지역"), "state": "sure"}}, "about": {}}
-    out = correct(known, {"region": "거주  지역"})
-    assert out["columns"]["region"]["state"] == "sure"
 
 
 def test_ledger_marks_answered_meaning_as_checked_not_as_a_problem(df):
@@ -288,18 +217,18 @@ def test_answer_for_a_group_reaches_every_rule():
     df = pd.DataFrame({c: [f"zk{v}" for v in rng.integers(0, 50, N)] for c in names} | {"y": rng.integers(0, 2, N)})
     kw = {"target": "y", "pii": {}, "guesses": {c: "설비 구분" for c in names},
           "confirm": {"mbr_1": {"guess": "설비 구분", "family": names}}}  # fmt: skip
-    first = diagnose(df, {}, answers={}, **kw)
+    first = diagnose_table(df, {}, answers={}, **kw)
     assert [q["id"] for q in first["questions"] if q["group"] == "meaning"] == ["meaning:mbr_1"]
-    told = diagnose(df, {}, answers={"meaning:mbr_1": "회원 이름"}, **kw)
+    told = diagnose_table(df, {}, answers={"meaning:mbr_1": "회원 이름"}, **kw)
     assert set(told["pii"]) == set(names) and not set(told["inputs"]) & set(names)
     assert [q["id"] for q in told["questions"] if q["group"] == "meaning"] == ["meaning:mbr_1"]
 
 
 def test_number_in_the_answer_is_not_copied_to_the_group():
     confirm = {"vib_1": {"guess": "진동", "family": ["vib_1", "vib_2"]}}
-    told = spread_meanings({"meaning:vib_1": "1번 베어링 온도"}, ["vib_1", "vib_2"], confirm)
+    told = spread_group_meanings({"meaning:vib_1": "1번 베어링 온도"}, ["vib_1", "vib_2"], confirm)
     assert told == {"vib_1": "1번 베어링 온도", "vib_2": "베어링 온도"}
-    alone = spread_meanings({"meaning:vib_1": "온도", "meaning:vib_2": "unknown"}, ["vib_1", "vib_2"], confirm)
+    alone = spread_group_meanings({"meaning:vib_1": "온도", "meaning:vib_2": "unknown"}, ["vib_1", "vib_2"], confirm)
     assert alone == {"vib_1": "온도"}  # 따로 답한 열에는 번지지 않는다
 
 

@@ -54,7 +54,7 @@ def _mark_analysis_active(ttl: int = 300) -> None:
     막고, 분석 종료 후엔 ttl 경과 시 자동 해제(guardian 주기 작업 재개). 실패는 무시(분석 영향 0).
     """
     try:
-        from orchestrator.runner import get_redis
+        from ada.core.job_progress import get_redis
 
         get_redis().set("ada:analysis_active", "1", ex=ttl)
     except Exception:  # noqa: BLE001
@@ -146,7 +146,7 @@ class BaseAgent(abc.ABC):
     #   rag_reader=True: self.session 으로 KB/RAG 를 읽어 '분석 결과 자체'를 바꾸는 에이전트.
     #     안전을 위해 env ADA_RAG_ENRICH=on 일 때만 세션이 주입된다(기본 off → 분석 무변경, A/B 검증 후 활성).
     uses_db_session: bool = False
-    # 진행률 구간표(runner.AGENT_PHASE_MAP)의 키 = 그래프 노드 이름. graph._add_agent_node 가 정한다.
+    # 진행률 구간표(job_progress.AGENT_PHASE_MAP)의 키 = 그래프 노드 이름. graph._add_agent_node 가 정한다.
     #   그래프 밖에서 직접 부르면 None → 진행률을 내지 않는다.
     progress_key: str | None = None
     rag_reader: bool = False
@@ -244,7 +244,7 @@ class BaseAgent(abc.ABC):
         # 호환을 위해 기존 AGENT_PROGRESS_MAP/publish_progress 사용. end 는 finally 블록에서.
         self._progress_agent_key: str | None = None
         try:
-            from orchestrator.runner import AGENT_PHASE_MAP, agent_phase_progress, publish_progress
+            from ada.core.job_progress import AGENT_PHASE_MAP, agent_phase_progress, publish_progress
 
             key = self.progress_key
             if key in AGENT_PHASE_MAP and state.job_id:
@@ -293,7 +293,7 @@ class BaseAgent(abc.ABC):
             # 시작 직전까지 그 agent 의 end 값을 유지하도록 보장.
             if status == "completed" and self._progress_agent_key and state.job_id:
                 try:
-                    from orchestrator.runner import agent_phase_progress, publish_progress
+                    from ada.core.job_progress import agent_phase_progress, publish_progress
 
                     publish_progress(
                         state.job_id,
@@ -536,7 +536,7 @@ class BaseAgent(abc.ABC):
                     pass
             if track_progress and agent_key and job_id:
                 try:
-                    from orchestrator.runner import agent_phase_progress, publish_progress
+                    from ada.core.job_progress import agent_phase_progress, publish_progress
 
                     publish_progress(job_id, agent_key, progress=agent_phase_progress(agent_key, "llm_end"))
                 except Exception:
@@ -549,17 +549,20 @@ class BaseAgent(abc.ABC):
         # qwen2.5:7b 가 가끔 한자 섞어 응답하는 경우 (영문 컬럼명 입력 등) 대응.
         # 한자 발견 시: 로그 경고 + strip_cjk_han 으로 한자만 제거 (한국어 문장 보존).
         try:
-            from ada.core.lang_guard import contains_cjk_han, count_cjk_han, strip_cjk_han
+            from ada.core.lang_guard import count_cjk_han, strip_cjk_han
 
-            if text and contains_cjk_han(text):
-                n_han = count_cjk_han(text)
+            # 물은 글에 있던 한자(일본어·중국어 열 이름)는 남긴다
+            asked = "".join([system_prompt, user_prompt, *(part for turn in earlier for part in turn)])
+            kept = strip_cjk_han(text, asked)
+            if kept != text:
+                n_han = count_cjk_han(text) - count_cjk_han(kept)
                 self.logger.warning(
                     "llm_response_contained_cjk_han_stripped",
                     agent=self.__class__.__name__,
                     han_count=n_han,
                     sample=text[:100],
                 )
-                text = strip_cjk_han(text)
+                text = kept
         except Exception:  # noqa: BLE001
             # 가드 실패해도 본 흐름 영향 없음
             pass
@@ -574,7 +577,7 @@ class BaseAgent(abc.ABC):
         """
         import asyncio as _aio
 
-        from orchestrator.runner import agent_phase_progress, publish_progress
+        from ada.core.job_progress import agent_phase_progress, publish_progress
 
         # class 변수로 EWMA 통계 보존 (워커 프로세스 lifetime)
         cls = type(self)
@@ -1081,7 +1084,7 @@ class BaseAgent(abc.ABC):
             if status is not None and status_key:
                 payload[status_key] = status
             try:
-                from orchestrator.runner import publish_stage_partial
+                from ada.core.job_progress import publish_stage_partial
 
                 publish_stage_partial(job_id, payload)
             except Exception:  # noqa: BLE001

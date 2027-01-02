@@ -5,6 +5,8 @@
 # dev.txt 는 torch CPU/CUDA 충돌 + uvloop Windows 미지원으로
 # Windows 로컬 환경에서 설치 불가. 테스트 통과에 필요한 패키지만
 # 최소한으로 정의해 플랫폼 무관하게 동작하도록 함.
+# 건너뛴 시험은 실패로 보므로(tests/fail_skipped_tests.py), 시험이 쓰는 것은 모두 여기에 넣는다.
+# 판은 worker.txt·api.txt 와 같게 둔다.
 #
 # 포함하지 않는 것:
 #   - torch / torchvision / torchaudio  (CPU↔CUDA 버전 충돌)
@@ -15,6 +17,9 @@
 #   - locust / jupyterlab               (테스트 불필요)
 # =============================================================
 -r base.txt
+
+# 정형 ML 모델 라이브러리 (xgboost·lightgbm·catboost·imbalanced-learn)
+-r handlers-tabular.txt
 
 # 웹 프레임워크 (ada.api.* 임포트 위해 필요)
 fastapi==0.111.0
@@ -60,6 +65,14 @@ scikit-learn==1.5.0
 scipy==1.13.0
 mlflow==2.13.0
 pyarrow==15.0.2
+openpyxl==3.1.2
+lxml==5.2.2
+optuna==3.6.1
+shap==0.45.1
+
+# 차트·PPT
+matplotlib>=3.7.0,<4
+python-pptx==0.6.23
 
 # 테스트 도구
 pytest==8.2.1

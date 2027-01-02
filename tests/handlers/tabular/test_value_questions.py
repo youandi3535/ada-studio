@@ -8,9 +8,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan, rows_for_diagnosis
+from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan, prepare_rows
 from pipelines.tabular_ml.diagnosis.column_checks import describe_columns
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.diagnosis_format import Plan
 from pipelines.tabular_ml.diagnosis.facts_from_diagnosis import facts_from_diagnosis
 from tools.table_reader import read_table
@@ -60,7 +60,7 @@ def put(values, rows, value):
 )
 def test_names_that_only_look_like_a_limit_do_not_blank_values(rng, name, make):
     df = table(rng, **{name: make(rng)})
-    r = diagnose(df, {}, target="결과")
+    r = diagnose_table(df, {}, target="결과")
     after = apply_plan(df, {}, r["plan"])
     assert ids(r, blocking=True) == []
     assert after[name].isna().sum() == 0
@@ -69,7 +69,7 @@ def test_names_that_only_look_like_a_limit_do_not_blank_values(rng, name, make):
 
 def test_clean_table_is_not_changed_without_asking(rng):
     df = table(rng, 나이=rng.integers(18, 80, N), 만족도=rng.integers(1, 6, N), 할인=rng.exponential(9, N).round(2))
-    r = diagnose(df, {}, target="결과")
+    r = diagnose_table(df, {}, target="결과")
     assert ids(r, blocking=True) == []
     pd.testing.assert_frame_equal(apply_plan(df, {}, r["plan"]), df)
 
@@ -81,9 +81,9 @@ def test_each_missing_mark_is_asked_and_blanked_by_its_own_answer(rng):
     stay = put(rng.integers(1, 30, N), slice(0, 60), 88)
     stay[60:110] = 99
     df = table(rng, 입원일수=stay)
-    r = diagnose(df, {}, target="결과")
+    r = diagnose_table(df, {}, target="결과")
     assert {"code:입원일수=88", "code:입원일수=99"} <= set(ids(r, blocking=True))
-    r = diagnose(df, {}, target="결과", answers={"code:입원일수=88": "real", "code:입원일수=99": "missing"})
+    r = diagnose_table(df, {}, target="결과", answers={"code:입원일수=88": "real", "code:입원일수=99": "missing"})
     after = apply_plan(df, {}, r["plan"])["입원일수"]
     assert after.isna().sum() == 50
     assert (after == 88).sum() == 60
@@ -93,14 +93,14 @@ def test_each_missing_mark_is_asked_and_blanked_by_its_own_answer(rng):
 def test_unknown_answer_never_erases_a_large_part_of_a_column(rng, share, blanked):
     marked = int(N * share)
     df = table(rng, 입원일수=put(rng.integers(1, 30, N), slice(0, marked), 99))
-    r = diagnose(df, {}, target="결과", answers={"code:입원일수=99": "unknown"})
+    r = diagnose_table(df, {}, target="결과", answers={"code:입원일수=99": "unknown"})
     assert apply_plan(df, {}, r["plan"])["입원일수"].isna().sum() == (marked if blanked else 0)
 
 
 def test_long_marks_keep_their_own_question(rng):
     amount = put(rng.integers(100, 5000, N), slice(0, 20), 9_999_999)
     amount[20:40] = 9_999_998
-    r = diagnose(table(rng, 잔여량=amount), {}, target="결과")
+    r = diagnose_table(table(rng, 잔여량=amount), {}, target="결과")
     asked = [q for q in ids(r) if q.startswith("code:잔여량")]
     assert len(asked) == len(set(asked))
     assert all("e+" not in q for q in asked)
@@ -115,9 +115,9 @@ def test_blank_targets_are_still_asked_when_bad_values_are_removed(rng):
     amount[400:405] = [-5000, -3200, -410, -77, -12500]
     df = table(rng, 구매금액=amount).drop(columns="결과")
     answers = {"reversals": "wrong"}  # 음수는 취소·반품이 아니라 잘못 적은 값이다
-    r = diagnose(df, {}, target="구매금액", answers=answers)
+    r = diagnose_table(df, {}, target="구매금액", answers=answers)
     assert "target_blank" in ids(r, blocking=True)
-    r = diagnose(df, {}, target="구매금액", answers={**answers, "target_blank": "zero"})
+    r = diagnose_table(df, {}, target="구매금액", answers={**answers, "target_blank": "zero"})
     after = apply_plan(df, {}, r["plan"])
     assert len(after) == N - 5  # 음수만 빠지고, 빈칸은 0 으로 배운다
     assert (after["구매금액"] == 0).sum() == 400
@@ -129,9 +129,9 @@ def test_presence_target_survives_unreadable_dates(rng):
     closed[300:] = None
     closed[300:302] = "미정"
     df = table(rng, 해지일=closed).drop(columns="결과")
-    r = diagnose(df, {}, target="해지일")
+    r = diagnose_table(df, {}, target="해지일")
     assert "target_blank" in ids(r, blocking=True)
-    r = diagnose(df, {}, target="해지일", answers={"target_blank": "no"})
+    r = diagnose_table(df, {}, target="해지일", answers={"target_blank": "no"})
     assert r["verdict"]["level"] in ("pass", "caution"), r["verdict"]
     after = apply_plan(df, {}, r["plan"])["해지일"]
     assert after.value_counts().to_dict() == {"비어 있음": 698, "적혀 있음": 300}
@@ -145,7 +145,7 @@ def test_other_unit_is_not_asked_again_as_impossible(rng, answer):
     body = rng.normal(36.6, 0.4, N).round(1)
     body[:30] = (body[:30] * 1.8 + 32).round(1)
     df = table(rng, 체온=body)
-    r = diagnose(df, {}, target="결과", answers={"scale:체온": answer})
+    r = diagnose_table(df, {}, target="결과", answers={"scale:체온": answer})
     assert "scale:체온" in ids(r, blocking=True)
     assert not [q for q in ids(r) if q.startswith("range:체온")]
     after = apply_plan(df, {}, r["plan"])["체온"]
@@ -156,7 +156,7 @@ def test_other_unit_is_not_asked_again_as_impossible(rng, answer):
 def test_value_the_agent_points_at_is_not_asked_twice(rng):
     df = table(rng, 입원일수=put(rng.integers(1, 30, N), slice(0, 50), 999))
     doubt = {"column": "입원일수", "doubt": "wrong", "why": "999 는 이상합니다", "values": [999]}
-    r = diagnose(df, {}, target="결과", extra_questions=[doubt])
+    r = diagnose_table(df, {}, target="결과", extra_questions=[doubt])
     assert [q for q in ids(r) if "입원일수" in q] == ["code:입원일수=999"]
     assert "입원일수" not in r["plan"]["exclude"]
 
@@ -164,7 +164,7 @@ def test_value_the_agent_points_at_is_not_asked_twice(rng):
 def test_far_value_already_asked_is_not_asked_again_for_the_agent(rng):
     calls = put(rng.poisson(6, N), [10], 560)
     doubt = {"column": "연락횟수", "doubt": "wrong", "why": "지나치게 많습니다", "values": [560]}
-    r = diagnose(table(rng, 연락횟수=calls), {}, target="결과", extra_questions=[doubt])
+    r = diagnose_table(table(rng, 연락횟수=calls), {}, target="결과", extra_questions=[doubt])
     assert [q for q in ids(r) if "연락횟수" in q] == ["range:연락횟수=far"]
 
 
@@ -174,7 +174,7 @@ def test_agent_values_are_matched_in_the_converted_table(rng):
     df = table(rng, 무게=weight)
     odd = float(round(weight[0] / 1000, 4))
     doubt = {"column": "무게", "doubt": "wrong", "why": "이상합니다", "values": [odd]}
-    r = diagnose(
+    r = diagnose_table(
         df, {}, target="결과", extra_questions=[doubt], answers={"scale:무게": "convert", "agent:무게": "missing"}
     )
     after = apply_plan(df, {}, r["plan"])["무게"]
@@ -188,8 +188,8 @@ def test_unreadable_number_dates_are_blanked(rng):
     joined = pd.Series(days.strftime("%Y%m%d").astype(int).to_numpy())
     joined[:4] = 20231301
     df = table(rng, 가입일=joined)
-    r = diagnose(df, {}, target="결과")
-    after = rows_for_diagnosis(df, {}, r["plan"])["가입일"]
+    r = diagnose_table(df, {}, target="결과")
+    after = prepare_rows(df, {}, r["plan"])["가입일"]
     assert any(f["code"] == "unread_date" for f in r["findings"])
     assert after.isna().sum() == 4
 
@@ -199,7 +199,7 @@ def test_unreadable_number_dates_are_blanked(rng):
 # ---------------------------------------------------------------------------
 def test_last_diagnosed_table_equals_the_table_for_training(rng, monkeypatch):
     """여러 문제가 겹쳐도, 질문에 답한 뒤 진단이 마지막으로 본 표와 plan 을 적용한 표가 같다."""
-    from pipelines.tabular_ml.diagnosis import diagnose_table
+    from pipelines.tabular_ml.diagnosis import diagnose_table as diagnose_module
 
     weight = rng.normal(65, 9, N).round(1)
     weight[:150] = (weight[:150] * 1000).round()
@@ -217,15 +217,15 @@ def test_last_diagnosed_table_equals_the_table_for_training(rng, monkeypatch):
 
     seen = []
 
-    class Spy(diagnose_table.WorkingTable):
+    class Spy(diagnose_module.WorkingTable):
         def __init__(self, *a):
             super().__init__(*a)
             seen.append(self)
 
-    monkeypatch.setattr(diagnose_table, "WorkingTable", Spy)
+    monkeypatch.setattr(diagnose_module, "WorkingTable", Spy)
     answers = {"target": "결과"}
     for _ in range(6):  # 사람이 하나씩 답해 나가는 것처럼, 새로 나온 질문에 이어서 답한다
-        r = diagnose(df, {}, target="결과", answers=answers)
+        r = diagnose_table(df, {}, target="결과", answers=answers)
         waiting = [q for q in r["questions"] if q["blocking"] and q["answer"] is None]
         kept = {q["id"]: q["answer"] for q in r["questions"] if q["answer"] is not None}
         assert {k: v for k, v in answers.items() if k in ids(r)} == kept  # 준 답은 사라지지 않는다
@@ -239,7 +239,7 @@ def test_last_diagnosed_table_equals_the_table_for_training(rng, monkeypatch):
     assert plan["missing_codes"]
     assert plan["unit_scale"], (answers, [f["text"] for f in r["findings"]])
     assert plan["dedupe"]
-    table_now = rows_for_diagnosis(df, {}, plan)
+    table_now = prepare_rows(df, {}, plan)
     pd.testing.assert_frame_equal(seen[-1].table, table_now)
     work, _ = describe_columns(table_now, {}, plan["date_order"])
     pd.testing.assert_frame_equal(seen[-1].work, work)
@@ -262,7 +262,7 @@ def test_group_check_uses_the_right_answers_while_copies_are_unanswered(rng):
     df = pd.DataFrame({"로트": lots, "온도": rng.normal(200, 9, n).round(2), "압력": rng.normal(5, 1, n).round(3)})
     df["결과"] = bad
     df = pd.concat([df.iloc[:400], df.iloc[300:330], df.iloc[400:]], ignore_index=True)
-    r = diagnose(df, {}, target="결과", answers={"copies": "unknown"})
+    r = diagnose_table(df, {}, target="결과", answers={"copies": "unknown"})
     assert "entity:로트" in ids(r)
 
 
@@ -271,7 +271,7 @@ def test_number_column_with_some_words_is_asked(rng, answer, numeric):
     size = pd.Series(rng.normal(10, 2, N).round(2).astype(str), dtype=object)
     size[:100] = rng.choice(["중간", "아주 큼", "작은 편", "표 참고"], 100)
     df, info = read_table(table(rng, 크기=size).to_csv(index=False).encode(), "csv")
-    r = diagnose(df, info, target="결과", answers={"number:크기": answer} if answer else {})
+    r = diagnose_table(df, info, target="결과", answers={"number:크기": answer} if answer else {})
     asked = next(q for q in r["questions"] if q["id"] == "number:크기")
     assert asked["blocking"] and asked["default"] == "number"
     after = apply_plan(df, info, r["plan"])["크기"]
@@ -282,7 +282,7 @@ def test_number_column_with_some_words_is_asked(rng, answer, numeric):
 def test_later_summary_copies_the_confirmed_facts(rng):
     """요약은 진단이 정한 분류/회귀·번호 열·시간 열을 그대로 옮긴다."""
     df = table(rng, 고객번호=np.arange(N) + 5000, 가입일=pd.date_range("2022-01-01", periods=N).strftime("%Y-%m-%d"))
-    r = diagnose(df, {}, target="결과")
+    r = diagnose_table(df, {}, target="결과")
     state = SimpleNamespace(target_column="결과", task=None, category_extras={"tabular": {"diagnosis": r}})
     told = facts_from_diagnosis(apply_plan(df, {}, r["plan"]), state)
     assert told == {"task": "classification", "ids": ["고객번호"], "leaks": [], "times": ["가입일"]}
@@ -303,21 +303,21 @@ def test_later_summary_copies_the_confirmed_facts(rng):
 def test_values_that_run_on_past_the_limit_are_kept(rng, name, make):
     """범위를 벗어나도 나머지와 이어지는 값이면 묻지 않고 지우지 않는다. 예측할 열이어도 막지 않는다."""
     df = table(rng, **{name: make(rng)})
-    r = diagnose(df, {}, target="결과")
+    r = diagnose_table(df, {}, target="결과")
     assert ids(r, blocking=True) == []
     assert apply_plan(df, {}, r["plan"])[name].isna().sum() == 0
-    assert not [q for q in ids(diagnose(df, {}, target=name), blocking=True) if q.startswith(f"range:{name}")]
+    assert not [q for q in ids(diagnose_table(df, {}, target=name), blocking=True) if q.startswith(f"range:{name}")]
 
 
 def test_impossible_values_far_from_the_rest_are_blanked_and_told(rng):
     df = table(rng, 나이=put(rng.integers(20, 70, N), [1, 2, 3], [455, 210, -3]))
-    r = diagnose(df, {}, target="결과")
+    r = diagnose_table(df, {}, target="결과")
     assert any(f["code"] == "impossible" for f in r["findings"])
     # 아무도 답하지 않으면 값을 바꾸지 않고 묻는다 — 빈 값으로 두는 것은 사람(또는 받침 있는 AI)이 정한다
     asked = [q for q in r["questions"] if q["id"].startswith("range:나이")]
     assert asked and all(q["blocking"] and q["backed"] for q in asked)
     assert apply_plan(df, {}, r["plan"])["나이"].isna().sum() == 0
-    r = diagnose(df, {}, answers={q["id"]: "missing" for q in asked}, target="결과")
+    r = diagnose_table(df, {}, answers={q["id"]: "missing" for q in asked}, target="결과")
     assert apply_plan(df, {}, r["plan"])["나이"].isna().sum() == 3
 
 
@@ -326,7 +326,7 @@ def test_places_on_a_map_are_not_stopped_as_a_summary_table(rng):
     df = pd.DataFrame([(x, y) for x in range(side) for y in range(side)], columns=["x", "y"])
     df["습윤"] = rng.normal(0, 1, len(df)).round(2)
     df["결과"] = np.where(df["습윤"] + rng.normal(0, 1, len(df)) > 0, "예", "아니오")
-    assert "grid" not in ids(diagnose(df, {}, target="결과"), blocking=True)
+    assert "grid" not in ids(diagnose_table(df, {}, target="결과"), blocking=True)
 
 
 @pytest.mark.parametrize(
@@ -339,7 +339,7 @@ def test_places_on_a_map_are_not_stopped_as_a_summary_table(rng):
     ],
 )
 def test_person_is_told_why_a_column_cannot_be_predicted(rng, make, reason):
-    r = diagnose(table(rng, 결과=make(N)), {}, target="결과")
+    r = diagnose_table(table(rng, 결과=make(N)), {}, target="결과")
     asked = next(q for q in r["questions"] if q["id"] == "target")
     assert asked["blocking"]
     assert reason in asked["why"]
@@ -353,7 +353,7 @@ def test_a_wrong_guess_of_the_meaning_does_not_erase_good_values():
     df = pd.DataFrame({"lwt": weight, "glu": marked, "y": rng.integers(0, 2, 400)})
     doubts = [{"doubt": "range", "why": "", "column": "lwt", "low": 10, "high": 60},
               {"doubt": "range", "why": "", "column": "glu", "low": 30, "high": 500}]  # fmt: skip
-    r = diagnose(df, {}, target="y", extra_questions=doubts)
+    r = diagnose_table(df, {}, target="y", extra_questions=doubts)
     asked = {q["column"]: q for q in r["questions"] if q["group"] == "range"}
     assert not asked["lwt"]["blocking"] and asked["lwt"]["default"] == "real"
     assert "lwt" not in r["plan"]["valid_range"]

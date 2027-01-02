@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from ada.security.pii_masking import mask_text
+from tools import table_size
 
 AS_IS = "파일에 적힌 모양 그대로"
 JOINED = "모두 이어 붙인 표"
@@ -29,7 +30,12 @@ _MIN_ROWS, _MIN_COLS = 5, 2  # 이보다 작은 덩어리(결재란·범례)는 
 _SAME_NAMES = 0.8  # 열 이름이 이만큼 같으면 같은 모양의 표로 본다
 _NUMBER = re.compile(r"[-+]?(?:[\d,]*\d|[\d,]*\.\d+)(?:[eE][-+]?\d+)?%?\Z")
 _BLANK = {"", "-", "nan", "none", "null", "na", "n/a"}
-STATUS_WORD = re.compile(r"(?i)불가|없음|오류|미상|미정|미측정|결측|초과|미만|검출|error|fail|unknown|missing|invalid")
+# 칸 전체가 '값을 적지 못했다'는 말일 때만이다 — '오류건수'·'20세미만'·'error_cnt' 는 열 이름이다
+_STATUS = re.compile(
+    r"(?i)(?:측정|확인|판정|판독|산출|계산|입력|응답|분석)?\s*(?:불가|불능|없음|오류|미상|미정|결측|초과|미만)"
+    r"|미측정|미확인|미입력|미응답|(?:미|불)?검출|검출\s*(?:한계)?\s*(?:미만|초과|안\s*됨)"
+    r"|error|fail(?:ed)?|unknown|missing|invalid"
+)
 _ITEM_NAME = re.compile(
     r"(?i)^(?:검사|측정|시험|평가|분석|점검)?[_\s]?(?:항목|변수|지표|파라미터|속성|문항)(?:[_\s]?(?:명|이름|코드))?$"
     r"|^(?:variable|attribute|parameter|metric|measure|analyte|indicator|kpi|characteristic)(?:[_\s]?name)?$"
@@ -289,7 +295,7 @@ def _starts_new_table(
     titled = was & here  # 앞 표의 숫자 열에 글자가 왔다
     if was.any() and not titled.any() and not other_width:
         return False
-    if any(STATUS_WORD.search(t) for t in texts[row][titled]):
+    if any(is_status(t) for t in texts[row][titled]):
         return False
     # 자료 줄이라면 그 글자가 같은 열에 또 나온다
     again = [bool((texts[above][:, j] == texts[row][j]).any() or (texts[below][:, j] == texts[row][j]).any())
@@ -398,6 +404,19 @@ def other_shapes(raw: pd.DataFrame, info: dict[str, Any]) -> list[Shape]:
     return []
 
 
+def _lead_columns(raw: pd.DataFrame) -> int:
+    """뒤집을 때 이름표가 되는 앞쪽 열의 수(이름, 단위)."""
+    lead = 1
+    while lead < min(4, raw.shape[1]) and _UNIT_NAME.match(str(raw.columns[lead]).strip()):
+        lead += 1
+    return lead
+
+
+def is_status(cell: str) -> bool:
+    """칸 전체가 '미측정'·'(없음)'·'[오류]' 처럼 값 대신 적은 말인가."""
+    return bool(_STATUS.fullmatch(cell.strip().strip("()[]<> ")))
+
+
 def _turned_lead(raw: pd.DataFrame) -> int:
     """행과 열이 뒤바뀐 표면 앞쪽 이름표 열의 수, 아니면 0.
 
@@ -411,9 +430,7 @@ def _turned_lead(raw: pd.DataFrame) -> int:
     first = texts[:, 0]
     if not filled[:, 0].all() or numbers[:, 0].any() or len(set(first)) != n:
         return 0
-    lead = 1
-    while lead < min(4, m) and _UNIT_NAME.match(str(raw.columns[lead]).strip()):
-        lead += 1
+    lead = _lead_columns(raw)
     body, seen = numbers[:, lead:], filled[:, lead:]
     if body.shape[1] < 6 or seen.mean() < 0.5:
         return 0
@@ -439,7 +456,8 @@ def _turned_lead(raw: pd.DataFrame) -> int:
 
 
 def _turn(raw: pd.DataFrame, lead: int) -> pd.DataFrame:
-    names = raw.iloc[:, 0].astype(str).str.strip()
+    names = _texts(raw.iloc[:, 0])
+    names = pd.Series([x or f"이름 없는 줄 {i}" for i, x in enumerate(names, 1)], index=names.index)
     if lead > 1:
         unit = _texts(raw.iloc[:, 1])
         names = names + unit.map(lambda u: f"({u})" if u else "")
@@ -581,6 +599,9 @@ def pick_table(parts: list[Part], wanted: str | None, error: type[ValueError]) -
             c for c in choices
             if c.name.endswith(UNDER + wanted) or not c.shape and c.part is not None and c.part.inner == wanted
         ]  # fmt: skip
+        if not same and (turned := _turn_on_request(choices, wanted, error)):
+            choices.append(turned)
+            same = [turned]
         if len(same) != 1:
             raise error("앞에서 고른 표를 이 파일에서 찾을 수 없습니다. 파일을 다시 올려 주세요.")
         chosen = same[0]
@@ -607,6 +628,24 @@ def pick_table(parts: list[Part], wanted: str | None, error: type[ValueError]) -
     return raw, info
 
 
+def turned_name(sheet: str | None) -> str:
+    """이 표를 뒤집은 표의 이름."""
+    return f"{sheet}{UNDER}{TURNED}" if sheet and sheet != AS_IS else TURNED
+
+
+def _turn_on_request(choices: list[_Choice], wanted: str, error: type[ValueError]) -> _Choice | None:
+    """저절로 알아보지 못했지만 사람이 뒤바뀌었다고 한 표를 뒤집는다."""
+    base = next((c for c in choices if c.part and not c.shape and wanted == turned_name(c.name)), None)
+    if base is None:
+        return None
+    raw = base.part.raw
+    if len(raw) + 1 > table_size.MAX_COLUMNS:  # 뒤집으면 줄이 열이 된다. 뒤집어 보기 전에 안다
+        table_size.check_shape(raw.shape[1] - 1, len(raw) + 1, 0, error)
+    lead = _lead_columns(raw)
+    shape = Shape(TURNED, "turned", raw.shape[1] - lead, len(raw) + 1, lambda: _turn(raw, lead))
+    return _Choice(wanted, "turned", shape.rows, shape.cols, base.hidden, base.part, shape)
+
+
 def _same_shape(parts: list[Part]) -> list[Part]:
     """열 이름이 거의 같은 표들 가운데 행이 가장 많은 무리(둘 이상)."""
     best: list[Part] = []
@@ -621,9 +660,50 @@ def _same_shape(parts: list[Part]) -> list[Part]:
     return best
 
 
+def renamed_alike(base: pd.DataFrame, other: pd.DataFrame) -> dict[Any, Any]:
+    """이름만 바뀐 같은 열 {other 의 열: base 의 열}(운행차량수 → 가동차량수). 하나라도 짝이 분명하지 않으면 빈 사전.
+
+    나머지 열이 모두 같고, 남은 열이 한 쌍이거나 같은 자리에 있으며, 적힌 값의 모양과 크기도 비슷해야 한다.
+    """
+    ours, theirs = {_plain(c): c for c in base.columns}, {_plain(c): c for c in other.columns}
+    a = [c for k, c in ours.items() if k not in theirs]
+    b = [c for k, c in theirs.items() if k not in ours]
+    if len(ours) != len(theirs) or not a or len(a) > max(1, len(ours) // 5) or len(ours) - len(a) < 3:
+        return {}
+    if len(a) > 1 and [list(base.columns).index(c) for c in a] != [list(other.columns).index(c) for c in b]:
+        return {}
+    pairs = dict(zip(b, a, strict=True))
+    return pairs if all(_values_alike(base[x], other[y]) for y, x in pairs.items()) else {}
+
+
+def _values_alike(a: pd.Series, b: pd.Series) -> bool:
+    """두 열에 적힌 값이 같은 것을 적은 듯 닮았는지."""
+    a, b = (_texts(s.iloc[:: len(s) // 5000 + 1]) for s in (a, b))  # 고르게 뽑아 본다
+    a, b = a[a != ""], b[b != ""]
+    if min(len(a), len(b)) < 10:  # 한쪽이 비어 있으면 견줄 수 없다(평가용 파일의 비워 둔 맞힐 값)
+        return False
+    x, y = (pd.to_numeric(s.str.replace(",", ""), errors="coerce") for s in (a, b))
+    if x.notna().mean() > 0.9 and y.notna().mean() > 0.9:
+        if all(s.is_unique and (s % 1 == 0).all() for s in (x, y)):  # 이어서 매긴 번호는 파일마다 범위가 다르다
+            return True
+        inside = lambda s, t: t.quantile(0.02) <= s.median() <= t.quantile(0.98)  # noqa: E731
+        return bool(inside(x, y) and inside(y, x)) and (x % 1 != 0).any() == (y % 1 != 0).any()
+    kinds, others = set(a), set(b)
+    if max(len(kinds), len(others)) <= 50:
+        return len(kinds & others) >= 0.5 * max(len(kinds), len(others))
+    shape = lambda s: set(s.head(300).str.replace(r"\d+", "9", regex=True).str.replace(r"[^\W\d_]+", "a", regex=True))  # noqa: E731
+    p, q = shape(a), shape(b)
+    return len(p & q) >= 0.5 * max(len(p), len(q)) and (len(p) <= 20 or len(kinds & others) > 0)
+
+
 def join_parts(mates: list[Part]) -> tuple[pd.DataFrame, dict[str, Any]]:
     """같은 모양의 표를 이어 붙인다. 어느 시트·파일에서 왔는지는 열로 남긴다(그 이름이 달이나 정답일 수 있다)."""
     label = {"sheet": "시트", "file": "파일"}.get(mates[0].kind, "표")
+    renamed = []
+    for i, p in enumerate(mates):
+        same = next((r for q in mates[:i] if (r := renamed_alike(q.raw, p.raw))), {})
+        p.raw = p.raw.rename(columns=same)
+        renamed += [{"part": p.name, "from": str(old), "to": str(new)} for old, new in same.items()]
     names = {_plain(c): str(c) for p in reversed(mates) for c in p.raw.columns}
     while _plain(label) in names:
         label += " 이름"
@@ -641,7 +721,7 @@ def join_parts(mates: list[Part]) -> tuple[pd.DataFrame, dict[str, Any]]:
                 info[key] = info.get(key) or p.info.get(key)
     out = pd.concat(tables, ignore_index=True).astype(object, copy=False)
     tables.clear()
-    info.update(joined=[p.name for p in mates], source_column=label)
+    info.update(joined=[p.name for p in mates], source_column=label, renamed_to_stack=renamed)
     return out.where(out.notna(), None), info
 
 

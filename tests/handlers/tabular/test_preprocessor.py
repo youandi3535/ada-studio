@@ -147,13 +147,6 @@ class TestClassWeight:
 class TestSmoteResample:
     def test_smote_applied_on_imbalanced(self, tab_state):
         """불균형 데이터(minority=10, majority=90) + gate 통과 → 행 수 증가."""
-        try:
-            from imblearn.over_sampling import SMOTE
-
-            SMOTE(random_state=0).fit_resample([[0], [1]], [0, 1])
-        except Exception:
-            pytest.skip("imblearn version incompatible with installed sklearn")
-
         rng = np.random.default_rng(0)
         n_maj, n_min = 90, 10
         df = pd.DataFrame(

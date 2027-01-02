@@ -16,6 +16,7 @@ DIED_TWICE = (
     "분석하는 프로그램이 두 번 연속 멈췄습니다. 메모리가 모자랐을 수 있습니다. 행이나 열을 줄여 다시 올려 주세요."
 )
 CANCELLED = "사용자가 분석을 그만두었습니다."
+STILL_RUNNING = "지금 분석하고 있어 받지 못했습니다. 하던 일이 끝나면 다시 눌러 주세요."
 
 
 def new_turn() -> str:
@@ -63,6 +64,10 @@ def leave(r: Any, job_id: str, task_id: str) -> None:
     key = f"ada:resume_lock:{job_id}"
     if _text(r.get(key)) == task_id:
         r.delete(key)
+
+
+def is_running(r: Any, job_id: str) -> bool:
+    return bool(r.get(f"ada:resume_lock:{job_id}"))
 
 
 def started_too_often(r: Any, task_id: str) -> bool:

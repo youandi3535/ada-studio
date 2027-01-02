@@ -100,7 +100,6 @@ def test_call_extras_handler_exception(monkeypatch):
 
 # ----- 6) PPT 가 extras 의 차트 슬라이드를 추가 ---------------------------------
 def test_ppt_embeds_extras_charts(monkeypatch):
-    pytest.importorskip("pptx")
     from outputs.fallback_ppt import FallbackPresentationGenerator
 
     # _upload, _download_chart 우회
@@ -153,7 +152,6 @@ def test_ppt_embeds_extras_charts(monkeypatch):
 
 # ----- ★T-11) _download_chart 실패 → carrier 죽지 않고 슬라이드 skip -----------
 def test_ppt_survives_chart_download_failure(monkeypatch):
-    pytest.importorskip("pptx")
 
     from outputs.fallback_ppt import FallbackPresentationGenerator
 

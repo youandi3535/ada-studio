@@ -259,34 +259,17 @@ def _compute_confidence(archetype: str, signals: dict[str, Any], profile: dict[s
     return 0.5
 
 
-def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
-    """data_profile + state 를 기반으로 archetype 1 개 이상 분류 → 우선순위 정렬 반환.
-
-    Args:
-        profile : measure_data_signals.profile() 결과를 포함한 data_profile (rows / cols /
-                  class_imbalance_ratio / cardinality_levels / target_leakage_suspects /
-                  id_like_columns / mutual_info_top / correlation_clusters / dtypes /
-                  preprocessing_thresholds_suggested 등)
-        state   : PipelineState — 예측할 열과 분류/회귀
-
-    Returns:
-        {
-            "primary"   : str — 가장 우선순위 높은 archetype 1 개 (또는 "clean_balanced" 폴백)
-            "matched"   : list[str] — 매칭된 모든 archetype, 우선순위 순서
-            "signals"   : dict[str, Any] — 어떤 신호로 매칭됐는지 근거 (decision audit 용)
-            "expected"  : dict[str, Any] — primary archetype 의 expected_decisions
-        }
-    """
+def _match_urgent_and_shape(
+    profile: dict[str, Any], task: str, imbalance: float, target: str | None
+) -> tuple[list[str], dict[str, Any]]:
+    """priority 0·1 — 누수·극단 불균형과, 행·열·범주의 모양으로 정해지는 archetype."""
     n_rows = int(profile.get("rows", 0) or 0)
     n_cols = int(profile.get("cols", len(profile.get("dtypes", {})) or 0))
-    target = getattr(state, "target_column", None)
     n_features = max(n_cols - (1 if target else 0), 0)
 
-    imbalance = float(profile.get("class_imbalance_ratio", 1.0) or 1.0)
     leakage = profile.get("target_leakage_suspects") or []
     id_like = profile.get("id_like_columns") or []
     card_levels = profile.get("cardinality_levels") or {}
-    mutual_info = profile.get("mutual_info_top") or {}
     corr_clusters = profile.get("correlation_clusters") or {}
     cond_number = float(
         (profile.get("preprocessing_thresholds_suggested") or {})
@@ -295,23 +278,13 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
         or 1.0
     )
 
-    # missing 평균
-    missing = profile.get("missing") or {}
-    missing_rate = float(sum(missing.values()) / max(len(missing), 1)) if missing else 0.0
-
     dtypes_map = profile.get("dtypes") or {}
     high_card_count = sum(
         1 for col, lvl in card_levels.items() if lvl == "high" and not _is_numeric_dtype(dtypes_map.get(col, ""))
     )
 
-    task = getattr(state, "task", "auto")
-    if task == "auto":  # 1단계를 거친 state 에는 항상 정해져 있다. 불균형 비율은 분류일 때만 잰다
-        task = "classification" if profile.get("class_imbalance_ratio") is not None else "regression"
-
     matched: list[str] = []
     signals: dict[str, Any] = {}
-
-    # priority 0
     if leakage:
         matched.append("target_leakage_suspected")
         signals["leakage_columns"] = [item.get("column") for item in leakage]
@@ -320,7 +293,6 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
         matched.append("extreme_imbalance")
         signals["imbalance_ratio"] = imbalance
 
-    # priority 1
     if n_rows > 0 and n_features > 0 and (n_features / n_rows) >= _P_GG_N_FEATURE_RATIO:
         matched.append("p_gg_n")
         signals["feature_to_row_ratio"] = round(n_features / n_rows, 3)
@@ -337,13 +309,15 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
     if n_cols > 0 and (len(id_like) / n_cols) >= _ID_OVERLOAD_RATIO:
         matched.append("id_overload")
         signals["id_like_ratio"] = round(len(id_like) / n_cols, 3)
+    return matched, signals
 
-    # priority 2
-    if (
-        task == "classification"
-        and _MODERATE_IMBALANCE_RATIO <= imbalance < _EXTREME_IMBALANCE_RATIO
-        and "extreme_imbalance" not in matched
-    ):
+
+def _match_finer_signals(profile: dict[str, Any], task: str, imbalance: float) -> tuple[list[str], dict[str, Any]]:
+    """priority 2 — 보통 불균형, 약한 신호, 회귀의 이분산."""
+    matched: list[str] = []
+    signals: dict[str, Any] = {}
+    mutual_info = profile.get("mutual_info_top") or {}
+    if task == "classification" and _MODERATE_IMBALANCE_RATIO <= imbalance < _EXTREME_IMBALANCE_RATIO:
         matched.append("imbalanced_moderate")
         signals["imbalance_ratio"] = imbalance
 
@@ -369,7 +343,39 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
         if ratios and max(ratios) > 3.0:
             matched.append("regression_heteroscedastic")
             signals["max_coefficient_of_variation"] = round(max(ratios), 3)
+    return matched, signals
 
+
+def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
+    """data_profile + state 를 기반으로 archetype 1 개 이상 분류 → 우선순위 정렬 반환.
+
+    Args:
+        profile : measure_data_signals.profile() 결과를 포함한 data_profile (rows / cols /
+                  class_imbalance_ratio / cardinality_levels / target_leakage_suspects /
+                  id_like_columns / mutual_info_top / correlation_clusters / dtypes /
+                  preprocessing_thresholds_suggested 등)
+        state   : PipelineState — 예측할 열과 분류/회귀
+
+    Returns:
+        {
+            "primary"   : str — 가장 우선순위 높은 archetype 1 개 (또는 "clean_balanced" 폴백)
+            "matched"   : list[str] — 매칭된 모든 archetype, 우선순위 순서
+            "signals"   : dict[str, Any] — 어떤 신호로 매칭됐는지 근거 (decision audit 용)
+            "expected"  : dict[str, Any] — primary archetype 의 expected_decisions
+        }
+    """
+    imbalance = float(profile.get("class_imbalance_ratio", 1.0) or 1.0)
+    task = getattr(state, "task", "auto")
+    if task == "auto":  # 1단계를 거친 state 에는 항상 정해져 있다. 불균형 비율은 분류일 때만 잰다
+        task = "classification" if profile.get("class_imbalance_ratio") is not None else "regression"
+
+    matched, signals = _match_urgent_and_shape(profile, task, imbalance, getattr(state, "target_column", None))
+    finer, finer_signals = _match_finer_signals(profile, task, imbalance)
+    matched, signals = matched + finer, {**signals, **finer_signals}
+
+    # missing 평균
+    missing = profile.get("missing") or {}
+    missing_rate = float(sum(missing.values()) / max(len(missing), 1)) if missing else 0.0
     # 모든 priority 후보 매칭 후 — 깨끗하면 clean_balanced 폴백
     if not matched and missing_rate < _CLEAN_MISSING_RATE:
         matched.append("clean_balanced")

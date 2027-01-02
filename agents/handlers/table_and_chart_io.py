@@ -11,7 +11,7 @@ import tempfile
 from typing import Any
 
 
-def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> Any:
+def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True, for_learning: bool = True) -> Any:
     """state.preprocessed_data_id 우선 로드 → uploads/ fallback.
 
     단절 해소: preprocessor.apply() 가 processed/{job}.parquet 으로 저장한
@@ -23,6 +23,8 @@ def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> A
     state : PipelineState
     prefer_processed : bool
         True (기본) — preprocessed_data_id 우선. False — 항상 원본 로드 (measure_data_signals/eda 단계용).
+    for_learning : bool
+        True (기본) — 사람이 빼기로 한 열과 두 값으로 맞히기로 한 것을 반영한다. False — EDA 처럼 모든 열을 그대로 본다.
 
     Returns:
     -------
@@ -57,9 +59,10 @@ def load_dataframe_from_state(state: Any, *, prefer_processed: bool = True) -> A
     df, info = load_raw_table(state, plan.get("sheet"))
     if not plan:
         return df
-    from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
+    from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan, make_learning_table
 
-    return apply_plan(df, info, plan)
+    table = apply_plan(df, info, plan)
+    return make_learning_table(table, plan) if for_learning else table
 
 
 def save_chart(fig: Any, *, kind: str, job_id: str) -> str:

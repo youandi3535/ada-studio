@@ -20,13 +20,14 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import has_decimals, is_date, is_number
-from pipelines.tabular_ml.diagnosis.column_names import named_like
-from pipelines.tabular_ml.diagnosis.diagnosis_report import TARGET, UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.column_names import is_named_like
+from pipelines.tabular_ml.diagnosis.diagnosis_report import TARGET, UNKNOWN, DiagnosisReport, join_names
 
 MIN_PER_CLASS = 20
 MAX_KINDS = 20  # 종류가 이보다 많으면 지금의 학습으로는 배우지 못한다
 TOO_FEW = 5  # 나눠 배우고 확인할 수 없는 건수
 OTHER = "기타"
+LATER = "later"  # 1단계는 있다는 것만 적고 지나간다 — 묶거나 빼는 규칙을 만들지 않는다
 
 _KIND_NAME = re.compile(
     r"(?i)등급|만족도|평점|별점|점수$|유형|종류|구분|코드|단계|군집|그룹|grade|rating|level|stage|type|category|code|"
@@ -48,7 +49,7 @@ _ORDERS = (
 # ---------------------------------------------------------------------------
 # 규칙 적용
 # ---------------------------------------------------------------------------
-def as_text(value: Any) -> str:
+def format_as_text(value: Any) -> str:
     if isinstance(value, pd.Timestamp):
         return value.strftime("%Y-%m-%d")
     if isinstance(value, (float, np.floating)) and float(value).is_integer():
@@ -63,12 +64,12 @@ def apply_target_rule(y: pd.Series, rule: dict[str, Any] | None) -> pd.Series:
     blank = rule.get("blank")
     values, has = rule.get("values") or {}, rule.get("has")
     if not rule.get("text"):  # 크기는 숫자로 남긴다
-        gone = [v for v in y.dropna().unique() if values.get(as_text(v), "") is None]
+        gone = [v for v in y.dropna().unique() if values.get(format_as_text(v), "") is None]
         out = y.where(~y.isin(gone)) if gone else y
         return out if blank is None else out.where(y.notna(), blank)
     names: dict[Any, Any] = {}
     for v in y.dropna().unique():
-        word = as_text(v)
+        word = format_as_text(v)
         if "present" in rule:
             names[v] = rule["present"]
         elif has:
@@ -100,18 +101,18 @@ class _Meaning:
         self.rule: dict[str, Any] = {"column": name}
         self.kind = "classification"
 
-    def now(self) -> pd.Series:
+    def get_current_target(self) -> pd.Series:
         y = apply_target_rule(self.y, self.rule)
         return y if self.unknown is None else y.mask(self.unknown)
 
-    def ask(self, qid: str, title: str, why: str, options: list[tuple[str, str]], **kw: Any) -> Any:
-        return self.r.ask(qid, title, why, options, by_target=True, phase=TARGET, **kw)
+    def ask_question(self, qid: str, title: str, why: str, options: list[tuple[str, str]], **kw: Any) -> Any:
+        return self.r.ask_question(qid, title, why, options, by_target=True, phase=TARGET, **kw)
 
-    def rename(self, names: dict[str, str | None]) -> None:
+    def rename_values(self, names: dict[str, str | None]) -> None:
         """지금 이름을 다른 이름으로. 앞에서 바꾼 것 위에 겹쳐 적는다."""
         values = dict(self.rule.get("values") or {})
         for v in self.y.dropna().unique():
-            word = as_text(v)
+            word = format_as_text(v)
             now = values.get(word, word)
             if now in names:
                 values[word] = names[now]
@@ -120,7 +121,7 @@ class _Meaning:
             self.rule["text"] = True
 
     # ------------------------------------------------------------------
-    def blanks(self) -> None:
+    def ask_blanks(self) -> None:
         y, name = self.y if self.unknown is None else self.y[~self.unknown], self.name
         missing, filled = int(y.isna().sum()), y.dropna()
         if not missing:
@@ -129,8 +130,8 @@ class _Meaning:
         drop = ("drop", "아직 모르거나 적지 않은 값입니다 — 그 행은 뺍니다")
         if can_mean_absence(y):
             dates = is_date(y)
-            what = "날짜가 적혀 있는 행" if dates else f"'{as_text(filled.iloc[0])[:20]}' 이(가) 적힌 행"
-            answer = self.ask(
+            what = "날짜가 적혀 있는 행" if dates else f"'{format_as_text(filled.iloc[0])[:20]}' 이(가) 적힌 행"
+            answer = self.ask_question(
                 "target_blank", f"'{name}' 의 빈칸은 '아니오'라는 뜻인가요?",
                     f"{what} {len(filled):,}개, 빈칸 {missing:,}개입니다. "
                 "빈칸이 '아니오'면 적혀 있는지를 맞힐 수 있습니다.",
@@ -141,7 +142,7 @@ class _Meaning:
             elif answer == "no" and is_number(y):
                 self.rule["blank"] = 0 if float(filled.iloc[0]) != 0 else 1
             elif answer == "no":
-                word = as_text(filled.iloc[0])
+                word = format_as_text(filled.iloc[0])
                 opposite = _NO_FOR.get(word.lower(), "아니오" if word != "아니오" else "예")
                 self.rule.update(blank=opposite, text=True)
             return
@@ -151,7 +152,7 @@ class _Meaning:
         else:
             options = [drop, ("no", "해당 없음이라는 뜻입니다 — '없음'이라는 종류로 봅니다")]
         sure = share >= 0.05
-        answer = self.ask(
+        answer = self.ask_question(
             "target_blank", f"'{name}' 의 빈칸은 무슨 뜻인가요?",
             f"전체의 {share:.0%}인 {missing:,}행이 비어 있습니다. 정답이 없는 행은 배울 수 없습니다.",
             options, blocking=sure, default="drop",
@@ -160,66 +161,66 @@ class _Meaning:
         if answer == "zero":
             self.rule["blank"] = 0
         elif answer == "no":
-            taken = {as_text(v) for v in filled.unique()}
+            taken = {format_as_text(v) for v in filled.unique()}
             self.rule.update(blank="없음" if "없음" not in taken else "빈칸", text=True)
 
     # ------------------------------------------------------------------
-    def tags(self) -> None:
+    def ask_tags(self) -> None:
         found = find_tags(self.y)
         if not found or "present" in self.rule:
             return
         sep, counts, n = found
         top = [t for t, k in counts.items() if MIN_PER_CLASS <= k <= n - MIN_PER_CLASS][:5]
         options = [(f"has:{i}", f"'{t[:30]}' 이(가) 들어 있는지 맞힙니다 ({counts[t]:,}건)") for i, t in enumerate(top)]
-        answer = self.ask(
+        answer = self.ask_question(
             "target_tags", f"'{self.name}' 한 칸에 답이 여러 개 들어 있습니다. 무엇을 맞힐까요?",
             f"'{sep}' 로 이어 적은 값이 있고, 낱개는 {len(counts)}가지입니다. 한 번에 답 하나만 맞힐 수 있습니다.",
             [*options, ("stop", "모두 필요합니다 — 답마다 열을 나눠 다시 올리겠습니다")], blocking=True,
         )  # fmt: skip
         if answer == "stop":
-            self.r.stop(f"'{self.name}' 을(를) 답마다 한 열씩 나눠 다시 올려 주세요.")
+            self.r.stop_analysis(f"'{self.name}' 을(를) 답마다 한 열씩 나눠 다시 올려 주세요.")
         elif answer:
             tag = top[int(answer.split(":")[1])]
             self.rule["has"] = {"sep": sep, "tag": tag, "yes": f"{tag} 있음", "no": f"{tag} 없음"}
             self.rule["text"] = True
 
     # ------------------------------------------------------------------
-    def spelling(self) -> None:
+    def ask_spelling(self) -> None:
         if "has" in self.rule or "present" in self.rule:
             return
-        counts = self.now().dropna().value_counts()
-        same = same_words([str(v) for v in counts.index])
+        counts = self.get_current_target().dropna().value_counts()
+        same = group_same_words([str(v) for v in counts.index])
         if not same:
             return
         shown = " / ".join("·".join(f"'{w}'" for w in words[:4]) for words in same[:3])
-        answer = self.ask(
+        answer = self.ask_question(
             "target_spelling", f"'{self.name}' 에 표기만 다른 값을 하나로 합칠까요?",
             f"{shown} 은(는) 같은 뜻으로 보입니다. 나눠 두면 서로 다른 종류로 배웁니다.",
             [("merge", "네, 같은 뜻입니다"), ("keep", "아니요, 서로 다른 종류입니다")], blocking=False, default="merge",
             assumed=f"'{self.name}' 의 {shown} 은(는) 같은 뜻으로 보고 합쳤습니다.",
         )  # fmt: skip
         if answer == "merge":
-            self.rename({w: words[0] for words in same for w in words})
+            self.rename_values({w: words[0] for words in same for w in words})
 
     # ------------------------------------------------------------------
-    def amount_or_kind(self, guessed: str) -> str:
+    def ask_amount_or_kind(self, guessed: str) -> str:
         """숫자 정답이 종류인지 크기인지."""
-        y = self.now().dropna()
+        y = self.get_current_target().dropna()
         kinds = int(y.nunique())
         if not is_number(y) or kinds <= 2:
             return "classification" if not is_number(y) or not has_decimals(y) or kinds <= 2 else guessed
-        whole, named = not has_decimals(y), bool(named_like(_KIND_NAME, self.name))
-        short = kinds <= 50 and may_have_few_kinds(y)
+        whole, named = not has_decimals(y), bool(is_named_like(_KIND_NAME, self.name))
+        short = kinds <= 50 and is_maybe_few_kinds(y)
         if kinds > 50 or (not whole and not short):
             return "regression"
-        bins = cut_points(y)
+        bins = find_cut_points(y)
         options = [("classification", f"종류입니다 — {kinds}가지 가운데 하나를 맞힙니다")]
         if bins:
             options.append(("bins", f"크기입니다 — 구간({' / '.join(bins.values())})으로 나눠 맞힙니다"))
         options.append(("regression", "크기입니다 — 숫자 그대로 맞힙니다"))
         sure = short and not named
         default = None if sure else "classification" if short else "regression"
-        answer = self.ask(
+        answer = self.ask_question(
             "target_kind", f"'{self.name}' 의 숫자는 종류인가요, 크기인가요?",
             "1·2·3 이 등급 이름이면 '종류', 횟수나 금액처럼 많고 적음이면 '크기'입니다.",
             options, blocking=not (short and named), default=default,
@@ -229,20 +230,20 @@ class _Meaning:
         )  # fmt: skip
         if answer == "bins" and bins:
             edges = list(bins)
-            names = {as_text(v): bins[next(e for e in edges if v <= e)] for v in y.unique()}
-            self.rename(names)
+            names = {format_as_text(v): bins[next(e for e in edges if v <= e)] for v in y.unique()}
+            self.rename_values(names)
         elif answer == "classification" and not whole:
             self.rule["text"] = True  # 1.5 처럼 소수로 적힌 종류는 글자로 적어야 배운다
         return "regression" if answer == "regression" else "classification"
 
     # ------------------------------------------------------------------
-    def many_kinds(self) -> None:
-        counts = self.now().dropna().value_counts()
-        if len(counts) <= MAX_KINDS:
+    def ask_many_kinds(self) -> None:
+        counts = self.get_current_target().dropna().value_counts()
+        if len(counts) <= MAX_KINDS or self.r.answers.get("target_many") == LATER:
             return
         top = list(counts.index[counts >= MIN_PER_CLASS][: MAX_KINDS - 1])
         rest = int(counts.sum() - counts[top].sum())
-        answer = self.ask(
+        answer = self.ask_question(
             "target_many", f"'{self.name}' 의 종류가 {len(counts):,}가지로 너무 많습니다. 어떻게 할까요?",
             f"한 번에 {MAX_KINDS}가지까지만 맞힐 수 있습니다.",
             [("top", f"많은 순서로 {len(top)}가지만 남기고 나머지 {rest:,}건은 '{OTHER}'로 묶습니다"),
@@ -251,17 +252,19 @@ class _Meaning:
             blocking=True, default="top" if len(top) >= 2 else None,
         )  # fmt: skip
         if answer == "other":
-            self.r.stop("예측할 열을 다른 열로 바꿔 주세요.")
+            self.r.stop_analysis("예측할 열을 다른 열로 바꿔 주세요.")
         elif answer == "top":
-            self.rename({as_text(k): OTHER for k in counts.index if k not in top})
+            self.rename_values({format_as_text(k): OTHER for k in counts.index if k not in top})
 
     # ------------------------------------------------------------------
-    def rare(self) -> None:
-        counts = self.now().dropna().value_counts()
+    def ask_rare(self) -> None:
+        counts = self.get_current_target().dropna().value_counts()
         few = counts[counts < MIN_PER_CLASS]
         if not len(few) or len(counts) > MAX_KINDS or int((counts >= MIN_PER_CLASS).sum()) < 2:
             return
-        words = [as_text(v) for v in few.index]
+        if self.r.answers.get("rare") == LATER:
+            return
+        words = [format_as_text(v) for v in few.index]
         tiny = bool((few < TOO_FEW).any())
         merge = ("merge", f"드문 종류 {len(few)}가지를 '{OTHER}' 하나로 묶습니다 ({int(few.sum())}건)")
         options = [("drop", "그 행을 빼고 분석합니다")]
@@ -276,16 +279,18 @@ class _Meaning:
             else f"{MIN_PER_CLASS}건이 안 되면 점수를 믿기 어렵습니다."
         )  # fmt: skip
         shown = ", ".join(f"{w[:30]}({k}건)" for w, k in list(zip(words, few, strict=True))[:5])
-        answer = self.ask(
+        answer = self.ask_question(
             "rare", f"{'너무 ' if tiny else ''}드문 종류를 어떻게 할까요?",
             f"{shown}{' 등' if len(few) > 5 else ''}. {why}",
             options, blocking=tiny, default=options[0][0],
-            assumed="" if tiny else f"드문 종류({names_of(w[:30] for w in words)})도 그대로 두었습니다.",
+            assumed="" if tiny else f"드문 종류({join_names(w[:30] for w in words)})도 그대로 두었습니다.",
         )  # fmt: skip
         if answer == "stop":
-            self.r.stop(f"드문 종류({names_of(w[:30] for w in words)})를 {MIN_PER_CLASS}건 이상 모아 다시 올려 주세요.")
+            self.r.stop_analysis(
+                f"드문 종류({join_names(w[:30] for w in words)})를 {MIN_PER_CLASS}건 이상 모아 다시 올려 주세요."
+            )
         elif answer in ("merge", "drop"):
-            self.rename({w: OTHER if answer == "merge" else None for w in words})
+            self.rename_values({w: OTHER if answer == "merge" else None for w in words})
 
 
 def ask_target_meaning(
@@ -303,20 +308,21 @@ def ask_target_meaning(
     """
     m = _Meaning(r, y, name, unknown)
     if not known_blank:
-        m.blanks()
+        m.ask_blanks()
     if is_number(y):
-        kind = m.amount_or_kind(guessed)
+        kind = m.ask_amount_or_kind(guessed)
     else:
         kind = "classification"
-        m.tags()
-        m.spelling()
-    if kind == "classification" and not r.waiting("target_tags"):
-        m.many_kinds()
-        m.rare()
+        m.ask_tags()
+        m.ask_spelling()
+    # 종류인지 크기인지 답하기 전에 '종류가 너무 많다'고 말하지 않는다
+    if kind == "classification" and not r.is_waiting("target_tags") and not r.is_waiting("target_kind"):
+        m.ask_many_kinds()
+        m.ask_rare()
     return (m.rule if len(m.rule) > 1 else None), kind
 
 
-def notice_target(r: DiagnosisReport, y: pd.Series, name: str, kind: str) -> None:
+def note_target_shape(r: DiagnosisReport, y: pd.Series, name: str, kind: str) -> None:
     """답을 바꾸지는 않지만 알아 두어야 할 정답의 모양."""
     v = y.dropna()
     if v.empty:
@@ -325,37 +331,45 @@ def notice_target(r: DiagnosisReport, y: pd.Series, name: str, kind: str) -> Non
         counts = v.value_counts()
         share, against = float(counts.iloc[-1]) / len(v), float(counts.iloc[-1] / counts.iloc[0])
         if len(counts) >= 2 and against <= 0.2:
-            r.find(
+            r.add_finding(
                 7, "imbalance", "caution" if share < 0.05 else "info",
                 f"'{name}' 의 종류가 한쪽으로 쏠려 있습니다(불균형 — 가장 적은 종류 {int(counts.iloc[-1]):,}건, "
                 f"{share:.1%}). "
                 "정확도만 보면 모두 많은 쪽이라고 답해도 높게 나옵니다.", columns=[name],
             )  # fmt: skip
-        if _ordered({str(k).strip().lower() for k in counts.index}) or (is_number(v) and len(counts) > 2):
-            r.find(7, "ordered", "info", f"'{name}' 은(는) 순서가 있는 종류입니다. 지금은 순서를 쓰지 않고 맞힙니다.",
-                   columns=[name])  # fmt: skip
+        if is_number(v) and len(counts) > 2:
+            r.add_finding(7, "ordered", "info", f"'{name}' 은(는) 숫자로 적은 종류입니다. "
+                   "숫자가 클수록 크거나 심하다는 순서가 있는지는 확인하지 않았습니다.", columns=[name])  # fmt: skip
+        elif _is_ordered_words({str(k).strip().lower() for k in counts.index}):
+            r.add_finding(
+                7,
+                "ordered",
+                "info",
+                f"'{name}' 은(는) 순서가 있는 종류입니다. 지금은 순서를 쓰지 않고 맞힙니다.",
+                columns=[name],
+            )
         return
     low, high = float(v.min()), float(v.max())
     if 0 <= low and high <= 1:
-        r.find(7, "ratio", "info", f"'{name}' 은(는) 0~1 사이의 비율입니다. 맞힌 값이 벗어날 수 있습니다.",
+        r.add_finding(7, "ratio", "info", f"'{name}' 은(는) 0~1 사이의 비율입니다. 맞힌 값이 벗어날 수 있습니다.",
                columns=[name])  # fmt: skip
-    elif 0 <= low and high <= 100 and named_like(_RATE_NAME, name):
-        r.find(7, "percent", "info", f"'{name}' 은(는) 0~100 사이의 비율입니다. 맞힌 값이 벗어날 수 있습니다.",
+    elif 0 <= low and high <= 100 and is_named_like(_RATE_NAME, name):
+        r.add_finding(7, "percent", "info", f"'{name}' 은(는) 0~100 사이의 비율입니다. 맞힌 값이 벗어날 수 있습니다.",
                columns=[name])  # fmt: skip
     elif 0 <= low and high <= 1000 and not has_decimals(v) and (
-        low == 0 or named_like(_COUNT_NAME, name) or (low <= 3 and float(v.skew()) > 0.3)
+        low == 0 or is_named_like(_COUNT_NAME, name) or (low <= 3 and float(v.skew()) > 0.3)
     ):  # fmt: skip
-        r.find(7, "count", "info", f"'{name}' 은(는) 하나씩 세는 횟수로 보입니다.", columns=[name])
+        r.add_finding(7, "count", "info", f"'{name}' 은(는) 하나씩 세는 횟수로 보입니다.", columns=[name])
     top = float((v == v.max()).mean())
     told = any(f["code"] == "capped" and name in f["columns"] for f in r.findings)
     if not told and v.nunique() > MAX_KINDS and top >= 0.05 and top >= 5 * float((v == v[v < v.max()].max()).mean()):
-        r.find(
+        r.add_finding(
             7, "capped", "caution",
             f"'{name}' 의 {top:.0%}가 가장 큰 값 {v.max():g} 에 몰려 있습니다. 그보다 큰 값을 잘라 적었을 수 있습니다.",
             columns=[name],
         )  # fmt: skip
     if len(v) >= 100 and v.std() > 0 and float(v.skew()) > 3:
-        r.find(
+        r.add_finding(
             7, "skewed", "info", f"'{name}' 에 아주 큰 값이 몇 개 있어, 큰 값은 덜 정확할 수 있습니다.", columns=[name]
         )
 
@@ -392,7 +406,7 @@ def find_tags(y: pd.Series) -> tuple[str, dict[str, int], int] | None:
     return None
 
 
-def same_words(words: list[str]) -> list[list[str]]:
+def group_same_words(words: list[str]) -> list[list[str]]:
     """표기만 다른 낱말 묶음(많이 나온 순서로 받은 낱말). 대소문자·띄어쓰기·전각과, 예/네/Y/1 만 같은 것으로 본다."""
     plain = {w: re.sub(r"\s+", "", unicodedata.normalize("NFKC", w)).lower() for w in words}
     yes_no = all(p in _YES | _NO for p in plain.values())
@@ -404,7 +418,7 @@ def same_words(words: list[str]) -> list[list[str]]:
     return [g for g in groups.values() if len(g) > 1]
 
 
-def may_have_few_kinds(y: pd.Series, share: float = 0.8) -> bool:
+def is_maybe_few_kinds(y: pd.Series, share: float = 0.8) -> bool:
     """학습 몫(80%)에 남는 값이 MAX_KINDS 가지 이하일 수 있는지(그럴 가능성이 1% 이상)."""
     counts = y.value_counts().to_numpy(dtype=float)
     spare = len(counts) - MAX_KINDS
@@ -417,7 +431,7 @@ def may_have_few_kinds(y: pd.Series, share: float = 0.8) -> bool:
     return float(1 - lost.sum()) >= 0.01
 
 
-def cut_points(y: pd.Series) -> dict[float, str]:
+def find_cut_points(y: pd.Series) -> dict[float, str]:
     """{구간의 끝 값: 이름}. 행 수가 고르게 세 구간(안 되면 두 구간). 나눌 수 없으면 빈 dict."""
     counts = y.value_counts().sort_index()
     total = int(counts.sum())
@@ -441,7 +455,7 @@ def cut_points(y: pd.Series) -> dict[float, str]:
     return {}
 
 
-def _ordered(words: set[str]) -> bool:
+def _is_ordered_words(words: set[str]) -> bool:
     if len(words) >= 3 and all(re.fullmatch(r"\d\s*(?:등급|단계|급|점|기)", w) for w in words):
         return True
     return len(words) >= 3 and any(words <= set(order) for order in _ORDERS)

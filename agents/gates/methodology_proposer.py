@@ -150,7 +150,7 @@ class MethodologyProposerAgent(BaseGate):
         # stage_partial publish (단계 2 long-phase 라이브 피드백)
         def _emit(partial: dict) -> None:
             try:
-                from orchestrator.runner import publish_stage_partial
+                from ada.core.job_progress import publish_stage_partial
 
                 publish_stage_partial(state.job_id, partial)
             except Exception:  # noqa: BLE001

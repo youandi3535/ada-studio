@@ -40,6 +40,15 @@ class PersonNotesRequest(BaseModel):
     success: str = Field(default="", max_length=20)  # 성공의 기준
 
 
+class StepCheckRequest(BaseModel):
+    """1단계의 세부 단계 하나에 사람이 한 확인."""
+
+    step: str = Field(max_length=40)
+    state: Literal["ok", "fix"]
+    note: str = Field(default="", max_length=4000)  # 고칠 내용. 고르기만 하고 아직 적지 않았으면 비어 있다
+    seen: str = Field(default="", max_length=40)  # 그때 보고 있던 결과의 지문
+
+
 class PipelineResumeRequest(BaseModel):
     gate: GateCode
     choice: dict[str, Any]

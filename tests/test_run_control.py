@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 
 import httpx
 import pytest
@@ -70,7 +71,6 @@ def test_only_the_same_task_comes_back_in():
 
 @pytest.fixture
 def runner(monkeypatch):
-    pytest.importorskip("celery")
     import orchestrator.runner as runner
 
     r, said = _Redis(), []
@@ -79,6 +79,7 @@ def runner(monkeypatch):
         said.append((source, error))
 
     monkeypatch.setattr(runner, "get_redis", lambda: r)
+    monkeypatch.setattr("ada.core.job_progress.get_redis", lambda: r)  # api 가 쓰는 것
     monkeypatch.setattr(runner, "_finalize_failed", failed)
     monkeypatch.setattr(runner, "publish_progress", lambda *a, **k: said.append((k.get("pipeline_status"), a[2])))
     runner.test_redis, runner.test_said = r, said
@@ -132,17 +133,15 @@ async def test_ai_answer_has_a_time_limit(monkeypatch):
 
     agent = DataDiagnosisAgent()
     assert agent._answer_limit_sec() == time_plan.ONE_ANSWER
-    agent._clock = time_plan.Clock(spent=time_plan.TOPICS_UNTIL)  # 어림 시간이 많이 흘러도 답을 기다리는 시간은 같다
+    agent._clock = time_plan.Clock(used=900, wall=900)  # 이미 오래 걸렸어도 답을 기다리는 시간은 줄지 않는다
     assert agent._answer_limit_sec() == time_plan.ONE_ANSWER
-    agent._clock = time_plan.Clock(wall=time_plan.ASK_UNTIL - 5)  # 벽시계로 거의 다 썼으면 상한 안에 끝나게 짧게
-    assert 20 <= agent._answer_limit_sec() <= time_plan.ANSWER_BY - time_plan.ASK_UNTIL + 5
 
     async def silent(reader, writer):
         await asyncio.sleep(5)
 
     server = await asyncio.start_server(silent, "127.0.0.1", 0)
     monkeypatch.setattr(settings, "ollama_base_url", f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}")
-    monkeypatch.setattr(settings, "ollama_timeout_sec", 0.2)
+    monkeypatch.setattr(agent, "_answer_limit_sec", lambda: 0.2)
     with pytest.raises(httpx.TimeoutException):
         await agent._call_llm_ollama(system_prompt="s", user_prompt="u")
     server.close()
@@ -179,7 +178,6 @@ class _DB:
 
 @pytest.fixture
 def api(runner, monkeypatch):
-    pytest.importorskip("fastapi")
     import api.routes.pipeline as routes
 
     sent = []
@@ -198,6 +196,55 @@ async def test_double_click_runs_once(api):
     assert job.current_gate is None and job.updated_at is not None
     assert (await routes.resume(JOB, req, _DB(job)))["queued"] is False
     assert len(sent) == 1
+
+
+async def test_stage_one_answer_is_refused_while_it_is_still_running(api):
+    """줄 세워 두면 한참 뒤에 지난 질문의 답으로 적용된다. 다른 단계의 선택은 앞 실행이 끝나기를 기다린다."""
+    from fastapi import HTTPException
+
+    from api.schemas.pipeline import PipelineResumeRequest
+
+    routes, sent, r = api
+    rc.enter(r, JOB, "running")
+    with pytest.raises(HTTPException) as e:
+        await routes.resume(JOB, PipelineResumeRequest(gate="G1", choice={"do": "again"}, turn="t1"), _DB(_Job()))
+    assert e.value.status_code == 409 and not sent
+    rc.leave(r, JOB, "running")
+    job = _Job(status="failed", current_gate=None, error_message="멈춤")  # 멈춘 작업은 그 자리부터 잇는다
+    again = PipelineResumeRequest(gate="G1", choice={"do": "continue"}, turn="t1")
+    assert (await routes.resume(JOB, again, _DB(job)))["queued"] is True and job.error_message is None
+
+
+async def test_a_step_check_is_kept_and_shown_while_the_run_goes_on(api, tmp_path, monkeypatch):
+    """확인은 화면을 받는 쪽이 적는다. 진단하는 쪽이 앞서 만든 화면 값에도 지금의 확인이 들어가야 한다."""
+    from fastapi import HTTPException
+
+    from ada.core.substep_records import FolderStore
+    from api.schemas.pipeline import StepCheckRequest
+    from tests.diagnosis_fakes import FakeAI, make_runner, table
+
+    routes, _, r = api
+    monkeypatch.setattr("tools.file_store.get_store", lambda: FolderStore(tmp_path))
+    w = make_runner(table(), tmp_path, FakeAI(), waits=True)
+    await w.run_until_blocked()
+    shutil.copytree(tmp_path / "steps" / "job1", tmp_path / "steps" / JOB)
+    rc.enter(r, JOB, "running")
+    first = w.records.done[0]["step"]
+    check = StepCheckRequest(step=first, state="fix", note="이 표는 지난해 자료입니다")
+    assert (await routes.check_step(JOB, check, _DB(_Job())))["steps"][first]["state"] == "fix"
+    live, over = {"finished": False, "review": {"left": []}}, {"finished": True, "review": {"left": []}}
+    data = {"stage_partial": {"diagnosis_view": live}, "diagnosis": {"view": over}}
+    routes._refresh_review(JOB, data)
+    assert live["review"]["steps"][first]["note"] == check.note and over["review"] == {"left": []}
+    old = {"finished": True}  # 확인이 생기기 전에 마친 작업
+    routes._refresh_review(JOB, {"diagnosis": {"view": old}})
+    assert old["review"]["total"] == 14
+    for wrong in (StepCheckRequest(step="topic", state="ok"), StepCheckRequest(step=first, state="ok", seen="옛것")):
+        with pytest.raises(HTTPException) as e:
+            await routes.check_step(JOB, wrong, _DB(_Job()))
+        assert e.value.status_code == 409
+    with pytest.raises(HTTPException):
+        await routes.check_step(JOB, check, _DB(_Job(status="cancelled")))
 
 
 async def test_old_completion_is_cleared_before_the_run_is_queued(api, runner, monkeypatch):
@@ -269,7 +316,6 @@ def test_the_waiting_screen_carries_a_new_turn_each_time(runner):
 async def test_excel_that_cannot_be_opened_says_why(inside, say):
     import io
 
-    pytest.importorskip("fastapi")
     from fastapi import HTTPException, UploadFile
 
     from api.routes.upload import upload_file
@@ -278,3 +324,15 @@ async def test_excel_that_cannot_be_opened_says_why(inside, say):
     with pytest.raises(HTTPException) as e:
         await upload_file(UploadFile(io.BytesIO(body), filename="sales.xlsx"), _DB(None))
     assert e.value.status_code == 422 and say in e.value.detail
+
+
+def test_progress_and_the_live_screen_reach_the_page(api):
+    routes, _, r = api
+    data = {"pipeline_status": "running"}
+    routes._add_progress(JOB, data)
+    assert data == {"pipeline_status": "running"}  # 아직 알린 것이 없다
+    r.set(f"ada:progress:{JOB}", json.dumps({"agent": "a", "progress": 7, "ts": 1.5, "eta_sec": 0, "error": ""}))
+    r.set(f"ada:stage_partial:{JOB}", json.dumps({"diagnosis_view": {"steps": []}}))
+    routes._add_progress(JOB, data)
+    assert (data["current_agent"], data["progress_pct"], data["eta_sec"]) == ("a", 7, 0)
+    assert data["stage_partial"] == {"diagnosis_view": {"steps": []}} and "pipeline_error" not in data

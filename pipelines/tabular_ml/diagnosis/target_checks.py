@@ -11,23 +11,26 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import has_decimals, is_date, is_number
-from pipelines.tabular_ml.diagnosis.column_names import find_places, named_like
-from pipelines.tabular_ml.diagnosis.copy_checks import column_codes, row_codes
+from pipelines.tabular_ml.diagnosis.column_names import find_places, is_named_like
+from pipelines.tabular_ml.diagnosis.copy_checks import encode_columns, encode_rows
 from pipelines.tabular_ml.diagnosis.leak_checks import (
     ENOUGH,
     FORMULA,
     STRONG,
-    decides_by_kind,
-    filled_up,
+    explain_suspicion,
+    find_cut_rule,
+    find_filled_up_columns,
     find_formula,
+    find_giveaway_value,
     find_pair,
-    giveaway,
-    same_order,
-    suspect,
+    is_category_like,
+    measure_same_order,
 )
 from pipelines.tabular_ml.diagnosis.target_meaning import MIN_PER_CLASS
 from pipelines.tabular_ml.diagnosis.time_checks import find_time_order
 
+AFTER_RESULT = "결과가 나온 뒤에 채워진 값"
+UNDATED = "날짜가 없는"  # 언제 적힌 값인지 모르는 열의 까닭이 시작하는 말. 관계가 강하다는 뜻이 아니다
 MIN_ROWS = ENOUGH  # 이보다 적으면 나눠서 확인할 수조차 없다. 500행이 안 되면 결과가 흔들린다고 따로 알린다
 NOTABLE = 0.1  # 열 하나로 이만큼 맞히면 사람과 AI 에게 따로 보여 준다(0=찍기, 1=완벽)
 TOO_GOOD = 0.99  # 열을 모두 합쳐 이만큼 맞히면(1=완벽) 정답이 섞여 들었는지 의심한다
@@ -40,7 +43,7 @@ _TARGET_HINT = re.compile(
 )
 
 
-def target_type(y: pd.Series) -> str:
+def get_target_type(y: pd.Series) -> str:
     """classification | regression."""
     v = y.dropna()
     if not is_number(y) or is_date(y):
@@ -51,7 +54,7 @@ def target_type(y: pd.Series) -> str:
     return "classification" if not has_decimals(v) and uniq <= min(20, 0.05 * len(v) + 1) else "regression"
 
 
-def target_problem(y: pd.Series, kind: str | None = None) -> str | None:
+def explain_target_problem(y: pd.Series, kind: str | None = None) -> str | None:
     """타깃으로 쓸 수 없는 이유. 쓸 수 있으면 None."""
     v = y.dropna()
     if is_date(y):
@@ -61,19 +64,25 @@ def target_problem(y: pd.Series, kind: str | None = None) -> str | None:
     counts = v.value_counts()
     if len(counts) < 2:
         return "값이 한 종류뿐입니다."
-    if (kind or target_type(y)) == "classification":
+    if (kind or get_target_type(y)) == "classification":
         big = int((counts >= MIN_PER_CLASS).sum())
-        if big < 2:
+        # 0·1·2 는 센 수일 수도 있다. 1 과 2 를 더해 충분하면 '일어나는지'는 맞힐 수 있으니, 정하기 전에는 막지 않는다
+        events = kind is None and len(counts) > 2 and _is_from_zero(v) and int((v != 0).sum()) >= MIN_PER_CLASS
+        if big < 2 and not events:
             return f"{MIN_PER_CLASS}건 이상 있는 종류가 {big}개뿐입니다(최소 2개)."
     elif len(v) - int(counts.iloc[0]) < MIN_PER_CLASS:
         return f"가장 흔한 값을 빼면 {len(v) - int(counts.iloc[0])}건뿐입니다(최소 {MIN_PER_CLASS}건)."
     return None
 
 
-def may_be_outcome(name: str, y: pd.Series) -> bool:
+def _is_from_zero(v: pd.Series) -> bool:
+    return bool(is_number(v) and v.min() == 0 and (v % 1 == 0).all())
+
+
+def is_maybe_outcome(name: str, y: pd.Series) -> bool:
     """이름이 결과를 말하고 값이 몇 종류뿐인지(당뇨여부·고장·합격)."""
     plain = re.sub(r"(?i)^is_", "", name)  # is_ 는 예/아니오라는 말일 뿐이다(is_weekend)
-    return y.nunique() <= 20 and any(named_like(p, plain) for p in (_TARGET_EXACT, _TARGET_HINT))
+    return y.nunique() <= 20 and any(is_named_like(p, plain) for p in (_TARGET_EXACT, _TARGET_HINT))
 
 
 def guess_target(columns: list[dict[str, Any]], usable: list[str]) -> str | None:
@@ -81,7 +90,7 @@ def guess_target(columns: list[dict[str, Any]], usable: list[str]) -> str | None
     places = find_places(c["name"] for c in columns)
     names = [c["name"] for c in columns if c["name"] in usable and c["name"] not in places]
     for pattern in (_TARGET_EXACT, _TARGET_HINT):
-        hits = [n for n in names if named_like(pattern, n)]
+        hits = [n for n in names if is_named_like(pattern, n)]
         if len(hits) == 1:
             return hits[0]
     return None
@@ -90,7 +99,7 @@ def guess_target(columns: list[dict[str, Any]], usable: list[str]) -> str | None
 # ---------------------------------------------------------------------------
 # 점수 — 경고에만 쓴다. 변수 선택에는 쓰지 않는다.
 # ---------------------------------------------------------------------------
-def encode(x: pd.Series, top_k: int = 30) -> np.ndarray:
+def encode_column(x: pd.Series, top_k: int = 30) -> np.ndarray:
     if is_date(x):
         x = x.astype("int64").where(x.notna())
     if is_number(x):
@@ -101,7 +110,7 @@ def encode(x: pd.Series, top_k: int = 30) -> np.ndarray:
     return np.column_stack([*blocks, x.isna().to_numpy()]).astype(float)
 
 
-def score_against(y: pd.Series, kind: str) -> Callable[[np.ndarray], float]:
+def make_scorer(y: pd.Series, kind: str) -> Callable[[np.ndarray], float]:
     """이 정답을 맞혀 보는 채점기. 나누는 법은 정답에만 달려 있어, 열이 수천 개여도 한 번만 나눈다.
 
     점수는 얕은 나무로 교차 검증한 것이다 — 분류는 찍기=0·완벽=1 로 맞춘 균형 정확도, 회귀는 설명력(R2).
@@ -113,7 +122,7 @@ def score_against(y: pd.Series, kind: str) -> Callable[[np.ndarray], float]:
         goal = y.to_numpy(dtype=float)
         folds = list(KFold(5, shuffle=True, random_state=0).split(goal))
 
-        def explained(X: np.ndarray) -> float:
+        def score_explained(X: np.ndarray) -> float:
             scores = []
             for train, test in folds:
                 m = DecisionTreeRegressor(max_depth=4, min_samples_leaf=5, random_state=0)
@@ -122,7 +131,7 @@ def score_against(y: pd.Series, kind: str) -> Callable[[np.ndarray], float]:
                 scores.append(1 - left / spread if spread else float(left == 0))
             return max(0.0, float(np.mean(scores)))
 
-        return explained
+        return score_explained
 
     counts = y.value_counts()
     ok = y.isin(counts.index[counts >= 5]).to_numpy()
@@ -134,7 +143,7 @@ def score_against(y: pd.Series, kind: str) -> Callable[[np.ndarray], float]:
     # 나무는 한 번에 값 하나씩 가르므로, 종류가 많으면 그만큼 깊어야 정답을 옮겨 적은 열을 알아본다
     depth = min(max(4, k), 40)
 
-    def balanced(X: np.ndarray) -> float:
+    def score_balanced(X: np.ndarray) -> float:
         X, scores = X[ok], []
         for train, test in folds:
             m = DecisionTreeClassifier(max_depth=depth, min_samples_leaf=5, class_weight="balanced", random_state=0)
@@ -142,10 +151,10 @@ def score_against(y: pd.Series, kind: str) -> Callable[[np.ndarray], float]:
             scores.append(np.mean(np.bincount(goal[test], right, k) / np.bincount(goal[test], minlength=k)))
         return max(0.0, float((np.mean(scores) - 1 / k) / (1 - 1 / k)))
 
-    return balanced
+    return score_balanced
 
 
-def signal_strength(X: np.ndarray, y: pd.Series, kind: str, rounds: int = 200) -> tuple[float, float]:
+def measure_signal_strength(X: np.ndarray, y: pd.Series, kind: str, rounds: int = 200) -> tuple[float, float]:
     """(찍기와 구별되지 않을 확률, 입력 전체로 맞힌 정도 — 분류는 AUC, 회귀는 상관)."""
     from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
     from sklearn.model_selection import KFold, StratifiedKFold, cross_val_predict
@@ -159,7 +168,7 @@ def signal_strength(X: np.ndarray, y: pd.Series, kind: str, rounds: int = 200) -
         if out.std() == 0:
             return 1.0, 0.0
 
-        def score(t: np.ndarray) -> float:
+        def score_trial(t: np.ndarray) -> float:
             return float(np.corrcoef(out, t)[0, 1])
     else:
         counts = y.value_counts()
@@ -171,15 +180,15 @@ def signal_strength(X: np.ndarray, y: pd.Series, kind: str, rounds: int = 200) -
         ranks = np.column_stack([pd.Series(proba[:, k]).rank().to_numpy() for k in range(proba.shape[1])])
         sizes = np.bincount(truth, minlength=proba.shape[1])
 
-        def score(t: np.ndarray) -> float:  # 클래스별 AUC 평균 (순위 합으로 계산)
+        def score_trial(t: np.ndarray) -> float:  # 클래스별 AUC 평균 (순위 합으로 계산)
             sums = np.array([ranks[t == k, k].sum() for k in range(len(sizes))])
             return float(np.mean((sums - sizes * (sizes + 1) / 2) / (sizes * (len(t) - sizes))))
 
-    real = score(truth)
-    return (1 + sum(score(rng.permutation(truth)) >= real for _ in range(rounds))) / (rounds + 1), real
+    real = score_trial(truth)
+    return (1 + sum(score_trial(rng.permutation(truth)) >= real for _ in range(rounds))) / (rounds + 1), real
 
 
-def _subsample(d: pd.DataFrame, y: pd.Series, kind: str) -> tuple[pd.DataFrame, pd.Series]:
+def _sample_rows(d: pd.DataFrame, y: pd.Series, kind: str) -> tuple[pd.DataFrame, pd.Series]:
     if len(d) <= _SAMPLE:
         return d, y
     rng = np.random.default_rng(0)
@@ -194,22 +203,26 @@ def _subsample(d: pd.DataFrame, y: pd.Series, kind: str) -> tuple[pd.DataFrame, 
     return d.iloc[keep], y.iloc[keep]
 
 
-def column_score(df: pd.DataFrame, column: str, target: str, kind: str) -> float:
+def score_one_column(df: pd.DataFrame, column: str, target: str, kind: str) -> float:
     """열 하나만으로 타깃을 맞히는 정도."""
     ok = df[target].notna()
-    d, y = _subsample(df[ok], df.loc[ok, target], kind)
-    return _score(encode(d[column]), d[column], y, kind, score_against(y, kind))
+    d, y = _sample_rows(df[ok], df.loc[ok, target], kind)
+    return _score_column(encode_column(d[column]), d[column], y, kind, make_scorer(y, kind))
 
 
 def look_for_leak(df: pd.DataFrame, column: str, target: str, kind: str) -> tuple[float, dict[str, Any] | None]:
     """열 하나를 따로 본다. (혼자 맞히는 정도, 의심하는 이유 또는 None)."""
     ok = df[target].notna()
-    score = round(column_score(df, column, target, kind), 3)
-    value = giveaway(*_even_rows(df.loc[ok, column], df.loc[ok, target])) if kind == "classification" else None
-    return score, suspect(column, target, score, value)
+    score = round(score_one_column(df, column, target, kind), 3)
+    value = (
+        find_giveaway_value(*_sample_evenly(df.loc[ok, column], df.loc[ok, target]))
+        if kind == "classification"
+        else None
+    )
+    return score, explain_suspicion(column, target, score, value)
 
 
-def _even_rows(x: pd.Series, y: pd.Series) -> tuple[pd.Series, pd.Series]:
+def _sample_evenly(x: pd.Series, y: pd.Series) -> tuple[pd.Series, pd.Series]:
     """값 하나가 답을 정하는지는 원래 비율로 봐야 한다. 크면 종류를 가리지 않고 10만 행만 고르게 뽑는다."""
     if len(x) <= 100_000:
         return x, y
@@ -217,9 +230,11 @@ def _even_rows(x: pd.Series, y: pd.Series) -> tuple[pd.Series, pd.Series]:
     return x.iloc[keep], y.iloc[keep]
 
 
-def _score(encoded: np.ndarray, x: pd.Series, y: pd.Series, kind: str, grade: Callable[[np.ndarray], float]) -> float:
+def _score_column(
+    encoded: np.ndarray, x: pd.Series, y: pd.Series, kind: str, grade: Callable[[np.ndarray], float]
+) -> float:
     score = grade(encoded)
-    return max(score, same_order(x, y)) if kind == "regression" else score
+    return max(score, measure_same_order(x, y)) if kind == "regression" else score
 
 
 def check_target(
@@ -235,24 +250,24 @@ def check_target(
 
     memo: 여러 번 판정할 때 결과를 다시 쓰는 곳. 답에 따라 값이 바뀐 열이 하나라도 있으면 다시 계산한다.
     """
-    kind = kind or target_type(df[target])
+    kind = kind or get_target_type(df[target])
     if memo is None:
         return _check_target(df, target, inputs, ids, kind)
     used = [target, *inputs, *ids]
-    key = (target, kind, len(df), tuple(inputs), tuple(ids), tuple(_values_of(df[c]) for c in used))
+    key = (target, kind, len(df), tuple(inputs), tuple(ids), tuple(_hash_values(df[c]) for c in used))
     if key not in memo:
         memo[key] = _check_target(df, target, inputs, ids, kind)
     return copy.deepcopy(memo[key])
 
 
-def _values_of(s: pd.Series) -> int:
+def _hash_values(s: pd.Series) -> int:
     """값이 하나라도 다르면 달라지는 번호."""
     return hash(pd.util.hash_pandas_object(s, index=False).to_numpy().tobytes())
 
 
 def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[str], kind: str) -> dict[str, Any]:
     y_all = df[target]
-    out: dict[str, Any] = {"name": target, "type": kind, "problem": target_problem(y_all, kind)}
+    out: dict[str, Any] = {"name": target, "type": kind, "problem": explain_target_problem(y_all, kind)}
     ok = y_all.notna()
     d, y = df[ok], y_all[ok]
     counts = y.value_counts()
@@ -268,14 +283,14 @@ def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[st
     out["order"] = find_time_order(d, y, kind)
     # 같은 입력인데 정답이 다른 행 — 값 조합이 다양할 때만 뜻이 있다
     if inputs:
-        h = pd.Series(row_codes(column_codes(d, inputs)), index=d.index)
+        h = pd.Series(encode_rows(encode_columns(d, inputs)), index=d.index)
         if h.nunique() >= 0.5 * len(d):
             out["contradictions"] = round(float((y.groupby(h).transform("nunique") > 1).mean()), 4)
 
-    ds, ys = _subsample(d, y, kind)
-    encoded = {c: encode(ds[c]) for c in inputs}
-    grade = score_against(ys, kind)
-    scores = {c: round(_score(encoded[c], ds[c], ys, kind, grade), 3) for c in inputs}
+    ds, ys = _sample_rows(d, y, kind)
+    encoded = {c: encode_column(ds[c]) for c in inputs}
+    grade = make_scorer(ys, kind)
+    scores = {c: round(_score_column(encoded[c], ds[c], ys, kind, grade), 3) for c in inputs}
     out["scores"] = dict(sorted(scores.items(), key=lambda kv: -kv[1])[:30])
     # 적혀 있는지만 봐도 답이 보이는 열은 결과가 나온 뒤에 적은 것일 때가 많다
     empty = {c: round(grade(encoded[c][:, -1:]), 3) for c in out["scores"]
@@ -283,19 +298,26 @@ def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[st
     out["blank_scores"] = {c: s for c, s in empty.items() if s >= NOTABLE and s >= 0.5 * scores[c]}
     suspects = []
     for c in inputs:
-        value = giveaway(*_even_rows(d[c], y)) if kind == "classification" else None
-        suspects.append(suspect(c, target, scores[c], value))
+        value = find_giveaway_value(*_sample_evenly(d[c], y)) if kind == "classification" else None
+        cut = find_cut_rule(d[c], y) if kind == "regression" else None
+        if cut:
+            why = (
+                f"종류마다 '{target}' 의 범위가 겹치지 않습니다({cut}). 그 값을 보고 정한 열이면 답이 그대로 드러납니다"
+            )
+            suspects.append({"column": c, "score": scores[c], "value": None, "code": "cut", "why": why, "sure": True})
+        else:
+            suspects.append(explain_suspicion(c, target, scores[c], value))
     if kind == "classification":
         weak = [c for c, s in zip(inputs, suspects, strict=True) if not s or not s["sure"]]
-        for grown, cap, label in filled_up(d, y, weak):
+        for grown, cap, label in find_filled_up_columns(d, y, weak):
             at = inputs.index(grown)
             if not (suspects[at] or {}).get("sure"):
-                why = f"결과가 '{label}' 인 줄에서만 '{grown}' 이(가) '{cap}' 에 다 찹니다(결과가 나온 뒤에 채워진 값)"
+                why = f"결과가 '{label}' 인 줄에서만 '{grown}' 이(가) '{cap}' 에 다 찹니다({AFTER_RESULT})"
                 suspects[at] = {"column": grown, "score": scores[grown], "value": label, "code": "value",
                                 "why": why, "sure": True}  # fmt: skip
     # 색·모양처럼 나눠 적은 열 여럿이 저마다 답을 가르면, 새는 열이 아니라 원래 잘 갈리는 자료다(독버섯).
     # 다만 하나로 완전히 맞히는 열은 정답을 옮겨 적은 것이라 그대로 묻는다
-    kinds = [s for s in suspects if s and s["code"] in ("value", "copy") and decides_by_kind(d[s["column"]])]
+    kinds = [s for s in suspects if s and s["code"] in ("value", "copy") and is_category_like(d[s["column"]])]
     if sum(s["code"] == "value" for s in kinds) >= 2:
         for s in kinds:
             s["sure"] = s["score"] >= FORMULA
@@ -312,13 +334,13 @@ def _check_target(df: pd.DataFrame, target: str, inputs: list[str], ids: list[st
         out["formula"] = find_formula(ds, ys, rest) if kind == "regression" else None
         out["pair"] = find_pair(d, y, rest) if kind == "classification" else []
         X = np.hstack([encoded[c][:, :11] if encoded[c].shape[1] > 12 else encoded[c] for c in inputs])
-        p, together = signal_strength(X, ys, kind)
+        p, together = measure_signal_strength(X, ys, kind)
         out["signal_p"], out["together"] = round(p, 4), round(together, 3)
         out["too_good"] = together >= TOO_GOOD and not sure and not out["formula"] and not out["pair"]
     linked = []
     for c in ids:
         z = pd.to_numeric(ds[c].astype(str).str.replace(r"\D", "", regex=True).str[-12:], errors="coerce")
-        if z.notna().all() and grade(encode(z)) >= 0.3:
+        if z.notna().all() and grade(encode_column(z)) >= 0.3:
             linked.append(c)
     out["linked_ids"] = linked
     return out

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+from statistics import median
 
 _WIDE = {ord("０") + i: ord("0") + i for i in range(10)} | {
     ord("．"): ".", ord("，"): ",", ord("－"): "-", ord("＋"): "+", ord("％"): "%", ord("−"): "-",
@@ -28,6 +29,23 @@ _POINT_GROUPS = re.compile(r"[-+]?[1-9]\d{0,2}(?:\.\d{3})+\Z")
 _SMALL_WHOLE = re.compile(r"[-+]?\d{1,3}\Z")
 _LIMIT_FIRST = re.compile(r"[<>≤≥＜＞]\s*=?\s*([-+]?\d[\d,]*(?:\.\d+)?)\Z")  # <0.1, >= 40
 _LIMIT_LAST = re.compile(r"([-+]?\d[\d,]*(?:\.\d+)?)\s*(?:\+|이상|이하|초과|미만)\Z")  # 10+, 5 이상
+
+
+_TENS = "열|스물|스무|서른|마흔|쉰|예순|일흔|여든|아흔"
+_ONES = "하나|한|둘|두|셋|세|석|넷|네|넉|다섯|여섯|일곱|여덟|아홉"
+_COUNTS = "마리|개|명|번|회|대|권|장|병|통|상자|자루|그루|송이|켤레|시간|분|일|달|살|건|곳|팀|채|척|잔|판|줄|포기"
+_IN_WORDS = re.compile(
+    rf"(?:(?:{_TENS})\s?(?:{_ONES})?|(?:{_ONES}))\s?(?:{_COUNTS})?"
+    rf"|[일이삼사오육칠팔구십백천만]{{1,8}}\s?(?:{_COUNTS})"
+    r"|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen"
+    r"|(?:twenty|thirty|forty|fifty)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?)",
+    re.IGNORECASE,
+)
+
+
+def says_a_number(text: str) -> bool:
+    """수를 말로 적었는지 — '다섯 마리', '열두 개', 'seven'."""
+    return bool(_IN_WORDS.fullmatch(text.strip()))
 
 
 def limit_in(text: str) -> str | None:
@@ -64,8 +82,41 @@ def signs_first(texts: list[str]) -> list[str] | None:
     return [f"-{t[:-1]}" if at_end else t for t, at_end in zip(texts, last, strict=True)]
 
 
+_TRIANGLE = re.compile(r"([△▲])\s*(?=\(?\d)")
+
+
+def triangles_first(texts: list[str]) -> list[str] | None:
+    """관공서·재무 표의 ``△1,234`` 는 빼기다. 오르내림을 ▲·▼ 로 적은 열은 방향이 달라 바꾸지 않는다."""
+    if not any(_TRIANGLE.match(t) for t in texts) or any("▼" in t or "▽" in t for t in texts):
+        return None
+    return [_TRIANGLE.sub("-", t, count=1) for t in texts]
+
+
+_ONE_MARK = re.compile(r"([-+]?\d[\d,]*(?:\.\d+)?)\s*([kKmM]|백만|천|만|억)\Z")
+_ONE_TIMES = {"k": 1e3, "m": 1e6, "천": 1e3, "만": 1e4, "백만": 1e6, "억": 1e8}
+
+
+def _some_shortened(texts: list[str]) -> list[str] | None:
+    """227400 과 142k 를 한 열에 섞어 적었다. 줄여 적은 쪽을 늘렸을 때만 나머지와 크기가 같아지면 늘린다."""
+    found = [_ONE_MARK.match(t) for t in texts]
+    marks = {m.group(2).lower() for m in found if m}
+    plain = [t.replace(",", "") for t, m in zip(texts, found, strict=True) if not m]
+    if len(marks) != 1 or len(plain) < 5 or sum(m is not None for m in found) < 5:
+        return None
+    if not all(re.fullmatch(r"[-+]?\d+(?:\.\d+)?", t) for t in plain):
+        return None
+    times = _ONE_TIMES[marks.pop()]
+    usual = median(abs(float(t)) for t in plain)
+    short = median(abs(float(m.group(1).replace(",", ""))) for m in found if m)
+    if not usual or not short or not 1 / 3 <= short * times / usual <= 3:
+        return None
+    return [f"{float(m.group(1).replace(',', '')) * times:.10g}" if m else t for t, m in zip(texts, found, strict=True)]
+
+
 def lengthened(texts: list[str]) -> list[str] | None:
     """``1.2K``·``3.4M`` 처럼 줄여 적은 열을 원래 크기로. 크기나 제품 번호(5K, 3M)와 헷갈리면 None."""
+    if some := _some_shortened(texts):
+        return some
     found = [_SHORTENED.match(t) for t in texts]
     marks = {m.group(4).lower() for m in found if m}
     if not marks or not (len(marks) > 1 or any(m and "." in m.group(3) for m in found)):
