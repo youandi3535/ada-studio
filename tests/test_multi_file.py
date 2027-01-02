@@ -119,40 +119,63 @@ def test_a_file_that_cannot_be_read_stops_the_bundle_instead_of_being_dropped(or
         read_table(body, "zip")
 
 
-def test_upload_takes_several_files_and_answers_with_one_file_id(orders, customers, monkeypatch):
-    import asyncio
-
-    from fastapi import UploadFile
+@pytest.fixture
+def upload_service(monkeypatch):
+    """올리기 창구에 진짜 웹 요청을 보낸다. 저장소와 DB 만 가짜다."""
+    from fastapi.testclient import TestClient
 
     import api.routes.upload as up
+    from api.main import app
 
-    saved = {}
+    class Service(TestClient):
+        saved: dict = {}
 
-    class Store:
         def upload_bytes(self, content, name, content_type=None):
-            saved[name] = content
+            self.saved[name] = content
             return name
 
-    class DB:
         async def scalar(self, *_):
             return None
 
         def add(self, row):
-            saved["row"] = row
+            self.saved["row"] = row
 
         async def flush(self):
             pass
 
-    monkeypatch.setattr(up, "get_store", lambda: Store())
-    files = [
-        UploadFile(io.BytesIO(csv(orders)), filename="orders.csv"),
-        UploadFile(io.BytesIO(csv(customers)), filename="customers.csv"),
-    ]
-    out = asyncio.run(up.upload_file(None, DB(), files))
-    assert out.filename.endswith(".zip") and len([k for k in saved if k.startswith("uploads/")]) == 1
-    body = next(v for k, v in saved.items() if k.startswith("uploads/"))
-    df, info = read_table(body, "zip")
+    service = Service(app)
+    service.saved = {}
+    monkeypatch.setattr(up, "get_store", lambda: service)
+    monkeypatch.setitem(app.dependency_overrides, up.get_db, lambda: service)
+    return service
+
+
+def test_upload_takes_several_files_and_answers_with_one_file_id(orders, customers, upload_service):
+    files = [("files", ("orders.csv", csv(orders))), ("files", ("customers.csv", csv(customers)))]
+    answer = upload_service.post("/upload", files=files)
+    assert answer.status_code == 200, answer.text
+    bodies = [v for k, v in upload_service.saved.items() if k.startswith("uploads/")]
+    assert answer.json()["filename"].endswith(".zip") and len(bodies) == 1
+    df, info = read_table(bodies[0], "zip")
     assert info["bundle"] == ["customers.csv", "orders.csv"]  # 올린 순서와 상관없이 이름 순
+
+
+@pytest.mark.parametrize("field", ["file", "files"])
+def test_upload_takes_one_file(orders, upload_service, field):
+    answer = upload_service.post("/upload", files={field: ("orders.csv", csv(orders))})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["filename"] == "orders.csv"
+    assert csv(orders) in upload_service.saved.values()
+
+
+def test_upload_without_a_file_says_so(upload_service):
+    answer = upload_service.post("/upload")
+    assert answer.status_code == 422 and "올린 파일이 없습니다" in answer.text
+
+
+def test_a_file_where_text_belongs_is_refused_with_a_reason(orders, upload_service):
+    answer = upload_service.post("/auth/login", files={"email": ("orders.csv", csv(orders))})
+    assert answer.status_code == 422
 
 
 # --- 합치기 ---------------------------------------------------------------------
