@@ -19,6 +19,7 @@ from agents.data_diagnosis.column_meanings import match_answers_by_column
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
 from agents.data_diagnosis.file_checks import _keep_names_in_table
 from agents.data_diagnosis.numbered_answers import (
+    UnreadableAnswerError,
     asks_by_number,
     count_items,
     fit_example,
@@ -44,7 +45,6 @@ from agents.data_diagnosis.substep_work import (
     remove_time_phrase,
 )
 from agents.data_diagnosis.value_and_blank_checks import clean_code_meaning
-from agents.tool_use_loop import UnreadableAnswerError
 from pipelines.tabular_ml.diagnosis import diagnosis_steps, substep_charts
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.column_measurements import find_blank_links, find_common_values, profile_columns

@@ -11,10 +11,8 @@ import pandas as pd
 import pytest
 
 from ada.security.pii_masking import find_pii_columns
-from agents.data_diagnosis.own_decisions import CANARY, _read_scan
 from pipelines.tabular_ml.diagnosis import check_ledger as cl, date_value_checks, value_shape_checks
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
-from pipelines.tabular_ml.diagnosis.diagnosis_steps import is_known_finding
 from tools.table_reader import read_table
 
 N = 1200
@@ -56,6 +54,16 @@ def _shown(cell: dict) -> bool:
     return cell["v"] == "issue" or (cell["v"] == "unknown" and cell["by"] not in ("not_checked",))
 
 
+def _list_ledger_gaps(r):
+    """모든 (열 성질 × 열)과 표 성질에 칸이 하나씩 있고, 확인 못 한 칸이 'ok' 가 아니어야 한다. 어긋난 것 목록."""
+    have = {(c["p"], c["col"]) for c in r["ledger"]["cells"]}
+    want = {(p, c["name"]) for p in cl.COLUMN_PROPS for c in r["columns"]} | {(p, None) for p in cl.TABLE_PROPS}
+    unseen = [
+        (c["p"], c["col"]) for c in r["ledger"]["cells"] if c["v"] == "ok" and c["by"] in ("not_checked", "too_many")
+    ]
+    return [*sorted(want - have, key=str), *unseen]
+
+
 def _no_finding_lost(r: dict) -> None:
     """주의 이상의 발견은 모두 장부의 문제 칸(제 칸 또는 '기타')으로 드러난다.
 
@@ -73,7 +81,7 @@ def _no_finding_lost(r: dict) -> None:
 
 def test_every_property_has_a_cell_for_every_column_and_nothing_unchecked_is_ok():
     r = _run(_clean())
-    assert cl.check_complete(r["ledger"], [c["name"] for c in r["columns"]]) == []
+    assert _list_ledger_gaps(r) == []
     _no_finding_lost(r)
     small = _run(_clean().head(150))  # 1,000행 미만 — 주의 발견이 '기타' 칸으로 드러난다
     _no_finding_lost(small)
@@ -127,7 +135,7 @@ def test_each_trap_shows_up_as_an_issue_cell(trap, cell):
     r = _run(df)
     got = _cell(r, *cell)
     assert _shown(got), got
-    assert cl.check_complete(r["ledger"], [c["name"] for c in r["columns"]]) == []
+    assert _list_ledger_gaps(r) == []
     _no_finding_lost(r)
 
 
@@ -297,30 +305,7 @@ def test_a_broken_detector_leaves_its_cells_unchecked(monkeypatch):
     r = _run(_clean())
     cell = _cell(r, "multi_value", "지역")
     assert cell["by"] == "not_checked" and cell["v"] == "unknown"
-    assert cl.check_complete(r["ledger"], [c["name"] for c in r["columns"]]) == []
-
-
-def test_settle_writes_what_ai_saw_without_changing_the_verdict():
-    r = _run(_clean())
-    scan = {"소득": ("before", "표시하지 않음"), "체중": ("after", "결과 뒤")}
-    out = cl.record_ai_views(r["ledger"], meanings={"나이": {"meaning": "나이(세)", "sure": True}}, scan=scan,
-                    shortened_steps=["S11"], skipped_steps=[])  # fmt: skip
-    cells = {(c["p"], c["col"]): c for c in out["cells"]}
-    assert cells[("meaning", "나이")]["by"] == "ai" and cells[("meaning", "나이")]["v"] == "ok"
-    assert cells[("known_at_prediction", "체중")] | {} and cells[("known_at_prediction", "체중")]["by"] == "ai_scan"
-    assert cells[("known_at_prediction", "나이")]["by"] == "too_many"
-    assert cl.list_caution_reasons(out, r["inputs"]) == []  # AI 만 본 칸은 판정을 올리지 않는다
-
-
-def test_scan_answer_is_trusted_only_when_the_canary_is_marked():
-    ids = {"s1": "소득", "s2": CANARY[0], "s3": "체중"}
-    assert _read_scan({"scan": {"after": [], "unsure": []}}, ids) is None
-    got = _read_scan({"scan": {"after": ["s2", "s3"], "unsure": []}}, ids)
-    assert got == {
-        "소득": ["before", "표시하지 않음(미리 아는 값으로 봄)"],
-        "체중": ["after", "결과가 나온 뒤에 적히는 값으로 표시"],
-    }
-    assert _read_scan({}, ids) is None
+    assert _list_ledger_gaps(r) == []
 
 
 def test_calc_cells_do_not_depend_on_column_names_or_row_order():
@@ -341,19 +326,13 @@ def test_calc_cells_do_not_depend_on_column_names_or_row_order():
     assert calc(a, names) == calc(b, {})
 
 
-def test_finding_codes_used_by_the_ledger_are_real_codes():
-    codes = [*cl.FINDING_PROP, *cl.NOTE_ONLY]
-    assert all(is_known_finding(code) for code in codes), [c for c in codes if not is_known_finding(c)]
-    assert all(is_known_finding(code) for code in cl.RECORD_ONLY)
-
-
 def test_stage_record_carries_plan_ledger_and_steps_without_personal_values():
-    from pipelines.tabular_ml.diagnosis.data_description import build_stage_record
+    from pipelines.tabular_ml.diagnosis.data_description import build_stage_record, describe_data
 
     df = _clean()
     df["고객명"] = _names(np.random.default_rng(3))
     r = _run(df)
-    r.update(description="표 설명", notes={})
+    r.update(description=describe_data(r), notes={})
     rec = build_stage_record(r)
     assert rec["plan"]["time_column"] == "가입일" and rec["inputs"] == r["inputs"]
     assert [s["step_id"] for s in rec["steps"]][:2] == ["G0", "S1"]

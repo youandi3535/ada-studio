@@ -200,3 +200,8 @@ def test_unknown_action_is_ignored():
     assert diagnosis_session.read_action({"do": "delete"}) is None
     assert diagnosis_session.read_action("answer") is None
     assert diagnosis_session.read_action({"do": "continue"}) == {"do": "continue"}
+
+
+async def test_missing_file_is_an_error():
+    out = await DataDiagnosisAgent()(PipelineState(job_id="j", file_id="", category="pending"))
+    assert out.error == "file_id 누락"

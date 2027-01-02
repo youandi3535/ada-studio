@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from typing import Any
 
 import numpy as np
@@ -895,46 +895,15 @@ NEEDS_MEANING = frozenset({"range", "hidden_missing", "unit", "pii", "known_at_p
 MEANING_OPEN = "계산으로 걸린 것은 없지만, 열의 뜻이 확인되지 않아 문제없다고 할 수 없습니다."
 
 
-def record_ai_views(ledger: dict[str, Any], *, meanings: dict[str, dict[str, Any]], scan: dict[str, tuple[str, str]],
-           shortened_steps: Iterable[str], skipped_steps: Iterable[str]) -> dict[str, Any]:  # fmt: skip
-    """AI 가 본 것을 칸에 적는다(판정은 바꾸지 않는다).
-
-    meanings: 열 → {"meaning", "sure", "open"} (AI 가 읽은 뜻. open: 사람에게 확인받아야 하는 뜻)
-    scan: 열 → (after|unsure|before, 이유) — 목록으로 훑어본 것
-    shortened_steps / skipped_steps: 질문이 많아 줄였거나 AI 가 아예 보지 못한 단계 — 그 단계의 확인 못 한 칸에 표시.
-    """
-    cut, skipped = set(shortened_steps), set(skipped_steps)
-    out = []
-    for cell in ledger["cells"]:
-        cell = dict(cell)
-        p, col = cell["p"], cell["col"]
-        if p == "meaning" and col in meanings and cell["by"] == "not_checked":
-            m = meanings[col]
-            cell.update(v="ok" if m.get("sure") else "unknown", by="ai",
-                        why=("" if m.get("sure") else "짐작한 뜻: ") + str(m.get("meaning") or "")[:120])  # fmt: skip
-        if p == "known_at_prediction" and col in scan and cell["by"] == "not_checked":
-            word, why = scan[col]
-            cell.update(v={"after": "issue", "unsure": "unknown"}.get(word, "ok"), by="ai_scan",
-                        why=f"AI 가 목록으로 훑어봄: {why}"[:240])  # fmt: skip
-        open_ = (meanings.get(col) or {}).get("open")
-        if open_ and p in NEEDS_MEANING and cell["v"] == "ok" and cell["by"] in ("calc", "ai", "ai_scan"):
-            # 계산이 걸린 것이 없다고 해서 문제없는 것이 아니다 — 무엇의 값인지 모르면 견줄 기준이 없다
-            cell.update(v="unknown", by="not_checked", why=MEANING_OPEN)
-        step = PROPS[p][2]
-        if cell["by"] == "not_checked" and cell["v"] != "na":
-            if step in skipped:
-                cell["why"] = "AI 가 이 단계를 보지 못했습니다."
-            elif step in cut:
-                cell["by"], cell["why"] = "too_many", "질문이 많아 보지 못했습니다."
-        out.append(cell)
-    # 입력으로 쓴다는 결정은 '예측하는 때 이미 아는 값'이라는 판단에 기댄다 — 그보다 확실한 것처럼 적지 않는다
-    known = {c["col"]: c for c in out if c["p"] == "known_at_prediction"}
-    for cell in out:
-        basis = known.get(cell["col"]) if cell["p"] == "role" and cell["v"] == "ok" else None
-        if basis and basis["v"] != "na" and basis["by"] in OPEN_BY and cell["by"] == "calc" and not cell.get("why"):
-            why = "입력으로 씀 — 예측하는 때 이미 아는 값인지는 계산이나 사람이 확인하지 않았습니다."
-            cell.update(v="ok" if basis["v"] == "ok" else "unknown", by=basis["by"], why=why)
-    return {**ledger, "cells": out, "summary": summarize_ledger(out)}
+def reopen_unconfirmed_columns(ledger: dict[str, Any], unconfirmed: Collection[str]) -> dict[str, Any]:
+    """뜻을 확인하지 못한 열에서, 뜻을 알아야 답할 수 있는 점검의 '문제없음'을 '모름'으로 되돌린다."""
+    cells = [
+        {**c, "v": "unknown", "by": "not_checked", "why": MEANING_OPEN}
+        if c["col"] in unconfirmed and c["p"] in NEEDS_MEANING and c["v"] == "ok" and c["by"] == "calc"
+        else c
+        for c in ledger["cells"]
+    ]
+    return {**ledger, "cells": cells, "summary": summarize_ledger(cells)}
 
 
 def list_caution_reasons(ledger: dict[str, Any], inputs: Iterable[str]) -> list[str]:
@@ -976,13 +945,3 @@ def summarize_ledger(cells: list[dict[str, Any]]) -> dict[str, Any]:
         "not_checked": sum(1 for c in cells if c["by"] in ("not_checked", "too_many") and c["v"] != "na"),
         "labels": {p[0]: p[4] for p in PROPERTIES},
     }
-
-
-def check_complete(ledger: dict[str, Any], columns: list[str]) -> list[str]:
-    """계약: 모든 (열 성질 × 열)과 표 성질에 칸이 하나씩 있고, 확인 못 한 칸이 'ok' 가 아니다. 어긋난 것 목록."""
-    have = {(c["p"], c["col"]) for c in ledger["cells"]}
-    want = {(p, n) for p in COLUMN_PROPS for n in columns} | {(p, None) for p in TABLE_PROPS}
-    bad = [f"빠진 칸: {p}·{n}" for p, n in sorted(want - have, key=str)]
-    bad += [f"확인 못 했는데 ok: {c['p']}·{c['col']}" for c in ledger["cells"]
-            if c["v"] == "ok" and c["by"] in ("not_checked", "too_many")]  # fmt: skip
-    return bad

@@ -168,7 +168,7 @@ async def tell_about_data(job_id: str, req: PersonNotesRequest, db: AsyncSession
     job = await db.scalar(select(Job).where(Job.id == uuid.UUID(job_id)))
     if job is None:
         raise HTTPException(404, detail="job not found")
-    from orchestrator.runner import get_redis
+    from ada.core.job_progress import get_redis
     from tools.person_notes import save_notes
 
     try:
@@ -190,7 +190,8 @@ async def resume(job_id: str, req: PipelineResumeRequest, db: AsyncSession = Dep
         raise HTTPException(404, detail="job not found")
     if job.status == "cancelled":
         raise HTTPException(409, detail="그만둔 분석입니다. 파일을 다시 올려 시작해 주세요.")
-    from orchestrator.runner import get_redis, resume_pipeline_task
+    from ada.core.job_progress import get_redis
+    from orchestrator.runner import resume_pipeline_task
 
     r = get_redis()
     if not has_full_state(r, job_id):  # Redis 가 비었어도 파일에 남아 있으면 이어 간다
@@ -231,7 +232,7 @@ async def cancel(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
         raise HTTPException(404, detail="job not found")
     if job.is_terminal:
         return {"job_id": job_id, "status": job.status}
-    from orchestrator.runner import get_redis
+    from ada.core.job_progress import get_redis
 
     job.status, job.current_gate = "cancelled", None
     job.updated_at = datetime.now(timezone.utc)
@@ -420,7 +421,7 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
             data["current_agent"] = pr.get("agent")
             data["progress_pct"] = pr.get("progress")
             data["progress_ts"] = pr.get("ts")
-            # 단계 baseline ETA — orchestrator.runner.publish_progress 가 단계 시작 시점에 publish.
+            # 단계 baseline ETA — job_progress.publish_progress 가 단계 시작 시점에 publish.
             # 프론트 _stageEta 가 이 값을 우선 사용하여 첫 1초부터 합리적 ETA 표시.
             if pr.get("eta_sec") is not None:
                 data["eta_sec"] = pr.get("eta_sec")

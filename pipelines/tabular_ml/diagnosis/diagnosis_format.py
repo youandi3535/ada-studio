@@ -136,17 +136,12 @@ class Diagnosis(TypedDict, total=False):
     sheet: str | None
     gate: str
     round: int
-    before_ai: bool
     decided: dict[str, dict[str, Any]]  # AI 가 정한 답과 근거
-    looked_for: str | None  # AI 가 조사할 때의 예측할 열
     by_target: list[str]
     notes: dict[str, Any]  # 분석하는 동안 사람이 적어 준 글과 그 번호(version)
     understood: dict[str, Any]  # AI 가 알아낸 자료와 열의 뜻 {about, columns}
     description: dict[str, Any]  # 자료 설명서 (data_description.describe_data)
-    scenes: list[dict[str, Any]]  # 화면에 보인 장면 (live_scenes)
     topics: list[dict[str, Any]]  # 추천 주제
-    topics_for: dict[str, Any]  # 추천할 때의 예측할 열(target)과 사람 글의 번호(notes)
-    waiting_topic: bool
     topic: dict[str, Any]  # 확정된 분석 주제
     topic_problem: str  # 적어 준 주제가 이 자료와 맞지 않는 이유
     passed: str

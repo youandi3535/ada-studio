@@ -5,7 +5,6 @@ import pandas as pd
 import pytest
 
 from agents.data_diagnosis.column_meanings import _read_item
-from agents.data_diagnosis.own_decisions import _show_late_guess_only
 from pipelines.tabular_ml.diagnosis import row_checks, value_shape_checks
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING, DiagnosisReport
@@ -26,20 +25,6 @@ def _table(n=600, seed=0):
 
 
 # ── 사람이 닫는 질문 ───────────────────────────────────────────
-def test_nothing_known_later_is_only_a_guess_until_the_person_says_so():
-    said = {
-        "future_cols": {"value": [NOTHING], "why": "모두 미리 압니다", "scan": {"a": ["before", ""]}},
-        "leak:b": {"value": "later"},
-    }
-    out = _show_late_guess_only(said)
-    assert out["future_cols"]["value"] is None and out["future_cols"]["guess"] == [NOTHING]
-    assert (
-        out["future_cols"]["scan"]
-        and "모두 미리 압니다" in out["future_cols"]["why"]
-        and out["leak:b"] == said["leak:b"]
-    )
-    torn = {"future_cols": {"value": None, "why": "엇갈림", "seen": ["a"]}}
-    assert _show_late_guess_only(torn) == torn
 
 
 def _survey(shares=True, counted="사례수"):
@@ -212,28 +197,6 @@ def test_none_is_a_kind_but_not_known_is_a_problem(word, level):
     assert [f["level"] for f in r.findings if f["code"] == "maybe_missing"] == [level]
 
 
-def test_late_columns_question_does_not_block_the_investigation():
-    """나중에 아는 열은 조사를 마친 뒤 다른 질문과 한 번에 묻는다. 표가 달라지는 질문은 먼저 묻는다."""
-    from agents.data_diagnosis.data_diagnosis_agent import _must_ask_first
-
-    def asks(qid):
-        q = {"id": qid, "blocking": True, "answer": None, "phase": 9, "for_person": ""}
-        return _must_ask_first({"questions": [q]}, {qid: {"value": None}})
-
-    assert not asks("future_cols") and asks("grid")
-
-
-def test_new_target_not_yet_investigated_is_noticed_on_the_next_call():
-    from types import SimpleNamespace
-
-    from agents.data_diagnosis.data_diagnosis_agent import _is_target_uninvestigated
-
-    run, vote = SimpleNamespace(looked_for="churn"), {"target": {"value": "spend"}}
-    assert _is_target_uninvestigated({"before_ai": True, "decided": vote}, run)
-    assert not _is_target_uninvestigated({"decided": vote}, run)  # 조사까지 마치고 정한 열이다
-    assert not _is_target_uninvestigated({"before_ai": True, "decided": {"target": {"value": "churn"}}}, run)
-
-
 # ── 검토에서 찾은 구멍 ─────────────────────────────────────────
 def _staff(n=200):
     rng = np.random.default_rng(2)
@@ -365,13 +328,6 @@ def test_count_turned_into_ranges_is_confirmed_by_the_person():
     assert q["blocking"] and "bins" in q["changes"] and not q["backed"]
 
 
-@pytest.mark.parametrize("words", ["배달지", "배송 위치", "물건 받는 곳", "사는 곳", "shipping address"])
-def test_other_words_for_an_address_are_personal_too(words):
-    from pipelines.tabular_ml.diagnosis.table_questions import is_personal_meaning
-
-    assert is_personal_meaning(words) and not is_personal_meaning("배송 지연") and not is_personal_meaning("받는 금액")
-
-
 # ── 취소·반품 전표 ─────────────────────────────────────────────
 def _orders(n=600, seed=0):
     rng = np.random.default_rng(seed)
@@ -449,26 +405,6 @@ def test_the_answer_stays_when_the_meaning_is_told_later():
 
 
 # ── 쓸 수 있는 열을 AI 혼자 빼지 않는다 ────────────────────────
-def test_a_price_is_kept_when_the_amount_made_from_it_is_dropped():
-    from agents.data_diagnosis.own_decisions import _keep_parts
-
-    found = {"formula": {"columns": ["supply_amt", "unit_price"]}, "scores": {"supply_amt": 0.69, "unit_price": 0.03}}
-    said = {f"leak:{c}": {"value": "later", "why": "계산 요소"} for c in ("supply_amt", "unit_price")}
-    out = _keep_parts(said, found, set())
-    assert out["leak:supply_amt"]["value"] == "later" and out["leak:unit_price"]["value"] is None
-    only = _keep_parts({"leak:unit_price": said["leak:unit_price"]}, found, set())
-    assert only["leak:unit_price"]["value"] is None  # 금액은 그대로 둔 채 단가만 빼지 않는다
-    assert _keep_parts(said, found, {"unit_price"})["leak:unit_price"]["value"] == "later"  # 따로 의심한 사실이 있다
-
-
-def test_no_part_is_dropped_when_it_is_unclear_which_came_from_the_answer():
-    from agents.data_diagnosis.own_decisions import _keep_parts
-
-    found = {"formula": {"columns": ["unit_price", "supply_amt"]}, "scores": {"unit_price": 0.4, "supply_amt": 0.3}}
-    out = _keep_parts({"leak:unit_price": {"value": "later", "why": ""}}, found, set())
-    assert out["leak:unit_price"]["value"] is None and out["leak:unit_price"]["part"]
-    tie = {**found, "scores": {"unit_price": 0.6, "supply_amt": 0.55}}
-    assert _keep_parts({"leak:unit_price": {"value": "later", "why": ""}}, tie, set())["leak:unit_price"]["part"]
 
 
 def test_the_price_is_used_and_still_shown_to_the_person():

@@ -249,11 +249,6 @@ def find_named_thing(name: str) -> str | None:
     return "unclear" if _ANY_NAME.search(text) or _ENDS_WITH_PERSON.search(text) else None
 
 
-def is_person_name(meaning: str) -> bool:
-    """뜻이 사람을 가리킨다고 분명히 말하는지 — '고객 이름' · '담당자'."""
-    return find_named_thing(meaning) == "person" or bool(_ENDS_WITH_PERSON.search(remove_explanation(meaning)))
-
-
 def find_pii_by_meaning(df: pd.DataFrame, meanings: dict[str, str], pii: dict[str, str]) -> dict[str, str]:
     """사람이 적은 뜻('고객 이름')이나 열 이름('담당자')으로 알게 된 개인정보 열도 더한다. 찾은 것은 빼지 않는다."""
     out = dict(pii)

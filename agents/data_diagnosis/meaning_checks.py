@@ -17,7 +17,6 @@ from agents.data_diagnosis.column_meanings import (
     revise_and_ask_unknown,
 )
 from agents.data_diagnosis.file_checks import keep_data_rows
-from agents.data_diagnosis.own_decisions import JUDGE_RULES
 from agents.data_diagnosis.substep_text import add_unit, make_short_id, shorten_line
 from agents.data_diagnosis.substep_work import (
     AI,
@@ -32,6 +31,7 @@ from agents.data_diagnosis.substep_work import (
     SubstepWork,
     by_its_name,
 )
+from agents.data_diagnosis.table_prompts import JUDGE_RULES
 from agents.data_diagnosis.value_and_blank_checks import (
     SHOWN_AT_ONCE,
     confirm_score_directions,

@@ -15,85 +15,13 @@ import pytest
 from ada.core.state import PipelineState
 from agents.data_diagnosis import time_plan
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
-from agents.data_diagnosis.own_decisions import _hand_over_risky_decisions, _must_ask, decide_questions
-from agents.data_diagnosis.person_answers import list_answers_to_ask_again, merge_answers
 from agents.data_diagnosis.saved_diagnosis import saved_diagnosis
 from pipelines.tabular_ml.diagnosis import check_ledger as cl
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.plain_names import name_tells
 from pipelines.tabular_ml.diagnosis.value_checks import count_values, find_unit_mix
 from pipelines.tabular_ml.diagnosis.value_shape_checks import is_pair_matrix
-from tests.test_data_diagnosis_agent import (  # noqa: F401
-    FINISH,
-    LOOK,
-    _agent,
-    _answer_all,
-    _frame,
-    _no_redis,
-    _open,
-    _reply,
-    _state,
-    put,
-)
 from tools.table_reader import read_table
-
-
-async def test_however_slow_the_computer_is_the_ai_is_asked_everything(monkeypatch, put):  # noqa: F811
-    """기계가 느려 한 시간이 걸려도 AI 에게 묻는 것은 빠를 때와 글자까지 같다."""
-    asked: dict[str, list[str]] = {}
-    real, clock = DataDiagnosisAgent._ask_once, time.monotonic
-    data = _frame().to_csv(index=False).encode()
-    for speed, seconds in (("fast", 0), ("slow", 400)):
-        mine, late = asked.setdefault(speed, []), [0]
-
-        async def once(self, system, prompt, *, mine=mine, late=late, seconds=seconds, **kw):
-            mine.append(prompt)
-            late[0] += seconds  # 답 하나마다 이만큼씩 시간이 흐른다
-            return await real(self, system, prompt, **kw)
-
-        monkeypatch.setattr(DataDiagnosisAgent, "_ask_once", once)
-        monkeypatch.setattr(time_plan.time, "monotonic", lambda late=late: clock() + late[0])
-        agent, _ = _agent(monkeypatch, [LOOK, FINISH], late=("close_code",), pick_topic=False)
-        out = await agent(_state(put(data)))
-        for _ in range(8):
-            if out.current_gate is None:
-                break
-            topic = {"pick": 1} if saved_diagnosis(out).get("waiting_topic") else None
-            out = await agent(_reply(out, _answer_all(out), topic=topic))
-        assert out.current_gate is None and out.error is None
-    assert asked["fast"] == asked["slow"] and len(asked["fast"]) > 5
-
-
-async def test_a_right_guess_about_the_data_is_not_worked_out_again(monkeypatch, put):  # noqa: F811
-    rng = np.random.default_rng(4)
-    df = pd.DataFrame({"lfp": rng.integers(0, 2, 400), "k5": rng.integers(0, 3, 400), "wc": rng.integers(0, 2, 400),
-                       "lwg": rng.normal(1, 0.5, 400).round(3), "inc": rng.normal(20, 9, 400).round(2)})  # fmt: skip
-    about = {"domain": "노동", "what": "기혼 여성 노동 조사", "row": "사람", "who": None, "other": "유전자 임상 자료"}
-    done = {**FINISH, "finish": {**FINISH["finish"], "target": "lfp"}}
-    agent, _ = _agent(monkeypatch, [LOOK, done], target="lfp", about=about, meanings={})
-    out = await agent(_state(put(df.to_csv(index=False).encode())))
-    assert _open(out) == ["about_data"]
-    agent.understanding.clear()
-    out = await agent(_reply(out, {"about_data": "기혼 여성 노동 조사"}))
-    assert not [x for x in agent.understanding if "[열]" in x], "맞는 짐작이면 열의 뜻을 다시 묻지 않는다"
-    assert "about_data" not in _open(out) and saved_diagnosis(out)["understood"]["about"]["what"] == about["what"]
-
-
-@pytest.mark.parametrize(
-    ("known", "goes_to_person"),
-    [
-        ({"meaning": "쉰 시간", "open": False, "was": {"meaning": "생산량"}}, True),  # 사람이 다른 뜻으로 고쳤다
-        ({"meaning": "생산량", "open": True}, True),  # 아직 확인받지 못한 짐작
-        ({"meaning": "쉰 시간", "open": False, "was": {"meaning": "쉰 시간"}}, False),  # 짐작이 맞다고 했다
-    ],
-)
-def test_value_questions_on_a_new_meaning_are_never_left_out(known, goes_to_person):
-    """비슷한 질문이 많아 줄일 때도, 뜻이 확인되지 않은 열의 값은 꼭 묻는다."""
-    q = {"id": "code:rest=0", "for_person": "", "kind": "choice", "safe": "unknown", "by_target": False, "phase": 5,
-         "options": [{"value": "missing", "label": "재지 않음"}, {"value": "real", "label": "실제 값"}], "changes": (),
-         "backed": False, "title": "0 은 무엇인가요", "why": "", "blocking": True}  # fmt: skip
-    report = {"target": {"name": "y"}, "understood": {"columns": {"rest": known}}, "columns": [], "plan": {}}
-    assert _must_ask({**q, "safe": "real"}, report) is goes_to_person
 
 
 def _ledger(df, target, **kw):
@@ -174,16 +102,6 @@ def test_a_date_that_values_cannot_settle_is_asked_with_a_guess():
     assert (cell["v"], cell["by"]) == ("ok", "person")
 
 
-def test_a_caution_also_says_the_table_was_not_looked_into():
-    from agents.data_diagnosis.data_diagnosis_agent import _raise_to_caution
-
-    for level, reasons in (("pass", ["까닭"]), ("caution", ["까닭"]), ("hold", [])):
-        report = {"verdict": {"level": level, "reasons": []}}
-        _raise_to_caution(report, "까닭")
-        _raise_to_caution(report, "까닭")
-        assert report["verdict"]["reasons"] == reasons
-
-
 @pytest.mark.parametrize("meaning", ["반추 횟수 또는 시간", "되새김한 시간(분)", "하루 이용 건수"])
 def test_an_answer_about_a_value_survives_learning_what_the_column_means(meaning):
     """'0 은 재지 않음'이라고 답한 뒤에 뜻을 확인하면, 뜻으로는 0 이 있을 만해 질문이 사라지고 답도 버려졌다."""
@@ -240,15 +158,6 @@ def test_an_undecided_value_question_is_not_written_down_as_fine():
     assert any(q["id"] == "code:rst=0" and q["answer"] == "unknown" for q in r["questions"])
     cell = _cell(r, "hidden_missing", "rst")
     assert cell["v"] == "unknown" and cell["by"] == "assumed"
-
-
-def test_a_column_only_the_ai_skimmed_is_not_a_calculated_role():
-    r = _ledger(_meters(), "leak_30d")
-    done = cl.record_ai_views(
-        r["ledger"], meanings={}, scan={"use": ("before", "")}, shortened_steps=[], skipped_steps=[]
-    )
-    role = next(c for c in done["cells"] if c["p"] == "role" and c["col"] == "use")
-    assert role["by"] == "ai_scan" and not cl.check_complete(done, list(_meters().columns))
 
 
 def _counted(values):
@@ -318,43 +227,6 @@ def test_fully_written_names_are_clear_and_short_ones_are_not(name, meaning, cle
     assert name_tells(name, meaning) is clear
 
 
-MEANINGS = ("가입한 개월 수", "지난해와 견준 증감", "반추 횟수 또는 시간", "하루 이용 건수", "남은 포인트", "온도 차이")
-
-
-@pytest.mark.parametrize("meaning", MEANINGS)
-@pytest.mark.parametrize(("qid", "odd"), [("code:rst=0", 0), ("code:rst=9999", 9999), ("code:rst=-9", -9)])
-def test_an_answer_is_asked_again_when_the_meaning_is_corrected_later(qid, odd, meaning):
-    """앞 차례에 '빈 값으로'라고 답하고, 다음 차례에 뜻을 고쳐 적었다 — 답을 말없이 버리지도 몰래 쓰지도 않는다."""
-    rng = np.random.default_rng(6)
-    rest = rng.normal(400, 40, 800).round(0)
-    rest[rng.choice(800, 40, replace=False)] = odd
-    df = pd.DataFrame({"rst": rest, "age": rng.integers(20, 70, 800), "y": rng.integers(0, 2, 800)})
-    table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    first = diagnose_table(table, info, target="y", answers={"target": "y", qid: "missing"}, ask_when=True)
-    assert first["plan"]["missing_codes"] == {"rst": [float(odd)]}
-    previous = {**first, "understood": {"columns": {"rst": {"meaning": "반추 시간", "state": "guess"}}}}
-
-    answers, _, _ = merge_answers(_answered({"meaning:rst": meaning}), previous)
-    again = list_answers_to_ask_again(previous, answers)
-    assert qid not in answers and again == {qid: "missing"}
-    second = diagnose_table(table, info, target="y", answers=answers, ask_when=True, ask_again=again)
-    asked = {q["id"]: q for q in second["questions"]}
-    assert (
-        asked[qid]["answer"] is None and asked[qid]["blocking"] and asked[qid]["for_person"]
-    )  # AI 가 대신 닫지 못한다
-    assert "뜻을 고쳐" in asked[qid]["why"] and second["plan"]["missing_codes"] == {}
-
-    # 다른 것만 답하면 계속 들고 있고, 다시 답하면 그대로 쓴다
-    previous = {**second, "understood": previous["understood"]}
-    waiting, _, _ = merge_answers(_answered({"future_cols": ["__none__"]}), previous)
-    assert list_answers_to_ask_again(previous, waiting) == {qid: "missing"}
-    done, _, _ = merge_answers(_answered({qid: "missing"}), previous)
-    third = diagnose_table(
-        table, info, target="y", answers=done, ask_when=True, ask_again=list_answers_to_ask_again(previous, done)
-    )
-    assert third["plan"]["missing_codes"] == {"rst": [float(odd)]} and third["ask_again"] == {}
-
-
 def test_an_answer_that_cannot_be_asked_again_is_told():
     df = pd.DataFrame({"a": np.arange(300) % 7 + 1.5, "y": np.arange(300) % 2})
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
@@ -365,13 +237,6 @@ def test_an_answer_that_cannot_be_asked_again_is_told():
     assert "range:a" not in r["answers"]  # 반영하지 못했다고 알린 답이 다음 차례에 몰래 쓰이지 않는다
 
 
-def _answered(answers):
-    return PipelineState(
-        job_id="t", file_id="f", category="tabular", target_column="y",
-        gate_responses={"G1": {"user_choice": {"answers": answers}}},
-    )  # fmt: skip
-
-
 def _purity():
     """맞힐 값(순도)은 78 이상인데 재지 못한 날은 0 으로 적었다."""
     rng = np.random.default_rng(3)
@@ -380,26 +245,6 @@ def _purity():
     return pd.DataFrame(
         {"wet": rng.normal(20, 4, 900).round(1), "speed": rng.normal(2, 0.3, 900).round(2), "pur": purity}
     )
-
-
-@pytest.mark.parametrize("said", ["real", "missing", "unknown"])
-@pytest.mark.parametrize("filled", [None, "time", "tie", "unknowable"])
-def test_a_lonely_zero_is_never_closed_by_the_ai_alone(said, filled):
-    r = diagnose_table(_purity(), {}, target="pur", ask_when=True)
-    q = next(q for q in r["questions"] if q["id"] == "code:pur=0")
-    said = {q["id"]: {"value": said, "why": "분포 차이가 크지 않다", **({"filled": filled} if filled else {})}}
-    assert _hand_over_risky_decisions(said, [q], r)[q["id"]]["value"] is None
-
-
-@pytest.mark.parametrize("filled", ["time", "tie", "unknowable"])
-def test_mixed_units_are_not_left_as_unknown_without_asking(filled):
-    rng = np.random.default_rng(4)
-    tall = np.r_[rng.normal(170, 8, 940).round(1), rng.normal(1.70, 0.08, 60).round(2)]
-    df = pd.DataFrame({"tall": tall, "x": rng.normal(size=1000), "y": rng.integers(0, 2, 1000)})
-    r = diagnose_table(df, {}, target="y", ask_when=True)
-    q = next(q for q in r["questions"] if q["id"] == "scale:tall")
-    out = _hand_over_risky_decisions({q["id"]: {"value": q["safe"], "why": "", "filled": filled}}, [q], r)
-    assert out[q["id"]]["value"] is None
 
 
 def _matrix(n=40, seed=0):
@@ -480,22 +325,6 @@ def test_analysable_tables_that_resemble_pairs_are_never_refused():
         assert all(f["code"] != "pair_matrix" for f in diagnose_table(table, {})["findings"])
     far, names = _matrix()
     assert is_pair_matrix(far.assign(이름=names, 번호=range(1, 41))[["번호", "이름", *names]])  # 번호 열은 쓸 것이 없다
-
-
-@pytest.mark.parametrize("odd", [99.9, -200.0, 88.0])
-def test_any_lonely_value_the_calculation_points_at_is_not_closed_by_the_ai(odd):
-    rng = np.random.default_rng(2)
-    heat = rng.normal(36.5, 0.4, 900).round(1)
-    heat[rng.choice(900, 30, replace=False)] = odd
-    r = diagnose_table(pd.DataFrame({"m1": heat, "y": rng.integers(0, 2, 900)}), {}, target="y", ask_when=True)
-    asked = [q for q in r["questions"] if q["id"].startswith("code:m1")]
-    assert (
-        asked
-        and _hand_over_risky_decisions({asked[0]["id"]: {"value": "real", "why": "x"}}, asked, r)[asked[0]["id"]][
-            "value"
-        ]
-        is None
-    )
 
 
 def test_only_what_the_person_saw_for_this_target_counts_as_confirmed():

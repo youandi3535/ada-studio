@@ -79,6 +79,7 @@ def runner(monkeypatch):
         said.append((source, error))
 
     monkeypatch.setattr(runner, "get_redis", lambda: r)
+    monkeypatch.setattr("ada.core.job_progress.get_redis", lambda: r)  # api 가 쓰는 것
     monkeypatch.setattr(runner, "_finalize_failed", failed)
     monkeypatch.setattr(runner, "publish_progress", lambda *a, **k: said.append((k.get("pipeline_status"), a[2])))
     runner.test_redis, runner.test_said = r, said
@@ -140,7 +141,7 @@ async def test_ai_answer_has_a_time_limit(monkeypatch):
 
     server = await asyncio.start_server(silent, "127.0.0.1", 0)
     monkeypatch.setattr(settings, "ollama_base_url", f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}")
-    monkeypatch.setattr(settings, "ollama_timeout_sec", 0.2)
+    monkeypatch.setattr(agent, "_answer_limit_sec", lambda: 0.2)
     with pytest.raises(httpx.TimeoutException):
         await agent._call_llm_ollama(system_prompt="s", user_prompt="u")
     server.close()

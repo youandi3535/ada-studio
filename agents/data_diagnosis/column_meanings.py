@@ -14,11 +14,10 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ada.security.pii_masking import Masker, mask_text
-from agents.data_diagnosis.investigation_prompt import describe_calculated_facts, describe_table
-from agents.data_diagnosis.own_decisions import JUDGE_RULES, AskModel
+from agents.data_diagnosis.numbered_answers import UnreadableAnswerError
 from agents.data_diagnosis.read_once import SAME_SO_FAR, add_table_text
+from agents.data_diagnosis.table_prompts import JUDGE_RULES, AskModel, describe_calculated_facts, describe_table
 from agents.data_diagnosis.time_plan import Clock
-from agents.tool_use_loop import UnreadableAnswerError
 from pipelines.tabular_ml.diagnosis.column_names import (
     clean_meaning,
     find_nameless,
@@ -394,30 +393,6 @@ async def revise_and_ask_unknown(
     return {**filled, "notes": notes.version, "asked_again": True}
 
 
-def is_complete(known: Understanding | None, names: list[str]) -> bool:
-    """무슨 자료인지와 모든 열을 빠짐없이 보았는지. '모름'도 본 것이다."""
-    return bool(known) and not known.get("error") and set(names) <= set(known.get("columns") or {})
-
-
-def apply_corrections(known: Understanding, fixed: Any, about: Any = None, *, told: bool = False) -> Understanding:
-    """조사하며 값을 보고 고친 것을 반영한다. 사람이 알려 준 것은 바꾸지 않는다(told: 무슨 자료인지 적어 주었다)."""
-    columns = dict(known["columns"])
-    better = {} if told else {k: v for k, v in read_about(about).items() if v and k in ("what", "row")}
-    for name, meaning in fixed.items() if isinstance(fixed, dict) else ():
-        text = _clean_one_line(meaning, 120)
-        if name in columns and text and columns[name]["basis"] not in ("person", "notes"):
-            before = columns[name]
-            if _has_same_words(before["meaning"], text):
-                continue  # 같은 뜻을 되풀이했을 뿐이다
-            # AI 가 스스로 말을 바꾼 뜻이다 — 이름이 그 뜻을 말해 주지 않으면 사람에게 확인받는다
-            tells = name_tells(name, text)
-            columns[name] = {
-                **before, "meaning": text, "state": "guess", "basis": "looked", "why": "",
-                "ask": not tells and not before.get("unused"), "open": not tells, "tells": tells,
-            }  # fmt: skip
-    return {**known, "columns": columns, "about": {**known["about"], **better}}
-
-
 def make_unknown_meaning(why: str = NO_ANSWER) -> dict[str, Any]:
     return {"meaning": "", "unit": "", "type": "", "codes": {}, "state": "unknown", "basis": "", "why": why}
 
@@ -593,10 +568,6 @@ def _read_item(
     for c in [c for c in item if out[c].get("ask")][1:]:
         out[c]["ask"] = False
     return out
-
-
-def _has_same_words(a: str, b: str) -> bool:
-    return re.sub(r"[\W_]+", "", a).lower() == re.sub(r"[\W_]+", "", b).lower()
 
 
 def apply_person_answers(known: Understanding | None, answers: dict[str, Any]) -> Understanding | None:

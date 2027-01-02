@@ -16,6 +16,10 @@ _KEY = re.compile(r'[\s,]*("(?:[^"\\]|\\.)*")\s*:\s*')
 _AND_SO_ON = ("…", "...")
 
 
+class UnreadableAnswerError(Exception):
+    """AI 가 답했지만 잘렸거나 모양이 깨져 읽을 수 없다."""
+
+
 def count_items(question: str) -> int:
     """질문에 마지막으로 늘어놓은 목록의 길이. 1번부터 차례로 적힌 것만 센다."""
     count = 0

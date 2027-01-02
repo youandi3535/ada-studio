@@ -8,24 +8,10 @@ import pandas as pd
 from ada.security.pii_masking import Masker
 from agents.data_diagnosis.ai_report import id_like_columns
 from agents.data_diagnosis.column_meanings import _is_short_english_word, _is_told_by_person
-from agents.data_diagnosis.own_decisions import decide_questions
-from agents.data_diagnosis.topic_choice import find_named_columns, make_choice_topics, read_picked_topic, read_topic
+from agents.data_diagnosis.topic_choice import find_named_columns, read_topic
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.meaning_questions import _is_maybe_names
 from tools.person_notes import PersonNotes
-
-
-def _ai(answer):
-    """질문마다 answer 라는 말이 든 보기를 고르는 가짜 AI."""
-
-    async def ask(rules, text, limit):
-        out = {}
-        for n, part in enumerate(text.split("[질문 ")[1:], 1):
-            line = next(x for x in part.splitlines() if ") " in x[:6] and answer in x)
-            out[f"질문 {n}"] = {"why": "x", "answer": line.strip().split(")")[0]}
-        return out
-
-    return ask
 
 
 def _question(report, qid):
@@ -153,59 +139,7 @@ def test_a_column_of_the_same_future_time_as_the_target_is_always_asked():
     assert out["target"]["periods"]["카드매출_202412"] == "before"
 
 
-async def test_the_ai_cannot_let_go_of_a_same_time_column_but_may_drop_it():
-    report = diagnose_table(_store(), {}, target="익년영업이익", ask_when=True)
-    q = _question(report, "leak:익년매출")
-    kept = await decide_questions(_ai("미리"), report, [q], Masker({}), "")
-    dropped = await decide_questions(_ai("나중에"), report, [q], Masker({}), "")
-    assert kept["leak:익년매출"]["value"] is None and dropped["leak:익년매출"]["value"] == "later"
-
-
-async def test_the_ai_alone_does_not_drop_a_column_whose_name_says_it_comes_first():
-    report = diagnose_table(_store(), {}, target="익년영업이익", ask_when=True)
-    report["plan"]["meanings"] = {"카드매출_202412": "2024년 12월 카드 매출", "익년매출": "다음 해 매출"}
-    q = _question(report, "future_cols")
-    assert "카드매출_202412" in [o["value"] for o in q["options"]]  # 계산이 정답을 많이 맞힌다고 본 열이다
-
-    async def ask(rules, text, limit):
-        return {str(i): {"fixed": "해가 끝난 뒤", "when": "after"} for i in range(1, 9)}
-
-    out = await decide_questions(ask, report, [q], Masker({}), "")
-    assert "leak:카드매출_202412" not in out and out["future_cols"]["value"] is None
-    assert "카드매출_202412" in out["future_cols"]["seen"]
-
-
 # AI 혼자 열을 빼는 일 -------------------------------------------------------------------------------------------
-
-
-async def test_a_column_the_ai_flagged_is_not_dropped_on_its_word_alone():
-    rng = np.random.default_rng(1)
-    df = pd.DataFrame({"avrain": rng.normal(size=300), "temp": rng.normal(size=300), "yield": rng.normal(size=300)})
-    flagged = [{"column": "avrain", "doubt": "wrong", "why": "값이 이상하다"}]
-    report = diagnose_table(df, {}, target="yield", extra_questions=flagged)
-    q = _question(report, "agent:avrain")
-    out = await decide_questions(_ai("빼고"), report, [q], Masker({}), "")
-    assert out["agent:avrain"]["value"] is None and "사람" in out["agent:avrain"]["why"]
-    kept = await decide_questions(_ai("그대로"), report, [q], Masker({}), "")
-    assert kept["agent:avrain"]["value"] == "keep"
-
-
-async def test_columns_that_give_the_answer_away_but_have_no_readable_name_go_to_a_person():
-    rng = np.random.default_rng(3)
-    y = rng.integers(0, 2, 600)
-    df = pd.DataFrame({f"emp{i}": y + rng.normal(0, 0.3, 600) for i in range(1, 6)})
-    df["age"], df["arrested"] = rng.integers(18, 60, 600), y
-    report = diagnose_table(df, {}, target="arrested", ask_when=True)
-    q = next((q for q in report["questions"] if q["id"] == "future_cols"), None)
-    assert q is not None
-    asked = []
-
-    async def ask(rules, text, limit):
-        asked.append(text)
-        return {str(i): {"fixed": "처음부터", "when": "before"} for i in range(1, 9)}
-
-    out = await decide_questions(ask, report, [q], Masker({}), "")
-    assert out["future_cols"]["value"] is None and set(out["future_cols"]["seen"]) & {"emp1", "emp2"}
 
 
 # 직접 적은 주제 -------------------------------------------------------------------------------------------------
@@ -244,14 +178,3 @@ async def test_a_topic_whose_written_column_and_ai_reading_differ_is_asked_again
     assert (await read("prate 값을 미리 알아내기", "prate"))["target"] == "prate"
     assert (await read("age별 이탈 여부 예측", "churn"))["target"] is None  # 조건 열을 맞힐 값으로 정하지도 않는다
     assert (await read("이탈할 고객 미리 알기", "churn"))["target"] == "churn"  # 열 이름이 없으면 AI 를 따른다
-
-
-def test_the_two_columns_become_topics_to_pick_and_a_pick_settles_the_target():
-    offered = [{"title": "참여율 미리 알기", "target": "totpart", "why": "", "by": "ai"},
-               {"title": "나이별 비교", "target": "age", "why": "", "by": "ai"},
-               {"title": "이탈 요인", "target": "churn", "why": "", "by": "ai"}]  # fmt: skip
-    topics = make_choice_topics("prate 값을 미리 알아내기", ["prate", "totpart"], offered)
-    assert [t["target"] for t in topics] == ["prate", "totpart", "age"]
-    assert topics[0]["title"] == topics[1]["title"] == "prate 값을 미리 알아내기"
-    picked = read_picked_topic({"topic": {"pick": 1}}, {"topics": topics})  # 번호로 고르면 맞힐 열이 정해져 돌아온다
-    assert picked["target"] == "prate" and picked["by"] == "person"

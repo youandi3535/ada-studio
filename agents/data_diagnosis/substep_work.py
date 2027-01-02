@@ -16,12 +16,10 @@ import pandas as pd
 from ada.core.stage_records import digest_of
 from ada.security.pii_masking import Masker, mask_text
 from agents.data_diagnosis.column_meanings import apply_person_answers, make_unknown_meaning
-from agents.data_diagnosis.investigation_prompt import describe_table
-from agents.data_diagnosis.numbered_answers import fit_example
-from agents.data_diagnosis.own_decisions import JUDGE_RULES
+from agents.data_diagnosis.numbered_answers import UnreadableAnswerError, fit_example
 from agents.data_diagnosis.plain_question_text import fix_particles, keep_facts_only, say_easily
 from agents.data_diagnosis.read_once import add_table_text
-from agents.tool_use_loop import UnreadableAnswerError
+from agents.data_diagnosis.table_prompts import JUDGE_RULES, describe_table
 from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN
 from pipelines.tabular_ml.diagnosis.diagnosis_steps import find_step_of_finding
 from pipelines.tabular_ml.diagnosis.meaning_questions import PUZZLED

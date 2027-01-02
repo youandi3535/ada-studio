@@ -114,7 +114,8 @@ git push origin feat/{역할}-{주제}
 
 1. **pre-commit 훅** (`.pre-commit-config.yaml`) — 커밋 시점 ruff·코드 기준 검사. 컴퓨터마다 한 번 설치한다(README '개발')
 2. **CODEOWNERS** (`.github/CODEOWNERS`) — PR 리뷰어 자동 지정
-3. **CI** (`.github/workflows/ci.yml`) — PR 마다 ruff, pytest. 머지를 막지는 않는다
+3. **CI** (`.github/workflows/ci.yml`) — PR 마다 ruff, pytest. 머지를 막지는 않는다.
+   지금은 GitHub 에서 꺼 두었다(7단계를 모두 다시 만든 뒤 켠다). 그래서 push 전에 5-3 의 검사를 꼭 직접 돌린다
 
 `--no-verify`, `--force` 로 검사를 우회하지 않는다. 막히면 차단 메시지를 그대로 사용자에게 보고한다.
 

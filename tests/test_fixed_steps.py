@@ -13,11 +13,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from ada.security.pii_masking import Masker
-from agents.data_diagnosis.data_diagnosis_agent import intent_answers
-from agents.data_diagnosis.own_decisions import MARKER_KEPT, decide_questions, is_gate
-from agents.data_diagnosis.saved_diagnosis import unreadable_report
 from agents.data_diagnosis.time_plan import Clock
 from pipelines.tabular_ml.diagnosis import diagnosis_steps as steps
 from pipelines.tabular_ml.diagnosis.column_rename import make_ascii_name
@@ -39,8 +37,8 @@ def _literal_head(node: ast.expr) -> str | None:
 
 def _known(head: str) -> bool:
     if head.endswith("*"):
-        return any(steps.is_known_question(k) for k in steps._QUESTION_STEP if k.startswith(head[:-1]))
-    return steps.is_known_question(head)
+        return any(k.startswith(head[:-1]) for k in steps._QUESTION_STEP)
+    return head in steps._QUESTION_STEP
 
 
 def _asked_and_found() -> tuple[set[str], set[str]]:
@@ -80,7 +78,7 @@ def test_every_question_and_finding_in_the_code_belongs_to_a_named_step():
     asked, found = _asked_and_found()
     assert len(asked) > 30 and len(found) > 40  # 찾기 자체가 깨지지 않았는지
     assert sorted(h for h in asked if not _known(h)) == []
-    assert sorted(c for c in found if not steps.is_known_finding(c)) == []
+    assert sorted(c for c in found if c not in steps._FINDING_STEP) == []
 
 
 def _table(n: int = 300) -> pd.DataFrame:
@@ -92,33 +90,18 @@ def _table(n: int = 300) -> pd.DataFrame:
     )  # fmt: skip
 
 
-def test_the_diagnosis_keeps_one_line_per_step_and_points_at_the_first_problem():
-    d = diagnose_table(_table(), {}, target="해지")
+@pytest.mark.parametrize("waits", [False, True])
+def test_the_diagnosis_keeps_one_line_per_step_and_says_where_it_waits(waits):
+    df = _table()
+    if waits:  # 묶음의 첫 줄에만 적힌 칸 — 아래로 채울지 사람이 정해야 한다
+        df.insert(0, "묶음", [f"L{i // 5}" if i % 5 == 0 else None for i in range(len(df))])
+    d = diagnose_table(df, {}, target="해지")
     log = d["step_log"]
     assert [x["step_id"] for x in log] == list(steps.STEP_IDS)
     assert all(q["step_id"] in steps.STEP_IDS for q in d["questions"])
     assert all(f["step_id"] in steps.STEP_IDS for f in d["findings"])
     waiting = {q["step_id"] for q in d["questions"] if q["blocking"] and q["answer"] is None}
-    first = steps.find_first_problem(log)
-    if waiting:
-        assert first is not None and first["step_id"] in waiting and first["status"] == "waiting"
-    else:
-        assert first is None or first["status"] != "waiting"
-
-
-def test_intent_chosen_in_the_popup_is_the_persons_answer_and_the_rest_are_written_as_assumptions():
-    notes = read_notes({"about": "", "goal": "", "version": 3, "when": "before", "horizon": "nonsense"})
-    assert notes.intent == {"when": "before"}  # 보기에 없는 값은 버린다
-    assert "예측하는 때: 결과가 생기기 전에 미리" in notes.text  # AI 에게 보이는 글에도 들어간다
-    d = diagnose_table(_table(), {}, target="해지", answers=intent_answers(notes))
-    by_id = {q["id"]: q for q in d["questions"]}
-    assert by_id["intent_when"]["by"] == "person" and by_id["intent_when"]["step_id"] == "S7"
-    assert not by_id["intent_success"]["blocking"] and by_id["intent_success"]["answer"] is None
-    assert any("성공 기준을 듣지 못해" in a for a in d["assumptions"])
-    s7 = next(x for x in d["step_log"] if x["step_id"] == "S7")
-    # 하나만 답하고 나머지는 가정으로 진행했다 — '끝'이 아니라 '가정'으로 드러낸다(판정은 바꾸지 않는다)
-    assert "person" in s7["decided_by"] and s7["status"] == "assumed"
-    assert PersonNotes().intent == {}
+    assert bool(waiting) == waits and waiting == {x["step_id"] for x in log if x["status"] == "waiting"}
 
 
 def test_a_small_summary_report_is_refused_for_being_a_summary_and_sent_back_to_upload():
@@ -130,29 +113,6 @@ def test_a_small_summary_report_is_refused_for_being_a_summary_and_sent_back_to_
     assert d["verdict"]["level"] == "reject" and "summary_report" in codes and "few_rows" not in codes
     assert d["verdict"]["back_to"] == "upload" and d["verdict"]["problem_file"] == "보고서.xlsx"
     assert next(x for x in d["step_log"] if x["step_id"] == "S12")["status"] == "rejected"
-
-
-def test_an_unreadable_file_goes_back_to_upload_and_names_the_file():
-    r = unreadable_report("'b.csv' 을(를) 읽을 수 없습니다: 깨짐", "b.csv")
-    assert r["verdict"]["back_to"] == "upload" and r["verdict"]["problem_file"] == "b.csv"
-    assert r["findings"][0]["step_id"] == "G0"
-
-
-def test_the_ai_does_not_keep_a_marker_shaped_value_as_real_on_its_own():
-    """나이 99 — 흔한 무응답 표시 모양을 AI 가 '실제 값'으로 두면 조용히 틀린다. 사람이 정한다."""
-    rng = np.random.default_rng(2)
-    df = _table(600)
-    df.loc[rng.random(600) < 0.04, "나이"] = 99
-    report = diagnose_table(df, {}, target="해지")
-    q = next(q for q in report["questions"] if q["id"] == "code:나이=99")
-    assert q["backed"] and is_gate(q)
-
-    async def ask(rules, text, limit):  # 보기 순서를 뒤집어도 늘 '실제 값'을 고른다
-        line = next(x for x in text.split("[질문 1]")[1].splitlines() if re.match(r"\s+\d+\) 실제 값", x))
-        return {"질문 1": {"why": "나이일 수 있다", "answer": line.strip().split(")")[0]}}
-
-    out = asyncio.run(decide_questions(ask, report, [q], Masker({}), ""))
-    assert out[q["id"]]["value"] is None and out[q["id"]]["why"].startswith(MARKER_KEPT.split("{")[0])
 
 
 def test_a_repeated_subject_answer_that_would_stop_the_analysis_is_left_to_a_person():
@@ -170,26 +130,6 @@ def test_a_repeated_subject_answer_that_would_stop_the_analysis_is_left_to_a_per
     assert not new["stopped_by_answer"] and any(f["code"] == "group_split" for f in new["findings"])
     plain = diagnose_table(df, {}, target="y", answers={"entity:patient_id": "none"})
     assert not plain["stopped_by_answer"] and plain["plan"].get("group_column") is None
-
-
-def test_only_gate_questions_are_asked_twice():
-    report = diagnose_table(_table(), {}, target="해지")
-    calm = {"id": "x:1", "kind": "single", "options": [{"value": "a", "label": "가"}, {"value": "b", "label": "나"}],
-            "title": "t", "why": "w", "for_person": "", "hard_to_know": False, "safe": "a", "changes": [],
-            "by_target": False, "blocking": True}  # fmt: skip
-    gate = {**calm, "id": "x:2", "changes": ["missing"]}
-    assert not is_gate(calm) and is_gate(gate)
-    sent: list[str] = []
-
-    async def ask(rules, text, limit):
-        sent.append(text)
-        return {f"질문 {n}": {"why": "", "answer": 1} for n in (1, 2)}
-
-    asyncio.run(decide_questions(ask, report, [calm], Masker({}), ""))
-    assert len(sent) == 1  # 표를 바꾸지 않는 질문은 한 번만
-    sent.clear()
-    asyncio.run(decide_questions(ask, report, [gate], Masker({}), ""))
-    assert len(sent) >= 2  # 관문 질문은 보기를 뒤집어 한 번 더
 
 
 def test_one_clock_runs_through_every_round_and_counts_each_step():
@@ -239,7 +179,7 @@ def test_a_rare_99_far_above_real_ages_is_still_asked_about():
 
 
 def test_a_step_that_stopped_or_was_cut_short_is_never_written_as_done():
-    """찾은 것이 없다고 '끝'이 아니다 — 멈춤·못 봄·오지 못함·줄임을 그대로 적고, 멈춤·못 봄은 통과를 막는다."""
+    """찾은 것이 없다고 '끝'이 아니다 — 멈춤·못 봄·오지 못함·줄임을 그대로 적는다."""
     d = diagnose_table(_table(), {}, target="해지")
     d = {**d, "held_steps": ["S9"], "agent_done": False}
     log = steps.build_step_log(d, {"S10": {"too_many": True}})
@@ -247,15 +187,6 @@ def test_a_step_that_stopped_or_was_cut_short_is_never_written_as_done():
     assert by["S9"]["status"] in ("held", "waiting")
     assert by["S6"]["status"] in ("skipped", "waiting") and by["S8"]["status"] in ("skipped", "waiting")
     assert by["S10"]["status"] in ("too_many", "waiting") and by["S11"]["status"] in ("skipped", "waiting")
-    # 멈췄거나 AI 가 보지 못한 단계만 통과를 막는다. 질문이 많아 줄인 단계(S10)는 장부에 드러나고 판정은 올리지 않는다
-    blocking = {x["step_id"] for x in steps.list_unfinished_steps(log)}
-    assert {"S9", "S11"} <= blocking and ("S10" not in blocking or by["S10"]["status"] == "waiting")
     gone = steps.build_step_log({**d, "verdict": {"level": "reject"}, "agent_done": True, "held_steps": []})
     after = gone[steps.STEP_IDS.index("S12") + 1 :]
     assert all(x["status"] != "done" or x["question_ids"] or x["findings"] for x in after)
-
-
-def test_intent_answers_reach_the_plan():
-    notes = read_notes({"about": "", "goal": "", "version": 3, "when": "before"})
-    d = diagnose_table(_table(), {}, target="해지", answers=intent_answers(notes))
-    assert d["plan"].get("intent") == {"when": "before"}

@@ -10,14 +10,14 @@ import pandas as pd
 
 from agents.data_diagnosis.ai_report import meanings_of, read_ranges
 from agents.data_diagnosis.file_checks import keep_filled_rows
-from agents.data_diagnosis.investigation_prompt import (
+from agents.data_diagnosis.substep_text import format_number, read_kind_word, split_word_and_note, take_first_rows
+from agents.data_diagnosis.substep_work import AI, CALC, GUESS, NOBODY, OK, PERSON, UNSEEN, WARN, SubstepWork
+from agents.data_diagnosis.table_prompts import (
+    JUDGE_RULES,
     RANGE_RULES,
     wide_columns,
     write_range_question,
 )
-from agents.data_diagnosis.own_decisions import JUDGE_RULES
-from agents.data_diagnosis.substep_text import format_number, read_kind_word, split_word_and_note, take_first_rows
-from agents.data_diagnosis.substep_work import AI, CALC, GUESS, NOBODY, OK, PERSON, UNSEEN, WARN, SubstepWork
 from agents.data_diagnosis.value_and_blank_checks import check_similar_labels, find_natural_zeros
 from pipelines.tabular_ml.diagnosis import substep_charts as charts
 from pipelines.tabular_ml.diagnosis.column_checks import is_number

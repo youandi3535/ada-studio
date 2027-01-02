@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.diagnosis_report import TARGET
@@ -146,15 +145,6 @@ def test_names_not_in_the_rule_stay_and_none_is_dropped():
 def test_cut_points_need_enough_rows():
     assert find_cut_points(pd.Series([0] * 600 + [1] * 5)) == {}
     assert len(find_cut_points(pd.Series(list(range(6)) * 100))) == 3
-
-
-def test_agent_tools_see_the_same_answer_as_training():
-    from ada.security.pii_masking import Masker
-
-    table, info, r = _run(np.where(Z > 0.5, "Y", ""), {"target_blank": "no"})
-    kit = DiagnosisTools(table, info, r, Masker({}))
-    assert kit.work["답"].tolist() == _learned(table, info, r).tolist()
-    assert kit.check_target("답")["problem"] is None
 
 
 def test_notices():

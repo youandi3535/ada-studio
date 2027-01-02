@@ -52,4 +52,4 @@ def _no_saved_ai_answers(monkeypatch):
     def off():
         raise ConnectionError("no saved answers in tests")
 
-    monkeypatch.setattr(saved, "_redis", off)
+    monkeypatch.setattr(saved, "get_redis", off)

@@ -24,7 +24,7 @@ LangGraph 그래프([orchestrator/graph.py](orchestrator/graph.py))가 에이전
 
 | 단계 | 하는 일 | 화면 단계 |
 |---|---|---|
-| 데이터 진단 | 파일 읽기·표 구조·개인정보·열·품질·타깃 점검 후 통과/보류/거절 판정, 애매한 점은 AI 가 스스로 정하고 기록, 정할 수 없는 것만 사람에게 확인. 끝나면 AI 추천 3개나 직접 입력으로 분석 주제 선정 (`data_diagnosis`) | **G1** |
+| 데이터 진단 | 정해진 세부 단계를 차례로 밟으며 파일·표·개인정보·열의 뜻·값·맞힐 값(타겟)을 파악. 확실한 것만 스스로 정하고, 애매하면 짐작을 보여 주며 사람에게 확인. 끝나면 AI 추천 3개나 직접 입력으로 분석 주제 선정 (`data_diagnosis`) | **G1** |
 | 분석 방향 | 정한 주제에 맞는 분석 방향 제안 (`gate_direction`) | **G2** |
 | 방법론 | EDA 후 방법론 제안 (`gate_methodology`) | **G3** |
 | 전처리·모델 전략 | 전처리 계획·피처 생성, 모델 후보 제안 (`gate_model_strategy`) | **G4** |
@@ -70,7 +70,7 @@ cp .env.example .env
 
 `.env` 에서 `CHANGE_ME` 값을 아무 문자열로 바꿉니다.
 
-1단계 데이터 진단은 AI 조사를 꼭 거치므로 AI 연결이 하나는 있어야 합니다. `ANTHROPIC_API_KEY` 를 넣거나, 호스트에 Ollama 가 있으면 `USE_OLLAMA_FOR_ANALYSIS=true` 로 둡니다. 둘 다 없으면 1단계에서 '보류'로 멈춥니다.
+1단계 데이터 진단은 열의 뜻 등을 AI 에게 꼭 물으므로 AI 연결이 하나는 있어야 합니다. `ANTHROPIC_API_KEY` 를 넣거나, 호스트에 Ollama 가 있으면 `USE_OLLAMA_FOR_ANALYSIS=true` 로 둡니다. 둘 다 없으면 1단계가 AI 에게 처음 묻는 자리에서 멈추고 까닭을 보여 줍니다. 연결한 뒤 그 자리부터 이어 갈 수 있습니다.
 
 ### 2. 로그인 설정 (구글 OAuth)
 
@@ -181,13 +181,13 @@ git push origin feat/{역할}-{주제}   # → PR → 머지 (CI 는 기다리�
 
 - 규칙: [AGENTS.md](AGENTS.md), 코드 작성 기준: [docs/CONVENTIONS.md](docs/CONVENTIONS.md) — HJ·NY 모두 같습니다
 - Claude 작업 규칙: [CLAUDE.md](CLAUDE.md)
-- CI: [.github/workflows/ci.yml](.github/workflows/ci.yml) (PR 마다 ruff, pytest — 실패하면 다음 작업에서 먼저 고침)
+- CI: [.github/workflows/ci.yml](.github/workflows/ci.yml) (PR 마다 ruff, pytest — 실패하면 다음 작업에서 먼저 고침. 지금은 GitHub 에서 꺼 두었고, 7단계를 모두 다시 만든 뒤 켭니다)
 
 ## 폴더 구조
 
 ```
 ada/            핵심 모듈 — 설정·상태·DB·보안·자기학습 기억(memory)·실패 기록
-agents/         에이전트 (BaseAgent 상속), data_diagnosis/ 1단계 에이전트와 전용 도구, gates/ 게이트, handlers/tabular/ 정형 ML 핸들러
+agents/         에이전트 (BaseAgent 상속), data_diagnosis/ 1단계 에이전트와 전용 부품, gates/ 게이트, handlers/tabular/ 정형 ML 핸들러
 orchestrator/   LangGraph 그래프 + Celery 워커
 pipelines/      학습 파이프라인 (tabular_ml), diagnosis/ 1단계 진단의 계산과 판정 기준
 outputs/        PPT 생성 (report_plan_ppt → architect → pptx_rendering)

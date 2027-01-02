@@ -12,6 +12,7 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from ada.core.job_progress import get_redis
 from ada.security.pii_masking import mask_text, redact
 
 MAX_NOTE = 500  # 질문 하나에 적는 글자 수
@@ -102,8 +103,6 @@ def save_notes(redis: Any, job_id: str, about: str, goal: str, intent: dict[str,
 def load_notes(job_id: str) -> PersonNotes:
     """지금까지 적어 준 글. 없거나 읽지 못하면 빈 글 — 진단은 그대로 이어 간다."""
     try:
-        from orchestrator.runner import get_redis
-
         raw = get_redis().get(_key(job_id))
         return read_notes(json.loads(raw)) if raw else PersonNotes()
     except Exception:  # noqa: BLE001 — 글을 듣지 못해도 진단은 한다

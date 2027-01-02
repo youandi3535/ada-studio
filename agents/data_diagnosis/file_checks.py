@@ -9,7 +9,6 @@ from typing import Any
 import pandas as pd
 
 from ada.security.pii_masking import find_pii_columns
-from agents.data_diagnosis.own_decisions import JUDGE_RULES, choose_table
 from agents.data_diagnosis.substep_text import shorten_line, take_first_rows
 from agents.data_diagnosis.substep_work import (
     AI,
@@ -24,6 +23,8 @@ from agents.data_diagnosis.substep_work import (
     StopDiagnosisError,
     SubstepWork,
 )
+from agents.data_diagnosis.table_choice import choose_table
+from agents.data_diagnosis.table_prompts import JUDGE_RULES
 from pipelines.tabular_ml.diagnosis import substep_charts as charts
 from pipelines.tabular_ml.diagnosis.column_checks import is_number
 from pipelines.tabular_ml.diagnosis.column_measurements import (

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
 from ada.core.stage_records import digest_of
@@ -17,20 +15,10 @@ def saved_diagnosis(state: Any) -> dict[str, Any]:
     return tabular.get("diagnosis") or {}
 
 
-def next_round(previous: dict[str, Any]) -> int:
-    """몇 번째 판정인지 — 화면이 방금 보낸 답의 결과인지 구분하는 데 쓴다."""
-    return int(previous.get("round") or 0) + 1
-
-
 def with_diagnosis(state: PipelineState, report: dict[str, Any]) -> PipelineState:
     extras = dict(state.category_extras or {})
     extras["tabular"] = {**(extras.get("tabular") or {}), "diagnosis": sanitize_for_serialization(report)}
     return state.with_update(category_extras=extras)
-
-
-def make_diagnosis_fingerprint(file_id: str, answers: dict[str, Any], target: str | None) -> str:
-    body = json.dumps([file_id, {**answers, "target": target}], ensure_ascii=False, sort_keys=True, default=str)
-    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
 def make_passed_mark(file_id: str, records: str, target: str) -> str:
@@ -46,18 +34,6 @@ def validation_summary(report: dict[str, Any]) -> dict[str, Any]:
         "warnings": [f["text"] for f in report["findings"] if f["level"] in ("caution", "strong")],
         "verdict": level,
     }
-
-
-def unreadable_report(reason: str, file: str | None = None) -> dict[str, Any]:
-    """표로 읽을 수 없는 파일 — 오류가 아니라 '거절'이라는 진단 결과다(G0). 업로드로 되돌린다."""
-    return {
-        "verdict": {"level": "reject", "label": "거절", "reasons": [reason], "back_to": "upload",
-                    "problem_file": file},
-        "table": {}, "columns": [], "target": None, "target_options": [], "inputs": [], "questions": [], "answers": {},
-        "assumptions": [], "plan": {}, "agent": None, "gate": "G1",
-        "findings": [{"step": 1, "step_id": "G0", "code": "unreadable", "level": "reject", "text": reason,
-                      "columns": [], "fix": "엑셀에서 CSV(UTF-8)로 다시 저장해 올려 주세요."}],
-    }  # fmt: skip
 
 
 def case_summary(report: dict[str, Any]) -> str:

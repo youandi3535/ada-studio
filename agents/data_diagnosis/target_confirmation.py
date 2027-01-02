@@ -9,10 +9,6 @@ from agents.data_diagnosis.column_meanings import (
     make_unknown_meaning,
 )
 from agents.data_diagnosis.file_checks import keep_filled_rows
-from agents.data_diagnosis.investigation_prompt import (
-    list_outcome_options,
-    write_column_list,
-)
 from agents.data_diagnosis.substep_text import format_average, get_note, name_with_meaning, read_kind_word, shorten_line
 from agents.data_diagnosis.substep_work import (
     AI,
@@ -26,6 +22,10 @@ from agents.data_diagnosis.substep_work import (
     SubstepWork,
     is_yes_no_goal,
     remove_time_phrase,
+)
+from agents.data_diagnosis.table_prompts import (
+    list_outcome_options,
+    write_column_list,
 )
 from agents.data_diagnosis.value_and_blank_checks import CODES_TASK, ask_codes, clean_code_meaning, get_column_type
 from pipelines.tabular_ml.diagnosis import substep_charts as charts

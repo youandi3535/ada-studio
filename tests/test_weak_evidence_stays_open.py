@@ -4,7 +4,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from agents.data_diagnosis.person_answers import list_answers_to_ask_again, merge_answers
 from pipelines.tabular_ml.diagnosis import check_ledger as cl, value_shape_checks
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
@@ -227,28 +226,6 @@ def test_meanings_agreed_all_at_once_are_not_shown_as_checked_one_by_one():
     assert d["answers"][BULK] == ["meaning:tmp_a"]
 
 
-class _State:
-    target_column = None
-
-    def __init__(self, answers):
-        self.gate_responses = {"G1": {"user_choice": {"answers": answers}}}
-
-
-def test_answering_one_column_later_takes_it_out_of_the_bulk_list():
-    before = {"answers": {"meaning:a": "온도", "meaning:b": "속도", BULK: ["meaning:a", "meaning:b"]}, "questions": []}
-    answers, _, _ = merge_answers(_State({"meaning:a": "습도"}), before)
-    assert answers[BULK] == ["meaning:b"]
-
-
-def test_only_columns_that_were_on_screen_count_as_seen():
-    options = [{"value": "__none__"}, *({"value": f"c{i}"} for i in range(20))]
-    before = {"answers": {}, "questions": [{"id": "future_cols", "options": options, "suspects": 14}]}
-    answers, _, _ = merge_answers(_State({"future_cols": ["__none__"]}), before)
-    assert answers[SHOWN] == [f"c{i}" for i in range(14)]
-    q = {"id": "future_cols", "by": "person", "answer": ["__none__"], "options": options[::-1], "shown": answers[SHOWN]}
-    assert set(cl.list_known_in_advance(q)) == set(answers[SHOWN])
-
-
 def test_a_column_freed_from_privacy_is_asked_for_its_meaning_next():
     df = _table()
     df["mgr_nm"] = np.random.default_rng(0).choice(["Kevin", "Laura", "James", "Susan"], len(df))
@@ -270,38 +247,6 @@ def test_features_named_like_statistics_are_asked_about_not_rejected():
         diagnose_table(df, {}, target="defect_count", answers={"summary_table": "records"})["verdict"]["level"]
         != "reject"
     )
-
-
-_PEAKS = ["Ama Dablam", "Cho Oyu", "Island Peak", "Mount Everest"]
-_STREETS = ["서울 강남구 역삼동 12-3", "부산 해운대구 우동 7", "대구 중구 동인동 5"]
-
-
-@pytest.mark.parametrize(
-    ("values", "kind", "meaning", "asked"),
-    [
-        (["Kevin", "Laura", "James", "Susan"], "이름", "담당 구역", False),
-        (_PEAKS, "이름", "봉우리 이름", False),  # 무엇의 이름인지 모를 뿐 사람이라고 하지 않았다
-        (["Kevin", "Laura", "James", "Susan"], "이름", "고객 이름", True),
-        (_STREETS, "주소", "고객 집 주소", True),
-        (_STREETS, "주소", "매장 구역", False),
-        (_STREETS, "주소", "배송지", True),
-    ],
-)
-def test_not_personal_is_kept_or_asked_again_but_never_silently_dropped(values, kind, meaning, asked):
-    df = _table()
-    df["who"] = np.random.default_rng(0).choice(values, len(df))
-    how = {"target": "불량여부", "pii": {"who": kind}, "guesses": {"who": "짐작한 뜻"}}
-    first = diagnose_table(df, {}, answers={"pii:who": "keep"}, **how)
-    first["understood"] = {"columns": {"who": {"meaning": "짐작한 뜻", "state": "guess"}}}
-    answers, _, _ = merge_answers(_State({"meaning:who": meaning}), first)
-    again = list_answers_to_ask_again(first, answers)
-    d = diagnose_table(df, {}, answers=answers, ask_again=again, **how)
-    assert bool(again) == asked and ("who" in d["inputs"]) != asked
-    if asked:
-        q = _question(d, "pii:who")
-        assert q["blocking"] and q["answer"] is None and q["default"] is None and d["verdict"]["level"] == "hold"
-        d = diagnose_table(df, {}, answers={**answers, "pii:who": "keep"}, **how)
-        assert "who" in d["inputs"]
 
 
 @pytest.mark.parametrize(("name", "guess"), [("state_fips", "주 코드"), ("inc", "월 소득")])

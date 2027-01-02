@@ -11,9 +11,14 @@ from collections.abc import Iterable
 from typing import Any
 
 from ada.security.pii_masking import Masker, mask_text
-from agents.data_diagnosis.investigation_prompt import describe_table, list_outcome_options, write_column_list
-from agents.data_diagnosis.own_decisions import JUDGE_RULES, AskModel
 from agents.data_diagnosis.read_once import add_table_text
+from agents.data_diagnosis.table_prompts import (
+    JUDGE_RULES,
+    AskModel,
+    describe_table,
+    list_outcome_options,
+    write_column_list,
+)
 from pipelines.tabular_ml.diagnosis.column_names import remove_explanation
 from tools.person_notes import PersonNotes, clean_note
 
@@ -172,13 +177,6 @@ async def read_topic(
     return {"target": target, "why": why}
 
 
-def make_choice_topics(title: str, choices: list[str], offered: list[Topic]) -> list[Topic]:
-    """같은 제목을 두 열 가운데 무엇을 맞히는 일로 볼지 고르는 보기. 나머지 자리는 권한 주제로 채운다."""
-    mine = [{"title": title, "target": c, "why": f"적어 주신 주제를 ‘{c}’ 을(를) 맞히는 일로 봅니다.", "by": "person"}
-            for c in choices]  # fmt: skip
-    return [*mine, *(t for t in offered if t["target"] not in choices)][: max(HOW_MANY, len(mine))]
-
-
 _PARTICLE = (
     r"(?:(?:을|를|이|가|은|는|의|로|으로|에|와|과|도|만)(?![가-힣])|값)"  # 토씨 뒤에 낱말이 이어지면 토씨가 아니다
 )
@@ -198,25 +196,6 @@ def find_named_columns(title: str, options: list[str]) -> list[str]:
         if re.search(rf"(?<![0-9a-z_가-힣]){re.escape(name)}{after}(?![0-9a-z_])", text):
             found.append(c)
     return found
-
-
-def read_picked_topic(choice: Any, previous: dict[str, Any]) -> Topic | None:
-    """화면에서 고른 주제. 권한 주제는 번호만 받고 내용은 저장해 둔 것을 쓴다.
-
-    target 이 None 이면 어느 열을 맞히는 일인지 아직 모른다. keep: 다루기 어렵다고 해도 이 제목으로 진행한다.
-    """
-    said = choice.get("topic") if isinstance(choice, dict) else None
-    if not isinstance(said, dict):
-        return None
-    offered, at = previous.get("topics") or [], said.get("pick")
-    ok = said.get("domain_ok") if isinstance(said.get("domain_ok"), str) else ""  # '분야가 맞아요'를 누른 분야 글
-    if isinstance(at, int) and not isinstance(at, bool) and 1 <= at <= len(offered):
-        return {**offered[at - 1], **({"domain_ok": ok} if ok else {})}
-    title = clean_title(said.get("text"))
-    if not title:
-        return None
-    topic: Topic = {"title": title, "target": None, "why": "", "by": "person", "keep": said.get("keep") is True}
-    return {**topic, **({"domain_ok": ok} if ok else {})}
 
 
 def clean_title(text: Any) -> str:

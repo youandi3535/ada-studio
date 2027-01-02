@@ -368,3 +368,10 @@ def test_refusal_does_not_try_answers_without_end(monkeypatch):
     monkeypatch.setattr(diagnose_table, "diagnose_table", lambda *a, **k: calls.append(1) or real(*a, **k))
     r = real(df, {})
     assert len(calls) <= unusable_table_checks.MAX_RETRIES + 1 and r["verdict"]["level"] == "hold"
+
+
+def test_safe_answer_must_be_one_of_the_choices():
+    from pipelines.tabular_ml.diagnosis.diagnosis_report import DiagnosisReport
+
+    with pytest.raises(ValueError, match="안전한 답"):
+        DiagnosisReport({}).ask_question("x", "x", "x", [("a", "A")], blocking=True, safe="b")

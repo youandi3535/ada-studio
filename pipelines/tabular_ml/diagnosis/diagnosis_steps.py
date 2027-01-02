@@ -135,22 +135,6 @@ def find_step_of_finding(code: str, old_step: int | None = None) -> str:
     return _FINDING_STEP.get(code) or _OLD_STEP.get(old_step or 0, "S5")
 
 
-def is_known_question(qid: str) -> bool:
-    return qid.split(":", 1)[0] in _QUESTION_STEP
-
-
-def is_known_finding(code: str) -> bool:
-    return code in _FINDING_STEP
-
-
-# 단계 상태. 여러 개에 해당하면 먼저 적은 것이 된다.
-#   rejected 이 단계에서 거절 · waiting 꼭 답해야 하는 질문이 남음 · held 고른 답 때문에 이 단계에서 멈춤
-#   skipped AI 가 판정하지 못함(연결 끊김 등) · not_reached 앞에서 멈춰 이 단계까지 오지 못함
-#   too_many 비슷한 질문이 많아 일부만 판정함
-#   assumed 답이 없어 가정으로 진행함 · done 그 단계가 실제로 판정을 마침(문제가 없어 보인다는 뜻이 아니다)
-PROBLEMS = ("rejected", "waiting", "held", "skipped", "not_reached", "too_many")
-# 표·행·타겟·입력을 바꾸는 판단이 나는 단계 — 여기서 판정이 덜 끝나면 '통과'라고 하지 않는다
-ALTERS_STEPS = ("S2", "S3", "S8", "S9", "S10", "S11")
 _AI_STEPS_WHEN_OFFLINE = ("S6", "S8", "S11")  # AI 가 끊기면 판정하지 못하는 단계
 
 
@@ -213,15 +197,6 @@ def build_step_log(diagnosis: dict[str, Any], agent: dict[str, dict[str, Any]] |
     return out
 
 
-def list_unfinished_steps(log: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """표·행·타겟을 바꾸는 단계 가운데 멈췄거나 AI 가 보지 못한 단계 — 있으면 '통과'가 아니다."""
-    # 질문이 많아 줄인 것(too_many)은 장부에 드러나고 판정을 올리지 않는다.
-    # 멈췄거나 AI 가 보지 못한 단계만 '통과'를 막는다
-    return [
-        x for x in log if x["step_id"] in ALTERS_STEPS and x["status"] in ("rejected", "waiting", "held", "skipped")
-    ]
-
-
 def _get_question_step(q: dict[str, Any]) -> str:
     """옛 진단의 질문에는 단계 번호가 없다 — 번호로 찾는다."""
     return q.get("step_id") or find_step_of_question(str(q.get("id") or ""), q.get("phase"))
@@ -229,8 +204,3 @@ def _get_question_step(q: dict[str, Any]) -> str:
 
 def _get_finding_step(f: dict[str, Any]) -> str:
     return f.get("step_id") or find_step_of_finding(str(f.get("code") or ""), f.get("step"))
-
-
-def find_first_problem(log: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """가장 앞에서 막힌 단계 — 문제가 어디서 생겼는지."""
-    return next((x for x in log if x["status"] in PROBLEMS), None)

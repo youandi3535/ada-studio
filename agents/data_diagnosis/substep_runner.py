@@ -19,8 +19,7 @@ import pandas as pd
 from ada.core.stage_records import digest_of
 from ada.core.substep_records import SubstepRecords
 from ada.security.pii_masking import mask_text
-from agents.data_diagnosis.ai_report import no_investigation, understanding_text, with_understanding
-from agents.data_diagnosis.own_decisions import JUDGE_RULES
+from agents.data_diagnosis.ai_report import report_understanding, understanding_text
 from agents.data_diagnosis.substep_work import (
     HOWS,
     NO_ANSWER,
@@ -32,6 +31,7 @@ from agents.data_diagnosis.substep_work import (
     SubstepWork,
     WrongAnswerError,
 )
+from agents.data_diagnosis.table_prompts import JUDGE_RULES
 from agents.data_diagnosis.time_plan import Clock
 from agents.data_diagnosis.used_code import CODE
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
@@ -72,7 +72,6 @@ class SubstepRunner:
         self.goal = kept.setdefault("goal", goal)
         self.read_notes = read_notes  # 분석하는 동안 사람이 적은 글을 가져온다
         self.heard_version = 0  # 마지막으로 살펴본 글의 번호. 화면이 그 뒤에 적은 글이 있는지 견준다
-        agent.reads_table_first = True
         self.fmt = file_name.rsplit(".", 1)[-1].lower()
         self.busy: dict[str, Any] | None = None
         self.now: SubstepWork | None = None
@@ -159,7 +158,7 @@ class SubstepRunner:
         return self._tables[sheet]
 
     def judge_table(self, s: dict[str, Any], from_target: bool, known: dict[str, Any] | None) -> dict[str, Any]:
-        part = with_understanding(no_investigation("done"), known) if known else None
+        part = report_understanding(known) if known else None
         said = (part or {}).get("report") or {}
         answers = s.get("answers") or {}
         target = s.get("target") or NO_TARGET

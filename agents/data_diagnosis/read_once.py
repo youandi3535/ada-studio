@@ -11,7 +11,6 @@ TABLE_START, TABLE_END = "[자료]\n", "\n[자료 끝]\n"
 _LATER = "[새로 알게 된 것 — 위에 같은 항목이 있으면 이것이 맞습니다]"
 SAME_SO_FAR = "\n[여기까지 같은 지시]\n"  # 목록만 바꿔 여러 번 묻는 질문에서 늘 같은 지시가 끝나는 자리
 HEARD = '읽기만 합니다. 다 읽었으면 {"ok": 1} 이라고만 답하세요.'
-_MARKS = "가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허"  # 질문마다 바로 여기서 갈라지게 한다
 _TOO_LONG = 2.5  # 덧붙인 것까지 새 설명의 이 배가 넘으면 처음부터 다시 적는다
 
 
@@ -45,8 +44,6 @@ class ReadOnce:
     def __init__(self) -> None:
         self._said = ""  # 지금까지 보인 글. 고치지 않고 뒤에 덧붙이기만 한다
         self._now: list[str] = []  # 지금 맞는 설명
-        self._asked = 0
-
         self.turns: list[tuple[str, str]] = []  # 표를 읽히고 들은 답. 모든 질문이 이 자리에서 갈라진다
         self.instructions: dict[tuple[int, str], str] = {}  # {(읽힌 표 설명의 수, 지시): 들은 답}
 
@@ -68,21 +65,3 @@ class ReadOnce:
             return ""
         self._said += "\n" + longer
         return f"{longer}\n{HEARD}"
-
-    def arrange_question(self, question: str) -> str:
-        """표 설명으로 시작하는 질문이면 앞부분을 이미 보인 글과 똑같이 맞춘다. 내용은 빠지지 않는다."""
-        table, end, rest = question.partition(TABLE_END)
-        if not end or not table.startswith(TABLE_START):
-            return question
-        lines = table.removeprefix(TABLE_START).split("\n")
-        news = [line for line in lines if line not in set(self._now)]
-        gone = len(self._now) - (len(lines) - len(news))
-        longer = "\n".join([self._said, _LATER, *news])
-        if not self._said or _is_other_table(gone, news, self._now) or len(longer) > _TOO_LONG * len(table):
-            self._said = table  # 처음이거나, 없어진 줄이 있거나, 너무 길어졌다
-        elif news:
-            self._said = longer
-        self._now = lines
-        mark = _MARKS[self._asked % len(_MARKS)]
-        self._asked += 1
-        return f"{self._said}\n({mark}) {rest.lstrip(chr(10))}"

@@ -13,8 +13,8 @@ from ada.security.pii_masking import Masker
 from agents.data_diagnosis import time_plan
 from agents.data_diagnosis.column_meanings import ONLY_BRIEFLY, find_column_meanings
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
-from agents.data_diagnosis.investigation_prompt import RANGE_RULES
 from agents.data_diagnosis.meaning_checks import _to_be_asked
+from agents.data_diagnosis.numbered_answers import UnreadableAnswerError
 from agents.data_diagnosis.substep_runner import build_screen_view
 from agents.data_diagnosis.substep_work import (
     WrongAnswerError,
@@ -22,9 +22,9 @@ from agents.data_diagnosis.substep_work import (
     _keep_listed_items,
     by_its_name,
 )
+from agents.data_diagnosis.table_prompts import RANGE_RULES
 from agents.data_diagnosis.time_plan import ONE_ANSWER, seconds_to_wait
 from agents.data_diagnosis.topic_choice import SUGGEST_TASK
-from agents.tool_use_loop import ToolUsingAgent, UnreadableAnswerError
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.similar_labels import find_similar_labels
 from tests.diagnosis_fakes import LISTED, MARKS, FakeAI, Reader, clinic, go, make_runner, read_record, table
@@ -387,19 +387,6 @@ async def test_a_slow_computer_is_asked_exactly_the_same(tmp_path, monkeypatch):
         await go(w)
         assert w.finished, w.stopped
     assert asked["fast"] == asked["slow"] and len(asked["fast"]) > 10
-
-
-async def test_a_long_answer_is_waited_for_longer(monkeypatch):
-    agent, waits = DataDiagnosisAgent(), []
-
-    async def once(self, system, prompt, **kw):
-        waits.append(self._answer_limit_sec())
-        return "{}"
-
-    monkeypatch.setattr(ToolUsingAgent, "_ask_once", once)
-    await agent._ask_model("규칙", "질문", 100)
-    await agent._ask_model("규칙", "질문", 1850)
-    assert waits[0] == ONE_ANSWER and waits[1] == seconds_to_wait(1850) > 300
 
 
 # ---------------------------------------------------------------------------

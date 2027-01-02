@@ -13,6 +13,7 @@ import pandas as pd
 
 from ada.security.pii_masking import Masker
 from pipelines.tabular_ml.diagnosis.basic_facts import write_fact_lines
+from pipelines.tabular_ml.diagnosis.check_ledger import reopen_unconfirmed_columns
 from pipelines.tabular_ml.diagnosis.column_checks import FAR_MOST, FAR_TIMES, is_number
 
 _MAX_NUMBERS = 400  # 튀는 값을 찾은 열이 이만큼이면 그만 센다
@@ -227,7 +228,6 @@ def list_things_to_explore(
 
 def build_stage_record(report: dict[str, Any]) -> dict[str, Any]:
     """다음 단계들이 읽을 1단계의 모든 것 — 결과뿐 아니라 어떻게 그렇게 보았는지도 남긴다."""
-    agent = report.get("agent") or {}
     asked = [q for q in report["questions"] if q["answer"] is not None]
     return {
         "name": "데이터 진단",
@@ -239,19 +239,10 @@ def build_stage_record(report: dict[str, Any]) -> dict[str, Any]:
         "decisions": [
             {"title": q["title"], "answer": _write_answer_label(q), "why": q["ai_why"], "by": q["by"]} for q in asked
         ],
-        "process": [
-            {
-                "target": s.get("target") or "",  # 어느 열을 맞히려고 본 것인지
-                "thought": s["thought"],
-                "looked": [f"{a['label']} {a['on']}".strip() for a in s["actions"]],
-            }
-            for s in agent.get("steps") or []
-        ],
         "findings": [{k: f[k] for k in ("level", "text", "columns")} for f in report["findings"]],
         "assumptions": report["assumptions"],
         "target": {k: v for k, v in (report["target"] or {}).items() if k in (
             "name", "type", "classes", "scores", "leaks", "rows", "missing", "n_unique", "event")},
-        "past_cases": agent.get("past_cases") or [],
         # 2단계 이후가 1단계를 다시 하지 않고 이어받는 것 — 어떤 열을 어떻게 쓰기로 했는지와, 무엇을 확인했는지
         "plan": {k: v for k, v in (report.get("plan") or {}).items() if k in _CARRIED_PLAN},
         "inputs": list(report.get("inputs") or []),
@@ -307,8 +298,15 @@ _CARRIED_PLAN = (
 
 
 def _mask_ledger(report: dict[str, Any]) -> dict[str, Any]:
-    """점검 장부 — 개인정보로 본 열은 '개인정보' 칸 말고는 근거 글을 싣지 않는다(값이 섞일 수 있다)."""
+    """다음 단계로 넘길 점검 장부.
+
+    뜻을 확인하지 못한 열은 문제없다고 적지 않는다.
+    개인정보로 본 열은 '개인정보' 칸 말고는 근거 글을 싣지 않는다(값이 섞일 수 있다).
+    """
     ledger = report.get("ledger") or {}
+    if ledger.get("cells"):
+        unconfirmed = {c["name"] for c in report["description"]["columns"] if c["state"] != "sure"}
+        ledger = reopen_unconfirmed_columns(ledger, unconfirmed)
     pii = set(report.get("pii") or {}) | {c["name"] for c in report["columns"] if c.get("pii")}
     cells = []
     for c in ledger.get("cells") or []:

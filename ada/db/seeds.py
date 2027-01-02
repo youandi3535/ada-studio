@@ -17,7 +17,7 @@ from agents.personas import PERSONAS
 # (agent_name, role, description, llm_model)
 AGENT_META: list[tuple[str, str, str, str]] = [
     # A 데이터 진단 (1)
-    ("DataDiagnosisAgent", "data", "G1 — 자료를 스스로 조사하고 분석할 수 있는지 판정", "claude-sonnet-4-6"),
+    ("DataDiagnosisAgent", "data", "G1 — 정해진 절차로 자료를 파악하고 분석할 수 있는지 판정", "claude-sonnet-4-6"),
     # B 의사결정 5게이트
     ("AnalysisProposerAgent", "gate", "G2 — 분석 방향 3안 제시", "claude-opus-4-7"),
     ("MethodologyProposerAgent", "gate", "G3 — 정형 머신러닝 방법론 제안", "claude-sonnet-4-6"),
@@ -83,7 +83,7 @@ AGENT_IO: dict[str, dict[str, list[str]]] = {
 }
 
 CAPABILITY_MAP: dict[str, list[str]] = {
-    "DataDiagnosisAgent": ["tool_use", "data_diagnosis", "human_in_the_loop"],
+    "DataDiagnosisAgent": ["data_diagnosis", "human_in_the_loop"],
     "AnalysisProposerAgent": ["proposal_3way"],
     "MethodologyProposerAgent": ["methodology"],
     "ModelStrategyProposerAgent": ["model_strategy"],
@@ -138,7 +138,7 @@ RULE_SEED: list[dict[str, Any]] = [
 
 # R-007: SYSTEM_PROMPT 변경 시 이 dict 에 버전을 bump. seeds 재실행 시 DB 에 반영됨.
 _PERSONA_VERSION_BUMPS: dict[str, str] = {
-    "DataDiagnosisAgent": "v3.2",  # 모든 열의 뜻부터 파악하고, 주제 셋을 권한다
+    "DataDiagnosisAgent": "v3.3",  # 정해진 세부 단계를 차례로 밟고, 애매하면 짐작을 보여 주며 묻는다
     "AnalysisProposerAgent": "v2.1",  # G2: proposal 에 category/approach/target_column 필드 추가
     "MethodologyProposerAgent": "v2.1",  # 정형 머신러닝 전용으로 축소
     "ExplainabilityAgent": "v2.1",  # SHAP 전용으로 축소

@@ -304,26 +304,6 @@ def test_recipe_follows_the_answers():
     assert recipe_from("a.csv", o, {"combine:c.csv": "skip"}) == {"stack": ["a.csv"], "join": []}
 
 
-def test_the_agent_opens_the_combined_table_once_the_person_says_join(orders, customers, monkeypatch):
-    import asyncio
-    from types import SimpleNamespace
-
-    import agents.data_diagnosis.data_diagnosis_agent as agent_module
-
-    body = bundle(("orders.csv", orders), ("customers.csv", customers))
-    monkeypatch.setattr(agent_module, "load_raw_table", lambda state, sheet=None: read_table(body, "zip", sheet=sheet))
-    me = SimpleNamespace(_clock=agent_module.Clock())
-    answers = {"sheet": "orders.csv", "combine:customers.csv": "join"}
-    df, info, _ = asyncio.run(agent_module.DataDiagnosisAgent._open_table(me, SimpleNamespace(), answers, {}, ""))
-    assert {"grade", "age"} <= set(df.columns) and base_of(info["sheet"]) == "orders.csv"
-    df, info, _ = asyncio.run(
-        agent_module.DataDiagnosisAgent._open_table(
-            me, SimpleNamespace(), {**answers, "combine:customers.csv": "skip"}, {}, ""
-        )
-    )
-    assert "grade" not in df.columns and info["sheet"] == "orders.csv"
-
-
 # --- 검토자(verifier)가 찾은 경우 ---------------------------------------------------------
 def test_upload_order_does_not_change_the_bundle(orders, customers):
     assert bundle(("orders.csv", orders), ("customers.csv", customers)) == bundle(

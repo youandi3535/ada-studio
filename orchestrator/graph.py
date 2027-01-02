@@ -208,7 +208,7 @@ def safe_gate_node(agent_callable: Callable) -> Callable:
 def _add_agent_node(g: Any, node_name: str, agent: Any, wrapper: Callable | None = None) -> None:
     """에이전트를 그래프 노드로 등록하고, 노드 이름을 그 에이전트의 진행률 키로 정한다.
 
-    진행률 구간표(runner.AGENT_PHASE_MAP)는 노드 이름이 키다. 예전에는 클래스 이름에서 키를
+    진행률 구간표(job_progress.AGENT_PHASE_MAP)는 노드 이름이 키다. 예전에는 클래스 이름에서 키를
     추측해(EDAAgent → "e_d_a", AnalysisProposerAgent → "analysis_proposer") 9개 노드가
     진행률을 하나도 내지 않았다. 노드 이름 하나를 기준으로 삼아 어긋날 수 없게 한다.
     """

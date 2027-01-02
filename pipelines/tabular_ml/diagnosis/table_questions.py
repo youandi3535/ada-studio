@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Collection
 from typing import Any
 
@@ -16,7 +15,7 @@ from pipelines.tabular_ml.diagnosis.column_names import get_display_name, get_re
 from pipelines.tabular_ml.diagnosis.copy_checks import find_copies
 from pipelines.tabular_ml.diagnosis.diagnosis_format import Plan
 from pipelines.tabular_ml.diagnosis.diagnosis_report import PURPOSE, TABLE, UNKNOWN, DiagnosisReport, join_names
-from pipelines.tabular_ml.diagnosis.meaning_questions import find_named_thing, is_person_name, is_personal_looking
+from pipelines.tabular_ml.diagnosis.meaning_questions import find_named_thing, is_personal_looking
 from pipelines.tabular_ml.diagnosis.target_checks import MIN_ROWS
 from pipelines.tabular_ml.diagnosis.value_checks import find_reversals
 from pipelines.tabular_ml.diagnosis.value_shape_checks import find_test_rows
@@ -196,17 +195,6 @@ def _describe_join_offer(o: dict[str, Any], part: str) -> tuple[str, dict[str, s
     if twice and twice["by"]:
         title = f"'{part}' 에 두 번 적힌 '{key}' 은(는) '{twice['by']}' 이(가) 늦은 줄을 써서 이을까요?"
     return why, options, title
-
-
-_HOME = re.compile(
-    r"(?i)(?:배송|배달|수령|수취|거주|주거|발송)\s*(?:지|처|장소|위치|주소)$"
-    r"|(?:받는|사는)\s*(?:곳|장소)$|자택|집 ?(?:주소|위치)|\b(?:home|shipping|delivery|mailing) (?:address|location)$"
-)
-
-
-def is_personal_meaning(meaning: str) -> bool:
-    """사람이 적은 뜻이 개인의 이름이나 주소를 말하는지. '봉우리 이름'처럼 무엇의 이름인지만 모르는 것은 아니다."""
-    return is_person_name(meaning) or bool(_HOME.search(meaning)) or pii_kind(meaning, _PLAIN_WORDS) is not None
 
 
 def ask_names(r: DiagnosisReport, df: pd.DataFrame, pii: dict[str, str]) -> dict[str, str]:

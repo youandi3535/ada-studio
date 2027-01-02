@@ -177,14 +177,6 @@ def note_same_columns(r: DiagnosisReport, work: pd.DataFrame, columns: list[Colu
         )  # fmt: skip
 
 
-# 에이전트가 사람에게 물을 수 있는 것. 질문 글과 답의 효과를 짝지어 두어, 답과 어긋나는 질문이 나오지 않게 한다
-DOUBTS = {
-    "late": "결과가 나온 뒤에 적는 값 같다(예측할 때는 모르는 값)",
-    "wrong": "값이 이상하거나 잘못 적힌 것 같다",
-    "meaning": "무엇을 뜻하는 열인지 알 수 없다",  # 사람이 뜻을 직접 적는다(meaning_questions)
-}
-
-
 def ask_agent_doubt(
     r: DiagnosisReport,
     q: dict[str, Any],

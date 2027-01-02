@@ -8,9 +8,8 @@ import pytest
 
 from agents.data_diagnosis import time_plan
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
-from agents.data_diagnosis.topic_choice import read_picked_topic
+from agents.data_diagnosis.time_plan import ONE_ANSWER, seconds_to_wait
 from agents.gates.analysis_proposer import _short
-from agents.tool_use_loop import ToolUsingAgent
 from pipelines.tabular_ml.diagnosis.data_description import is_domain_confirmed
 
 
@@ -37,14 +36,6 @@ def _report(**extra):
 )
 def test_domain_is_confirmed_only_by_a_person(extra, sure):
     assert is_domain_confirmed(_report(**extra)) is sure
-
-
-def test_domain_ok_from_the_topic_popup_is_kept_with_the_topic():
-    previous = {"topics": [{"title": "이탈 예측", "target": "churn", "why": "", "by": "ai"}]}
-    got = read_picked_topic({"topic": {"pick": 1, "domain_ok": "통신"}}, previous)
-    assert got["domain_ok"] == "통신" and got["target"] == "churn"
-    assert "domain_ok" not in read_picked_topic({"topic": {"pick": 1}}, previous)
-    assert "domain_ok" not in read_picked_topic({"topic": {"pick": 1, "domain_ok": True}}, previous)  # 분야 글만 받는다
 
 
 def test_unconfirmed_domain_does_not_reach_report_sentences():
@@ -110,25 +101,14 @@ def test_estimate_grows_with_what_is_sent_and_answered():
     assert 3 < small < big and time_plan.call_seconds("한" * 100) > time_plan.call_seconds("a" * 100)
 
 
-async def test_resent_question_is_counted_once_and_saved_answers_count_the_same(monkeypatch):
-    calls = []
+async def test_a_long_answer_is_waited_for_longer(monkeypatch):
+    agent, waits = DataDiagnosisAgent(), []
 
-    async def fake(self, system, prompt, *, max_tokens, earlier=()):
-        calls.append(prompt)
-        if prompt == "늦음" and calls.count(prompt) == 1:
-            raise TimeoutError("멈춤")
-        return '{"answer": 1}'
+    async def once(self, *_, **__):
+        waits.append(self._answer_limit_sec())
+        return "{}"
 
-    monkeypatch.setattr(ToolUsingAgent, "_ask_once", fake)
-    agent = DataDiagnosisAgent()
-    await agent._ask_once("규칙", "질문", max_tokens=100)
-    one = agent._clock.used
-    with pytest.raises(TimeoutError):
-        await agent._ask_once("규칙", "늦음", max_tokens=100)
-    after_fail = agent._clock.used
-    await agent._ask_once("규칙", "늦음", max_tokens=100)  # 시간 초과 뒤 다시 보낸 것 — 세지 않는다
-    assert agent._clock.used == after_fail > one and agent._clock.calls == 2
-    other = DataDiagnosisAgent()  # 같은 질문을 다른 때 다시(저장 답이든 아니든) — 같은 만큼
-    await other._ask_once("규칙", "질문", max_tokens=100)
-    assert other._clock.used == one
-    assert time.monotonic()  # 벽시계는 판단에 쓰지 않았다
+    monkeypatch.setattr(DataDiagnosisAgent, "_ask_or_recall", once)
+    await agent._ask_model("규칙", "질문", 100)
+    await agent._ask_model("규칙", "질문", 1850)
+    assert waits == [ONE_ANSWER, seconds_to_wait(1850)] and waits[1] > 300

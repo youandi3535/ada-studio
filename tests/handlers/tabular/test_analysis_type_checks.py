@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from agents.data_diagnosis.own_decisions import next_questions
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import find_wide_series, split_time_from_name
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
@@ -21,11 +20,6 @@ def _run(df, target=None, answers=None, **kw):
 
 def _blocking(r):
     return [q["id"] for q in r["questions"] if q["blocking"] and q["answer"] is None]
-
-
-def _first(r, target_set=True):
-    """조사하기 전에 가장 먼저 정할 질문."""
-    return [q["id"] for q in next_questions(r, {}, before=True, target_set=target_set)]
 
 
 def _codes(r):
@@ -171,22 +165,6 @@ def test_texts_and_two_values_in_one_cell():
     assert {"text_columns", "two_in_one"} <= _codes(r) and _blocking(r) == []
 
 
-def test_unmerged_cells_are_filled_only_when_the_person_says_so():
-    g = np.random.default_rng(0)
-    df = pd.DataFrame(
-        {"묶음": [f"L{i // 5}" if i % 5 == 0 else "" for i in range(600)], "온도": g.normal(5, 1, 600).round(2),
-         "압력": g.normal(3, 1, 600).round(2),
-         "판정": [g.choice(["합격", "불합격"]) if i % 5 == 0 else "" for i in range(600)]}
-    )  # fmt: skip
-    table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    r = diagnose_table(table, info, target="판정")
-    assert _first(r) == ["fill:묶음"]
-    r = diagnose_table(table, info, target="판정", answers={"fill:묶음": "yes"})
-    assert apply_plan(table, info, r["plan"])[["묶음", "판정"]].notna().all().all() and "entity:묶음" in _blocking(r)
-    r = diagnose_table(table, info, target="판정", answers={"fill:묶음": "no"})
-    assert r["plan"].get("fill_down") is None
-
-
 def test_scattered_blanks_are_not_unmerged_cells():
     g = np.random.default_rng(0)
     df = _customers()
@@ -207,17 +185,6 @@ def test_source_name_does_not_hide_copies():
     assert "copies" in _blocking(diagnose_table(table, info, target="churn", answers=answers))
     r = diagnose_table(table, info, target="churn", answers={**answers, "copies": "dedupe"})
     assert len(apply_plan(table, info, r["plan"])) == 1200
-
-
-def test_questions_come_one_stage_at_a_time():
-    df = _stores().assign(비고="")
-    df["등급"] = np.where(df["매출"] > 250, "Y", "")
-    r = _run(df.assign(월=[f"2024-{m:02d}" for m in df["월"]]), "등급")
-    assert _first(r) == ["row_time", "entity:매장"]  # 같은 단계(S9 행 단위)의 질문
-    monthly = df.assign(월=[f"2024-{m:02d}" for m in df["월"]])
-    r = _run(monthly, "등급", {"row_time": "same_time", "entity:매장": "same"})
-    assert _first(r) == ["target_blank"]
-    assert _first(r, target_set=False) == ["target"]  # 예측할 열부터 정한다. 정답의 뜻은 그다음이다
 
 
 def test_one_answer_per_batch_is_asked_however_the_batch_is_written():
@@ -305,3 +272,19 @@ def test_status_with_three_values_and_time_is_survival_too():
         {"time": rng.integers(1, 900, 300), "status": rng.integers(0, 3, 300), "age": rng.integers(30, 80, 300)}
     )
     assert "survival" in {q["id"] for q in _run(df, "status")["questions"]}
+
+
+def test_unmerged_cells_are_filled_only_when_the_person_says_so():
+    g = np.random.default_rng(0)
+    df = pd.DataFrame(
+        {"묶음": [f"L{i // 5}" if i % 5 == 0 else "" for i in range(600)], "온도": g.normal(5, 1, 600).round(2),
+         "압력": g.normal(3, 1, 600).round(2),
+         "판정": [g.choice(["합격", "불합격"]) if i % 5 == 0 else "" for i in range(600)]}
+    )  # fmt: skip
+    table, info = read_table(df.to_csv(index=False).encode(), "csv")
+    r = diagnose_table(table, info, target="판정")
+    assert "fill:묶음" in _blocking(r)
+    r = diagnose_table(table, info, target="판정", answers={"fill:묶음": "yes"})
+    assert apply_plan(table, info, r["plan"])[["묶음", "판정"]].notna().all().all() and "entity:묶음" in _blocking(r)
+    r = diagnose_table(table, info, target="판정", answers={"fill:묶음": "no"})
+    assert r["plan"].get("fill_down") is None

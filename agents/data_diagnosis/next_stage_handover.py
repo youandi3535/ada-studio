@@ -124,7 +124,7 @@ async def _save_to_db(agent: Any, state: PipelineState, report: dict[str, Any]) 
 def announce_next_screen(state: PipelineState) -> None:
     """2단계 화면을 먼저 띄울 수 있게 요약을 저장한다(후보를 만드는 동안 사람이 읽는다)."""
     try:
-        from orchestrator.runner import get_redis
+        from ada.core.job_progress import get_redis
 
         dp = state.data_profile or {}
         keys = ("rows", "cols", "columns", "target_dtype", "class_distribution", "domain_analysis", "date_col")
@@ -144,7 +144,7 @@ def announce_next_screen(state: PipelineState) -> None:
 def show_progress(job_id: str, view: dict[str, Any]) -> None:
     """지금까지 한 것을 화면에 보낸다. 실패해도 진단은 이어 간다."""
     try:
-        from orchestrator.runner import AGENT_PHASE_MAP, publish_progress, publish_stage_partial
+        from ada.core.job_progress import AGENT_PHASE_MAP, publish_progress, publish_stage_partial
 
         publish_stage_partial(job_id, {"diagnosis_view": view})
         done = sum(s["status"] == "done" for s in view["steps"]) / len(view["steps"])

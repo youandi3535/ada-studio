@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import json
+
 import pandas as pd
 import pytest
 
 from ada.core.stage_records import records_before
 from ada.core.state import PipelineState
 from agents.eda_agent import task_of_whole_table
-from agents.gates.analysis_proposer import AnalysisProposerAgent, _learned_in_stage_one, _list_left_to_check
+from agents.gates.analysis_proposer import (
+    AnalysisProposerAgent,
+    _keep_to_topic,
+    _learned_in_stage_one,
+    _list_left_to_check,
+)
 from agents.handlers import table_and_chart_io
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import make_learning_table
 from pipelines.tabular_ml.diagnosis.data_description import _CARRIED_PLAN
@@ -99,3 +106,35 @@ async def test_everything_stage_one_found_reaches_stage_two(tmp_path, monkeypatc
     whole = table_and_chart_io.load_dataframe_from_state(state, for_learning=False)
     assert "closed_fee" not in learned.columns and "closed_fee" in whole.columns
     assert state.target_column in learned.columns
+
+
+def test_stage_two_ignores_targets_that_do_not_exist():
+    state = PipelineState(
+        job_id="j", file_id="f", category="tabular_ml", target_column="churn",
+        category_extras={"tabular": {"diagnosis": {"target_options": ["churn", "spend"]}}},
+    )  # fmt: skip
+    gate = AnalysisProposerAgent()
+    cards = [
+        {"id": 1, "title": "가격 예측", "target_column": "price"},
+        {"id": 2, "title": "매출", "target_column": "spend"},
+    ]
+    assert gate._apply_choice(state, {"adopted_rank": 1}, cards).target_column == "churn"
+    assert gate._apply_choice(state, {"adopted_rank": 2}, cards).target_column == "spend"
+
+
+def test_stage_two_cannot_aim_at_another_column():
+    state = PipelineState(job_id="j", file_id="f", category="tabular_ml", target_column="churn")
+    options = [{"id": 1, "target_column": "fee"}, {"id": 2}]
+    assert [o["target_column"] for o in _keep_to_topic(state, options)] == ["churn", "churn"]
+
+
+def test_direction_cards_made_for_an_older_diagnosis_are_not_reused():
+    pytest.importorskip("fastapi")
+    from api.routes.pipeline import _direction_cache_get
+
+    class _Hash:
+        def hget(self, key, topic):
+            return json.dumps({"status": "done", "topic": topic, "proposals": [1], "mark": "old"})
+
+    assert _direction_cache_get(_Hash(), "j", "주제", "old")["proposals"] == [1]
+    assert _direction_cache_get(_Hash(), "j", "주제", "new") is None

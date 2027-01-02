@@ -19,10 +19,8 @@ from agents.data_diagnosis.column_meanings import (
     ONLY_BRIEFLY,
     REVISE_TASK,
     SHORT_TASK,
-    apply_corrections,
     find_column_meanings,
     fits_values,
-    is_complete,
     revise_and_ask_unknown,
     revise_by_person_note,
 )
@@ -93,20 +91,6 @@ async def test_a_name_that_only_passes_by_is_not_an_explanation():
     said = {"상태": _say("배송 진행 단계", "category", "person")}
     known = (await find_column_meanings(_ai(said), report, masker, lambda: notes))["columns"]
     assert (known["상태"]["state"], known["상태"]["basis"]) == ("guess", "guess")
-
-
-async def test_every_column_gets_an_entry_and_missed_ones_are_asked_once_more():
-    report, masker = _report(_table())
-    ask = _ai({"age": _say("나이", unit="살"), "grade": _say("등급", "category"), "churn": _say(None)})
-    known = await find_column_meanings(ask, report, masker, lambda: NO_NOTES)
-    assert list(known["columns"]) and set(known["columns"]) == {c["name"] for c in report["columns"]}
-    assert is_complete(known, [c["name"] for c in report["columns"]])
-    assert len(ask.texts) == 4 and ABOUT_TASK in ask.texts[2]  # 모든 열 · 빠뜨린 열 · 자료 · 아직 모르는 열
-    again = ask.texts[1].split("\n[열]\n")[-1]
-    assert "'x7'" in again and "'name'" in again and "'age'" not in again and "'churn'" not in again
-    assert known["columns"]["age"] | {"meaning": "나이", "unit": "살", "state": "sure"} == known["columns"]["age"]
-    assert set(unknown_columns(known)) == {"x7", "name", "churn"}
-    assert known["about"]["who"] == "" and meanings_of(known) == {"age": "나이 (살)", "grade": "등급"}
 
 
 async def test_claims_of_the_ai_are_checked_against_the_data():
@@ -192,41 +176,6 @@ async def test_personal_values_are_never_shown_to_the_ai():
     assert "김가수" not in sent and "010-1234" not in sent and known["columns"]["name"]["codes"] == {}
 
 
-async def test_lost_connection_keeps_what_was_learned_and_goes_on_later():
-    report, masker = _report(_table(**{f"열{w}": np.arange(300) % 9 for w in "가나다라마바사아자"}))
-    names = [c["name"] for c in report["columns"]]
-    every = {c: _say("뜻") for c in names}
-    seen = []
-    half = await find_column_meanings(
-        _ai(every, broken_after=1), report, masker, lambda: NO_NOTES, None, lambda k: seen.append(1)
-    )
-    assert half["error"] and not is_complete(half, names) and len(half["columns"]) == 10 and len(seen) == 1
-    ask = _ai(every)
-    whole = await find_column_meanings(ask, report, masker, lambda: NO_NOTES, half)
-    assert is_complete(whole, names) and len(ask.texts) == 2 and whole["about"]["what"]
-    assert "'age'" not in ask.texts[0].split("\n[열]\n")[-1]  # 이미 안 열은 다시 묻지 않는다
-
-
-async def test_new_note_changes_only_what_it_says():
-    report, masker = _report(_table())
-    every = {"age": _say("나이"), "grade": _say("등급", "category"), "x7": _say("온도", source="guess"),
-             "name": _say("이름", "name"), "churn": _say("해지", "yesno")}  # fmt: skip
-    known = await find_column_meanings(_ai(every), report, masker, lambda: NO_NOTES)
-    said = {"about": {"what": "헬스장 회원 기록", "row": None},
-            "columns": {"x7": {"meaning": "체감 만족도"}, "없는열": {"meaning": "?"}}}  # fmt: skip
-    notes = PersonNotes(about="헬스장 회원이고 x7 은 체감 만족도", version=9)
-    new = await revise_by_person_note(_ai(said), report, masker, notes, known)
-    assert new["about"]["what"] == "헬스장 회원 기록" and new["about"]["row"] == "고객 한 명" and new["notes"] == 9
-    assert new["columns"]["x7"]["state"] == "sure" and "없는열" not in new["columns"]
-    assert {c: v for c, v in new["columns"].items() if c != "x7"} == {
-        c: v for c, v in known["columns"].items() if c != "x7"
-    }
-    # 조사하며 본 값으로는 사람이 알려 준 뜻을 바꾸지 못한다
-    fixed = apply_corrections(new, {"x7": "압력", "grade": "좌석 등급", "없는열": "?", "age": 3.5})
-    assert fixed["columns"]["x7"]["meaning"] == "체감 만족도" and fixed["columns"]["grade"]["meaning"] == "좌석 등급"
-    assert set(fixed["columns"]) == set(new["columns"]) and apply_corrections(new, ["grade"]) == new
-
-
 async def test_none_for_both_questions_asks_nothing_again():
     report, masker = _report(_table())
 
@@ -235,16 +184,6 @@ async def test_none_for_both_questions_asks_nothing_again():
 
     known = {"about": {}, "columns": {"age": {"meaning": "나이"}}, "notes": 0}
     assert (await revise_by_person_note(never, report, masker, PersonNotes(version=5), known))["notes"] == 5
-
-
-async def test_odd_answers_do_not_break_it():
-    report, masker = _report(_table())
-    ask = _ai({"age": 3, "grade": {"meaning": ["x"]}, "x7": "온도", "churn": {"meaning": "모름"}, "name": None},
-              about={"what": ["목록"], "row": 7})  # fmt: skip
-    known = await find_column_meanings(ask, report, masker, lambda: NO_NOTES)
-    assert is_complete(known, [c["name"] for c in report["columns"]]) and known["about"]["what"] == ""
-    assert known["columns"]["x7"]["meaning"] == "온도"
-    assert known["columns"]["churn"]["state"] == "unknown"
 
 
 @pytest.mark.parametrize(
@@ -333,14 +272,6 @@ async def test_units_that_do_not_fit_the_values_are_left_out():
     }
     known = (await find_column_meanings(_ai(said), report, masker, lambda: NO_NOTES))["columns"]
     assert [known[c]["unit"] for c in said] == ["", "", "세"]
-
-
-async def test_looking_at_the_values_can_mend_what_the_table_is():
-    report, masker = _report(_table())
-    known = await find_column_meanings(_ai({}), report, masker, lambda: NO_NOTES)
-    mended = apply_corrections(known, None, {"what": "환자 검사 기록", "row": ""})
-    assert mended["about"]["what"] == "환자 검사 기록" and mended["about"]["row"] == "고객 한 명"
-    assert apply_corrections(known, None, {"what": "환자 검사 기록"}, told=True)["about"] == known["about"]
 
 
 async def test_a_meaning_that_only_names_the_kind_of_value_is_no_meaning():
