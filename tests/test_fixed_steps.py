@@ -46,7 +46,7 @@ def _asked_and_found() -> tuple[set[str], set[str]]:
     asked, found = set(), set()
     files = [*(ROOT / "pipelines/tabular_ml/diagnosis").glob("*.py"), *(ROOT / "agents/data_diagnosis").glob("*.py")]
     for path in files:
-        for node in ast.walk(ast.parse(path.read_text())):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
                 continue
             owner = node.func.value

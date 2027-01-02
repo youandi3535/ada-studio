@@ -120,7 +120,6 @@ def test_a_file_that_cannot_be_read_stops_the_bundle_instead_of_being_dropped(or
 
 
 def test_upload_takes_several_files_and_answers_with_one_file_id(orders, customers, monkeypatch):
-    pytest.importorskip("fastapi")
     import asyncio
 
     from fastapi import UploadFile

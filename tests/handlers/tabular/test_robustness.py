@@ -103,8 +103,7 @@ class TestDistributionShiftRobustness:
         y_val_shifted = ((X_val_shifted[:, 0] + X_val_shifted[:, 1]) > 2.5).astype(int)
 
         # 양쪽 클래스 모두 있는지 확인
-        if len(np.unique(y_val_shifted)) < 2:
-            pytest.skip("shifted val 에 한 클래스만")
+        assert len(np.unique(y_val_shifted)) == 2, "옮긴 검증 자료에 두 클래스가 다 있어야 한다"
 
         from sklearn.ensemble import RandomForestClassifier
 
@@ -125,8 +124,7 @@ class TestDistributionShiftRobustness:
         X_val_shifted = rng.normal(1.5, 1, (n // 2, 5))
         y_val_shifted = (X_val_shifted[:, 0] > 1.5).astype(int)
 
-        if len(np.unique(y_val_shifted)) < 2:
-            pytest.skip("shifted val 에 한 클래스만")
+        assert len(np.unique(y_val_shifted)) == 2, "옮긴 검증 자료에 두 클래스가 다 있어야 한다"
 
         from sklearn.ensemble import RandomForestClassifier
 
@@ -151,8 +149,7 @@ class TestDistributionShiftRobustness:
         X_val_shifted = rng.normal(2, 1, (n // 2, 5))
         y_val_shifted = (X_val_shifted[:, 0] > 2).astype(int)
 
-        if len(np.unique(y_val_shifted)) < 2:
-            pytest.skip("shifted val 에 한 클래스만")
+        assert len(np.unique(y_val_shifted)) == 2, "옮긴 검증 자료에 두 클래스가 다 있어야 한다"
 
         from sklearn.ensemble import RandomForestClassifier
 
@@ -254,7 +251,7 @@ class TestAdversarialNoiseRobustness:
         절반 이상은 같은 답이 나와야 robust 모델. 65% 는 보수적 기준
         (random 일치율 50% + 모델 robustness 마진).
         """
-        shap_lib = pytest.importorskip("shap")
+        import shap as shap_lib
         from sklearn.ensemble import RandomForestClassifier
 
         rng = np.random.default_rng(23)
@@ -286,7 +283,7 @@ class TestAdversarialNoiseRobustness:
 
     def test_shap_top_includes_signal_features(self):
         """SHAP top-3 에 실제 신호 피처(idx 0, 1) 가 모두 포함되는지."""
-        shap_lib = pytest.importorskip("shap")
+        import shap as shap_lib
         from sklearn.ensemble import RandomForestClassifier
 
         rng = np.random.default_rng(29)

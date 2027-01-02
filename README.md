@@ -162,9 +162,10 @@ docker compose --env-file ../.env -f docker-compose.yml -f docker-compose.local.
 
 ## 개발
 
-처음 한 번, 컴퓨터마다 Python 3.10 가상환경에서 커밋 검사를 설치합니다 (HJ·NY 모두).
+처음 한 번, 컴퓨터마다 Python 3.10 가상환경에서 시험 도구와 커밋 검사를 설치합니다 (HJ·NY 모두).
 
 ```bash
+python -m pip install -r requirements/test.txt   # 시험이 쓰는 도구 모두. 빠진 것이 있으면 그 시험이 실패한다
 python -m pip install pre-commit==3.7.1
 python -m pre_commit install
 ```

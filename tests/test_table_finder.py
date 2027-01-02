@@ -272,7 +272,6 @@ def test_long_table_whose_value_column_has_an_unusual_name():
 
 
 def test_old_sheet_names_inside_a_zip():
-    pytest.importorskip("openpyxl")
 
     def book(**sheets):
         out = io.BytesIO()

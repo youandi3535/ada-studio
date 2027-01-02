@@ -60,17 +60,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements/base.txt
           pip install -r requirements/api.txt
-          pip install "matplotlib>=3.7.0,<4"
-          # 무거운 모델 deps(xgboost/lightgbm/catboost)는 CI 에서 설치하지 않는다.
-          # 해당 테스트는 importorskip / require_* fixture 로 자동 skip 된다.
-          # smoke test 용 최소 데이터 라이브러리 (worker.txt 전체는 torch 때문에 무거움)
-          pip install pandas==2.2.2 numpy==1.26.4 scikit-learn==1.5.0
-          # 엑셀 읽기 시험용. 판은 requirements/worker.txt 와 같게 둔다
-          pip install openpyxl==3.1.2
-          # prometheus_client: api.txt 에 포함되나 명시적 핀 (metrics 테스트)
-          pip install prometheus-client==0.20.0
+          # 시험이 쓰는 것 모두. 건너뛴 시험은 실패로 본다(tests/fail_skipped_tests.py)
+          pip install -r requirements/test.txt
           # ruff 는 pyproject [tool.ruff] required-version (>=0.15.0) 과 핀 일치
-          pip install ruff==0.15.15 pytest pytest-asyncio pytest-cov
+          pip install ruff==0.15.15
 
       - name: Lint (ruff)
         run: ruff check .

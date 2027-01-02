@@ -89,7 +89,6 @@ def test_tuner_fills_best_params(monkeypatch, base_state, titanic_df):
 
 # ----- 2) Optuna 가 있다면 XGBoost 의 best_params 가 실제로 채워진다 ---------------
 def test_tuner_xgboost_populated(monkeypatch, base_state, titanic_df):
-    pytest.importorskip("optuna")
     import asyncio
 
     from agents.hyperparameter_tuner import HyperparameterTunerAgent

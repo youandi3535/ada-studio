@@ -6,7 +6,6 @@ import pytest
 
 
 def test_graph_builds():
-    pytest.importorskip("langgraph")
     from orchestrator.graph import build_graph
 
     g = build_graph()

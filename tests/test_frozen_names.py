@@ -58,7 +58,6 @@ NY_FOLDERS = ("agents/handlers/tabular", "pipelines/tabular_ml", "tests/handlers
 
 def test_graph_nodes():
     """노드 이름은 화면 진행 표시·재개·실행 기록이 문자열로 쓴다."""
-    pytest.importorskip("langgraph")
     from orchestrator.graph import build_graph
 
     assert set(build_graph().get_graph().nodes) - {"__start__", "__end__"} == GRAPH_NODES
@@ -75,7 +74,6 @@ def test_agent_class_names_match_db_and_personas():
 
 def test_celery_task_names():
     """api 와 워커는 작업을 이름 문자열로 주고받는다."""
-    pytest.importorskip("celery")
     import orchestrator.backup_tasks  # noqa: F401
     import orchestrator.guardian_tasks  # noqa: F401
     from orchestrator.runner import celery_app

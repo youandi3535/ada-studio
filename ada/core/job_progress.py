@@ -254,7 +254,6 @@ def estimate_stage_eta(
 def publish_stage_partial(job_id: str, partial: dict[str, Any]) -> None:
     """단계 2~6 의 long-phase agent 가 인크리멘털 결과를 publish 하는 헬퍼.
 
-    1단계 G1 의 ``ada:domain_partial:{job_id}`` 와 동일한 구조 — 단, 모든 후행 단계가 공용 사용.
     Redis 키: ``ada:stage_partial:{job_id}`` (하루 — 오래 걸리는 차례에도 화면이 비지 않게).
     저장 형식: 누적 dict — 호출 시 기존 값과 머지.
 

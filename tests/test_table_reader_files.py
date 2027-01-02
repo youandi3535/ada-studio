@@ -17,7 +17,6 @@ def _good(n: int = 300) -> pd.DataFrame:
 
 
 def test_excel_with_title_and_several_sheets():
-    pytest.importorskip("openpyxl")
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         pd.DataFrame({"메모": ["설명"]}).to_excel(w, sheet_name="표지", index=False)
@@ -34,7 +33,6 @@ def test_excel_with_title_and_several_sheets():
 
 
 def test_excel_dates_stay_dates():
-    pytest.importorskip("openpyxl")
     df = _good().assign(날짜=pd.date_range("2026-01-01", periods=300))
     buf = io.BytesIO()
     df.to_excel(buf, index=False)
@@ -44,7 +42,6 @@ def test_excel_dates_stay_dates():
 
 
 def test_parquet_keeps_types():
-    pytest.importorskip("pyarrow")
     df = _good()
     buf = io.BytesIO()
     df.to_parquet(buf)
@@ -53,7 +50,6 @@ def test_parquet_keeps_types():
 
 
 def test_web_table_saved_as_xls_is_still_read():
-    pytest.importorskip("lxml")
     rows = "".join(f"<tr><td>지점{i}</td><td>00{i}</td><td>1,{i}00</td></tr>" for i in range(9))
     head = "<tr><th>지점</th><th>번호</th><th>금액</th></tr>"
     body = f"<html><body><table>{head}{rows}</table></body></html>".encode("cp949")
@@ -65,7 +61,8 @@ def test_web_table_saved_as_xls_is_still_read():
 def test_vertically_merged_cells_are_filled():
     import io
 
-    openpyxl = pytest.importorskip("openpyxl")
+    import openpyxl
+
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.append(["지역", "월", "매출"])
@@ -82,7 +79,8 @@ def test_vertically_merged_cells_are_filled():
 def test_a_merged_number_says_where_it_is():
     import io
 
-    openpyxl = pytest.importorskip("openpyxl")
+    import openpyxl
+
     book = openpyxl.Workbook()
     sheet = book.active
     sheet.append(["방", "층", "청소시간"])
@@ -98,7 +96,6 @@ def test_a_merged_number_says_where_it_is():
 def test_named_parquet_index_is_kept_as_a_column():
     import io
 
-    pytest.importorskip("pyarrow")
     out = io.BytesIO()
     pd.DataFrame({"v": range(5), "w": range(5)}, index=pd.Index(list("abcde"), name="customer")).to_parquet(out)
     df, _ = read_table(out.getvalue(), "parquet")

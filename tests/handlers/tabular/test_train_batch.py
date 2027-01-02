@@ -4,15 +4,15 @@
   1. train_batch 가 sequential train() 과 동일 모델 인스턴스 반환
   2. 결과 순서가 specs 순서와 일치
   3. 한 모델 실패해도 다른 모델은 정상 (graceful)
-  4. 4 모델 동시 학습 시간이 sequential 대비 빠름 (≥ 2× 가속)
+  4. 여러 모델을 정말 동시에 학습
 """
 
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 
 import numpy as np
-import pytest
 
 from pipelines.tabular_ml.pipeline import TabularMLPipeline
 
@@ -82,43 +82,25 @@ class TestTrainBatch:
         assert len(preds) == 5
 
 
-@pytest.mark.skip(reason="GIL + CPU-bound 환경에서 Thread 병렬화 속도 이득 보장 불가 — CI flaky")
-class TestTrainBatchPerformance:
-    """병렬화 효과 검증 — 직렬 vs 병렬 시간 비교."""
+class TestTrainBatchRunsTogether:
+    def test_models_are_trained_at_the_same_time(self, tmp_path):
+        """두 학습이 서로를 기다려 만난다. 하나씩 차례로 학습하면 만나지 못해 실패한다.
 
-    @pytest.mark.slow
-    def test_parallel_faster_than_sequential(self):
-        """가벼운 모델 4종 학습이 병렬에서 더 빠름.
-
-        Dummy/LR/Ridge 는 매우 빨라 병렬화 오버헤드가 더 클 수 있음.
-        그래서 무거운 모델(RandomForest) 4번 학습으로 비교.
+        걸린 시간은 컴퓨터마다 달라 재지 않는다.
         """
-        import os
 
-        if (os.cpu_count() or 1) <= 1:
-            pytest.skip("단일 코어 환경 — 병렬화 효과 없음")
+        class MeetingPipeline(TabularMLPipeline):
+            @contextmanager
+            def _start_mlflow_run(self, tags=None, **_):
+                (tmp_path / tags["model"]).touch()
+                until = time.time() + 60
+                while len(list(tmp_path.iterdir())) < 2:
+                    if time.time() > until:
+                        raise TimeoutError("다른 학습이 시작되지 않았다")
+                    time.sleep(0.05)
+                yield
 
-        X, y = _make_data(n=2000, n_features=10)
-        pipe = TabularMLPipeline()
-
-        rf_specs = [{"model_name": "RandomForest", "params": {"n_estimators": 50}}] * 4
-
-        # Sequential
-        t0 = time.time()
-        seq_results = []
-        for spec in rf_specs:
-            seq_results.append(pipe.train(X, y, spec["model_name"], spec["params"]))
-        seq_time = time.time() - t0
-
-        # Parallel
-        t0 = time.time()
-        par_results = pipe.train_batch(X, y, rf_specs, n_jobs=-1)
-        par_time = time.time() - t0
-
-        assert len(par_results) == 4
-        assert all(r["model"] is not None for r in par_results)
-        # 병렬이 적어도 1.3× 빠르길 기대 (joblib 오버헤드 감안)
-        assert par_time < seq_time / 1.3, (
-            f"병렬 {par_time:.1f}s 가 sequential {seq_time:.1f}s 대비 1.3× 빠르지 않음 — "
-            f"환경 의존 (CPU 코어, joblib 오버헤드). 단일 코어면 이 테스트는 의미 없음."
-        )
+        X, y = _make_data()
+        specs = [{"model_name": "Dummy", "params": {}}, {"model_name": "LogisticRegression", "params": {}}]
+        results = MeetingPipeline().train_batch(X, y, specs, n_jobs=2)
+        assert [r["error"] for r in results] == [None, None]

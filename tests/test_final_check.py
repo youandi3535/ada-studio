@@ -269,13 +269,32 @@ async def test_undo_brings_back_the_first_answer(tmp_path):
     while w.asks:
         await w.accept_and_run(w.now.spec["id"], {a["id"]: yes(a) for a in w.asks})
     assert w.open_final_work().state["target"] == "amount"
+    w.agent._ask_model.said["note"] = {"fixes": [{"kind": number_of("target"), "column": "age"}]}
+    await fix_by_note(w, "target", "다시 바꿔 주세요")  # 거듭 고쳐도 돌아갈 곳은 사람이 처음 한 답이다
+    while w.asks:
+        await w.accept_and_run(w.now.spec["id"], {a["id"]: yes(a) for a in w.asks})
     await undo_fix(w, {"about": "target:"})
     await w.run_until_blocked()
     while w.asks:
+        assert "target" not in {a["id"] for a in w.asks}, "이미 한 답을 다시 묻지 않는다"
         await w.accept_and_run(w.now.spec["id"], {a["id"]: yes(a) for a in w.asks})
     assert w.open_final_work().state["target"] == "result"
     with pytest.raises(WrongAnswerError, match="거둘 수"):
         await undo_fix(w, {"about": "target:"})
+
+
+async def test_undo_brings_back_an_answer_of_the_step_still_asking(tmp_path):
+    w = make_runner(table(), tmp_path, FakeAI(), waits=True)
+    await w.run_until_blocked()
+    while "about_data" not in {a["id"] for a in w.asks}:
+        await w.accept_and_run(w.now.spec["id"], {a["id"]: yes(a) for a in w.asks})
+    told = {"how": "no", "value": None, "text": "주문 기록"}
+    await w.accept_and_run(w.now.spec["id"], {a["id"]: told if a["id"] == "about_data" else yes(a) for a in w.asks})
+    assert w.asks and "about_data" in w.draft["answers"], "같은 단계의 다음 질문이 떠 있어야 한다"
+    w.correct_by_person("", "환불 기록")
+    await w.run_until_blocked()
+    await undo_fix(w, {"about": "about:"})
+    assert w.draft["earlier"]["about_data"]["value"] == "주문 기록"
 
 
 async def test_earlier_fix_survives_going_back_to_a_step_before_it(tmp_path):

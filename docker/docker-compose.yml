@@ -190,7 +190,7 @@ services:
       CUDA_VISIBLE_DEVICES: ""
       PYTHONPATH: /app
       TZ: UTC   # 코드가 시간대 없는 UTC 시각을 DB 에 쓴다 — .env 의 TZ 와 무관하게 UTC 고정
-      # G1~G3 분석 LLM 을 이 워커에서 Ollama 로 호출(실시간 글=domain_partial 스트리밍).
+      # G1~G3 분석 LLM 을 이 워커에서 Ollama 로 호출(실시간 글=stage_partial).
       #   .env 의 OLLAMA_BASE_URL 중복/불일치에 영향받지 않도록 api 와 동일하게 명시한다.
       OLLAMA_BASE_URL: "http://host.docker.internal:11434"
       OLLAMA_MODEL: "qwen2.5:7b"

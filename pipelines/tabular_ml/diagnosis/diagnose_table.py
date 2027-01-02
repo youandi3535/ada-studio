@@ -150,7 +150,7 @@ def diagnose_table(
 
     answers: 사람의 답. decided: AI 가 정한 답과 근거(``DiagnosisReport``) — 사람의 답이 먼저다.
     target: 사람이 정한 예측할 열. suggested: 에이전트가 조사하고 고른 열(아무도 정하지 않았을 때 쓴다).
-    extra_questions: 에이전트가 조사하다 의심한 것 {"column", "doubt", "why"}. doubt 는 ``DOUBTS`` 의 키.
+    extra_questions: 에이전트가 조사하다 의심한 것 {"column", "doubt", "why"}. doubt 는 late·wrong·range·meaning.
     understanding: 에이전트가 이해한 자료 설명. 사람이 맞는지 확인한다.
     doubt 가 wrong 이면 "values" 에 이상한 값들을 적을 수 있다 — 그 값만 빈 값으로 둘지 묻는다.
     today: 처음 진단한 날(연-월-일). 다시 진단할 때 같은 날을 주어야 결과가 같다.

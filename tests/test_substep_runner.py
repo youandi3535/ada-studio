@@ -100,7 +100,7 @@ async def test_broken_record_is_refused(tmp_path):
     w = make_runner(table(), tmp_path)
     await go(w, until="meaning")
     path = next(Path(tmp_path).glob("steps/job1/02-read/*.json"))
-    saved = json.loads(path.read_text())
+    saved = json.loads(path.read_text(encoding="utf-8"))
     saved["body"]["result"] = "다른 말"
     path.write_text(json.dumps(saved))
     with pytest.raises(StageChainError):
@@ -321,7 +321,7 @@ async def test_personal_words_in_the_header_never_leave(tmp_path, shape, header)
 
     w = make_runner(df, tmp_path, Listening())
     await go(w)
-    kept = "".join(p.read_text() for p in Path(tmp_path).rglob("*.json"))
+    kept = "".join(p.read_text(encoding="utf-8") for p in Path(tmp_path).rglob("*.json"))
     shown = json.dumps(build_screen_view(w), ensure_ascii=False, default=str)
     for word in (*PEOPLE, *phones):
         assert not any(word in q for q in asked) and word not in kept and word not in shown
@@ -480,7 +480,7 @@ async def test_screen_and_records_never_hold_personal_values(tmp_path):
     df["phone"] = [f"010-1234-{i:04d}" for i in range(len(df))]
     w = make_runner(df, tmp_path)
     await go(w)
-    everything = "".join(p.read_text() for p in Path(tmp_path).rglob("*.json")) + json.dumps(
+    everything = "".join(p.read_text(encoding="utf-8") for p in Path(tmp_path).rglob("*.json")) + json.dumps(
         build_screen_view(w), ensure_ascii=False, default=str
     )
     assert "010-1234-" not in everything
@@ -525,7 +525,7 @@ DRAWN = {"gate", "tiles", "split", "bars", "stacks", "pairs", "map", "cards", "l
 async def test_steps_with_numbers_are_drawn_and_the_page_knows_every_chart(tmp_path):
     w = make_runner(table(), tmp_path)
     await go(w)
-    page = (Path(__file__).parents[1] / "frontend" / "diagnosis_screen.js").read_text()
+    page = (Path(__file__).parents[1] / "frontend" / "diagnosis_screen.js").read_text(encoding="utf-8")
     by_step = {s["id"]: [c["type"] for c in s["charts"]] for s in build_screen_view(w)["steps"]}
     # 셀 것이 없는 단계만 그래프가 없다: 표 읽기(앞 줄), 합치기(합칠 것이 없음), 새 이름, 주제
     assert {k for k, v in by_step.items() if not v} == {"read", "join", "names", "topic"}

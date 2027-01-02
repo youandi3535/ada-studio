@@ -203,7 +203,6 @@ class TestShapValuesToTop:
 
 def _train_dummy_tree_model(seed: int = 42):
     """sklearn RandomForest 학습 — TreeExplainer 직접 검증용."""
-    pytest.importorskip("sklearn")
     from sklearn.ensemble import RandomForestClassifier
 
     rng = np.random.default_rng(seed)
@@ -233,7 +232,7 @@ class TestShapSanityVsPermutation:
     """
 
     def test_shap_top_overlaps_permutation_top(self):
-        shap_lib = pytest.importorskip("shap")
+        import shap as shap_lib
         from sklearn.inspection import permutation_importance
 
         model, X, y = _train_dummy_tree_model()
@@ -256,7 +255,7 @@ class TestShapSanityVsPermutation:
         )
 
     def test_important_features_rank_higher_than_noise(self):
-        shap_lib = pytest.importorskip("shap")
+        import shap as shap_lib
 
         model, X, y = _train_dummy_tree_model()
         explainer = shap_lib.TreeExplainer(model)

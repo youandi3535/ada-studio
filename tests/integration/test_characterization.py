@@ -84,8 +84,6 @@ def _deck_signature(tmp_path: Path) -> dict:
 
 @pytest.mark.integration
 def test_characterization(monkeypatch, tmp_path):
-    pytest.importorskip("langgraph")
-    pytest.importorskip("pptx")
     from agents.base import BaseAgent
 
     monkeypatch.setattr(BaseAgent, "_call_llm", _llm_unavailable)
@@ -96,8 +94,8 @@ def test_characterization(monkeypatch, tmp_path):
         "deck": _deck_signature(tmp_path),
     }
     if os.environ.get("ADA_UPDATE_SNAPSHOT") == "1":
-        _SNAPSHOT.write_text(json.dumps(actual, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
-    expected = json.loads(_SNAPSHOT.read_text())
+        _SNAPSHOT.write_text(json.dumps(actual, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    expected = json.loads(_SNAPSHOT.read_text(encoding="utf-8"))
     assert actual["graph"] == expected["graph"]
     assert actual["celery"] == expected["celery"]
     assert actual["deck"] == expected["deck"]

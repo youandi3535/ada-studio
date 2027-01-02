@@ -50,7 +50,6 @@ def _passthrough_factory(error_at: str | None = None):
 
 
 def test_compiled_graph_has_no_autofix_nodes():
-    pytest.importorskip("langgraph")
     nodes = set(graph.build_graph().get_graph().nodes)
     assert "auto_error_handler" not in nodes
     assert "error_recovery" not in nodes
@@ -59,7 +58,6 @@ def test_compiled_graph_has_no_autofix_nodes():
 @pytest.mark.parametrize("error_at", ["DataDiagnosisAgent"])
 def test_error_ends_graph_run(monkeypatch, pipeline_state_min, error_at):
     """노드가 오류를 세우면 그래프는 다음 노드 없이 끝나고 오류가 최종 상태에 남는다(runner 가 failed 로 기록)."""
-    pytest.importorskip("langgraph")
     from langgraph.checkpoint.memory import MemorySaver
 
     monkeypatch.setattr(graph, "safe_node", _passthrough_factory(error_at))
@@ -78,7 +76,6 @@ def test_resume_from_old_full_state_with_removed_fields(monkeypatch):
 
     runner._resume 은 체크포인트 위치 대신 full_state 에서 PipelineState 필드만 골라 fresh invocation 한다.
     """
-    pytest.importorskip("langgraph")
     from langgraph.checkpoint.memory import MemorySaver
 
     from ada.core.state import PipelineState

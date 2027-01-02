@@ -129,7 +129,6 @@ def test_stage_two_cannot_aim_at_another_column():
 
 
 def test_direction_cards_made_for_an_older_diagnosis_are_not_reused():
-    pytest.importorskip("fastapi")
     from api.routes.pipeline import _direction_cache_get
 
     class _Hash:

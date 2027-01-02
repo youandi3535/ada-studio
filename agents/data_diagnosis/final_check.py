@@ -151,6 +151,7 @@ async def apply_plan(runner: Any, said: dict[str, Any] | None = None) -> None:
         raise WrongAnswerError("그 사이 적으신 글이 바뀌었습니다. 다시 읽겠습니다. 한 번 더 눌러 주세요.")
     skip = set((said or {}).get("skip") or [])
     plan = [f for f in plan if f["kind"] == NOTE or f["about"] not in skip]
+    _remember_answers(runner, plan)
     fixed = {f["from_step"] for f in plan if is_real_fix(f)}
     heard = {s: {"mark": m, "how": "fixed" if s in fixed else TOLD} for s, m in notes.items()}
     _change_review(
@@ -186,8 +187,21 @@ async def undo_fix(runner: Any, said: dict[str, Any]) -> None:
 
 def keep_fix(runner: Any, fix: Fix) -> None:
     """화면에서 바로 고친 것 하나. 뒤이어 go_back 을 불러야 저장된다."""
+    _remember_answers(runner, [fix])
     fixes = get_review(runner.records)["fixes"]
     _change_review(runner, fixes=[*(f for f in fixes if f["about"] != fix["about"]), fix], plan=[])
+
+
+def _remember_answers(runner: Any, new: Iterable[Fix]) -> None:
+    """고치기 전에 사람이 한 답을 수정에 적어 둔다. 거두면 그 답으로 돌아간다."""
+    said = {a["id"]: a["answer"] for e in runner.records.done for a in e["body"]["asked"] if a["answer"]}
+    said.update(runner.draft["answers"])  # 지금 묻고 있는 단계에서 이미 한 답
+    said.update(  # 이미 고친 것을 또 고치면, 지금 적힌 답은 사람이 아니라 앞 수정이 한 것이다
+        {i: f.get("was") for f in get_review(runner.records)["fixes"] if is_real_fix(f) for i in _list_answer_ids(f)}
+    )
+    for f in new:
+        if is_real_fix(f) and (ids := _list_answer_ids(f)):
+            f["was"] = said.get(ids[0])
 
 
 # ---- 적은 글 읽기 ------------------------------------------------------------
@@ -296,7 +310,7 @@ def _make_answer_fix(step_id: str, said: dict[str, Any], asked: list[dict[str, A
     fix = {
         "about": f"answer:{ask['id']}", "kind": "answer", "step": step_id, "from_step": step_id,
         "column": "", "cell": "", "title": ask["title"], "before": before or "모름",
-        "after": "", "value": None, "was": ask["answer"], "why_not": "",
+        "after": "", "value": None, "why_not": "",
     }  # fmt: skip
     if not pick.isdigit() or not 0 < int(pick) <= len(ask["options"]):
         return {**fix, "why_not": "어느 보기로 바꿀지 읽지 못했습니다."}

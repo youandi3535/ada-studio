@@ -71,7 +71,6 @@ def test_only_the_same_task_comes_back_in():
 
 @pytest.fixture
 def runner(monkeypatch):
-    pytest.importorskip("celery")
     import orchestrator.runner as runner
 
     r, said = _Redis(), []
@@ -179,7 +178,6 @@ class _DB:
 
 @pytest.fixture
 def api(runner, monkeypatch):
-    pytest.importorskip("fastapi")
     import api.routes.pipeline as routes
 
     sent = []
@@ -318,7 +316,6 @@ def test_the_waiting_screen_carries_a_new_turn_each_time(runner):
 async def test_excel_that_cannot_be_opened_says_why(inside, say):
     import io
 
-    pytest.importorskip("fastapi")
     from fastapi import HTTPException, UploadFile
 
     from api.routes.upload import upload_file
