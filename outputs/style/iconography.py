@@ -1,13 +1,9 @@
 """outputs.style.iconography — lucide-icons 매핑.
 
-카테고리당 대표 아이콘 6개 사전 매핑. carrier 는 lucide → SVG/PNG 경로 해석.
+공통 개념마다 아이콘 이름 하나. 이름을 SVG/PNG 경로로 바꾸는 일은 부르는 쪽이 한다.
 """
 
 from __future__ import annotations
-
-_CATEGORY_ICONS: dict[str, list[str]] = {
-    "tabular_ml": ["table", "cpu", "bar-chart-3", "git-branch", "target", "shield-check"],
-}
 
 # 일반 아이콘 — 모든 보고서 공통
 _COMMON_ICONS: dict[str, str] = {

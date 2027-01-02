@@ -152,7 +152,6 @@ def text_shape(body: bytes) -> tuple[int, int] | None:
 
 _QUOTED = re.compile(rb'(?m)(?:^|(?<=[,;\t|]))"(?:[^"]|"")*"(?=[,;\t|\r\n]|$)')  # 칸 맨 앞에서 연 따옴표만(24" 는 아님)
 _DIMENSION = re.compile(rb'<(?:\w+:)?dimension ref="([A-Z]+)?(\d+)?:?([A-Z]+)(\d+)"')
-_CELL_REF = re.compile(rb'<c r="([A-Z]+)(\d+)"')
 
 
 def _column_number(letters: bytes) -> int:

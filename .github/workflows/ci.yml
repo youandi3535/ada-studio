@@ -1,14 +1,12 @@
 # =============================================================
-# CI  -  Lint + Test (PR 및 모든 브랜치 push 시 실행)
+# CI  -  Lint + Test (main 으로 가는 PR 에서만 실행. 끝나기를 기다리지 않고 머지한다)
 # 빠른 피드백 목적 — Docker 는 api·frontend 빌드 가능 여부만 확인
 # =============================================================
 name: CI
 
 on:
-  push:
-    branches: ["**"]
   pull_request:
-    branches: [main, develop]
+    branches: [main]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -46,6 +44,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # 옛 위반 목록(tests/old_rule_breaks.json)이 늘지 않았는지 main 과 견주는 데 쓴다
+      - name: Fetch main
+        run: git fetch --depth=1 origin +main:refs/remotes/origin/main
+
       - name: Setup Python 3.10
         uses: actions/setup-python@v5
         with:
@@ -63,6 +65,8 @@ jobs:
           # 해당 테스트는 importorskip / require_* fixture 로 자동 skip 된다.
           # smoke test 용 최소 데이터 라이브러리 (worker.txt 전체는 torch 때문에 무거움)
           pip install pandas==2.2.2 numpy==1.26.4 scikit-learn==1.5.0
+          # 엑셀 읽기 시험용. 판은 requirements/worker.txt 와 같게 둔다
+          pip install openpyxl==3.1.2
           # prometheus_client: api.txt 에 포함되나 명시적 핀 (metrics 테스트)
           pip install prometheus-client==0.20.0
           # ruff 는 pyproject [tool.ruff] required-version (>=0.15.0) 과 핀 일치

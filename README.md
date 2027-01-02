@@ -162,17 +162,26 @@ docker compose --env-file ../.env -f docker-compose.yml -f docker-compose.local.
 
 ## 개발
 
+처음 한 번, 컴퓨터마다 Python 3.10 가상환경에서 커밋 검사를 설치합니다 (HJ·NY 모두).
+
+```bash
+python -m pip install pre-commit==3.7.1
+python -m pre_commit install
+```
+
+커밋할 때마다 ruff 와 코드 기준을 검사하고(10초쯤), `git pull` 로 병합된 뒤에는 `requirements/test.txt` 를 자동으로 설치합니다.
+
 ```bash
 git checkout -b feat/{역할}-{주제}
 # 작업
 ruff check <바꾼 경로>
 pytest tests/ -q
-git push origin feat/{역할}-{주제}   # → PR → CI 통과 후 머지
+git push origin feat/{역할}-{주제}   # → PR → 머지 (CI 는 기다리지 않음)
 ```
 
-- 규칙: [AGENTS.md](AGENTS.md)
+- 규칙: [AGENTS.md](AGENTS.md), 코드 작성 기준: [docs/CONVENTIONS.md](docs/CONVENTIONS.md) — HJ·NY 모두 같습니다
 - Claude 작업 규칙: [CLAUDE.md](CLAUDE.md)
-- CI: [.github/workflows/ci.yml](.github/workflows/ci.yml) (ruff, pytest)
+- CI: [.github/workflows/ci.yml](.github/workflows/ci.yml) (PR 마다 ruff, pytest — 실패하면 다음 작업에서 먼저 고침)
 
 ## 폴더 구조
 

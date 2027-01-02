@@ -101,13 +101,11 @@ def encode(x: pd.Series, top_k: int = 30) -> np.ndarray:
     return np.column_stack([*blocks, x.isna().to_numpy()]).astype(float)
 
 
-def predict_score(X: np.ndarray, y: pd.Series, kind: str) -> float:
-    """얕은 나무로 교차 검증한 점수 — 분류는 찍기=0·완벽=1 로 맞춘 균형 정확도, 회귀는 설명력(R2)."""
-    return score_against(y, kind)(X)
-
-
 def score_against(y: pd.Series, kind: str) -> Callable[[np.ndarray], float]:
-    """이 정답을 맞혀 보는 채점기. 나누는 법은 정답에만 달려 있어, 열이 수천 개여도 한 번만 나눈다."""
+    """이 정답을 맞혀 보는 채점기. 나누는 법은 정답에만 달려 있어, 열이 수천 개여도 한 번만 나눈다.
+
+    점수는 얕은 나무로 교차 검증한 것이다 — 분류는 찍기=0·완벽=1 로 맞춘 균형 정확도, 회귀는 설명력(R2).
+    """
     from sklearn.model_selection import KFold, StratifiedKFold
     from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
