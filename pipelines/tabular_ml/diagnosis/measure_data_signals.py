@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from ada.core.logger import get_logger
+from pipelines.tabular_ml.diagnosis.classify_data_archetype import classify_archetypes
 from pipelines.tabular_ml.diagnosis.facts_from_diagnosis import facts_from_diagnosis
 
 log = get_logger("measure_data_signals")
@@ -32,7 +33,8 @@ def compute_preprocessing_thresholds_suggested(
         import psutil
 
         available_ram_mb = psutil.virtual_memory().available // (1024 * 1024)
-    except Exception:
+    except Exception as e:  # noqa: BLE001 — 재지 못하면 2GB 로 본다
+        log.warning("memory_not_measured", error=type(e).__name__)
         available_ram_mb = 2048
 
     # corr_condition_number — numeric 컬럼 기반
@@ -42,7 +44,8 @@ def compute_preprocessing_thresholds_suggested(
             corr_condition_number = float(np.linalg.cond(num_df.corr().values))
         else:
             corr_condition_number = 1.0
-    except Exception:
+    except Exception as e:  # noqa: BLE001 — 재지 못하면 상관이 없는 것으로 본다
+        log.warning("condition_number_not_measured", error=type(e).__name__)
         corr_condition_number = 1.0
 
     # missing_pct — profile dict 우선, 없으면 직접 계산
@@ -79,8 +82,6 @@ def compute_preprocessing_thresholds_suggested(
 
 def profile(df: Any, state: Any) -> dict[str, Any]:
     """class balance, VIF (top 5), correlation cluster, cardinality 등급."""
-    import numpy as np  # noqa: WPS433
-
     extra: dict[str, Any] = {}
     target = state.target_column
     facts = facts_from_diagnosis(df, state)
@@ -90,64 +91,8 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
             counts = df[target].value_counts()
             if len(counts) > 1:
                 extra["class_imbalance_ratio"] = round(float(counts.max() / counts.min()), 3)
-
-        # 카디널리티 등급
-        card_levels: dict[str, str] = {}
-        for c in df.columns:
-            if c == target:
-                continue
-            n = int(df[c].nunique(dropna=True))
-            if n <= 2:
-                card_levels[c] = "binary"
-            elif n <= 10:
-                card_levels[c] = "low"
-            elif n <= 50:
-                card_levels[c] = "medium"
-            else:
-                card_levels[c] = "high"
-        extra["cardinality_levels"] = card_levels
-
-        # VIF (수치형 top 10)  — 간이 구현: cor(X, X) 역행렬 대각
-        num_cols = [c for c in df.select_dtypes(include=[np.number]).columns if c != target][:10]
-        if len(num_cols) >= 2:
-            from numpy.linalg import LinAlgError, inv
-
-            try:
-                corr_values = df[num_cols].fillna(0).corr().values
-                if not np.isnan(corr_values).any():
-                    vif = np.diag(inv(corr_values))
-                    extra["vif_top"] = {col: round(float(v), 2) for col, v in zip(num_cols, vif, strict=False)}
-            except LinAlgError:
-                pass
-
-        # 상관 클러스터 — |corr| >= 0.7 인 수치형 컬럼을 연결 컴포넌트로 묶기
-        if len(num_cols) >= 2:
-            corr_mat = df[num_cols].fillna(0).corr().abs()
-            # Union-Find 로 연결 컴포넌트 구성
-            parent = {c: c for c in num_cols}
-
-            def find_cluster_root(x: str) -> str:
-                while parent[x] != x:
-                    parent[x] = parent[parent[x]]
-                    x = parent[x]
-                return x
-
-            for i, ci in enumerate(num_cols):
-                for cj in num_cols[i + 1 :]:
-                    if corr_mat.loc[ci, cj] >= 0.7:
-                        ri, rj = find_cluster_root(ci), find_cluster_root(cj)
-                        if ri != rj:
-                            parent[rj] = ri
-
-            clusters: dict[str, list[str]] = {}
-            for c in num_cols:
-                root = find_cluster_root(c)
-                clusters.setdefault(root, []).append(c)
-
-            # 단독 컬럼(클러스터 크기 1)은 제외하고 인덱스 재부여
-            grouped = [sorted(v) for v in clusters.values() if len(v) > 1]
-            extra["correlation_clusters"] = {f"cluster_{i}": g for i, g in enumerate(grouped)}
-
+        extra["cardinality_levels"] = _grade_cardinality(df, target)
+        extra.update(_measure_correlations(df, target))
     except Exception as e:
         log.warning("data_signals_partial", part="correlation", error=str(e)[:200])
 
@@ -158,41 +103,90 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
 
     extra["preprocessing_thresholds_suggested"] = compute_preprocessing_thresholds_suggested(df, extra)
 
-    # ── archetype 분류 ──────────────────────────────────────────────────────
-    # 신호를 individual 키로만 두지 않고, "이 데이터는 어떤 archetype 인가"를
-    # 1 개(+우선순위 후보들)로 종합 판단해 selector/insight/output_extras 가
-    # 데이터 맞춤 결정을 할 수 있게 함.
+    # 신호를 하나씩 두지 않고 "이 데이터는 어떤 archetype 인가"로 모아,
+    # selector/insight/output_extras 가 데이터에 맞는 결정을 하게 한다.
     try:
-        # data_profile 폴백 — profile 이 아직 state 에 반영 안 됐을 수 있어
-        # df.shape 기반 rows/cols 를 안전하게 주입.
-        merged_profile = dict(extra)
-        merged_profile.setdefault("rows", int(df.shape[0]))
-        merged_profile.setdefault("cols", int(df.shape[1]))
-        # dtypes 주입 — classify_archetypes 가 numeric 필터에 사용
-        merged_profile.setdefault("dtypes", {c: str(df[c].dtype) for c in df.columns})
-        # numeric 통계도 archetype 의 회귀 heteroscedasticity 추정에 필요
-        try:
-            num_df = df.select_dtypes(include=[np.number])
-            merged_profile.setdefault(
-                "numeric_stats",
-                {
-                    c: {
-                        "mean": float(num_df[c].mean()) if num_df[c].notna().any() else 0.0,
-                        "std": float(num_df[c].std()) if num_df[c].notna().any() else 0.0,
-                    }
-                    for c in num_df.columns
-                },
-            )
-        except Exception:
-            pass
-
-        from pipelines.tabular_ml.diagnosis.classify_data_archetype import classify_archetypes
-
-        extra["archetype"] = classify_archetypes(merged_profile, state)
+        # extra 는 아직 state 에 없으므로 행·열 수와 열의 종류를 함께 준다
+        shape = {
+            "rows": int(df.shape[0]),
+            "cols": int(df.shape[1]),
+            "dtypes": {c: str(df[c].dtype) for c in df.columns},
+            "numeric_stats": _measure_spread(df),
+        }
+        extra["archetype"] = classify_archetypes({**shape, **extra}, state)
     except Exception as e:
         log.warning("data_signals_partial", part="archetype", error=str(e)[:200])
 
     return extra
+
+
+def _grade_cardinality(df: Any, target: str | None) -> dict[str, str]:
+    """열마다 서로 다른 값이 몇 가지인지의 등급."""
+    levels: dict[str, str] = {}
+    for c in df.columns:
+        if c == target:
+            continue
+        n = int(df[c].nunique(dropna=True))
+        levels[c] = "binary" if n <= 2 else "low" if n <= 10 else "medium" if n <= 50 else "high"
+    return levels
+
+
+def _measure_correlations(df: Any, target: str | None) -> dict[str, Any]:
+    """수치형 열(앞 10개)끼리의 VIF 와, 서로 강하게 얽힌 열의 묶음."""
+    import numpy as np
+    from numpy.linalg import LinAlgError, inv
+
+    num_cols = [c for c in df.select_dtypes(include=[np.number]).columns if c != target][:10]
+    if len(num_cols) < 2:
+        return {}
+    out: dict[str, Any] = {}
+    corr = df[num_cols].fillna(0).corr()
+    try:  # VIF 간이 구현: cor(X, X) 역행렬 대각
+        if not np.isnan(corr.values).any():
+            vif = np.diag(inv(corr.values))
+            out["vif_top"] = {col: round(float(v), 2) for col, v in zip(num_cols, vif, strict=False)}
+    except LinAlgError:
+        log.info("vif_not_measured", columns=len(num_cols))
+    # 혼자인 열은 묶음이 아니다
+    grouped = [sorted(v) for v in _group_correlated(num_cols, corr.abs()) if len(v) > 1]
+    out["correlation_clusters"] = {f"cluster_{i}": g for i, g in enumerate(grouped)}
+    return out
+
+
+def _group_correlated(columns: list[str], corr: Any) -> list[list[str]]:
+    """|corr| >= 0.7 로 이어지는 열끼리 묶는다 (Union-Find)."""
+    parent = {c: c for c in columns}
+
+    def find_cluster_root(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for i, ci in enumerate(columns):
+        for cj in columns[i + 1 :]:
+            if corr.loc[ci, cj] >= 0.7:
+                ri, rj = find_cluster_root(ci), find_cluster_root(cj)
+                if ri != rj:
+                    parent[rj] = ri
+    clusters: dict[str, list[str]] = {}
+    for c in columns:
+        clusters.setdefault(find_cluster_root(c), []).append(c)
+    return list(clusters.values())
+
+
+def _measure_spread(df: Any) -> dict[str, dict[str, float]]:
+    """수치형 열의 평균과 표준편차 — 회귀의 이분산을 어림할 때 쓴다."""
+    import numpy as np
+
+    num_df = df.select_dtypes(include=[np.number])
+    return {
+        c: {
+            "mean": float(num_df[c].mean()) if num_df[c].notna().any() else 0.0,
+            "std": float(num_df[c].std()) if num_df[c].notna().any() else 0.0,
+        }
+        for c in num_df.columns
+    }
 
 
 def _compute_mutual_info_top(df: Any, target: str | None, task: str | None, top_k: int = 10) -> dict[str, float]:
@@ -241,7 +235,8 @@ def _compute_mutual_info_top(df: Any, target: str | None, task: str | None, top_
             from sklearn.feature_selection import mutual_info_regression
 
             mi = mutual_info_regression(X_arr, y_arr, random_state=42)
-    except Exception:
+    except Exception as e:  # noqa: BLE001
+        log.warning("data_signals_partial", part="mutual_info", error=type(e).__name__)
         return {}
 
     # top_k 정렬

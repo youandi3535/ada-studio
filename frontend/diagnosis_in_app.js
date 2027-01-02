@@ -33,17 +33,18 @@ function firstOpenStep(view){ return view.steps.findIndex(function(s){ return s.
 function applyingView(view, action){
   const back={redo:action.step, fix:'meaning'}[action.do], from=back?view.steps.findIndex(function(s){ return s.id===back; }):firstOpenStep(view);
   const steps=view.steps.map(function(s,i){ return from<0||i<from ? s : Object.assign({}, s, {status:i===from?'now':'todo'}); });
-  return Object.assign({}, view, {steps:steps, asks:[], stopped:'', no_answer:false, notice:'', finished:false, busy:{say:'보내신 것을 적용하고 있어요.', sec:0}});
+  const review=back?Object.assign({}, view.review, {waiting:false}):view.review;   // 앞 단계로 돌아가면 최종 확인을 기다리는 때가 아니다
+  return Object.assign({}, view, {steps:steps, review:review, asks:[], stopped:'', no_answer:false, notice:'', finished:false, busy:{say:'보내신 것을 적용하고 있어요.', sec:0}});
 }
 function failedView(view){
   const at=firstOpenStep(view), steps=view.steps.map(function(s,i){ return i===at ? Object.assign({}, s, {status:'stop'}) : s; });
-  return Object.assign({}, view, {steps:steps, asks:[], busy:null, stopped:diagFailure(), no_answer:true, may_go_without:false});
+  return Object.assign({}, view, {steps:steps, review:Object.assign({}, view.review, {waiting:false}), asks:[], busy:null, stopped:diagFailure(), no_answer:true, may_go_without:false});
 }
 function diagFailure(){ return '분석을 마치지 못했습니다. 지금까지 한 것은 그대로 있어, 멈춘 자리부터 이어서 할 수 있습니다. 이유: '+(String(status.error||gateData.pipeline_error||'').slice(0,300)||'알 수 없음'); }
 function diagView(){
   const d=shownDiagnosis(), live=((gateData||{}).stage_partial||{}).diagnosis_view;
   if(d){ walk.sent=null; if(d.view) walk.last=d.view; return d.view||null; }
-  if(live && live!==walk.last && JSON.stringify(live)!==walk.stale){ walk.last=live; walk.sent=null; }
+  if(live && live!==walk.last && viewKey(live)!==walk.stale){ walk.last=live; walk.sent=null; }
   if(!walk.last) return null;
   if(isFailed()) return failedView(walk.last);
   return walk.sent ? applyingView(walk.last, walk.sent) : walk.last;
@@ -51,9 +52,18 @@ function diagView(){
 function diagMay(){ return !busy && !!(shownDiagnosis() || isFailed()); }   // 분석하는 동안에는 답을 고칠 수 없다
 async function diagSend(action){
   if(isFailed() && action.do==='again') action={do:'continue', at:action.at};   // AI 가 아니라 프로그램이 멈춘 것이다 — 그 자리부터 잇는다
-  const stale=JSON.stringify(((gateData||{}).stage_partial||{}).diagnosis_view||null);
-  if(!await doResume(action)) throw new Error(errMsg);
+  const stale=viewKey(((gateData||{}).stage_partial||{}).diagnosis_view);
+  if(!await doResume(action)) throw new Error(errMsg.replace(/HTTP \d+ /,''));
   walk.stale=stale; walk.sent=action; render();
+}
+// 확인은 진단하는 쪽과 따로 저장돼 아무 때나 바뀐다. 새 화면 값인지 견줄 때는 뺀다
+function viewKey(view){ return JSON.stringify(Object.assign({}, view, {review:null})); }
+async function diagMark(check){   // 단계 하나의 확인. 분석하는 동안에도 보낸다
+  let review;
+  try{ review=await api('/pipeline/checks/'+jobId, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(check)}); }
+  catch(e){ throw new Error(String(e.message).replace(/^HTTP \d+ /,'')); }
+  if(walk.last) walk.last.review=review;
+  return review;
 }
 function diagContinue(){ diagSend({do:'continue', at:Date.now()}).catch(function(){}); }   // 못 보낸 까닭은 doResume 이 화면에 적는다
 // 아래쪽 큰 단추 — 질문의 답은 화면 안에서 보내므로, 그 밖에 할 일이 있을 때만 눌린다
@@ -89,8 +99,8 @@ function diagFoot(view){
 function updateDiagnosis(){
   const el=document.getElementById('stage1');
   document.querySelector('.shell').classList.toggle('wide', !!el);   // 세 칸이 나란히 들어가게 1단계에서만 넓힌다
-  if(!el) return;
-  DiagnosisScreen.open(el, {send:diagSend, may:diagMay});
+  if(!el){ FinalCheck.hide(); return; }
+  DiagnosisScreen.open(el, {send:diagSend, mark:diagMark, may:diagMay, covered:function(){ return notes.open; }});
   const view=diagView(); if(view) DiagnosisScreen.show(view);
   put(document.getElementById('stage1Foot'), diagFoot(view));
 }
@@ -164,7 +174,7 @@ function notesTick(){
     const line=document.getElementById('notesLive'), doing=((walk.last||{}).busy||{}).say;
     const text=d?'답을 기다리고 있어요. 적어 주시면 바로 반영할게요.':'분석은 계속되고 있어요'+(doing?' · '+doing:'');
     if(line&&line.textContent!==text) line.textContent=text;
-  } else if(!notes.asked && !d && !over && !paused && !busy && Date.now()>=notes.due) notesShow();   // 질문에 답하는 중에는 가리지 않는다
+  } else if(!notes.asked && !d && !over && !paused && !busy && Date.now()>=notes.due && !document.querySelector('dialog[open]')) notesShow();   // 질문에 답하거나 최종 확인을 하는 중에는 가리지 않는다
   // 답을 기다리는 동안 보낸 글 — 그 글로 달라질 단계부터 다시 보게 한다. 한 번만 보낸다
   if(d && d.view && !notes.open && !busy && !isFailed() && notes.sent>((d.notes||{}).version||0) && notes.told!==notes.sent){ notes.told=notes.sent; notesSave(); diagContinue(); }
 }

@@ -30,12 +30,18 @@ from ada.core.config import settings  # noqa: E402
 from ada.core.substep_records import FolderStore, SubstepRecords  # noqa: E402
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent  # noqa: E402
 from agents.data_diagnosis.diagnosis_session import read_action, run_with_action
+from agents.data_diagnosis.substep_review import WrongCheckError, describe_review, mark_step
 from agents.data_diagnosis.substep_runner import SubstepRunner, build_screen_view
 from agents.data_diagnosis.substep_tasks import TASKS
 from agents.data_diagnosis.substep_work import WrongAnswerError
 
 PAGE = ROOT / "frontend" / "step_diagnosis.html"
-SHARED = ("diagnosis_screen.css", "diagnosis_screen.js")  # 앱(app.py)과 함께 쓰는 화면
+SHARED = (
+    "diagnosis_screen.css",
+    "diagnosis_screen.js",
+    "final_check.css",
+    "final_check.js",
+)  # 앱(app.py)과 함께 쓰는 화면
 LARGEST = 200 * 1024 * 1024
 
 
@@ -82,14 +88,26 @@ class Desk:
             raise WrongAnswerError("먼저 표를 열어 주세요.")
         if action is None:
             raise WrongAnswerError("알 수 없는 행동입니다.")
-        if self._job and not self._job.done():
+        if self.is_busy():
             if action["do"] != "redo":
                 raise WrongAnswerError("지금은 받을 수 없습니다. 보고 있는 것이 끝난 뒤에 눌러 주세요.")
             self.stop_diagnosis()
         self.start_diagnosis(action)
 
+    def is_busy(self) -> bool:
+        """보고 있는 중인가. 이때는 되돌리기만 받는다."""
+        return self._job is not None and not self._job.done()
+
+    def mark_check(self, said: dict[str, Any]) -> dict[str, Any]:
+        """단계 하나의 확인. 진단이 도는 동안에도 받는다."""
+        if self.runner is None:
+            raise WrongCheckError("먼저 표를 열어 주세요.")
+        texts = [str(said.get(k) or "") for k in ("step", "state", "note", "seen")]
+        mark_step(self.runner.records, *texts)
+        return describe_review(self.runner.records)
+
     def stop_diagnosis(self) -> None:
-        if self._job and not self._job.done():
+        if self.is_busy():
             self._job.cancel()
 
 
@@ -107,7 +125,8 @@ def make_app(desk: Desk, port: int) -> FastAPI:
         return await go(request)
 
     @app.exception_handler(WrongAnswerError)
-    async def wrong(_: Request, e: WrongAnswerError) -> JSONResponse:
+    @app.exception_handler(WrongCheckError)
+    async def wrong(_: Request, e: ValueError) -> JSONResponse:
         return JSONResponse({"error": str(e)}, 409)
 
     @app.get("/")
@@ -137,6 +156,10 @@ def make_app(desk: Desk, port: int) -> FastAPI:
     def take_action(said: dict[str, Any]) -> dict[str, Any]:
         desk.take_action(said)
         return {"ok": True}
+
+    @app.post("/api/checks/mark")
+    def mark_check(said: dict[str, Any]) -> dict[str, Any]:
+        return desk.mark_check(said)
 
     return app
 

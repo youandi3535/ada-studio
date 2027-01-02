@@ -17,6 +17,7 @@ from agents.data_diagnosis.column_meanings import (
     revise_and_ask_unknown,
 )
 from agents.data_diagnosis.file_checks import keep_data_rows
+from agents.data_diagnosis.final_check import write_told_codes
 from agents.data_diagnosis.substep_text import add_unit, make_short_id, shorten_line
 from agents.data_diagnosis.substep_work import (
     AI,
@@ -149,6 +150,7 @@ async def confirm_column_meanings(s: SubstepWork) -> None:
     # 값의 뜻과 점수의 방향은 한 번에 묻는다
     if not await s.settle_questions() or not all([await confirm_value_meanings(s), await confirm_score_directions(s)]):
         return
+    write_told_codes(s)
     now = s.get_known_meanings()
     about = told or now["about"].get("what") or ""
     s.add_check("무슨 자료", about or "모름", *((OK, PERSON) if told else (GUESS, AI) if about else (UNSEEN, NOBODY)))

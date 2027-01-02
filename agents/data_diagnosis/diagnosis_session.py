@@ -14,6 +14,7 @@ from ada.core.logger import get_logger
 from ada.core.stage_records import digest_of, drop_stage_records
 from ada.core.state import PipelineState
 from ada.core.substep_records import SubstepRecords
+from agents.data_diagnosis.final_check import apply_plan, pass_review, read_notes, retire_fixes, undo_fix
 from agents.data_diagnosis.saved_diagnosis import with_diagnosis
 from agents.data_diagnosis.substep_runner import SubstepRunner, build_screen_view, mark_question, read_answer
 from agents.data_diagnosis.substep_tasks import TASKS
@@ -26,7 +27,8 @@ from tools.person_notes import clean_note, load_notes
 
 log = get_logger("data_diagnosis.session")
 
-ACTIONS = ("answer", "redo", "fix", "again", "without", "continue")
+ACTIONS = ("answer", "redo", "fix", "again", "without", "continue", "review", "apply", "pass", "undo")
+FINAL_CHECK = {"review": read_notes, "apply": apply_plan, "pass": pass_review, "undo": undo_fix}
 CHANGED = "그사이 질문이 달라져 답을 적용하지 않았습니다. 하신 답을 채워 두었으니 그대로 맞는지 봐 주세요."
 READ_AS = "적어 주신 글을 읽어 채워 두었습니다. 맞는지 보고 다시 눌러 주세요."
 NOT_READ = "적어 주신 글이 어느 보기를 뜻하는지 읽지 못했습니다. 다르게 적거나 보기에서 골라 주세요."
@@ -87,6 +89,7 @@ def change_target(runner: SubstepRunner, state: PipelineState, previous: dict[st
     if wanted == plan["target"] or wanted not in {c["name"] for c in previous.get("columns") or []}:
         return
     if runner.finished:
+        retire_fixes(runner, ("target",))
         runner.go_back("target", {"target": {"how": "no", "value": wanted}}, ask_all=False)
 
 
@@ -116,8 +119,8 @@ async def run_with_action(runner: SubstepRunner, action: dict[str, Any] | None) 
 
 async def _apply_action(runner: SubstepRunner, action: dict[str, Any]) -> str:
     do, step = action["do"], str(action.get("step") or "")
-    if do == "answer":
-        await runner.run_until_blocked()  # 질문을 되살린다. AI 의 답은 적어 두어 다시 묻지 않는다
+    if do in ("answer", "fix"):  # 질문과 지금까지 읽은 열의 뜻을 되살린다. AI 의 답은 적어 두어 다시 묻지 않는다
+        await runner.run_until_blocked()
     runner.records.kept["last_action"] = digest_of(action)  # 아래에서 바뀌는 것과 한 번에 적힌다
     if do == "answer":
         return await _apply_answers(runner, step, action)
@@ -125,12 +128,16 @@ async def _apply_action(runner: SubstepRunner, action: dict[str, Any]) -> str:
         now = STEPS[min(runner.draft["at"], len(STEPS) - 1)]["id"]
         if step not in {e["step"] for e in runner.records.done} | {now}:
             raise WrongAnswerError("아직 하지 않은 단계입니다.")
+        asked = [a["id"] for e in runner.records.done if e["step"] == step for a in e["body"]["asked"]]
+        retire_fixes(runner, asked)  # 답을 다시 하려는 것이니, 고친 것도 앞서 한 답으로 채워 다시 묻는다
         runner.go_back(step)
         runner.agent.read_afresh()
     elif do == "fix":
         runner.correct_by_person(str(action.get("column") or ""), str(action.get("text") or ""))
     elif do in ("again", "without"):
         runner.try_again(go_without=do == "without")
+    elif do in FINAL_CHECK:
+        await FINAL_CHECK[do](runner, action)
     return ""
 
 

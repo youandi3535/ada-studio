@@ -21,6 +21,7 @@ from agents.data_diagnosis.file_checks import (
     join_files,
     keep_filled_rows,
 )
+from agents.data_diagnosis.final_check import describe_for_next_stage, set_told_times, take_told_names
 from agents.data_diagnosis.meaning_checks import COLUMNS_AT_ONCE, LOOKED_AT, check_row_meaning, confirm_column_meanings
 from agents.data_diagnosis.odd_value_checks import check_odd_values
 from agents.data_diagnosis.substep_text import name_with_meaning, read_kind_word, shorten_line
@@ -163,6 +164,7 @@ async def find_late_columns(s: SubstepWork) -> None:
     for c in (c for c in columns if not votes[c] and c not in reasons):
         reasons[c], when[c] = "AI 의 답을 받지 못해 언제 적은 값인지 확인하지 못함", "unknown"
     after |= {c for c in reasons if when.get(c) == "after"}
+    set_told_times(s, columns, reasons, when, after)
     s.save_decision(
         look_into=reasons, look_when={c: "after" if c in after else when.get(c, "unknown") for c in reasons}
     )
@@ -766,6 +768,7 @@ async def rename_columns(s: SubstepWork) -> None:
         return {"rename": rename, "english": report.get("english") or {}}
 
     said = await s.run_once("names", make_english_names, {"rename": {}, "english": {}})
+    said = {**said, "rename": {**said["rename"], **take_told_names(s)}}
     s.save_decision(rename=said["rename"], english=said["english"])
     columns = [c["name"] for c in report["columns"]]
     s.add_table("새 이름", ["원래 이름", "새 이름"], [[c, said["rename"].get(c, c)] for c in columns], fold=False)
@@ -905,6 +908,7 @@ def build_next_stage_input(run: SubstepWork) -> dict[str, Any]:
         "later": [
             *(s.get("later") or {}).values(),
             *(s.get("watch") or {}).values(),
+            *(f"사람이 적은 말: {n['text']}" for n in describe_for_next_stage(run.runner.records)["notes"]),
         ],  # 있다는 것만 적은 것. 어떻게 할지는 2단계가 살펴본다
         "target_aim": s.get("target_aim") or {},  # 한 값에 몰린 결과에서 무엇을 알고 싶은지. 표는 그대로다
         "same_labels": (s.get("same_labels") or {}).get("pairs")
@@ -935,6 +939,7 @@ def build_next_stage_input(run: SubstepWork) -> dict[str, Any]:
     with use_meanings(report["plan"].get("meanings")):
         report["description"] = describe_data(report, list_far_values(df, report, run.get_masker()))
     report["trusted"] = trusted_report(report)
+    report["review"] = describe_for_next_stage(run.runner.records)  # 사람이 확인하며 고친 것과 2·3단계에 부탁한 말
     report["walk"] = [
         {
             "no": e["no"],

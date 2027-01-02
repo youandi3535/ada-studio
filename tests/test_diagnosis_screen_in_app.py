@@ -41,7 +41,8 @@ def test_app_styles_do_not_leak_into_the_stage_one_screen(app):
     html = app["_FLOW_HTML"]
     style = html[html.index("<style>") : html.index("/*__DIAGNOSIS_CSS__*/")]
     alone = {re.split(r"[\s:{,.]", x)[0] for x in re.findall(r"(?:^|[},])\s*\.([a-zA-Z][^{},]*)", style)}
-    shared = _list_class_names((FRONTEND / "diagnosis_screen.css").read_text(encoding="utf-8")) & alone
+    ours = "".join((FRONTEND / f"{n}.css").read_text(encoding="utf-8") for n in ("diagnosis_screen", "final_check"))
+    shared = _list_class_names(ours) & alone
     assert shared <= {"btn", "res"}
 
 

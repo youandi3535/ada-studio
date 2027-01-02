@@ -19,17 +19,22 @@ def page(tmp_path, monkeypatch):
     fake = FakeAI()
     monkeypatch.setattr(server.DataDiagnosisAgent, "_ask_model", lambda self, *a: fake(*a))
     desk = server.Desk(tmp_path, "2026-12-28")
-    yield TestClient(server.make_app(desk, PORT), base_url=f"http://127.0.0.1:{PORT}")
+    client = TestClient(server.make_app(desk, PORT), base_url=f"http://127.0.0.1:{PORT}")
+    client.desk = desk
+    yield client
     desk.stop_diagnosis()
 
 
 def wait(page, done):
-    for _ in range(300):
+    """방금 한 행동의 처리가 끝난 뒤의 화면 값. 끝나기 전에 읽으면 답하기 전의 물음이 그대로 보인다."""
+    until = time.monotonic() + 60  # 컴퓨터가 바빠도 기다린다
+    while time.monotonic() < until:
+        busy = page.desk.is_busy()
         state = page.get("/api/state").json()
         assert not state["error"], state["error"]
-        if done(state):
+        if not busy and done(state):
             return state
-        time.sleep(0.05)
+        time.sleep(0.02)
     raise AssertionError("기다리던 상태가 되지 않는다")
 
 
@@ -42,6 +47,17 @@ def send(page, state):
 
 def act(page, do, **more):
     return page.post("/api/action", json={"do": do, "at": time.time(), **more}, headers=OURS)
+
+
+def mark(page, step, state="ok", **more):
+    return page.post("/api/checks/mark", json={"step": step, "state": state, **more}, headers=OURS)
+
+
+def pass_final_check(page, state):
+    """주제 앞의 단계를 모두 '문제없음' 으로 확인하고 주제로 간다."""
+    for step in state["review"]["steps"]:
+        assert mark(page, step, seen=state["review"]["seen"][step]).status_code == 200
+    assert act(page, "pass").status_code == 200
 
 
 def open_table(page):
@@ -67,6 +83,7 @@ def test_answers_before_a_table_are_refused(page):
 
 def test_only_the_shared_screen_files_are_served(page):
     assert "DiagnosisScreen" in page.get("/diagnosis_screen.js").text
+    assert "FinalCheck" in page.get("/final_check.js").text
     assert page.get("/app.py").status_code == 404
 
 
@@ -90,14 +107,21 @@ def test_a_missing_answer_can_be_tried_again_on_the_page(page, monkeypatch):
     assert not wait(page, lambda s: s["asks"] or s["finished"])["no_answer"]
 
 
+def needs_person(state):
+    return state["asks"] or state["finished"] or state["stopped"] or state["review"]["waiting"]
+
+
 def test_whole_walk_over_the_page(page):
     assert open_table(page).status_code == 200
     state = wait(page, lambda s: s["steps"] and s["asks"])
     assert state["file"] == "t.csv"
     old = state
     for _ in range(40):
-        assert send(page, state).status_code == 200
-        state = wait(page, lambda s: s["asks"] or s["finished"] or s["stopped"])
+        if state["review"]["waiting"]:
+            pass_final_check(page, state)
+        else:
+            assert send(page, state).status_code == 200
+        state = wait(page, needs_person)
         if state["finished"]:
             break
     assert state["finished"] and all(s["status"] == "done" for s in state["steps"])
@@ -118,8 +142,8 @@ def test_a_meaning_can_be_corrected_on_the_page(page, monkeypatch):
     act(page, "fix", **fix)
     assert wait(page, lambda s: s["notice"])["asks"]  # 아직 뜻을 읽지 않았다
     for _ in range(40):
-        send(page, state)
-        state = wait(page, lambda s: s["asks"] or s["finished"] or s["stopped"])
+        pass_final_check(page, state) if state["review"]["waiting"] else send(page, state)
+        state = wait(page, needs_person)
         if state["finished"]:
             break
     act(page, "fix", **{**fix, "column": "없는 열"})

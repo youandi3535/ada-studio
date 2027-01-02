@@ -23,11 +23,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ada.core.logger import get_logger
 from pipelines.tabular_ml.diagnosis import date_value_checks, value_shape_checks
 from pipelines.tabular_ml.diagnosis.calculation_cache import cache_by_content
 from pipelines.tabular_ml.diagnosis.column_names import get_readable_name
 from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING
 from pipelines.tabular_ml.diagnosis.plain_names import name_tells
+
+log = get_logger("check_ledger")
 
 # 성질: (id, 범위, 단계, 판정을 올릴 수 있나, 무엇을 보나)
 PROPERTIES: tuple[tuple[str, str, str, bool, str], ...] = (
@@ -411,7 +414,8 @@ def run_shape_detectors(
     def run_detector(p: str, col: str | None, fn: Any, *args: Any) -> None:
         try:
             res = cache_by_content(fn)(*args)
-        except Exception:  # noqa: BLE001 — 탐지기가 실패하면 그 칸은 '확인 못 함'으로 남는다
+        except Exception as e:  # noqa: BLE001 — 탐지기가 실패하면 그 칸은 '확인 못 함'으로 남는다
+            log.warning("ledger_detector_failed", check=p, error=type(e).__name__)
             return
         seen[(p, col)] = res if res is not None else (None, "값이 적어 판단하지 못했습니다.")
 
@@ -435,8 +439,8 @@ def run_shape_detectors(
         for col, res in value_shape_checks.find_swapped_pairs(work, numbers).items():
             seen[("range", col)] = res
             found.append({"step": 10, "code": "swapped", "level": "info", "text": res[1], "columns": [col]})
-    except Exception:  # noqa: BLE001 — 실패하면 범위 칸은 다른 근거대로 남는다
-        pass
+    except Exception as e:  # noqa: BLE001 — 실패하면 범위 칸은 다른 근거대로 남는다
+        log.warning("ledger_detector_failed", check="swapped", error=type(e).__name__)
     ignore = [c for c in ids if c in work] + [c for c in pii if c in work]
     run_detector("duplicates", None, value_shape_checks.find_duplicate_rows, work, ignore)
     hit = seen.get(("duplicates", None))
@@ -453,13 +457,15 @@ def run_shape_detectors(
     if target and target in work:
         try:
             plan["censoring"] = _look_unsettled(work, target, plan)
-        except Exception:  # noqa: BLE001 — 실패하면 그 칸은 '확인 못 함'으로 남는다
+        except Exception as e:  # noqa: BLE001 — 실패하면 그 칸은 '확인 못 함'으로 남는다
+            log.warning("ledger_detector_failed", check="censoring", error=type(e).__name__)
             plan.pop("censoring", None)
     if plan.get("time_column") in work:
         dates = [c["name"] for c in columns if c.get("kind") == "date" and c["name"] in inputs]
         try:
             later = date_value_checks.find_later_dates(work, plan["time_column"], dates)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            log.warning("ledger_detector_failed", check="later_date", error=type(e).__name__)
             later = {}
         for col, why in later.items():
             seen[("known_at_prediction", col)] = (True, why)

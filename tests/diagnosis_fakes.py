@@ -27,9 +27,11 @@ from agents.data_diagnosis.column_meanings import (
 )
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent, flatten_numbered_answers
 from agents.data_diagnosis.file_checks import _guess_join_way, _keep_names_in_table
+from agents.data_diagnosis.final_check import pass_review
 from agents.data_diagnosis.meaning_checks import _keep_doubtful_columns
 from agents.data_diagnosis.odd_value_checks import _pick_shorter_side
 from agents.data_diagnosis.plain_question_text import fix_particles, say_easily
+from agents.data_diagnosis.substep_review import list_unchecked, mark_step
 from agents.data_diagnosis.substep_runner import SubstepRunner, build_screen_view
 from agents.data_diagnosis.substep_tasks import (
     TASKS,
@@ -137,6 +139,7 @@ class FakeAI:
 
 
 MARKS = {
+    "note": "고칠 것을 글로 적었습니다",
     "never": "서로 다른 두 열의 값 짝을",
     "part": "'가'가 '나'의 일부인지",
     "grows": "마다 적힌 아래 수가 무엇을",
@@ -178,11 +181,19 @@ def table(n=600, seed=0, **more):
     return df.assign(**more)
 
 
-def make_runner(df, root, ai=None, **kw):
+class CheckedRunner(SubstepRunner):
+    """주제 앞의 최종 확인을 스스로 '문제없음' 으로 마치는 진행기. 확인과 상관없는 시험이 쓴다."""
+
+    async def run_until_blocked(self):
+        await super().run_until_blocked()
+        await pass_final_check(self)
+
+
+def make_runner(df, root, ai=None, waits=False, **kw):
     agent = DataDiagnosisAgent()
     agent._ask_model = ai or FakeAI()
     body = df if isinstance(df, bytes) else df.to_csv(index=False).encode()
-    return SubstepRunner(
+    return (SubstepRunner if waits else CheckedRunner)(
         agent, SubstepRecords(FolderStore(root), "job1"), body, "t.csv", TASKS, today="2026-12-28", **kw
     )
 
@@ -199,11 +210,22 @@ def on_one_sheet(ask, special):
     return {"how": "text", "value": {**ask["fill"], **{c: a.get("text") or "" for c, a in told.items()}}}
 
 
+async def pass_final_check(w):
+    """주제 앞에서 모든 단계를 '문제없음'으로 확인하고 넘어간다. 그 뒤에 질문이 있으면 참."""
+    if not w.waits_for_review:
+        return False
+    for step in list_unchecked(w.records):
+        mark_step(w.records, step, "ok")
+    await pass_review(w)
+    await w.run_until_blocked()
+    return bool(w.asks)
+
+
 async def go(w, special=None, until=None):
     """모두 '네'로 답하며 끝까지. special: {질문 번호: 답}. until: 이 단계가 물으면 멈춘다."""
     seen = []
     await w.run_until_blocked()
-    while w.asks:
+    while w.asks or await pass_final_check(w):
         step = w.now.spec["id"]
         if step == until:
             break

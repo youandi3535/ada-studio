@@ -7,6 +7,7 @@ from collections.abc import Collection, Iterable
 from typing import Any
 
 from ada.core.stage_records import digest_of
+from agents.data_diagnosis.final_check import take_told_blanks
 from agents.data_diagnosis.substep_text import make_short_id, read_kind_word, shorten_line
 from agents.data_diagnosis.substep_work import (
     AI,
@@ -365,6 +366,7 @@ async def check_blanks(s: SubstepWork) -> None:
         text += "같은 것을 두 열에 나눠 적었을 수 있음"
         s.add_check(f"{x['a']} 와(과) {x['b']}", text, WARN)
         s.save_decision(relations={f"split:{x['a']}": {"columns": [x["a"], x["b"]], "text": text}})
+    whys |= take_told_blanks(s)
     s.save_decision(blank_why=whys)
     # 약값·횟수의 0 은 '없었다'는 진짜 값이다. 값이 없다는 표시라고 권하지 않는다
     zeros = [q["id"][5:-2] for q in s.list_open_questions() if q["id"].startswith("code:") and q["id"].endswith("=0")]

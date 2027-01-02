@@ -44,7 +44,7 @@ from agents.data_diagnosis.numbered_answers import (
     is_cut,
     read_cut_answer,
 )
-from agents.data_diagnosis.read_once import HEARD, ReadOnce, split_instruction, split_table
+from agents.data_diagnosis.read_once import HEARD, PastAnswers, ReadOnce, split_instruction, split_table
 from agents.data_diagnosis.saved_diagnosis import saved_diagnosis
 from agents.data_diagnosis.table_prompts import ENGLISH_NAMES
 from agents.data_diagnosis.time_plan import Clock, count_tokens, seconds_to_wait
@@ -81,6 +81,7 @@ class DataDiagnosisAgent(BaseAgent):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._read: dict[str, ReadOnce] = {}  # 규칙 글마다 읽힌 표 설명. 같은 것을 두 번 읽히지 않는다
+        self.past_answers = PastAnswers()
         self._clock = Clock()
         self._answer_tokens = 0  # 지금 묻는 답의 가장 긴 길이
         self._sent: set[str] = set()  # 이번 차례에 AI 에게 보낸 글 — 다시 보낸 것은 시간에 세지 않는다
@@ -200,6 +201,9 @@ class DataDiagnosisAgent(BaseAgent):
         답이 길어 잘렸거나 모양이 깨졌으면 빈 답으로 넘기지 않고, 답의 모양을 일러 주며 자리를 두 배로 늘려 다시 묻는다.
         그래도 읽을 수 없으면 UnreadableAnswerError 를 올린다.
         """
+        whole = (rules, question, max_tokens)
+        if (known := self.past_answers.find_answer(*whole)) is not None:
+            return known
         listed = split_table(question)[1]
         count = count_items(listed)
         question = question[: len(question) - len(listed)] + fit_example(listed, count)
@@ -217,7 +221,9 @@ class DataDiagnosisAgent(BaseAgent):
                     max_tokens *= 2
                     question += ask_shorter(count)
                     raise UnreadableAnswerError(f"{len(text)}자")
-                return flatten_numbered_answers(said)
+                said = flatten_numbered_answers(said)
+                self.past_answers.keep_answer(said, *whole)
+                return said
             except Exception:  # noqa: BLE001
                 if attempt == 2:
                     raise

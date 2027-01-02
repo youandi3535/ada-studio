@@ -11,6 +11,7 @@ from ada.core.substep_records import FolderStore, SubstepRecords
 from agents.data_diagnosis import data_diagnosis_agent, diagnosis_session, next_stage_handover
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
 from agents.data_diagnosis.saved_diagnosis import saved_diagnosis
+from agents.data_diagnosis.substep_review import list_unchecked, mark_step
 from pipelines.tabular_ml.diagnosis.substep_list import STEPS
 from tests.diagnosis_fakes import FakeAI, go, make_runner, table, yes
 from tools.person_notes import PersonNotes
@@ -77,7 +78,12 @@ class Service:
         for _ in range(80):
             if not self.state.get("current_gate"):
                 return
-            await self.run(self.answer(special))
+            if self.view["review"]["waiting"]:
+                for step in list_unchecked(self.records):
+                    mark_step(self.records, step, "ok")
+                await self.run({"do": "pass"})
+            else:
+                await self.run(self.answer(special))
         raise AssertionError("질문이 끝나지 않는다")
 
 
@@ -192,7 +198,10 @@ async def test_wrong_action_says_why_and_keeps_the_question(service):
 
 async def test_screen_is_sent_only_when_the_step_or_the_work_changes(service):
     await service.finish()
-    seen = [(tuple((s["id"], s["status"]) for s in v["steps"]), (v["busy"] or {}).get("say")) for v in service.shown]
+    seen = [
+        ([(s["id"], s["status"]) for s in v["steps"]], (v["busy"] or {}).get("say"), v["review"]["waiting"])
+        for v in service.shown
+    ]
     assert seen and all(a != b for a, b in zip(seen, seen[1:], strict=False))
 
 
@@ -205,3 +214,124 @@ def test_unknown_action_is_ignored():
 async def test_missing_file_is_an_error():
     out = await DataDiagnosisAgent()(PipelineState(job_id="j", file_id="", category="pending"))
     assert out.error == "file_id 누락"
+
+
+class _CutPowerError(BaseException):
+    """기록을 쓰는 사이에 프로그램이 죽었다. 에이전트의 오류 처리에 잡히지 않아야 진짜와 같다."""
+
+
+class _CutStore(FolderStore):
+    """left 번 쓴 뒤 다음 쓰기에서 죽는다."""
+
+    left = -1
+
+    def upload_bytes(self, data, key, content_type=""):
+        if self.left == 0:
+            raise _CutPowerError
+        self.left -= 1
+        super().upload_bytes(data, key, content_type)
+
+
+@pytest.mark.parametrize("writes", [0, 1, 2, 3, 5])
+async def test_a_program_cut_between_writes_goes_on_without_losing_or_repeating(service, tmp_path, writes):
+    """답을 적용하다 어느 쓰기에서 죽어도, 다시 배달된 같은 답으로 이어 가 똑같은 결과에 닿는다."""
+    said, before, root = service.answer(), dict(service.state), service.store.root
+    service.store = _CutStore(root)
+    service.store.left = writes
+    try:
+        await service.run(said)
+    except _CutPowerError:
+        service.state = before  # 상태는 저장되지 않았다
+    service.store = FolderStore(root)
+    await service.run(said)
+    assert not service.view["notice"]
+    alone = make_runner(table(), tmp_path / "alone", FakeAI())
+    await alone.run_until_blocked()
+    alone.accept_answers(said["step"], {a["id"]: yes(a) for a in alone.asks})
+    await alone.run_until_blocked()
+    mine, other = service.records.done, alone.records.done
+    assert [(e["step"], e["body"]["delta"]) for e in mine] == [(e["step"], e["body"]["delta"]) for e in other]
+    assert [a["id"] for a in service.view["asks"]] == [a["id"] for a in alone.asks]
+
+
+@pytest.mark.parametrize("writes", [0, 1, 2])
+@pytest.mark.parametrize("do", ["apply", "undo", "fix"])
+async def test_a_fix_cut_between_writes_is_never_left_half_done(service, do, writes):
+    """고쳤다고 적히기만 하고 다시 진단하지 않은 채 남으면, 틀린 결과가 고친 것으로 2단계에 간다."""
+    while not service.view["review"]["waiting"]:
+        await service.run(service.answer())
+    service.ai.said["note"] = {"fixes": [{"kind": 2, "column": "age", "value": "가입한 지 며칠"}]}
+    for step in list_unchecked(service.records):
+        mark_step(service.records, step, "ok")
+    mark_step(service.records, "meaning", "fix", "age 는 가입한 지 며칠입니다")
+    await service.run({"do": "review", "at": 1})
+    if do == "undo":
+        await service.run({"do": "apply", "at": 2})
+    action = {"do": do, "at": 3, "about": "meaning:age", "column": "age", "text": "가입한 지 며칠"}
+    before, root = dict(service.state), service.store.root
+    service.store = _CutStore(root)
+    service.store.left = writes
+    try:
+        await service.run(action)
+    except _CutPowerError:
+        service.state = before
+    service.store = FolderStore(root)
+    await service.run(action)
+    await service.finish()
+    fixed = [f["title"] for f in service.report["review"]["fixed"]]
+    assert (service.report["plan"]["meanings"]["age"] == "가입한 지 며칠") == bool(fixed) == (do != "undo")
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        {"do": "redo", "step": "meaning"},
+        {"do": "fix", "column": "age", "text": "고객 나이"},
+        {"do": "fix", "column": "", "text": "동네 가게의 주문 기록"},
+    ],
+)
+async def test_every_action_delivered_twice_is_used_once(service, action):
+    while service.records.done[-1]["step"] != "meaning":
+        await service.run(service.answer())
+
+    def read_result():
+        waiting = {k: v for k, v in service.records.waiting.items() if k != "clock"}  # 걸린 시간은 늘 다르다
+        return [e["digest"] for e in service.records.done], waiting, len(service.ai.calls)
+
+    before = dict(service.state)
+    await service.run({**action, "at": 1})
+    once = read_result()
+    service.state = before
+    await service.run({**action, "at": 1})
+    assert read_result() == once and not service.view["notice"]
+
+
+async def test_a_column_can_be_corrected_while_its_step_is_waiting(service):
+    while not any(s["id"] == "meaning" and s["status"] == "ask" for s in service.view["steps"]):
+        await service.run(service.answer())
+    await service.run({"do": "fix", "column": "age", "text": "고객 나이"})
+    assert not service.view["notice"]
+    await service.finish()
+    assert service.report["plan"]["meanings"]["age"] == "고객 나이"
+
+
+async def test_an_answer_given_on_another_day_keeps_the_day_it_started(service, monkeypatch):
+    started, calls = service.records.kept["today"], len(service.ai.calls)
+
+    class Later(diagnosis_session.date):
+        @classmethod
+        def today(cls):
+            return cls(2099, 1, 1)
+
+    monkeypatch.setattr(diagnosis_session, "date", Later)
+    service.ai.calls.clear()
+    await service.run(service.answer())
+    assert service.records.kept["today"] == started and not service.view["notice"]
+    assert calls and "first" not in service.ai.calls, "날이 바뀌었다고 처음부터 다시 묻지 않는다"
+
+
+async def test_screen_knows_which_note_was_used(service):
+    assert service.report["notes"] == {"version": 0}
+    service.notes = PersonNotes(about="동네 병원의 진료 접수 기록", version=7)
+    await service.run(service.answer())
+    assert service.report["notes"] == {"version": 7}

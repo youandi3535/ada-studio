@@ -19,6 +19,7 @@ from agents.data_diagnosis.column_meanings import apply_person_answers, make_unk
 from agents.data_diagnosis.numbered_answers import UnreadableAnswerError, fit_example
 from agents.data_diagnosis.plain_question_text import fix_particles, keep_facts_only, say_easily
 from agents.data_diagnosis.read_once import add_table_text
+from agents.data_diagnosis.substep_review import find_same_answer
 from agents.data_diagnosis.table_prompts import JUDGE_RULES, describe_table
 from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN
 from pipelines.tabular_ml.diagnosis.diagnosis_steps import find_step_of_finding
@@ -331,6 +332,8 @@ class SubstepWork:
             one = self.make_column_card(column, mark or None) or self.make_column_card(str(ask.get("column") or ""))
             ask["chart"] = {"type": "cards", "title": "", "cards": [one]} if one else None
         self.asked.append(ask)
+        if ask["id"] not in self.draft["answers"] and (same := find_same_answer(self.draft, ask)):
+            self.draft["answers"][ask["id"]] = same
         answer = self.draft["answers"].get(ask["id"])
         if answer is None:
             earlier = self.draft["earlier"].get(ask["id"])

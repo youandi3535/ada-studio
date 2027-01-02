@@ -1,27 +1,31 @@
 // 1단계 세부 단계 화면 — 혼자 도는 서버(step_diagnosis.html)와 앱(app.py)이 함께 쓴다.
-//   DiagnosisScreen.open(자리, {send, may}) : 그릴 자리와, 사람의 행동을 보내는 함수를 받는다
+//   DiagnosisScreen.open(자리, {send, mark, may, covered}) : 그릴 자리와, 사람의 행동(send)·단계의 확인(mark)을 보내는 함수를 받는다
+//     may: 지금 답을 고칠 수 있는지. covered: 다른 팝업에 글을 적는 중인지(그동안 최종 확인 팝업을 띄우지 않는다)
 //   DiagnosisScreen.show(화면 값)           : 서버의 build_screen_view 가 만든 값을 그린다
 // 숫자와 글은 모두 서버가 만든 것이다. 여기서는 그리고, 사람의 행동을 {do: …} 로 보내기만 한다.
 const DiagnosisScreen=(function(){
-let root=null,send=null,may=()=>true;
+let root=null,send=null,mark=null,may=()=>true,covered=()=>false;
 const $=i=>root&&root.querySelector('#s1-'+i),esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])),N=x=>Number(x).toLocaleString('ko-KR');
 const LAB={ok:'확인됨',guess:'추정',open:'애매함',unseen:'확인 못 함',made:'지음',warn:'주의'},CLS={ok:'ok',guess:'gu',open:'am',unseen:'un',made:'mk',warn:'warn'};
 const PAGE=6;
-let fixing=null,S=null,sel=null,draft={},marks={},key='',page=0,sending=false,seen='',busyFrom=0,doing='';
+let fixing=null,S=null,sel=null,draft={},marks={},key='',page=0,sending=false,seen='',checked='',busyFrom=0,doing='';
 const curIndex=()=>{const i=S.steps.findIndex(s=>s.status!=='done');return i<0?S.steps.length-1:i};
-const at=()=>sel===null?curIndex():sel;
+const at=()=>sel!==null?sel:curIndex()-(S.review.waiting?1:0);  // 확인을 기다리는 동안에는 마지막으로 끝난 단계를 본다
 const waited=()=>S.busy?Math.round((Date.now()-busyFrom)/1000)+'초 지남':'';
 function keyOf(n){return (n.asks||[]).map(a=>a.id+a.mark+JSON.stringify(a.earlier||0)).join('|')+'@'+(n.asks&&n.asks.length?n.steps.findIndex(s=>s.status!=='done'):'')}
 function show(n){
-  if(n===S)return;
+  if(n===S){FinalCheck.draw(S,at());return}   // 값은 그대로여도, 가리던 팝업이 닫혔으면 최종 확인이 뜬다
   S=n;if(!S.steps.length)return;
   const say=S.busy?S.busy.say:'';if(say!==doing){doing=say;busyFrom=Date.now()-(S.busy?S.busy.sec*1000:0)}
   const k=keyOf(S);
-  if(k!==key&&S.asks.length){const was=draft;key=k;draft={};page=0;sending=false;sel=null;   // 질문이 잠깐 사라졌다 그대로 돌아오면 고르던 답을 지우지 않는다
+  if(k!==key&&S.asks.length){const was=draft;key=k;draft={};page=0;sending=false;   // 앞 단계를 보며 확인하는 중이면 그대로 둔다(띠에 '질문에 답하기'가 뜬다). 질문이 잠깐 사라졌다 그대로 돌아오면 고르던 답을 지우지 않는다
     S.asks.forEach(a=>{const d=was[a.id];if(a.earlier)draft[a.id]=before(a);else if(d&&(d.how==='text'||marks[a.id]===a.mark))draft[a.id]=d});
     marks=Object.fromEntries(S.asks.map(a=>[a.id,a.mark]))}
   const sig=JSON.stringify([S.round,S.version,S.steps.map(s=>s.status),say,S.stopped,S.notice,S.may_go_without,S.finished,sel,k,may()]);
-  if(sig!==seen){seen=sig;sending=false;draw()}}
+  const review=JSON.stringify(S.review);
+  if(sig!==seen){seen=sig;sending=false;draw()}else if(review!==checked)drawChecks();
+  checked=review}
+function drawChecks(){$('rail').innerHTML=rail();FinalCheck.draw(S,at())}
 function before(a){const e=a.earlier,ok=new Set(a.options.map(o=>String(o.value)));
   if(e.how==='yes'&&a.suggest===null&&a.kind!=='codes')return undefined;
   if(e.how==='yes'&&JSON.stringify(e.value)!==JSON.stringify(a.suggest))return Array.isArray(e.value)||ok.has(String(e.value))?{how:'no',value:e.value}:{how:'text',text:String(e.value||'')};
@@ -37,7 +41,7 @@ function full(a){const d=draft[a.id];if(!d||!d.how)return false;
   if(d.how==='text')return !!(d.text||'').trim();
   return Array.isArray(d.value)?d.value.length>0:d.value!==undefined&&d.value!==null&&d.value!==''}
 function rail(){const T={done:'끝',now:'보는 중',ask:'답을 기다림',stop:'멈춤',todo:'차례 전'},C={done:'done',now:'now',ask:'now ask',stop:'now ask',todo:''};
-  return S.steps.map((s,i)=>`<li><button class="${C[s.status]} ${i===at()?'sel':''}" data-i="${i}" ${s.status==='todo'?'disabled':''} ${i===curIndex()?'aria-current="step"':''}><span class="n">${s.status==='done'?'✓':i+1}</span><span>${esc(s.name)}<small>${s.status==='done'&&s.answers.length?'끝 · 답 적용됨':T[s.status]}</small></span></button></li>`).join('')}
+  return S.steps.map((s,i)=>`<li><button class="${C[s.status]} ${i===at()?'sel':''}" data-i="${i}" ${s.status==='todo'?'disabled':''} ${i===curIndex()?'aria-current="step"':''}><span class="n">${s.status==='done'?'✓':i+1}</span><span>${esc(s.name)}${FinalCheck.label(S,s.id)||`<small>${s.status==='done'&&s.answers.length?'끝 · 답 적용됨':T[s.status]}</small>`}</span></button></li>`).join('')}
 function tables(s,fold){return (s.tables||[]).filter(T=>!!T.fold===fold).map(T=>{const t=`<div class="prof">${fold?'':`<h3>${esc(T.title)}</h3>`}<table><thead><tr>${T.head.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${T.rows.map(r=>`<tr>${r.map(x=>`<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>${T.foot?`<p class="src">${esc(T.foot)}</p>`:''}</div>`;
   return fold?`<details data-d="${esc(T.title)}" ${open.has(T.title)?'open':''}><summary>표로 보기: ${esc(T.title)}</summary>${t}</details>`:t}).join('')}
 const open=new Set(),PC=(n,t)=>{const p=t?n/t*100:0;return p===0?'0%':p<0.1?'0.1% 미만':p>99.9&&p<100?'99.9% 이상':(p<10?p.toFixed(1):Math.round(p))+'%'},tip=t=>`data-tip="${esc(t)}"`;
@@ -90,7 +94,7 @@ function work(){
   h+=charts(s.charts)+tables(s,false);
   if(s.status==='done'&&s.answers.length){const A=s.answers.map(a=>`<p class="ans" style="margin:3px 0">${esc(a.title)} → ${esc(a.answer)}</p>`).join('');h+=s.answers.length>4?`<details class="ans2" data-d="ans" ${open.has('ans')?'open':''}><summary>하신 답 ${s.answers.length}개</summary>${A}</details>`:`<div class="res" style="margin:0 0 14px"><b>하신 답</b>${A}</div>`}
   h+=notes(s)+tables(s,true);
-  return h+`<div class="foot">${s.status==='done'?`<span>${new Date(s.at).toLocaleTimeString('ko-KR')} 저장함</span>${s.sec?`<span>AI가 걸린 시간 ${s.sec}초</span>`:''}`:''}${s.status==='done'||(s.status==='stop'&&(i||s.fixable!==false))?`<button class="btn" id="s1-redo" data-step="${s.id}" ${may()?'':'disabled title="지금 보는 것이 끝나면 고칠 수 있습니다"'}>이 답 고치기</button>`:''}${!live&&!S.finished?`<button class="btn" id="s1-back">진행 중인 단계로</button>`:''}</div>`}
+  return h+`<div class="foot">${s.status==='done'?`<span>${new Date(s.at).toLocaleTimeString('ko-KR')} 저장함</span>${s.sec?`<span>AI가 걸린 시간 ${s.sec}초</span>`:''}`:''}${s.status==='done'||(s.status==='stop'&&(i||s.fixable!==false))?`<button class="btn" id="s1-redo" data-step="${s.id}" ${may()?'':'disabled title="지금 보는 것이 끝나면 고칠 수 있습니다"'}>이 답 고치기</button>`:''}${!live&&!S.finished&&!S.review.waiting?`<button class="btn" id="s1-back">진행 중인 단계로</button>`:''}</div>`}
 function pop(s){
   const all=S.asks,pages=Math.ceil(all.length/PAGE),part=all.slice(page*PAGE,page*PAGE+PAGE),left=all.filter(a=>!full(a)).length;
   return `<div class="win in" role="dialog" aria-label="확인 질문"><h3>${all.length===1?'확인해 주세요':`${all.length}가지를 확인해 주세요`}</h3><p>답을 적용한 뒤 다음으로 갑니다.</p>`+part.map(card).join('')+
@@ -125,18 +129,18 @@ function draw(){
   if(!root||!S)return;
   const f=document.activeElement,keep=f&&f.dataset&&f.dataset.free?[f.dataset.free,f.selectionStart]:null;
   const ft=f&&f.id==='s1-fixtext'?f.selectionStart:null;
-  if(!$('rail'))root.innerHTML='<div class="s1-main"><ol class="rail box" id="s1-rail"></ol><section class="work box" id="s1-work" aria-live="polite"></section><aside class="acc box" id="s1-acc"></aside></div>';
+  if(!$('rail'))root.innerHTML='<div id="s1-checks"></div><div class="s1-main"><ol class="rail box" id="s1-rail"></ol><div class="mid"><section class="work box" id="s1-work" aria-live="polite"></section><div id="s1-check"></div></div><aside class="acc box" id="s1-acc"></aside></div>';
   const old=root.querySelector('.picks'),y=old?old.scrollTop:0;
   $('rail').innerHTML=rail();$('work').innerHTML=work();$('acc').innerHTML=acc();
+  FinalCheck.draw(S,at());
   const now=root.querySelector('.picks');if(now)now.scrollTop=y;
   if(ft!==null&&$('fixtext')){$('fixtext').focus();$('fixtext').setSelectionRange(ft,ft)}
   if(keep){const e=[...root.querySelectorAll('[data-free]')].find(x=>x.dataset.free===keep[0]);if(e){e.focus();e.setSelectionRange(keep[1],keep[1])}}}
 function redraw(){draw();const w=root.querySelector('.win');if(w)w.classList.remove('in')}
 // 보낸 행동에는 보낸 때를 적는다. 같은 단추를 나중에 또 누른 것과, 한 번 누른 것이 두 번 배달된 것을 서버가 가린다
-async function act(action){sending=true;redraw();let ok=false;
-  try{await send({...action,at:Date.now()});ok=true}catch(_){}
-  if(!ok){sending=false;redraw()}
-  return ok}
+async function sendAction(action){sending=true;redraw();
+  try{await send({...action,at:Date.now()})}catch(e){sending=false;redraw();throw e}}
+const act=action=>sendAction(action).then(()=>true,()=>false);   // 못 보낸 까닭은 바깥 화면이 적는다
 function tipBox(){let t=document.querySelector('.s1-tip');if(!t){t=document.createElement('div');t.className='s1-tip';t.setAttribute('role','tooltip');t.hidden=true;document.body.appendChild(t)}return t}
 function listen(el){
   el.addEventListener('mousemove',e=>{const b=e.target.closest&&e.target.closest('[data-tip]'),t=tipBox();if(!b){t.hidden=true;return}t.textContent=b.dataset.tip;t.hidden=false;
@@ -168,10 +172,13 @@ function listen(el){
     const c=e.target.dataset;if(c.code!==undefined){draft[c.q].value[c.code]=e.target.value;redraw();return}
     const k=c.free;if(!k)return;const x=draft[k],a=S.asks.find(y=>y.id===k);x.text=e.target.value;if(a.kind!=='meaning'&&a.kind!=='topic')delete x.value;redraw()});
 }
+async function markStep(check){const review=await mark(check);   // 새 화면 값이 오기 전에도 왼쪽 목록에 바로 보인다
+  if(S){S.review=review;drawChecks()}return review}
 function openScreen(el,how){
   if(el===root)return;
-  root=el;send=how.send;may=how.may||(()=>true);seen='';
-  root.classList.add('s1');listen(root);draw()}
+  root=el;send=how.send;mark=how.mark;may=how.may||(()=>true);covered=how.covered||(()=>false);seen='';
+  root.classList.add('s1');listen(root);
+  FinalCheck.open({act:sendAction,mark:markStep,covered,see(i){sel=i===curIndex()?null:i;draw()}});draw()}
 setInterval(()=>{const t=S&&$('sec');if(t)t.textContent=waited()},1000);
-return {open:openScreen,show,clear(){S=null;sel=null;draft={};marks={};key='';seen='';sending=false;fixing=null;if(root)root.innerHTML=''}};
+return {open:openScreen,show,clear(){S=null;sel=null;draft={};marks={};key='';seen='';sending=false;fixing=null;FinalCheck.clear();if(root)root.innerHTML=''}};
 })();

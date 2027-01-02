@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 
 import httpx
 import pytest
@@ -216,6 +217,38 @@ async def test_stage_one_answer_is_refused_while_it_is_still_running(api):
     assert (await routes.resume(JOB, again, _DB(job)))["queued"] is True and job.error_message is None
 
 
+async def test_a_step_check_is_kept_and_shown_while_the_run_goes_on(api, tmp_path, monkeypatch):
+    """확인은 화면을 받는 쪽이 적는다. 진단하는 쪽이 앞서 만든 화면 값에도 지금의 확인이 들어가야 한다."""
+    from fastapi import HTTPException
+
+    from ada.core.substep_records import FolderStore
+    from api.schemas.pipeline import StepCheckRequest
+    from tests.diagnosis_fakes import FakeAI, make_runner, table
+
+    routes, _, r = api
+    monkeypatch.setattr("tools.file_store.get_store", lambda: FolderStore(tmp_path))
+    w = make_runner(table(), tmp_path, FakeAI(), waits=True)
+    await w.run_until_blocked()
+    shutil.copytree(tmp_path / "steps" / "job1", tmp_path / "steps" / JOB)
+    rc.enter(r, JOB, "running")
+    first = w.records.done[0]["step"]
+    check = StepCheckRequest(step=first, state="fix", note="이 표는 지난해 자료입니다")
+    assert (await routes.check_step(JOB, check, _DB(_Job())))["steps"][first]["state"] == "fix"
+    live, over = {"finished": False, "review": {"left": []}}, {"finished": True, "review": {"left": []}}
+    data = {"stage_partial": {"diagnosis_view": live}, "diagnosis": {"view": over}}
+    routes._refresh_review(JOB, data)
+    assert live["review"]["steps"][first]["note"] == check.note and over["review"] == {"left": []}
+    old = {"finished": True}  # 확인이 생기기 전에 마친 작업
+    routes._refresh_review(JOB, {"diagnosis": {"view": old}})
+    assert old["review"]["total"] == 14
+    for wrong in (StepCheckRequest(step="topic", state="ok"), StepCheckRequest(step=first, state="ok", seen="옛것")):
+        with pytest.raises(HTTPException) as e:
+            await routes.check_step(JOB, wrong, _DB(_Job()))
+        assert e.value.status_code == 409
+    with pytest.raises(HTTPException):
+        await routes.check_step(JOB, check, _DB(_Job(status="cancelled")))
+
+
 async def test_old_completion_is_cleared_before_the_run_is_queued(api, runner, monkeypatch):
     """끝난 뒤 앞 단계로 돌아가 다시 고르면, 실행기가 바빠도 옛 완료 화면으로 튀지 않는다."""
     from api.schemas.pipeline import PipelineResumeRequest
@@ -294,3 +327,15 @@ async def test_excel_that_cannot_be_opened_says_why(inside, say):
     with pytest.raises(HTTPException) as e:
         await upload_file(UploadFile(io.BytesIO(body), filename="sales.xlsx"), _DB(None))
     assert e.value.status_code == 422 and say in e.value.detail
+
+
+def test_progress_and_the_live_screen_reach_the_page(api):
+    routes, _, r = api
+    data = {"pipeline_status": "running"}
+    routes._add_progress(JOB, data)
+    assert data == {"pipeline_status": "running"}  # 아직 알린 것이 없다
+    r.set(f"ada:progress:{JOB}", json.dumps({"agent": "a", "progress": 7, "ts": 1.5, "eta_sec": 0, "error": ""}))
+    r.set(f"ada:stage_partial:{JOB}", json.dumps({"diagnosis_view": {"steps": []}}))
+    routes._add_progress(JOB, data)
+    assert (data["current_agent"], data["progress_pct"], data["eta_sec"]) == ("a", 7, 0)
+    assert data["stage_partial"] == {"diagnosis_view": {"steps": []}} and "pipeline_error" not in data

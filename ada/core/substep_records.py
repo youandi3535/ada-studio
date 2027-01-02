@@ -3,6 +3,7 @@
 - ``steps/{job}/{번호}-{id}/{digest16}.json`` : 바꾸지 않는 기록. 받은 앞 기록들의 지문(based_on)을 함께 적는다.
 - ``steps/{job}/PROGRESS.json`` : 지금 쓰는 기록들의 차례(done), 사람의 답을 기다리는 자리(waiting),
   앞 단계로 돌아가도 남는 것(kept). 한 파일이라 한 번에 바뀐다 — 쓰다 끊겨도 셋이 서로 어긋나지 않는다.
+- ``steps/{job}/CHECKS.json`` : 사람이 단계마다 한 확인. 진단이 도는 동안 화면 쪽이 적으므로 따로 둔다.
 
 앞 단계의 답을 고치면 그 단계부터 done 에서 빠진다. 파일은 지우지 않아 이력으로 남는다.
 """
@@ -62,7 +63,7 @@ class SubstepRecords:
         if not re.fullmatch(r"[\w-]{1,64}", job_id):
             raise ValueError("작업 번호에 쓸 수 없는 글자가 있습니다.")
         self._store, self._base = store, f"steps/{job_id}"
-        saved = self._load_progress()
+        saved = self._load_json("PROGRESS.json")
         self.done: list[dict[str, Any]] = self._load_records(saved.get("done") or [])
         self.waiting: dict[str, Any] | None = saved.get("waiting")
         # 되돌아가도 남는 것 — 시작한 날, 목적, 마지막으로 적용한 행동, 읽은 글, 아직 적용하지 않은 수정(corrections)
@@ -92,6 +93,13 @@ class SubstepRecords:
         done = [{"key": self._make_key(e), "digest": e["digest"]} for e in self.done]
         self._write_json(f"{self._base}/PROGRESS.json", {"done": done, "waiting": waiting, "kept": self.kept})
 
+    def save_checks(self, checks: dict[str, Any]) -> None:
+        self._write_json(f"{self._base}/CHECKS.json", checks)
+
+    def load_checks(self) -> dict[str, Any]:
+        """늘 저장소에서 새로 읽는다 — 적는 프로그램이 다르다."""
+        return self._load_json("CHECKS.json")
+
     def make_fingerprint(self) -> str:
         """지금 쓰는 기록 전체의 지문."""
         return digest_of([e["digest"] for e in self.done])[:16]
@@ -104,8 +112,8 @@ class SubstepRecords:
     def _write_json(self, key: str, value: Any) -> None:
         self._store.upload_bytes(_format_as_json(value).encode("utf-8"), key, "application/json")
 
-    def _load_progress(self) -> dict[str, Any]:
-        key = f"{self._base}/PROGRESS.json"
+    def _load_json(self, name: str) -> dict[str, Any]:
+        key = f"{self._base}/{name}"
         return json.loads(self._store.download_bytes(key)) if self._store.object_exists(key) else {}
 
     def _load_records(self, done: list[dict[str, str]]) -> list[dict[str, Any]]:

@@ -21,6 +21,22 @@ async def _llm_unavailable(self, *args, **kwargs):
     raise RuntimeError("LLM 스텁: 시험에서는 LLM 을 부르지 않는다")
 
 
+def _draw_plain_icon(folder: Path):
+    """아이콘 그림을 대신 그린다 — 그림 변환 도구나 만들어 둔 그림이 없는 컴퓨터에서도 결과가 같게."""
+    from PIL import Image
+
+    from tools.visual.svg_tool import svg_icon_path
+
+    def draw(icon_name: str, color: str = "", size_px: int = 8) -> Path | None:
+        if svg_icon_path(icon_name) is None:
+            return None
+        path = folder / f"{icon_name}.png"
+        Image.new("RGB", (8, 8)).save(path)
+        return path
+
+    return draw
+
+
 def _graph_signature() -> dict:
     from orchestrator.graph import build_graph
 
@@ -73,6 +89,7 @@ def test_characterization(monkeypatch, tmp_path):
     from agents.base import BaseAgent
 
     monkeypatch.setattr(BaseAgent, "_call_llm", _llm_unavailable)
+    monkeypatch.setattr("outputs.pptx_rendering.pptx_designer.svg_to_png_recolored", _draw_plain_icon(tmp_path))
     actual = {
         "graph": _graph_signature(),
         "celery": _celery_signature(),

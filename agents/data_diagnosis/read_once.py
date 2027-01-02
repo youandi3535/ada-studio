@@ -7,6 +7,11 @@
 
 from __future__ import annotations
 
+import copy
+from typing import Any
+
+from ada.core.stage_records import digest_of
+
 TABLE_START, TABLE_END = "[자료]\n", "\n[자료 끝]\n"
 _LATER = "[새로 알게 된 것 — 위에 같은 항목이 있으면 이것이 맞습니다]"
 SAME_SO_FAR = "\n[여기까지 같은 지시]\n"  # 목록만 바꿔 여러 번 묻는 질문에서 늘 같은 지시가 끝나는 자리
@@ -36,6 +41,37 @@ def split_instruction(question: str) -> tuple[str, str]:
 def _is_other_table(gone: int, news: list[str], before: list[str]) -> bool:
     """덧붙이지 않고 처음부터 다시 읽힐 만큼 달라졌는지. 다른 시트로 바꾸면 앞 시트의 줄이 대부분 사라진다."""
     return gone > len(news) or 2 * gone > len(before)
+
+
+class PastAnswers:
+    """AI 가 이미 한 답. 앞 단계를 고쳐 다시 진단할 때, 글자 하나까지 똑같은 질문은 다시 묻지 않는다.
+
+    같은 질문을 일부러 여러 번 물어 답이 갈리는지 보는 자리가 있다. 그래서 몇 번째로 물은 답인지까지 맞춘다.
+    답은 단계의 기록에 함께 남아, 프로그램을 다시 켜도 쓸 수 있다.
+    """
+
+    def __init__(self) -> None:
+        self.said: list[list[Any]] = []  # 지금 하는 단계에서 물은 것: [질문의 지문, 들은 답]
+        self._before: dict[str, list[Any]] = {}
+
+    def load_answers(self, draft: dict[str, Any]) -> None:
+        """기다리던 자리에서 잇는다. 앞서 들은 답 가운데 이번 차례에 이미 쓴 것은 진행기가 빼지 않고 준다."""
+        self.said = list(draft.get("ai_said") or [])
+        self._before = {}
+        for key, answer in draft.get("ai_before") or []:
+            self._before.setdefault(key, []).append(answer)
+
+    def find_answer(self, *question: Any) -> Any:
+        """앞 차례에 같은 질문에 들은 답을 들은 차례대로 하나씩. 남은 것이 없으면 None."""
+        key = digest_of(list(question))
+        if not self._before.get(key):
+            return None
+        answer = self._before[key].pop(0)
+        self.said.append([key, answer])
+        return copy.deepcopy(answer)
+
+    def keep_answer(self, answer: Any, *question: Any) -> None:
+        self.said.append([digest_of(list(question)), copy.deepcopy(answer)])
 
 
 class ReadOnce:

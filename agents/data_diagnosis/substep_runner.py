@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 import pandas as pd
@@ -20,6 +20,13 @@ from ada.core.stage_records import digest_of
 from ada.core.substep_records import SubstepRecords
 from ada.security.pii_masking import mask_text
 from agents.data_diagnosis.ai_report import report_understanding, understanding_text
+from agents.data_diagnosis.final_check import confirm_fixes, keep_fix, make_meaning_fix, retire_fixes, start_with_fixes
+from agents.data_diagnosis.substep_review import (
+    describe_review,
+    mark_question,
+    remember_questions,
+    waits_for_review,
+)
 from agents.data_diagnosis.substep_work import (
     HOWS,
     NO_ANSWER,
@@ -78,7 +85,7 @@ class SubstepRunner:
         self.stopped = ""
         self.no_answer = False  # AI 의 답을 받지 못해 멈췄다. 다시 시도할 수 있다
         self.replaced = 0  # 답을 고쳐 지금 기록에서 빠진 것의 수(파일은 남아 있다)
-        self.version = 0
+        self.version = time.time_ns() // 1_000_000  # 화면 값의 번호. 다시 켜도 겹치지 않게 시각부터 센다
         self._on_change = on_change
         self.cards: dict[Any, dict[str, Any]] = {}
         self._tables: dict[Any, tuple[pd.DataFrame, dict[str, Any]]] = {}
@@ -91,6 +98,7 @@ class SubstepRunner:
         self.draft = saved if self._is_draft_current(saved) else self._make_draft()
         if not same_code:  # 프로그램이 바뀌었다. 답은 두고, 옛 프로그램이 받은 AI 의 답만 버린다
             self.draft["memo"] = {}
+        agent.past_answers.load_answers(self.draft)
         self._start_clock()
 
     # ---- 이어 가기 -------------------------------------------------------------
@@ -114,6 +122,9 @@ class SubstepRunner:
             "memo": {},
             "earlier": earlier or {},
             "ask_all": ask_all,
+            "seen_asks": {},  # 앞서 답한 질문의 지문. 똑같은 질문은 다시 묻지 않는다
+            "ai_said": [],  # 이 단계에서 AI 에게 물은 것과 들은 답
+            "ai_before": [],  # 다시 하는 단계들이 앞서 들은 답
             "clock": self.draft["clock"] if hasattr(self, "draft") else None,
         }
 
@@ -122,6 +133,7 @@ class SubstepRunner:
 
     def keep_draft(self) -> None:
         self.draft["clock"] = self.agent._clock.save_clock()
+        self.draft["ai_said"] = self.agent.past_answers.said
         self.records.save_progress(self.draft)
 
     def notify_change(self) -> None:
@@ -135,8 +147,13 @@ class SubstepRunner:
 
     @property
     def asks(self) -> list[Ask]:
-        """사람을 기다리는 질문. 아직 모으는 중인 질문은 보이지 않는다."""
-        return self.now.asks if self.now and self.now.ready else []
+        """사람을 기다리는 질문. 아직 모으는 중인 질문은 보이지 않는다. 확인이 남았으면 주제도 묻지 않는다."""
+        return self.now.asks if self.now and self.now.ready and not self.waits_for_review else []
+
+    @property
+    def waits_for_review(self) -> bool:
+        """주제를 고르기 앞에서 사람의 확인을 기다리는지."""
+        return not self.stopped and waits_for_review(self.records)
 
     # ---- 자료 ---------------------------------------------------------------------
     def open_table(self, state: dict[str, Any]) -> tuple[pd.DataFrame, dict[str, Any]]:
@@ -197,13 +214,20 @@ class SubstepRunner:
     async def _run_substeps(self) -> None:
         while not self.finished and not self.stopped:
             self._hear_notes()
+            if self.waits_for_review:
+                self.now = None
+                self.keep_draft()
+                self.notify_change()
+                return
             step = self.now = SubstepWork(self, self.draft)
             step.save_decision(**self.draft.get("told", {}))
+            start_with_fixes(step)
             self.notify_change()
             try:
                 await self.tasks[step.spec["id"]](step)
             except ReturnToSubstepError as e:
-                self.go_back(e.step, e.answers, ask_all=False)
+                retire_fixes(self, e.answers or ())
+                self.go_back(e.step, e.answers, ask_all=False, reuse=True)
                 continue
             except (StopDiagnosisError, TableReadError) as e:  # 고른 표를 읽을 수 없는 것도 까닭을 말하고 끝낸다
                 self.stopped, step.asks = str(e), []
@@ -219,6 +243,9 @@ class SubstepRunner:
                 self.keep_draft()
                 self.notify_change()
                 return
+            if self.waits_for_review:  # 주제를 정하는 사이에 확인을 바꿨다. 고른 주제는 남겨 두고 확인부터 마친다
+                continue
+            confirm_fixes(step)
             self._save_record(step)
             await asyncio.sleep(0)
 
@@ -243,12 +270,15 @@ class SubstepRunner:
                 "memo": self.draft["memo"],  # 앞의 기록이 그대로면 이 단계를 다시 할 때 AI 에게 또 묻지 않는다
                 "received": [e["step"] for e in self.records.done],
                 "delta": step.delta,
+                "ai_said": self.agent.past_answers.said,
                 "clock": self.draft["clock"],
                 "code": CODE,  # 어느 프로그램이 정한 것인지
             },
         )
         earlier = {k: v for k, v in self.draft["earlier"].items() if k not in given}
-        self.draft = self._make_draft(earlier)
+        again = {k: v for k, v in self.draft.items() if k in ("seen_asks", "ai_before")}
+        self.draft = {**self._make_draft(earlier), **again}
+        self.agent.past_answers.said = []
         self.keep_draft()
         self.notify_change()
 
@@ -278,6 +308,7 @@ class SubstepRunner:
                 continue
             if self.draft["at"] == at[step] and "told" not in self.draft:
                 continue  # 이 단계가 시작할 때 읽는다
+            retire_fixes(self, ("about_data" if key == "about" else key,))
             self.go_back(step, ask_all=False)
             return True
         return False
@@ -313,24 +344,40 @@ class SubstepRunner:
             raise WrongAnswerError("고칠 열과 내용을 확인해 주세요.")
         body = next((e["body"] for e in self.records.done if e["step"] == "meaning"), None)
         kept = {a["id"]: a["answer"] for a in body["asked"] if a["answer"]} if body else dict(self.draft["answers"])
-        said = {"how": "text", "value": text, "fixed": True}
-        self.go_back("meaning", {**kept, f"meaning:{what}" if what else "about_data": said}, ask_all=False)
+        keep_fix(self, make_meaning_fix(self.now or self.open_final_work(), what, text))
+        self.go_back("meaning", kept, ask_all=False, reuse=True)
 
-    def go_back(self, step_id: str, answers: dict[str, Answer] | None = None, *, ask_all: bool = True) -> None:
+    def go_back(
+        self,
+        step_id: str,
+        answers: dict[str, Answer] | None = None,
+        *,
+        ask_all: bool = True,
+        reuse: bool = False,
+        replace: Mapping[str, Answer | None] | None = None,
+    ) -> None:
         """이 단계부터 다시. 뒤 단계의 답은 지우지 않고 '앞서 이렇게 답함'으로 다시 보인다.
 
-        answers: 다시 묻지 않고 바로 쓸 답.
+        answers: 다시 묻지 않고 바로 쓸 답. reuse: 전과 똑같은 질문은 사람에게도 AI 에게도 다시 묻지 않는다.
+        replace: 거둔 수정이 대신 답했던 질문의 원래 답. None 이면 답한 적이 없는 질문이다.
         """
+        before = self.draft
         dropped = self.records.back_to(step_id)
         memo = dropped[0]["body"].get("memo") or {} if dropped else self.draft["memo"]
         earlier = dict(self.draft["earlier"])
         for e in dropped:
             earlier.update({a["id"]: a["answer"] for a in e["body"]["asked"] if a["answer"]})
         earlier.update(self.draft["answers"])
+        earlier = {k: a for k, a in {**earlier, **(replace or {})}.items() if a is not None}
         self.stopped, self.no_answer, self.busy, self.now = "", False, None, None
         self.replaced += len(dropped)
         self.draft = self._make_draft(earlier, ask_all=ask_all)
         self.draft["answers"] = dict(answers or {})
+        if reuse:
+            said = [x for e in dropped for x in e["body"].get("ai_said") or []]
+            self.draft["seen_asks"] = remember_questions(dropped, before.get("seen_asks") or {})
+            self.draft["ai_before"] = [*said, *self.agent.past_answers.said, *(before.get("ai_before") or [])]
+        self.agent.past_answers.load_answers(self.draft)
         # 답을 받지 못한 것은 다시 묻는다. 이미 답한 열의 목록(short:)은 지금까지의 답으로 다시 만든다
         self.draft["memo"] = {k: m for k, m in memo.items() if not m.get("missed") and not k.startswith("short:")}
         self._start_clock()
@@ -404,7 +451,7 @@ def build_screen_view(runner: SubstepRunner) -> dict[str, Any]:
                     {"title": a["title"], "answer": write_answer_for_screen(a)} for a in body["asked"] if a["answer"]
                 ],
             )
-        elif i == len(records) and now and now.at == i:
+        elif i == len(records) and now and now.at == i and not runner.waits_for_review:
             one.update(
                 status="stop" if runner.stopped else "ask" if asks else "now",
                 checks=list(now.checks),
@@ -426,12 +473,8 @@ def build_screen_view(runner: SubstepRunner) -> dict[str, Any]:
         "may_go_without": runner.may_go_without,
         "finished": runner.finished,
         "replaced": runner.replaced,
+        "review": describe_review(runner.records),
     }
-
-
-def mark_question(ask: Ask) -> str:
-    """질문의 지문 — 화면에서 본 뒤에 보기나 짐작이 바뀐 질문에 그 답을 적용하지 않는다."""
-    return digest_of([ask["title"], ask["suggest"], ask["options"], ask.get("codes"), ask.get("fill")])[:16]
 
 
 def write_answer_for_screen(ask: Ask) -> str:

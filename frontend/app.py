@@ -54,7 +54,7 @@ st.markdown(
 # ===========================================================================
 # 프로세스 재시작마다 고유값 — React가 srcdoc 변화를 감지해 iframe 을 반드시 재생성하게 함
 _FLOW_NONCE: str = _time.strftime("%Y%m%d%H%M%S")
-_DIAGNOSIS_FILES = ("diagnosis_screen", "diagnosis_in_app")  # 1단계 화면. 읽는 차례대로 적는다
+_DIAGNOSIS_FILES = ("final_check", "diagnosis_screen", "diagnosis_in_app")  # 1단계 화면. 읽는 차례대로 적는다
 
 _FLOW_HTML = """
 <!doctype html><html lang="ko"><head><meta charset="utf-8">

@@ -218,7 +218,8 @@ def ask_names(r: DiagnosisReport, df: pd.DataFrame, pii: dict[str, str]) -> dict
         )
         sure = find_named_thing(name) == "person" or by_values
         few = distinct <= 50 and distinct * 3 <= len(df)
-        twice = f"pii:{name}" in r.again
+        # 사람이 이미 아니라고 한 열은 값이 이름처럼 보여도 그 답을 듣는다
+        twice = f"pii:{name}" in r.again or r.answers.get(f"pii:{name}") == "keep"
         # 번호·이메일이 섞인 열은 되돌릴 수 없다
         if (
             distinct
