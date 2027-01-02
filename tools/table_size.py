@@ -22,6 +22,10 @@ import re
 import zipfile
 from typing import Any
 
+from ada.core.logger import get_logger
+
+log = get_logger(__name__)
+
 GIB = 1 << 30
 MAX_COLUMNS = 100
 MAX_ROWS = 500_000
@@ -40,7 +44,13 @@ _PER_SPLIT_CELL = 100.0  # 한 파일에 섞인 표를 나눌 때, 표 전체를
 _SLACK = 1.02  # 읽기 전에는 행 수를 줄바꿈으로 어림한다 — 제목·빈 줄 몫만큼 봐준다(읽은 뒤 정확히 다시 본다)
 
 
-class TableTooBigError(ValueError):
+class TableRefusedError(ValueError):
+    """받지 않은 표. 크기 때문이면 그 크기를 담는다 — 화면이 어느 기준을 넘었는지 그린다."""
+
+    size: tuple[int, int, int, bool] | None = None  # (행, 열, 메모리, 어림인지)
+
+
+class TableTooBigError(TableRefusedError):
     """받을 수 있는 범위를 넘는 표. 메시지는 사용자에게 그대로 보여 준다."""
 
 
@@ -64,9 +74,9 @@ def fits_sides(rows: int, columns: int) -> bool:
     return rows <= MAX_ROWS and columns <= MAX_COLUMNS
 
 
-def _with_size(e: Exception, rows: int, columns: int, memory: int, rough: bool) -> Exception:
-    """크기 때문에 거절한 까닭에 그 크기를 붙인다 — 화면이 어느 기준을 넘었는지 그린다."""
-    e.size = (rows, columns, memory, rough)  # type: ignore[attr-defined]
+def _with_size(e: TableRefusedError, rows: int, columns: int, memory: int, rough: bool) -> TableRefusedError:
+    """크기 때문에 거절한 까닭에 그 크기를 붙인다."""
+    e.size = (rows, columns, memory, rough)
     return e
 
 
@@ -74,7 +84,7 @@ def check_shape(
     rows: int,
     columns: int,
     file_bytes: int,
-    error: type[Exception],
+    error: type[TableRefusedError],
     *,
     excel: bool = False,
     rough: bool = False,
@@ -90,7 +100,7 @@ def check_shape(
     slack = _SLACK if rough else 1.0
     need = estimate_memory(rows, columns, file_bytes, excel=excel)
 
-    def refuse(text: str) -> Exception:
+    def refuse(text: str) -> TableRefusedError:
         return _with_size(error(text), rows, columns, need, rough)
 
     if sides and columns > MAX_COLUMNS:
@@ -230,17 +240,18 @@ def parquet_shape(body: bytes) -> tuple[int, int] | None:
 
         meta = pq.ParquetFile(io.BytesIO(body)).metadata
         return meta.num_rows, meta.num_columns
-    except Exception:  # noqa: BLE001 — 프로그램이 없거나 깨진 파일은 표 읽기가 알린다
+    except Exception as e:  # noqa: BLE001 — 프로그램이 없거나 깨진 파일은 표 읽기가 알린다
+        log.info("parquet_size_unknown", error=type(e).__name__)
         return None
 
 
-class _Rough:
+class _RoughSize:
     """읽기 전 어림: 분석할 표(가장 큰 표)의 행·열, 함께 읽는 모든 표의 (행, 열), 메모리 식에 넣을 바이트."""
 
     def __init__(self, rows: int, cols: int, every: list[tuple[int, int]], data_bytes: int, excel: bool) -> None:
         self.rows, self.cols, self.every, self.data_bytes, self.excel = rows, cols, every, data_bytes, excel
 
-    def memory(self) -> int:
+    def add_up_memory(self) -> int:
         cells = sum(_PER_CELL_PER_COLUMN * r * c * c for r, c in self.every)
         if self.excel:
             per = _PER_EXCEL_CELL * sum(r * c for r, c in self.every) + _PER_EXCEL_TEXT_BYTE * self.data_bytes
@@ -249,7 +260,7 @@ class _Rough:
         return int(_BASE + per + cells)
 
 
-def _rough(body: bytes, fmt: str) -> _Rough | None:
+def _measure_roughly(body: bytes, fmt: str) -> _RoughSize | None:
     """어림할 수 없는 형식(JSON·옛 엑셀·웹 문서·압축 파일)은 None — 읽은 뒤 정확히 본다."""
     fmt = fmt.lower().lstrip(".")
     if fmt == "zip":
@@ -259,23 +270,23 @@ def _rough(body: bytes, fmt: str) -> _Rough | None:
         if not shapes:
             return None
         rows, cols = max(shapes, key=lambda s: s[0] * s[1])
-        return _Rough(rows, cols, shapes, excel_text_bytes(body), True)
+        return _RoughSize(rows, cols, shapes, excel_text_bytes(body), True)
     if fmt == "parquet":
         shape = parquet_shape(body)
-        return _Rough(*shape, [shape], len(body), True) if shape else None
+        return _RoughSize(*shape, [shape], len(body), True) if shape else None
     if fmt in ("csv", "tsv", "txt", "xls", "xlsx", "html") and body[:4] != b"\xd0\xcf\x11\xe0":
         shape = text_shape(body)
-        return _Rough(*shape, [shape], len(body), False) if shape else None
+        return _RoughSize(*shape, [shape], len(body), False) if shape else None
     return None
 
 
-def check_before_reading(body: bytes, fmt: str, error: type[Exception]) -> None:
+def check_before_reading(body: bytes, fmt: str, error: type[TableRefusedError]) -> None:
     """표를 읽기 전에 파일만 보고 범위를 넘는 표를 거절한다. 열 수는 표를 고른 뒤에 본다(돌려 읽을 수 있다)."""
-    rough = _rough(body, fmt)
+    rough = _measure_roughly(body, fmt)
     if rough is None:
         return
     check_shape(rough.rows, rough.cols, 0, error, rough=True, sides=False, memory=False)  # 행·칸
-    need = rough.memory()
+    need = rough.add_up_memory()
     if need > MAX_MEMORY * _SLACK:
         several = "엑셀의 모든 시트를 합쳐 " if len(rough.every) > 1 else ""
         raise _with_size(
@@ -302,8 +313,8 @@ def bundle_memory(each: list[int]) -> int:
 
 def memory_before_reading(body: bytes, fmt: str) -> int:
     """읽기 전 메모리 어림에서 기본 몫을 뺀 것(바이트). 어림할 수 없으면 파일 크기만으로 본다."""
-    rough = _rough(body, fmt)
-    return rough.memory() - _BASE if rough else int(_PER_FILE_BYTE * len(body))
+    rough = _measure_roughly(body, fmt)
+    return rough.add_up_memory() - _BASE if rough else int(_PER_FILE_BYTE * len(body))
 
 
 def _ghost_columns(raw: Any) -> int:
@@ -317,7 +328,13 @@ def _ghost_columns(raw: Any) -> int:
 
 
 def check_after_reading(
-    raw: Any, info: dict[str, Any], file_bytes: int, error: type[Exception], *, chosen: bool, excel: bool = False
+    raw: Any,
+    info: dict[str, Any],
+    file_bytes: int,
+    error: type[TableRefusedError],
+    *,
+    chosen: bool,
+    excel: bool = False,
 ) -> bool:
     """읽은 표의 정확한 행·열로 다시 본다(어림을 빠져나간 표와 JSON 처럼 어림할 수 없는 형식).
 
@@ -332,7 +349,7 @@ def check_after_reading(
     return later
 
 
-def check_columns(raw: Any, error: type[Exception]) -> None:
+def check_columns(raw: Any, error: type[TableRefusedError]) -> None:
     """분석할 표가 정해진 뒤 열 수를 본다(읽을 때 미룬 경우)."""
     cols = raw.shape[1] - (_ghost_columns(raw) if raw.shape[1] > MAX_COLUMNS else 0)
     if cols > MAX_COLUMNS:

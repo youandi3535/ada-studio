@@ -139,13 +139,12 @@ class FileGate:
             self.mark_criterion(key, about + text, n <= most, n / most)
 
 
-def _report_too_big(gate: FileGate, e: Exception) -> bool:
+def _report_too_big(gate: FileGate, e: TableReadError) -> bool:
     """크기 때문에 거절됐으면 어느 기준을 넘었는지 그린다."""
-    size = getattr(e, "size", None)
-    if not size:
+    if not e.size:
         return False
     gate.mark_criterion("open", f"{gate.s.runner.fmt.upper()}, 표로 보임")
-    rows, columns, memory, rough = size
+    rows, columns, memory, rough = e.size
     gate.mark_size(rows, columns, memory, "약 " if rough else "")
     return True
 

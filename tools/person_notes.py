@@ -13,7 +13,10 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from ada.core.job_progress import get_redis
+from ada.core.logger import get_logger
 from ada.security.pii_masking import mask_text, redact
+
+log = get_logger(__name__)
 
 MAX_NOTE = 500  # 질문 하나에 적는 글자 수
 KEEP_SECONDS = 86_400
@@ -51,7 +54,8 @@ class PersonNotes:
     @property
     def intent(self) -> dict[str, str]:
         """고른 의도만 {열쇠: 값}."""
-        return {k: v for k in INTENTS if (v := getattr(self, k))}
+        written = asdict(self)
+        return {k: written[k] for k in INTENTS if written[k]}
 
     @property
     def text(self) -> str:
@@ -96,18 +100,19 @@ def clean_note(text: Any) -> str:
 def save_notes(redis: Any, job_id: str, about: str, goal: str, intent: dict[str, Any] | None = None) -> PersonNotes:
     """적은 글과 고른 의도를 남긴다. 모두 비어 있으면 '적을 것이 없다'는 답이다."""
     notes = PersonNotes(clean_note(about), clean_note(goal), int(time.time() * 1000), **clean_intent(intent))
-    redis.set(_key(job_id), json.dumps(notes.as_dict(), ensure_ascii=False), ex=KEEP_SECONDS)
+    redis.set(_redis_key(job_id), json.dumps(notes.as_dict(), ensure_ascii=False), ex=KEEP_SECONDS)
     return notes
 
 
 def load_notes(job_id: str) -> PersonNotes:
     """지금까지 적어 준 글. 없거나 읽지 못하면 빈 글 — 진단은 그대로 이어 간다."""
     try:
-        raw = get_redis().get(_key(job_id))
+        raw = get_redis().get(_redis_key(job_id))
         return read_notes(json.loads(raw)) if raw else PersonNotes()
-    except Exception:  # noqa: BLE001 — 글을 듣지 못해도 진단은 한다
+    except Exception as e:  # noqa: BLE001 — 글을 듣지 못해도 진단은 한다
+        log.warning("person_notes_read_failed", job_id=job_id, error=type(e).__name__)
         return PersonNotes()
 
 
-def _key(job_id: str) -> str:
+def _redis_key(job_id: str) -> str:
     return f"ada:person_notes:{job_id}"

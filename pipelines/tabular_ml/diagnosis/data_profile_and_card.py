@@ -135,7 +135,7 @@ def contribute_dataset_and_domain(
     }
 
     dataset_payload: dict[str, Any] = {
-        "dataset_name": getattr(state, "file_id", "") or "",
+        "dataset_name": state.file_id,
         "dataset_hash": str((data_card or {}).get("reproducibility", {}).get("data_hash_sample", "")),
         "shape": {"rows": n_rows, "cols": n_cols},
         "dtypes": dtypes,
@@ -144,7 +144,7 @@ def contribute_dataset_and_domain(
         "sample_head": sample_head[:5],
         "numeric_stats": numeric_stats,
         "categorical_top": {},  # data_card 에 없음 — categorical_top 은 EDA 단계 보강
-        "detected_target": getattr(state, "target_column", None),
+        "detected_target": state.target_column,
         "detected_time_col": detected_time_col,
         "detected_id_cols": detected_id_cols[:5],
         "file_meta": file_meta,

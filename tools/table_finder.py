@@ -74,7 +74,7 @@ class Shape:
 # ---------------------------------------------------------------------------
 # 한 격자 안의 여러 표 나누기
 # ---------------------------------------------------------------------------
-def _texts(column: pd.Series) -> pd.Series:
+def _convert_to_text(column: pd.Series) -> pd.Series:
     """칸을 글자로. 빈 값과 빈 값 표시는 ''. 같은 값은 한 번만 계산한다."""
     codes, uniques = pd.factorize(column, use_na_sentinel=True)
     words = [str(u).strip() for u in uniques]
@@ -82,9 +82,9 @@ def _texts(column: pd.Series) -> pd.Series:
     return pd.Series(np.array(words, dtype=object)[codes], index=column.index)
 
 
-def _cells(grid: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+def _read_cells(grid: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     """(칸마다의 글자, 숫자인 칸)."""
-    texts = pd.DataFrame({j: _texts(grid.iloc[:, j]) for j in range(grid.shape[1])})
+    texts = pd.DataFrame({j: _convert_to_text(grid.iloc[:, j]) for j in range(grid.shape[1])})
     numbers = np.column_stack([texts[j].isin([u for u in texts[j].unique() if _NUMBER.match(u)]) for j in texts])
     return texts.to_numpy(dtype=object), numbers
 
@@ -93,27 +93,29 @@ def split_grid(grid: pd.DataFrame, info: dict[str, Any] | None = None) -> list[p
     """제목 줄 위치를 모르는 격자 하나를 표마다 나눈다. 표가 하나면 그대로 돌려준다."""
     if grid.shape[0] < 2 * _MIN_ROWS or grid.shape[1] < _MIN_COLS:
         return [grid]
-    texts, numbers = _cells(grid)
-    found = _split(texts, numbers, np.arange(grid.shape[0]), np.arange(grid.shape[1]), info if info is not None else {})
+    texts, numbers = _read_cells(grid)
+    found = _split_tables(
+        texts, numbers, np.arange(grid.shape[0]), np.arange(grid.shape[1]), info if info is not None else {}
+    )
     if len(found) <= 1 and not (found and len(found[0][0]) < grid.shape[0]):
         return [grid]
     return [grid.iloc[rows, cols] for rows, cols in found]
 
 
-def _split(
+def _split_tables(
     texts: np.ndarray, numbers: np.ndarray, rows: np.ndarray, cols: np.ndarray, info: dict[str, Any]
 ) -> list[tuple[np.ndarray, np.ndarray]]:
     filled = texts[np.ix_(rows, cols)] != ""
     sides = _side_by_side(texts[np.ix_(rows, cols)], numbers[np.ix_(rows, cols)], filled, info)
     if len(sides) > 1:
-        return [p for side in sides for p in _split(texts, numbers, rows, cols[side], info)]
-    blocks = _stacked(texts[np.ix_(rows, cols)], numbers[np.ix_(rows, cols)], filled)
+        return [p for side in sides for p in _split_tables(texts, numbers, rows, cols[side], info)]
+    blocks = _split_stacked(texts[np.ix_(rows, cols)], numbers[np.ix_(rows, cols)], filled)
     if len(blocks) == 1:
         return [(rows[blocks[0]], cols)]
-    return [p for block in blocks for p in _split(texts, numbers, rows[block], cols, info)]
+    return [p for block in blocks for p in _split_tables(texts, numbers, rows[block], cols, info)]
 
 
-def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
+def _find_runs(mask: np.ndarray) -> list[tuple[int, int]]:
     """True 가 이어진 구간들 [시작, 끝)."""
     edges = np.flatnonzero(np.diff(np.r_[False, mask, False].astype(int)))
     return list(zip(edges[::2].tolist(), edges[1::2].tolist(), strict=True))
@@ -121,7 +123,7 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
 
 def _side_by_side(texts: np.ndarray, numbers: np.ndarray, filled: np.ndarray, info: dict[str, Any]) -> list[np.ndarray]:
     """빈 열을 사이에 두고 옆으로 붙은 표. 보기 좋으라고 넣은 빈 열과 구별한다."""
-    groups = _runs(filled.any(axis=0))
+    groups = _find_runs(filled.any(axis=0))
     whole = [np.arange(filled.shape[1])]
     if len(groups) < 2:
         return whole
@@ -137,7 +139,7 @@ def _side_by_side(texts: np.ndarray, numbers: np.ndarray, filled: np.ndarray, in
                 "from": a, "to": b, "top": top, "bottom": bottom,
                 "good": width >= _MIN_COLS and len(used) > _MIN_ROWS and inside.mean() >= 0.7
                 and not numbers[top, a:b].any()
-                and (numbers[top + 1 : bottom + 1, a:b].any() or _titled(texts[top : bottom + 1, a:b])),
+                and (numbers[top + 1 : bottom + 1, a:b].any() or _has_title_row(texts[top : bottom + 1, a:b])),
                 "head": [t for t in texts[top, a:b] if t],
             }
         )  # fmt: skip
@@ -161,7 +163,7 @@ def _side_by_side(texts: np.ndarray, numbers: np.ndarray, filled: np.ndarray, in
     return [np.arange(a, b) for a, b in zip(edges, edges[1:], strict=False)]
 
 
-def _titled(texts: np.ndarray) -> bool:
+def _has_title_row(texts: np.ndarray) -> bool:
     """글자뿐인 덩어리의 첫 줄이 제목인지 — 같은 열의 아래 칸에 다시 나오지 않고, 아래에는 되풀이되는 값이 있다."""
     head, body = texts[0], texts[1:]
     if (head == "").any() or len(set(head)) < len(head) or (body == head).any():
@@ -169,11 +171,11 @@ def _titled(texts: np.ndarray) -> bool:
     return any(len(set(body[:, j])) < len(body) for j in range(body.shape[1]))
 
 
-def _stacked(texts: np.ndarray, numbers: np.ndarray, filled: np.ndarray) -> list[np.ndarray]:
+def _split_stacked(texts: np.ndarray, numbers: np.ndarray, filled: np.ndarray) -> list[np.ndarray]:
     """위아래로 이어진 표. 제목이 다른 표가 새로 시작될 때만 나눈다(부서 이름 줄·빈 줄로는 나누지 않는다)."""
     n = len(filled)
     blank = ~filled.any(axis=1)
-    full = [(a, b) for a, b in _runs(~blank)]
+    full = [(a, b) for a, b in _find_runs(~blank)]
     starts: list[int] = []
     small: set[int] = set()  # 짧아도 따로 떼는 표 — 제목 한 줄과 다른 열 이름으로 시작한다
     begin = full[0][0] if full else 0
@@ -313,12 +315,12 @@ def _starts_new_table(
     return int(titled.sum()) >= 2 or (int(titled.sum()) == 1 and int(here.sum()) >= 2 and now.any())
 
 
-def _plain(name: Any) -> str:
+def _plain_name(name: Any) -> str:
     return re.sub(r"\s+", "", str(name)).lower()
 
 
 def _name_set(names: Any) -> frozenset[str]:
-    return frozenset(_plain(v) for v in names if str(v).strip())
+    return frozenset(_plain_name(v) for v in names if str(v).strip())
 
 
 def _much_alike(x: frozenset[str], y: frozenset[str]) -> bool:
@@ -334,13 +336,13 @@ def _same_names(a: Any, b: Any) -> bool:
 # ---------------------------------------------------------------------------
 def drop_repeated_headers(raw: pd.DataFrame, info: dict[str, Any]) -> pd.DataFrame:
     """파일을 이어 붙이거나 쪽마다 제목을 넣어, 자료 중간에 다시 나온 제목 줄을 뺀다."""
-    names = [_plain(c) for c in raw.columns]
+    names = [_plain_name(c) for c in raw.columns]
     hit = np.ones(len(raw), dtype=bool)
     for j, name in enumerate(names):
         s = raw.iloc[:, j]
         if s.dtype != object:
             return raw
-        same = [u for u in s[hit].dropna().unique() if _plain(u) == name]
+        same = [u for u in s[hit].dropna().unique() if _plain_name(u) == name]
         hit &= s.isin(same).to_numpy()
         if not hit.any():
             return raw
@@ -362,9 +364,9 @@ def has_second_header(raw: pd.DataFrame) -> bool:
         return False
     texts = {}
     for j in range(raw.shape[1]):  # 숫자 열 하나만 봐도 후보가 거의 없어진다 — 큰 파일에서 모든 칸을 보지 않는다
-        head = _texts(raw.iloc[:50, j])
+        head = _convert_to_text(raw.iloc[:50, j])
         if (head.map(lambda t: bool(_NUMBER.match(t)))).mean() > 0.8:
-            column = _texts(raw.iloc[:, j])
+            column = _convert_to_text(raw.iloc[:, j])
             odd = [u for u in column.unique() if u and not _NUMBER.match(u)]
             if not odd and j == 0 and str(raw.columns[0]).startswith("Unnamed: "):
                 continue  # 줄 번호 열은 아래 표에서도 제목이 비어 있다
@@ -378,7 +380,7 @@ def has_second_header(raw: pd.DataFrame) -> bool:
     rows = np.flatnonzero(np.logical_and.reduce(list(texts.values())))[:50]
     for i in rows:
         near = raw.iloc[max(0, i - 60) : i + 60]
-        cells, numbers = _cells(near)
+        cells, numbers = _read_cells(near)
         filled = cells != ""
         at = int(i) - max(0, int(i) - 60)
         if at and _starts_new_table(cells, numbers, filled, None, at, -1):
@@ -397,10 +399,10 @@ def other_shapes(raw: pd.DataFrame, info: dict[str, Any]) -> list[Shape]:
         return []
     if isinstance(plan, dict):
         rows, cols = plan.pop("size")
-        return [Shape(SPREAD, "spread", rows, cols, lambda: _spread(raw, **plan))]
+        return [Shape(SPREAD, "spread", rows, cols, lambda: _spread_items(raw, **plan))]
     lead = _turned_lead(raw)
     if lead:
-        return [Shape(TURNED, "turned", raw.shape[1] - lead, len(raw) + 1, lambda: _turn(raw, lead))]
+        return [Shape(TURNED, "turned", raw.shape[1] - lead, len(raw) + 1, lambda: _turn_table(raw, lead))]
     return []
 
 
@@ -425,7 +427,7 @@ def _turned_lead(raw: pd.DataFrame) -> int:
     n, m = raw.shape
     if n > 500 or m < 8 or m * n > 2_000_000:
         return 0
-    texts, numbers = _cells(raw)
+    texts, numbers = _read_cells(raw)
     filled = texts != ""
     first = texts[:, 0]
     if not filled[:, 0].all() or numbers[:, 0].any() or len(set(first)) != n:
@@ -455,11 +457,11 @@ def _turned_lead(raw: pd.DataFrame) -> int:
     return lead if rows >= 0.6 and cols <= 0.1 else 0
 
 
-def _turn(raw: pd.DataFrame, lead: int) -> pd.DataFrame:
-    names = _texts(raw.iloc[:, 0])
+def _turn_table(raw: pd.DataFrame, lead: int) -> pd.DataFrame:
+    names = _convert_to_text(raw.iloc[:, 0])
     names = pd.Series([x or f"이름 없는 줄 {i}" for i, x in enumerate(names, 1)], index=names.index)
     if lead > 1:
-        unit = _texts(raw.iloc[:, 1])
+        unit = _convert_to_text(raw.iloc[:, 1])
         names = names + unit.map(lambda u: f"({u})" if u else "")
     body = raw.iloc[:, lead:].T
     body.columns = list(names)
@@ -473,14 +475,14 @@ def _find_items(raw: pd.DataFrame) -> dict[str, Any] | str | None:
     items = [j for j, c in enumerate(names) if _ITEM_NAME.match(c)]
     if len(items) != 1:
         return None
-    item = _texts(raw.iloc[:, items[0]])
+    item = _convert_to_text(raw.iloc[:, items[0]])
     kinds = item.nunique()
     if kinds < 2 or len(raw) < 5 * kinds or (item == "").any():
         return None
     if item.map(lambda t: bool(_NUMBER.match(t))).mean() > 0.5:
         return None
     values = [j for j, c in enumerate(names) if _VALUE_NAME.search(c) and j not in items]
-    texts = {j: _texts(raw.iloc[:, j]) for j in range(raw.shape[1]) if j != items[0]}
+    texts = {j: _convert_to_text(raw.iloc[:, j]) for j in range(raw.shape[1]) if j != items[0]}
     if values:
         if len(values) > 1 or kinds > 50 or any(mask_text(t) != t for t in item.unique()):
             return "unclear"
@@ -544,13 +546,13 @@ def _how_to_spread(
     return {"item": item_at, "keys": keys, "fixed": fixed, "value": value_at, "size": size}
 
 
-def _spread(raw: pd.DataFrame, item: int, keys: list[int], fixed: list[int], value: int) -> pd.DataFrame:
+def _spread_items(raw: pd.DataFrame, item: int, keys: list[int], fixed: list[int], value: int) -> pd.DataFrame:
     names = [str(c) for c in raw.columns]
     d = raw.copy()
     d.columns = range(d.shape[1])
     d[item] = d[item].astype(str).str.strip()
     for k in keys:
-        d[k] = _texts(d[k])
+        d[k] = _convert_to_text(d[k])
     order = list(dict.fromkeys(d[item]))
     base = d.drop_duplicates(keys)[[*keys, *fixed]].set_index(keys)
     wide = d.set_index([*keys, item])[value].unstack(item).reindex(columns=order)
@@ -573,7 +575,9 @@ class _Choice:
     shape: Shape | None = None
 
 
-def pick_table(parts: list[Part], wanted: str | None, error: type[ValueError]) -> tuple[pd.DataFrame, dict[str, Any]]:
+def pick_table(
+    parts: list[Part], wanted: str | None, error: type[table_size.TableRefusedError]
+) -> tuple[pd.DataFrame, dict[str, Any]]:
     """고른 이름의 표와 읽은 내역. 고를 수 있는 표가 둘 이상이면 목록과 추천을 내역에 적는다."""
     parts = [p for p in parts if p.raw.shape[1] >= _MIN_COLS and len(p.raw)] or parts
     choices: list[_Choice] = []
@@ -585,7 +589,7 @@ def pick_table(parts: list[Part], wanted: str | None, error: type[ValueError]) -
             choices.append(_Choice(name, s.kind, s.rows, s.cols, p.hidden, p, s))
     mates = _same_shape(parts)
     if mates:
-        names = {_plain(c) for p in mates for c in p.raw.columns}
+        names = {_plain_name(c) for p in mates for c in p.raw.columns}
         choices.append(_Choice(JOINED, "joined", sum(len(p.raw) for p in mates), len(names) + 1, False))
 
     biggest = max(parts, key=lambda p: (not p.hidden, len(p.raw) * p.raw.shape[1]))
@@ -606,21 +610,22 @@ def pick_table(parts: list[Part], wanted: str | None, error: type[ValueError]) -
             raise error("앞에서 고른 표를 이 파일에서 찾을 수 없습니다. 파일을 다시 올려 주세요.")
         chosen = same[0]
 
+    question = _ask_which_table(choices, first, mates, parts)  # 이어 붙이면 표가 비므로 그 전에 정한다
     if chosen.part is None:
-        question = _question(choices, first, mates, parts)
         raw, info = join_parts(mates)
     else:
-        question = _question(choices, first, mates, parts)
         raw, info = chosen.part.raw, dict(chosen.part.info)
     if chosen.shape:
         info.update(reshaped=[len(raw), raw.shape[1]], renamed_columns=[], long_table=False)
         raw = chosen.shape.build()
     if len(choices) > 1:
         info["tables"] = [
-            {k: getattr(c, k) for k in ("name", "kind", "rows", "cols", "hidden")}
-            | {"columns": [str(x)[:30] for x in c.part.raw.columns[:20]] if c.part and not c.shape else []}
+            {
+                "name": c.name, "kind": c.kind, "rows": c.rows, "cols": c.cols, "hidden": c.hidden,
+                "columns": [str(x)[:30] for x in c.part.raw.columns[:20]] if c.part and not c.shape else [],
+            }
             for c in choices
-        ]
+        ]  # fmt: skip
         info["table_question"] = question
         info["sheet"] = chosen.name
     else:
@@ -633,7 +638,7 @@ def turned_name(sheet: str | None) -> str:
     return f"{sheet}{UNDER}{TURNED}" if sheet and sheet != AS_IS else TURNED
 
 
-def _turn_on_request(choices: list[_Choice], wanted: str, error: type[ValueError]) -> _Choice | None:
+def _turn_on_request(choices: list[_Choice], wanted: str, error: type[table_size.TableRefusedError]) -> _Choice | None:
     """저절로 알아보지 못했지만 사람이 뒤바뀌었다고 한 표를 뒤집는다."""
     base = next((c for c in choices if c.part and not c.shape and wanted == turned_name(c.name)), None)
     if base is None:
@@ -642,7 +647,7 @@ def _turn_on_request(choices: list[_Choice], wanted: str, error: type[ValueError
     if len(raw) + 1 > table_size.MAX_COLUMNS:  # 뒤집으면 줄이 열이 된다. 뒤집어 보기 전에 안다
         table_size.check_shape(raw.shape[1] - 1, len(raw) + 1, 0, error)
     lead = _lead_columns(raw)
-    shape = Shape(TURNED, "turned", raw.shape[1] - lead, len(raw) + 1, lambda: _turn(raw, lead))
+    shape = Shape(TURNED, "turned", raw.shape[1] - lead, len(raw) + 1, lambda: _turn_table(raw, lead))
     return _Choice(wanted, "turned", shape.rows, shape.cols, base.hidden, base.part, shape)
 
 
@@ -665,7 +670,7 @@ def renamed_alike(base: pd.DataFrame, other: pd.DataFrame) -> dict[Any, Any]:
 
     나머지 열이 모두 같고, 남은 열이 한 쌍이거나 같은 자리에 있으며, 적힌 값의 모양과 크기도 비슷해야 한다.
     """
-    ours, theirs = {_plain(c): c for c in base.columns}, {_plain(c): c for c in other.columns}
+    ours, theirs = {_plain_name(c): c for c in base.columns}, {_plain_name(c): c for c in other.columns}
     a = [c for k, c in ours.items() if k not in theirs]
     b = [c for k, c in theirs.items() if k not in ours]
     if len(ours) != len(theirs) or not a or len(a) > max(1, len(ours) // 5) or len(ours) - len(a) < 3:
@@ -678,7 +683,7 @@ def renamed_alike(base: pd.DataFrame, other: pd.DataFrame) -> dict[Any, Any]:
 
 def _values_alike(a: pd.Series, b: pd.Series) -> bool:
     """두 열에 적힌 값이 같은 것을 적은 듯 닮았는지."""
-    a, b = (_texts(s.iloc[:: len(s) // 5000 + 1]) for s in (a, b))  # 고르게 뽑아 본다
+    a, b = (_convert_to_text(s.iloc[:: len(s) // 5000 + 1]) for s in (a, b))  # 고르게 뽑아 본다
     a, b = a[a != ""], b[b != ""]
     if min(len(a), len(b)) < 10:  # 한쪽이 비어 있으면 견줄 수 없다(평가용 파일의 비워 둔 맞힐 값)
         return False
@@ -704,13 +709,13 @@ def join_parts(mates: list[Part]) -> tuple[pd.DataFrame, dict[str, Any]]:
         same = next((r for q in mates[:i] if (r := renamed_alike(q.raw, p.raw))), {})
         p.raw = p.raw.rename(columns=same)
         renamed += [{"part": p.name, "from": str(old), "to": str(new)} for old, new in same.items()]
-    names = {_plain(c): str(c) for p in reversed(mates) for c in p.raw.columns}
-    while _plain(label) in names:
+    names = {_plain_name(c): str(c) for p in reversed(mates) for c in p.raw.columns}
+    while _plain_name(label) in names:
         label += " 이름"
     info = dict(mates[0].info)
     tables = []
     for i, p in enumerate(mates):
-        raw = p.raw.rename(columns={c: names[_plain(c)] for c in p.raw.columns}).astype(object)
+        raw = p.raw.rename(columns={c: names[_plain_name(c)] for c in p.raw.columns}).astype(object)
         raw.insert(0, label, p.name)
         tables.append(raw)
         p.raw = p.raw.iloc[:0]  # 큰 파일을 두 벌 들고 있지 않는다
@@ -725,7 +730,7 @@ def join_parts(mates: list[Part]) -> tuple[pd.DataFrame, dict[str, Any]]:
     return out.where(out.notna(), None), info
 
 
-def _question(choices: list[_Choice], first: _Choice, mates: list[Part], parts: list[Part]) -> dict[str, Any]:
+def _ask_which_table(choices: list[_Choice], first: _Choice, mates: list[Part], parts: list[Part]) -> dict[str, Any]:
     """어느 표를 분석할지 꼭 물어야 하는지와 추천."""
     shape = next((c for c in choices if c.shape and c.part is first.part), None)
     if shape:

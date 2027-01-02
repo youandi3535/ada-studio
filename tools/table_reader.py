@@ -16,8 +16,10 @@ import io
 import json
 import re
 import zipfile
+from dataclasses import dataclass
 from typing import Any
 
+from ada.core.logger import get_logger
 from ada.security.pii_masking import hide_personal_headers, without_people
 from tools import table_size
 from tools.file_bundle import read_manifest
@@ -56,16 +58,17 @@ from tools.table_text import (
     unique_names,
 )
 
+log = get_logger(__name__)
+
 _EXCEL_ROW_LIMITS = (1_048_576, 65_536)
 
 
-class TableReadError(ValueError):
+class TableReadError(table_size.TableRefusedError):
     """표로 읽을 수 없는 파일. 메시지는 사용자에게 그대로 보여 준다. file: 여러 파일 가운데 문제인 파일."""
 
     def __init__(self, message: str = "", file: str | None = None) -> None:
         super().__init__(message)
         self.file = file
-        self.size: tuple[int, int, int, bool] | None = None  # 크기 때문이면 (행, 열, 메모리, 어림인지)
 
 
 def _decode_text(body: bytes) -> tuple[str, str]:
@@ -84,7 +87,7 @@ def _decode_text(body: bytes) -> tuple[str, str]:
 
         enc = (chardet.detect(body[:65536]) or {}).get("encoding") or "latin-1"
         return body.decode(enc), f"{enc.lower()}(추정)"
-    except Exception:  # noqa: BLE001
+    except (ImportError, LookupError, ValueError):  # 알아낸 이름이 모르는 글자표이거나 맞지 않는다
         return body.decode("latin-1"), "latin-1(추정)"
 
 
@@ -212,9 +215,109 @@ def _all_fit(rows: list[tuple[int, list[str]]], width: int) -> bool:
     return len(rows[0][1]) == width and sum(len(r) == width for _, r in rows) >= 0.95 * len(rows)
 
 
-def _read_text(body: bytes, info: dict[str, Any]) -> Any:
+@dataclass
+class _Layout:
+    """글자 파일이 칸을 나누는 방법: 구분 기호, 따옴표 쓰는 법, 칸 수, 앞부분의 줄들(줄 번호, 칸들)."""
+
+    sep: str
+    style: dict[str, Any]
+    width: int
+    rows: list[tuple[int, list[str]]]
+    score: float = 0.0
+
+
+def _list_quote_styles(head: str) -> list[dict[str, Any]]:
+    """이 파일이 따옴표를 쓰는 법의 후보. 맞는 것은 그렇게 읽을 때 줄마다 칸 수가 더 잘 맞는지로 안다."""
+    styles: list[dict[str, Any]] = [{}]
+    if '\\"' in head:  # 따옴표를 \\" 로 적은 파일
+        styles.append({"escapechar": "\\"})
+    if re.search(r'[,;\t|] +"', head):  # 구분 기호 뒤에 빈칸을 두고 따옴표를 연 파일
+        styles.append({"skipinitialspace": True})
+    if re.search(r"(?m)(?:^|[,;\t|])'[^'\n]*'(?=[,;\t|]|\r?$)", head):  # 작은따옴표로 묶은 파일
+        styles.append({"quotechar": "'"})
+    return styles
+
+
+def _find_layout(head: str) -> _Layout | None:
+    """줄마다 칸 수가 가장 잘 맞는 구분 기호. 표로 읽을 만한 것이 없으면 None."""
+    best: _Layout | None = None
+    styles = _list_quote_styles(head)
+    for sep, style in ((s, k) for s in ",;\t|" for k in styles):
+        rows = _first_lines(head, sep, style)
+        if not rows:
+            continue
+        sizes = [len(r) for _, r in rows]
+        width = max(set(sizes), key=lambda w: (sizes.count(w), w))
+        score = (sizes.count(width) / len(sizes)) * (1 + width**0.5) if width > 1 else 0.0
+        fits = width > 1 and _all_fit(rows, width)
+        better = bool(style) and fits and best is not None and best.sep == sep and not _all_fit(best.rows, best.width)
+        if best is None or score > best.score or better:
+            best = _Layout(sep, style, width, rows, score)
+    if best is None or sum(len(r) == best.width for _, r in best.rows) < 0.6 * len(best.rows):
+        # 줄마다 칸 수가 제각각이다 — 문장 속 쉼표를 구분 기호로 잘못 본 것이고, 빈칸으로 나눈 파일일 수 있다
+        spaced = _first_lines(head, " ", {"skipinitialspace": True})
+        if spaced and len(spaced[0][1]) > 2 and _all_fit(spaced, len(spaced[0][1])):
+            best = _Layout(" ", {"skipinitialspace": True}, len(spaced[0][1]), spaced)
+    return best if best and best.width >= 2 else None
+
+
+def _find_names(layout: _Layout, info: dict[str, Any]) -> tuple[list[str], int]:
+    """(열 이름, 자료가 시작하는 줄)."""
+    rows, lines = layout.rows, [r for _, r in layout.rows]
+    k, names = read_header(lines, layout.width, info)
+    if k is None:
+        info["header_row"] = None
+        return names, rows[0][0]
+    if len(lines[k]) == layout.width - 1 and not info.get("two_row_header"):
+        names = names_for_short_header(lines[k], lines[k + 1 :], layout.width, info)
+    info["header_row"] = rows[k][0] + 1
+    if k + 1 >= len(rows):
+        raise TableReadError("제목 줄만 있고 자료가 없습니다.")
+    return names, rows[k + 1][0]
+
+
+def _skip_lines(text: str, count: int) -> str:
+    pos = 0
+    for _ in range(count):
+        end = text.find("\n", pos)
+        if end < 0:
+            break
+        pos = end + 1
+    return text[pos:]
+
+
+def _read_rows(text: str, layout: _Layout, names: list[str], info: dict[str, Any]) -> Any:
+    """제목 줄을 뺀 글 → 표. 칸 수가 들쭉날쭉하면 한 줄씩 읽어 맞춘다."""
     import pandas as pd
 
+    sep, width, style = layout.sep, layout.width, layout.style
+    try:
+        raw = pd.read_csv(
+            io.StringIO(text), sep=sep, header=None, dtype=str, keep_default_na=False, na_filter=False,
+            index_col=False, **style,
+        )  # fmt: skip
+        if raw.shape[1] != width:
+            raise ValueError("폭 불일치")
+        raw.columns = names
+        # pandas 는 칸이 모자란 줄을 말없이 빈 값으로 채운다 — 구분 기호 수가 맞지 않을 때만 세어 알린다
+        if '"' in text or text.count(sep) < len(raw) * (width - 1):
+            if (raw.iloc[:, -1] == "").any():
+                lines = csv.reader(io.StringIO(text), delimiter=sep, **style)
+                info["ragged_rows"] = sum(len(r) < width for r in lines if any(c.strip() for c in r))
+        return raw
+    except Exception as e:  # noqa: BLE001 — 칸 수가 들쭉날쭉한 파일은 한 줄씩 읽는다
+        log.info("table_read_line_by_line", error=type(e).__name__)
+    fixed, ragged = [], 0
+    for r in csv.reader(io.StringIO(text), delimiter=sep, **style):
+        if not any(c.strip() for c in r):
+            continue
+        ragged += len(r) != width
+        fixed.append((r + [""] * width)[:width])
+    info["ragged_rows"] = ragged
+    return pd.DataFrame(fixed, columns=names, dtype=str)
+
+
+def _read_text(body: bytes, info: dict[str, Any]) -> Any:
     text, info["encoding"] = _decode_text(body)
     if not text.strip():
         raise TableReadError("빈 파일입니다.")
@@ -229,91 +332,22 @@ def _read_text(body: bytes, info: dict[str, Any]) -> Any:
     if len(text) > len(head):
         head = head[: head.rfind("\n") + 1] or head
     csv.field_size_limit(10_000_000)
-    best: tuple[float, str, int, list[tuple[int, list[str]]]] | None = None
-    escape: dict[str, Any] = {}
-    # 따옴표를 \\" 로 적은 파일인지는, 그렇게 읽을 때 줄마다 칸 수가 더 잘 맞는지로 안다
-    styles: list[dict[str, Any]] = [{}]
-    if '\\"' in head:
-        styles.append({"escapechar": "\\"})
-    if re.search(r'[,;\t|] +"', head):  # 구분 기호 뒤에 빈칸을 두고 따옴표를 연 파일
-        styles.append({"skipinitialspace": True})
-    if re.search(r"(?m)(?:^|[,;\t|])'[^'\n]*'(?=[,;\t|]|\r?$)", head):  # 작은따옴표로 묶은 파일
-        styles.append({"quotechar": "'"})
-    for sep, style in ((s, k) for s in ",;\t|" for k in styles):
-        rows = _first_lines(head, sep, style)
-        if not rows:
-            continue
-        sizes = [len(r) for _, r in rows]
-        width = max(set(sizes), key=lambda w: (sizes.count(w), w))
-        score = (sizes.count(width) / len(sizes)) * (1 + width**0.5) if width > 1 else 0.0
-        fits = width > 1 and _all_fit(rows, width)
-        better = bool(style) and fits and best is not None and best[1] == sep and not _all_fit(best[3], best[2])
-        if best is None or score > best[0] or better:
-            best, escape = (score, sep, width, rows), style
-    if best is None or sum(len(r) == best[2] for _, r in best[3]) < 0.6 * len(best[3]):
-        # 줄마다 칸 수가 제각각이다 — 문장 속 쉼표를 구분 기호로 잘못 본 것이고, 빈칸으로 나눈 파일일 수 있다
-        spaced = _first_lines(head, " ", {"skipinitialspace": True})
-        if spaced and len(spaced[0][1]) > 2 and _all_fit(spaced, len(spaced[0][1])):
-            best, escape = (0.0, " ", len(spaced[0][1]), spaced), {"skipinitialspace": True}
-    if best is None or best[2] < 2:
+    layout = _find_layout(head)
+    if layout is None:
         tabbed = _tabs_for_spaces(text)
         if tabbed:
             return _read_text(tabbed.encode(), info)
         raise TableReadError("열이 하나뿐이거나 구분 기호를 찾을 수 없어 표로 읽을 수 없습니다.")
-    _, sep, width, rows = best
-    info["delimiter"] = sep
+    info["delimiter"] = layout.sep
 
-    lines = [r for _, r in rows]
-    k, names = read_header(lines, width, info)
-    if k is not None and len(lines[k]) == width - 1 and not info.get("two_row_header"):
-        names = names_for_short_header(lines[k], lines[k + 1 :], width, info)
-    start_line = rows[k][0] if k is not None else rows[0][0]
-    info["header_row"] = start_line + 1 if k is not None else None
-    data_line = rows[k + 1][0] if k is not None and k + 1 < len(rows) else (start_line if k is None else None)
-    if data_line is None:
-        raise TableReadError("제목 줄만 있고 자료가 없습니다.")
-
-    body_text = text
-    if data_line:
-        pos = 0
-        for _ in range(data_line):
-            nxt = body_text.find("\n", pos)
-            if nxt < 0:
-                break
-            pos = nxt + 1
-        body_text = body_text[pos:]
-    mark = escape.get("quotechar", '"')
-    if (body_text.replace('\\"', "") if "escapechar" in escape else body_text).count(mark) % 2 and mark == '"':
+    names, data_line = _find_names(layout, info)
+    body_text = _skip_lines(text, data_line)
+    # 작은따옴표는 글 속의 어깻점일 수 있어 세지 않는다
+    closed = body_text.replace('\\"', "") if "escapechar" in layout.style else body_text
+    if "quotechar" not in layout.style and closed.count('"') % 2:
         info["truncated"] = "따옴표가 닫히지 않은 채 끝나, 파일이 중간에 잘렸을 수 있습니다."
-    try:
-        raw = pd.read_csv(
-            io.StringIO(body_text),
-            sep=sep,
-            header=None,
-            dtype=str,
-            keep_default_na=False,
-            na_filter=False,
-            index_col=False,
-            **escape,
-        )
-        if raw.shape[1] != width:
-            raise ValueError("폭 불일치")
-        raw.columns = names
-        # pandas 는 칸이 모자란 줄을 말없이 빈 값으로 채운다 — 구분 기호 수가 맞지 않을 때만 세어 알린다
-        if '"' in body_text or body_text.count(sep) < len(raw) * (width - 1):
-            if (raw.iloc[:, -1] == "").any():
-                lines = csv.reader(io.StringIO(body_text), delimiter=sep, **escape)
-                info["ragged_rows"] = sum(len(r) < width for r in lines if any(c.strip() for c in r))
-    except Exception:  # noqa: BLE001 — 칸 수가 들쭉날쭉한 파일은 한 줄씩 읽는다
-        fixed, ragged = [], 0
-        for r in csv.reader(io.StringIO(body_text), delimiter=sep, **escape):
-            if not any(c.strip() for c in r):
-                continue
-            ragged += len(r) != width
-            fixed.append((r + [""] * width)[:width])
-        raw = pd.DataFrame(fixed, columns=names, dtype=str)
-        info["ragged_rows"] = ragged
-    info["text"], info["style"] = text, escape
+    raw = _read_rows(body_text, layout, names, info)
+    info["text"], info["style"] = text, layout.style
     return raw.fillna("") if raw.isna().any(axis=None) else raw  # 칸이 모자란 줄
 
 
@@ -397,8 +431,8 @@ def _sheet_layouts(body: bytes) -> dict[str, tuple[bool, bytes]]:
                     path = paths[next(v for k, v in s.attrib.items() if k.endswith("}id"))]
                     xml = zf.read(path if path.startswith("xl/") else f"xl/{path}")
                     out[str(s.get("name"))] = s.get("state", "visible") != "visible", xml
-    except Exception:  # noqa: BLE001
-        return out
+    except Exception as e:  # noqa: BLE001 — 숨긴 시트인지만 모른 채 읽는다
+        log.info("sheet_layout_unknown", error=type(e).__name__)
     return out
 
 
@@ -697,7 +731,7 @@ def read_raw(body: bytes, fmt: str, *, sheet: str | None = None) -> tuple[Any, d
         if info.get("combined"):
             text = str(e).replace(" 다시 올려 주세요.", " 다시 올리거나, 잇는 표를 줄여 주세요.")
             joined = TableReadError(f"표를 합치면 {text}")
-            joined.size = getattr(e, "size", None)
+            joined.size = e.size
             raise joined from e
         raise
     if meanings := {c: t for c, t in meanings.items() if c in set(map(str, raw.columns))}:

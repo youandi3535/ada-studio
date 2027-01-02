@@ -21,6 +21,7 @@ from functools import partial
 from typing import Any
 
 from ada.core.config import settings
+from ada.core.logger import get_logger
 from ada.core.state import CATEGORIES, PipelineState
 from ada.security.pii_masking import mask_text
 from agents.base import BaseAgent
@@ -50,6 +51,8 @@ from agents.data_diagnosis.table_prompts import ENGLISH_NAMES
 from agents.data_diagnosis.time_plan import Clock, count_tokens, seconds_to_wait
 from pipelines.tabular_ml.diagnosis.column_rename import build_rename, make_ascii_name
 from tools.saved_ai_answers import answer_key, load_answer, save_answer
+
+log = get_logger("data_diagnosis")
 
 _NAMES_AT_ONCE = 40  # 한 번에 영어로 옮기는 열 이름 수
 
@@ -224,9 +227,10 @@ class DataDiagnosisAgent(BaseAgent):
                 said = flatten_numbered_answers(said)
                 self.past_answers.keep_answer(said, *whole)
                 return said
-            except Exception:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
                 if attempt == 2:
                     raise
+                log.info("ai_asked_again", error=type(e).__name__)
         return {}
 
     def read_afresh(self) -> None:

@@ -113,7 +113,7 @@ def _some_shortened(texts: list[str]) -> list[str] | None:
     return [f"{float(m.group(1).replace(',', '')) * times:.10g}" if m else t for t, m in zip(texts, found, strict=True)]
 
 
-def lengthened(texts: list[str]) -> list[str] | None:
+def write_out_short_numbers(texts: list[str]) -> list[str] | None:
     """``1.2K``·``3.4M`` 처럼 줄여 적은 열을 원래 크기로. 크기나 제품 번호(5K, 3M)와 헷갈리면 None."""
     if some := _some_shortened(texts):
         return some

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Iterator
 from difflib import SequenceMatcher
@@ -30,9 +31,11 @@ MAY_IMPORT = {
 }
 LONGEST_FILE = 1000
 LONGEST_FUNCTION = 100
+LONGEST_LINE = 120  # 한글은 한 글자를 두 칸으로 센다(ruff 와 같다)
 SMALLEST_BODY = 45  # 이보다 짧은 함수는 우연히 닮는다(낱말과 기호의 수)
 SAME_ENOUGH = 0.9  # 낱말과 기호가 이만큼 같으면 같은 일을 두 번 적은 것으로 본다
 
+SCREEN_FILES = (".css", ".html", ".js")  # 파이썬의 줄 길이는 ruff 가 본다
 CODE_FILES = (".css", ".html", ".js", ".py", ".sh", ".sql")
 TEXT_FILES = (".html", ".js", ".md", ".sh", ".toml", ".yml", ".yaml", ".ini")
 # agents/handlers/_base.py 가 이 이름 그대로 찾아 등록한다. 바꾸면 오류 없이 빠진다
@@ -126,6 +129,20 @@ def find_long_files() -> dict[str, int]:
     return {file: n for file, n in lines.items() if n > LONGEST_FILE}
 
 
+def _measure_width(line: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(letter) in "WF" else 1 for letter in line.expandtabs(4))
+
+
+def find_long_lines(root: Path = ROOT / "frontend") -> Counter[str]:
+    """화면 파일의 너무 긴 줄. 파일마다 몇 줄인지 센다."""
+    found: Counter[str] = Counter()
+    for path in sorted(p for p in root.rglob("*") if p.suffix.lower() in SCREEN_FILES):
+        long = sum(_measure_width(line) > LONGEST_LINE for line in path.read_text(encoding="utf-8").splitlines())
+        if long:
+            found[path.relative_to(root.parent).as_posix()] = long
+    return found
+
+
 # ---------------------------------------------------------------------------
 # 부르는 방향과 오류 처리
 # ---------------------------------------------------------------------------
@@ -174,9 +191,9 @@ def find_swallowed_errors() -> Counter[str]:
             if node.type is not None and not re.search(r"\b(Base)?Exception\b", ast.unparse(node.type)):
                 continue
             inside = [n for statement in node.body for n in ast.walk(statement)]
-            leaves_trace = any(
-                isinstance(n, ast.Raise)
-                or (isinstance(n, ast.Name) and node.name and n.id == node.name)
+            # 조건에 따라 다시 던지면 던지지 않는 길에서 흔적이 사라진다
+            leaves_trace = any(isinstance(statement, ast.Raise) for statement in node.body) or any(
+                (isinstance(n, ast.Name) and node.name and n.id == node.name)
                 or (isinstance(n, ast.Call) and re.search(r"\blog|print|record_failure", ast.unparse(n.func)))
                 for n in inside
             )

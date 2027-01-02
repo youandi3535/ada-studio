@@ -16,17 +16,11 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
-from ada.core.stage_records import StageChainError, digest_of
+from ada.core.stage_records import RecordStore, StageChainError, digest_of
 
 SCHEMA = "ada.step_record/v1"
-
-
-class RecordStore(Protocol):
-    def upload_bytes(self, data: bytes, key: str, content_type: str = ...) -> Any: ...
-    def download_bytes(self, key: str) -> bytes: ...
-    def object_exists(self, key: str) -> bool: ...
 
 
 class FolderStore:

@@ -19,10 +19,10 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Protocol
 
 from ada.core.logger import get_logger
-from ada.core.state import PipelineState
+from ada.core.state import PipelineState, with_tabular_data
 
 SCHEMA = "ada.stage_record/v1"
 _KEY = "stage_records"
@@ -34,15 +34,23 @@ class StageChainError(RuntimeError):
     """기록이 깨졌거나 앞뒤가 맞지 않는다 — 이어 쓸 수 없다."""
 
 
+class RecordStore(Protocol):
+    """기록을 두는 곳. 파일 저장소나 폴더 하나를 부르는 쪽이 건네준다."""
+
+    def upload_bytes(self, data: bytes, key: str, content_type: str = ...) -> Any: ...
+    def download_bytes(self, key: str) -> bytes: ...
+    def object_exists(self, key: str) -> bool: ...
+
+
 def digest_of(body: Any) -> str:
     """본문의 지문. 키 순서와 상관없이 같은 내용이면 같은 값이다."""
     text = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def add_stage_record(state: PipelineState, stage: int, record: dict[str, Any]) -> PipelineState:
+def add_stage_record(store: RecordStore, state: PipelineState, stage: int, record: dict[str, Any]) -> PipelineState:
     """이 단계의 기록을 남긴다. 같은 단계와 그 뒤 단계의 옛 기록은 지금 기록에서 뺀다."""
-    kept = _kept(state, stage)
+    kept = _keep_earlier(state, stage)
     envelope = {
         "schema": SCHEMA,
         "stage": int(stage),
@@ -50,21 +58,21 @@ def add_stage_record(state: PipelineState, stage: int, record: dict[str, Any]) -
         "job_id": state.job_id,
         "file_id": state.file_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "based_on": {k: _envelope(v)["digest"] for k, v in kept.items()},
+        "based_on": {k: _read_envelope(v)["digest"] for k, v in kept.items()},
         "digest": digest_of(record),
         "body": record,
     }
-    envelope["durable"] = _write(state.job_id, envelope, {**kept, str(stage): envelope})
-    return _with_records(state, {**kept, str(stage): envelope})
+    envelope["durable"] = _write_envelope(store, state.job_id, envelope, {**kept, str(stage): envelope})
+    return with_tabular_data(state, _KEY, {**kept, str(stage): envelope})
 
 
-def drop_stage_records(state: PipelineState, stage: int) -> PipelineState:
+def drop_stage_records(store: RecordStore, state: PipelineState, stage: int) -> PipelineState:
     """이 단계를 다시 하는 중이다 — 같은 단계와 그 뒤 단계의 기록을 지금 기록에서 뺀다(파일은 이력으로 남김)."""
-    kept = _kept(state, stage)
-    if kept == _saved(state):
+    kept = _keep_earlier(state, stage)
+    if kept == _saved_records(state):
         return state
-    _write_head(state.job_id, kept)
-    return _with_records(state, kept)
+    _write_head(store, state.job_id, kept)
+    return with_tabular_data(state, _KEY, kept)
 
 
 def load_history(state: PipelineState, upto: int | None = None) -> list[dict[str, Any]]:
@@ -72,17 +80,17 @@ def load_history(state: PipelineState, upto: int | None = None) -> list[dict[str
 
     상태는 게이트마다 Redis 와 파일 두 곳에 저장되므로(orchestrator.saved_state) 여기서는 상태만 읽는다.
     """
-    saved = _saved(state)
-    out = [_envelope(saved[k]) for k in sorted(saved, key=int) if upto is None or int(k) < upto]
-    _check(out)
+    saved = _saved_records(state)
+    out = [_read_envelope(saved[k]) for k in sorted(saved, key=int) if upto is None or int(k) < upto]
+    _check_chain(out)
     return out
 
 
-def stored_history(job_id: str) -> list[dict[str, Any]]:
+def stored_history(store: RecordStore, job_id: str) -> list[dict[str, Any]]:
     """파일 저장소에 남은 지금 기록(HEAD) — 상태가 모두 사라졌을 때 되살리거나 감사할 때 쓴다."""
-    saved = _from_store(job_id)
-    out = [_envelope(saved[k]) for k in sorted(saved, key=int)]
-    _check(out)
+    saved = _read_from_store(store, job_id)
+    out = [_read_envelope(saved[k]) for k in sorted(saved, key=int)]
+    _check_chain(out)
     return out
 
 
@@ -92,14 +100,14 @@ def records_before(state: PipelineState, stage: int) -> list[tuple[int, dict[str
 
 
 # ---------------------------------------------------------------------------
-def _envelope(saved: dict[str, Any]) -> dict[str, Any]:
+def _read_envelope(saved: dict[str, Any]) -> dict[str, Any]:
     """예전 모양(봉투 없이 본문만)도 읽는다 — 이미 돌고 있던 작업을 끊지 않는다."""
     if saved.get("schema") == SCHEMA:
         return saved
     return {"schema": None, "stage": None, "based_on": {}, "digest": digest_of(saved), "body": saved}
 
 
-def _check(envelopes: list[dict[str, Any]]) -> None:
+def _check_chain(envelopes: list[dict[str, Any]]) -> None:
     seen: dict[str, str] = {}
     for e in envelopes:
         if e["schema"] == SCHEMA:
@@ -114,24 +122,12 @@ def _check(envelopes: list[dict[str, Any]]) -> None:
             seen[str(e["stage"])] = e["digest"]
 
 
-def _saved(state: PipelineState) -> dict[str, Any]:
+def _saved_records(state: PipelineState) -> dict[str, Any]:
     return ((state.category_extras or {}).get("tabular") or {}).get(_KEY) or {}
 
 
-def _kept(state: PipelineState, stage: int) -> dict[str, Any]:
-    return {k: v for k, v in _saved(state).items() if int(k) < stage}
-
-
-def _with_records(state: PipelineState, records: dict[str, Any]) -> PipelineState:
-    extras = dict(state.category_extras or {})
-    extras["tabular"] = {**(extras.get("tabular") or {}), _KEY: records}
-    return state.with_update(category_extras=extras)
-
-
-def _store() -> Any:
-    from tools.file_store import get_store
-
-    return get_store()
+def _keep_earlier(state: PipelineState, stage: int) -> dict[str, Any]:
+    return {k: v for k, v in _saved_records(state).items() if int(k) < stage}
 
 
 def _record_key(job_id: str, stage: int, digest: str) -> str:
@@ -142,41 +138,37 @@ def _head_key(job_id: str) -> str:
     return f"stages/{job_id}/HEAD.json"
 
 
-def _write(job_id: str, envelope: dict[str, Any], active: dict[str, Any]) -> bool:
-    """파일 저장소에 봉투와 HEAD 를 쓴다. 저장소가 없거나 쓰지 못하면 False(로그) — 실행은 이어 간다."""
+def _write_envelope(store: RecordStore, job_id: str, envelope: dict[str, Any], active: dict[str, Any]) -> bool:
+    """파일 저장소에 봉투와 HEAD 를 쓴다. 쓰지 못하면 False(로그) — 실행은 이어 간다."""
     try:
-        store = _store()
         body = json.dumps(envelope, ensure_ascii=False, default=str).encode("utf-8")
         store.upload_bytes(body, _record_key(job_id, envelope["stage"], envelope["digest"]), "application/json")
     except Exception as e:  # noqa: BLE001
         log.warning("stage_record_file_write_failed", job_id=job_id, stage=envelope["stage"], error=str(e))
         return False
-    return _write_head(job_id, active)
+    return _write_head(store, job_id, active)
 
 
-def _write_head(job_id: str, active: dict[str, Any]) -> bool:
+def _write_head(store: RecordStore, job_id: str, active: dict[str, Any]) -> bool:
     head = {
-        k: {"key": _record_key(job_id, int(k), _envelope(v)["digest"]), "digest": _envelope(v)["digest"]}
+        k: {"key": _record_key(job_id, int(k), _read_envelope(v)["digest"]), "digest": _read_envelope(v)["digest"]}
         for k, v in active.items()
-        if _envelope(v)["schema"] == SCHEMA
+        if _read_envelope(v)["schema"] == SCHEMA
     }
     try:
-        _store().upload_bytes(json.dumps(head).encode("utf-8"), _head_key(job_id), "application/json")
+        store.upload_bytes(json.dumps(head).encode("utf-8"), _head_key(job_id), "application/json")
         return True
     except Exception as e:  # noqa: BLE001
         log.warning("stage_head_file_write_failed", job_id=job_id, error=str(e))
         return False
 
 
-def _from_store(job_id: str) -> dict[str, Any]:
-    """파일에서 지금 기록을 읽는다. 저장소가 없으면 빈 것, 기록이 깨졌으면 StageChainError."""
+def _read_from_store(store: RecordStore, job_id: str) -> dict[str, Any]:
+    """파일에서 지금 기록을 읽는다. 남긴 것이 없으면 빈 것, 기록이 깨졌으면 StageChainError."""
     try:
-        store = _store()
         if not store.object_exists(_head_key(job_id)):
             return {}
         head = json.loads(store.download_bytes(_head_key(job_id)))
         return {k: json.loads(store.download_bytes(p["key"])) for k, p in head.items()}
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, KeyError) as e:
         raise StageChainError(f"저장된 단계 기록을 읽지 못했습니다: {e}") from e
-    except Exception:  # noqa: BLE001 — 저장소가 연결되지 않은 환경(시험 등)
-        return {}

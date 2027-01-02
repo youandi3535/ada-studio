@@ -33,7 +33,7 @@ def test_every_screen_file_is_put_into_the_page(app):
     for name in app["_DIAGNOSIS_FILES"]:
         for kind in ("css", "js"):
             assert (FRONTEND / f"{name}.{kind}").read_text(encoding="utf-8") in page
-    assert page.index("const DiagnosisScreen=") < page.index("function diagReset()")
+    assert page.index("const DiagnosisScreen = ") < page.index("function diagReset()")
 
 
 def test_app_styles_do_not_leak_into_the_stage_one_screen(app):
