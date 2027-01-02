@@ -5,20 +5,18 @@ from __future__ import annotations
 from typing import Any
 
 from ada.core.stage_records import digest_of
-from ada.core.state import PipelineState
+from ada.core.state import PipelineState, with_tabular_data
 from agents.data_diagnosis.ai_report import trusted_report
 from pipelines.tabular_ml.diagnosis.data_profile_and_card import sanitize_for_serialization
 
 
-def saved_diagnosis(state: Any) -> dict[str, Any]:
-    tabular = (getattr(state, "category_extras", None) or {}).get("tabular") or {}
+def saved_diagnosis(state: PipelineState) -> dict[str, Any]:
+    tabular = state.category_extras.get("tabular") or {}
     return tabular.get("diagnosis") or {}
 
 
 def with_diagnosis(state: PipelineState, report: dict[str, Any]) -> PipelineState:
-    extras = dict(state.category_extras or {})
-    extras["tabular"] = {**(extras.get("tabular") or {}), "diagnosis": sanitize_for_serialization(report)}
-    return state.with_update(category_extras=extras)
+    return with_tabular_data(state, "diagnosis", sanitize_for_serialization(report))
 
 
 def make_passed_mark(file_id: str, records: str, target: str) -> str:

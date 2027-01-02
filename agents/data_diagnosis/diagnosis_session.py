@@ -97,7 +97,7 @@ def wait_for_person(state: PipelineState, report: dict[str, Any]) -> PipelineSta
     """사람의 답을 기다린다. 앞서 통과한 결과는 다음 단계에 넘기지 않는다."""
     responses = dict(state.gate_responses or {})
     responses["G1"] = {"proposals": [], "awaiting_decision": True, "auto_resolved": False}
-    return with_diagnosis(drop_stage_records(state, 1), report).with_update(
+    return with_diagnosis(drop_stage_records(get_store(), state, 1), report).with_update(
         category="tabular_ml", gate_responses=responses, current_gate="G1", re_loop_count=0
     )
 

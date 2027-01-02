@@ -12,7 +12,6 @@ from tools.english_word_meanings import get_korean_words
 from tools.number_spelling import (
     MONEY,
     european_amounts,
-    lengthened,
     limit_in,
     plain_spelling,
     plus_is_a_grade,
@@ -20,6 +19,7 @@ from tools.number_spelling import (
     says_a_number,
     signs_first,
     triangles_first,
+    write_out_short_numbers,
 )
 from tools.table_finder import (
     is_status,
@@ -824,7 +824,7 @@ def _usual_numbers(texts: list[str], real: Any, note: dict[str, Any], *, europea
     for code, change in (
         ("triangle_sign", triangles_first),
         ("sign_last", signs_first),
-        ("shortened", lengthened),
+        ("shortened", write_out_short_numbers),
         ("euro_amount", european_amounts),
     ):
         new = change(values)

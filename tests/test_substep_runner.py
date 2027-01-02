@@ -531,7 +531,7 @@ async def test_steps_with_numbers_are_drawn_and_the_page_knows_every_chart(tmp_p
     assert {k for k, v in by_step.items() if not v} == {"read", "join", "names", "topic"}
     for kinds in by_step.values():
         assert set(kinds) <= DRAWN
-        assert all(f" {k}:c=>" in page for k in kinds)
+        assert all(f"  {k}: c =>" in page for k in kinds)
 
 
 async def test_question_about_a_column_shows_that_column(tmp_path):

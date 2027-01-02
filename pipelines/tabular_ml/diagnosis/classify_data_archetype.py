@@ -365,11 +365,11 @@ def classify_archetypes(profile: dict[str, Any], state: Any) -> dict[str, Any]:
         }
     """
     imbalance = float(profile.get("class_imbalance_ratio", 1.0) or 1.0)
-    task = getattr(state, "task", "auto")
+    task = state.task
     if task == "auto":  # 1단계를 거친 state 에는 항상 정해져 있다. 불균형 비율은 분류일 때만 잰다
         task = "classification" if profile.get("class_imbalance_ratio") is not None else "regression"
 
-    matched, signals = _match_urgent_and_shape(profile, task, imbalance, getattr(state, "target_column", None))
+    matched, signals = _match_urgent_and_shape(profile, task, imbalance, state.target_column)
     finer, finer_signals = _match_finer_signals(profile, task, imbalance)
     matched, signals = matched + finer, {**signals, **finer_signals}
 

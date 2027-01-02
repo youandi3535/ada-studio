@@ -65,7 +65,9 @@ async def upload_file(
             raise HTTPException(413 if "범위" in str(e) else 422, detail=str(e)) from e
         names = [x["name"] for x in manifest["files"]]
         label = f"파일 {len(names)}개 — " + ", ".join(names)
-        return await _store(content, ".zip", label, "application/zip", db, filename=f"bundle-{len(names)}files.zip")
+        return await _save_upload(
+            content, ".zip", label, "application/zip", db, filename=f"bundle-{len(names)}files.zip"
+        )
     file = file or (many[0] if many else None)
     if file is None:
         raise HTTPException(422, detail="올린 파일이 없습니다.")
@@ -95,10 +97,10 @@ async def upload_file(
     except table_size.TableTooBigError as e:
         raise HTTPException(413, detail=str(e)) from e
 
-    return await _store(content, ext, file.filename or "", file.content_type, db)
+    return await _save_upload(content, ext, file.filename or "", file.content_type, db)
 
 
-async def _store(
+async def _save_upload(
     content: bytes, ext: str, shown: str, mime: str | None, db: AsyncSession, *, filename: str | None = None
 ) -> UploadResponse:
     """받은 내용을 저장하고 기록한다. 같은 내용(sha256)은 앞의 기록을 돌려준다."""
@@ -155,152 +157,3 @@ async def get_profile(file_id: str, db: AsyncSession = Depends(get_db)) -> Profi
     if row is None:
         raise HTTPException(404, detail="upload not found")
     return ProfileResponse(file_id=file_id, profile={"size_bytes": row.size_bytes, "filename": row.filename})
-
-
-# ────────────────────────────────────────────────────────────
-# θ-B + UI 연장 endpoint
-# ────────────────────────────────────────────────────────────
-# 파일 선택 시점 (정식 업로드 전) 에 frontend 가 헤더+sample 만 보냄.
-# 백엔드는 카테고리·자동 의도 LLM 미리 시작 → Redis 캐시.
-# 효과: 사용자가 파일 선택 후 의도 입력하는 시간 ~10s 동안 카테고리 LLM (~15s) 흡수.
-@router.post("/prefetch")
-async def prefetch_analyze(payload: dict) -> dict:
-    """파일 선택 시점 사전 분석. 열 이름과 자료형만 쓴다 — 실제 값은 개인정보를 가리기 전이라 AI 에 보내지 않는다.
-
-    Body:
-        columns: list[str]  — 파일의 컬럼명 (frontend 파싱)
-        dtypes: dict[str, str] — 컬럼별 추정 dtype (선택)
-        signature: str  — sha256(sorted_columns) frontend 가 미리 계산
-        user_intent: str | None — 사용자 의도 텍스트 (선택, 의도 입력 중일 수 있음)
-
-    Returns:
-        signature, category, target_column, auto_intent, cached: bool
-    """
-    import asyncio as _aio
-    import hashlib as _hash
-    import json as _json
-    import logging as _log
-
-    import redis as _redis
-
-    columns = payload.get("columns") or []
-    dtypes = payload.get("dtypes") or {}
-    user_intent = (payload.get("user_intent") or "").strip()[:300]
-
-    if not columns or not isinstance(columns, list):
-        raise HTTPException(422, detail="columns 필수")
-
-    # signature 재계산 (frontend 신뢰 안 함, 보안)
-    sig_input = _json.dumps(sorted(map(str, columns)), ensure_ascii=False).encode("utf-8")
-    signature = _hash.sha256(sig_input).hexdigest()[:32]
-
-    r = _redis.Redis.from_url(settings.redis_url)
-    cache_key = f"ada:prefetch:{signature}"
-
-    # 캐시 히트 → 즉시 반환 (반복 사용자)
-    try:
-        cached_raw = r.get(cache_key)
-        if cached_raw:
-            cached_data = _json.loads(cached_raw)
-            return {
-                "signature": signature,
-                "category": cached_data.get("category"),
-                "target_column": cached_data.get("target_column"),
-                "auto_intent": cached_data.get("auto_intent"),
-                "cached": True,
-            }
-    except Exception:  # noqa: BLE001
-        pass
-
-    # 캐시 미스 → 카테고리 LLM 호출 (fire-and-forget 으로 캐시 채움, 응답은 즉시 잠정)
-    # NOTE: BaseAgent import 체인이 matplotlib 등 worker-only 패키지를
-    #       끌어당겨 API 컨테이너에서 ImportError 발생. Ollama HTTP 직접 호출로 우회.
-    async def _do_prefetch_llm() -> None:
-        try:
-            import asyncio as _aio2
-            import urllib.request as _ur
-
-            category_prompt = (
-                "정형 데이터(분류·회귀) 분석. category 는 항상 tabular_ml.\n"
-                "예측 타겟 컬럼을 식별 (없으면 null).\n"
-                "한자·중국어 금지. reason 한국어 1문장.\n"
-                'JSON 만: {"category":"tabular_ml","target_column":"price","reason":"한국어 1문장"}'
-            )
-            user_prompt = (
-                f"columns: {columns}\n"
-                f"dtypes: {_json.dumps(dtypes, ensure_ascii=False)}\n"
-                f"user_intent: {user_intent or 'none'}"
-            )
-            base_url = settings.ollama_base_url.rstrip("/")
-            model = settings.ollama_model_analysis
-
-            def _sync_call() -> str:
-                body = _json.dumps(
-                    {
-                        "model": model,
-                        "messages": [
-                            {"role": "system", "content": category_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                        "stream": False,
-                        "think": settings.ollama_think,
-                        "format": "json",  # Ollama 구조화 출력 강제
-                        "options": {"num_predict": 200, "temperature": 0.0, "top_p": 0.9},
-                    },
-                    ensure_ascii=False,
-                ).encode("utf-8")
-                req = _ur.Request(
-                    f"{base_url}/api/chat",
-                    data=body,
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with _ur.urlopen(req, timeout=60) as resp:
-                    data = _json.loads(resp.read())
-                    return data.get("message", {}).get("content", "") or ""
-
-            text = await _aio2.to_thread(_sync_call)
-            parsed = _json.loads(text) if text.strip().startswith("{") else {}
-            category = "tabular_ml"
-            target_column = parsed.get("target_column") or None
-            auto_intent = ""
-            if target_column:
-                auto_intent = f"{target_column} 을 예측해 주세요"
-            payload_out = {
-                "category": category,
-                "target_column": target_column,
-                "auto_intent": auto_intent,
-                "ts": _hash.sha256(b"_").hexdigest()[:8],
-            }
-            r.setex(cache_key, 1800, _json.dumps(payload_out, ensure_ascii=False))
-        except Exception as e:  # noqa: BLE001
-            _log.getLogger(__name__).warning("prefetch_llm_failed: %s", e)
-
-    # 백그라운드 시작 (fire-and-forget) — 사용자 응답은 즉시
-    _aio.create_task(_do_prefetch_llm())
-
-    return {
-        "signature": signature,
-        "category": None,  # 아직 LLM 완료 안 됨
-        "target_column": None,
-        "auto_intent": None,
-        "cached": False,
-    }
-
-
-@router.get("/prefetch/{signature}")
-async def prefetch_status(signature: str) -> dict:
-    """frontend 가 polling 으로 prefetch 결과 회수 (LLM 완료까지 ~15s)."""
-    import json as _json
-
-    import redis as _redis
-
-    r = _redis.Redis.from_url(settings.redis_url)
-    try:
-        cached_raw = r.get(f"ada:prefetch:{signature}")
-        if cached_raw:
-            cached_data = _json.loads(cached_raw)
-            return {"ready": True, **cached_data}
-    except Exception:  # noqa: BLE001
-        pass
-    return {"ready": False}

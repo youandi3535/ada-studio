@@ -95,6 +95,7 @@ class SubstepRunner:
         self.source = digest_of([file_name, len(body), body[:4096].hex(), body[-4096:].hex()])
         saved, same_code = records.waiting, kept.get("code") == CODE
         kept["code"] = CODE
+        self.draft: dict[str, Any] = {}  # 처음에는 이어받을 시계가 없다
         self.draft = saved if self._is_draft_current(saved) else self._make_draft()
         if not same_code:  # 프로그램이 바뀌었다. 답은 두고, 옛 프로그램이 받은 AI 의 답만 버린다
             self.draft["memo"] = {}
@@ -125,7 +126,7 @@ class SubstepRunner:
             "seen_asks": {},  # 앞서 답한 질문의 지문. 똑같은 질문은 다시 묻지 않는다
             "ai_said": [],  # 이 단계에서 AI 에게 물은 것과 들은 답
             "ai_before": [],  # 다시 하는 단계들이 앞서 들은 답
-            "clock": self.draft["clock"] if hasattr(self, "draft") else None,
+            "clock": self.draft.get("clock"),
         }
 
     def _start_clock(self) -> None:
@@ -289,21 +290,22 @@ class SubstepRunner:
         if not reads or "told" in self.draft:
             return
         notes = self.read_notes()
-        told: dict[str, Any] = {k: v for k in reads if (v := getattr(notes, k))}
+        written = notes.as_dict()
+        told: dict[str, Any] = {k: written[k] for k in reads if written[k]}
         if "goal" in told:
             self.goal = self.records.kept["goal"] = told["goal"]
         if "goal" in reads and notes.intent:
             told["answers"] = {f"intent_{k}": v for k, v in notes.intent.items()}
         self.draft["told"] = told
-        self.records.kept.setdefault("heard", {}).update({k: getattr(notes, k) for k in reads})
+        self.records.kept.setdefault("heard", {}).update({k: written[k] for k in reads})
 
     def hear_late_notes(self) -> bool:
         """그 단계를 지난 뒤에 적은 글이 있으면 그 단계로 돌아가 다시 보게 한다. 돌아갔으면 참."""
         notes, heard = self.read_notes(), self.records.kept.get("heard") or {}
-        self.heard_version = notes.version
+        self.heard_version, written = notes.version, notes.as_dict()
         at = {spec["id"]: i for i, spec in enumerate(STEPS)}
         for key, step in (("about", "meaning"), ("goal", "purpose")):
-            text = getattr(notes, key)
+            text = written[key]
             if not text or key not in heard or text == heard[key] or self.draft["at"] < at[step]:
                 continue
             if self.draft["at"] == at[step] and "told" not in self.draft:

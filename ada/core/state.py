@@ -157,3 +157,10 @@ class PipelineState(BaseModel):
     def with_update(self, **kwargs: Any) -> PipelineState:
         """R-005 — 직접 수정 대신 이 헬퍼를 사용한다."""
         return self.model_copy(update=kwargs)
+
+
+def with_tabular_data(state: PipelineState, key: str, value: Any) -> PipelineState:
+    """정형 분석의 자리(``category_extras["tabular"]``)에 하나를 넣은 새 상태. 나머지는 그대로 둔다."""
+    extras = dict(state.category_extras)
+    extras["tabular"] = {**(extras.get("tabular") or {}), key: value}
+    return state.with_update(category_extras=extras)

@@ -24,7 +24,7 @@ class Facts(TypedDict):
 def facts_from_diagnosis(df: pd.DataFrame, state: Any) -> Facts:
     """df 는 ``apply_plan`` 을 거친 표. 진단이 없는 state 면 1단계의 같은 함수로 계산한다."""
     target = state.target_column if state.target_column in df.columns else None
-    diagnosis = ((getattr(state, "category_extras", None) or {}).get("tabular") or {}).get("diagnosis") or {}
+    diagnosis = (state.category_extras.get("tabular") or {}).get("diagnosis") or {}
     plan = diagnosis.get("plan") or {}
     if (
         target

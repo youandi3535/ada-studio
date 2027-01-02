@@ -28,6 +28,7 @@ from pipelines.tabular_ml.diagnosis.data_profile_and_card import (
     contribute_dataset_and_domain,
     sanitize_for_serialization,
 )
+from tools.file_store import get_store
 
 log = get_logger("data_diagnosis.handover")
 CATEGORY = "tabular_ml"
@@ -62,7 +63,7 @@ async def pass_to_next_stage(agent: Any, state: PipelineState, runner: SubstepRu
         error=None,
         next_agent="gate_direction",
     )
-    new = add_stage_record(new, 1, sanitize_for_serialization(build_stage_record(report)))
+    new = add_stage_record(get_store(), new, 1, sanitize_for_serialization(build_stage_record(report)))
     masker = Masker({convert_to_new_name(plan, c): kind for c, kind in report["pii"].items()})
     domain = _describe_domain(report, plan, target)
     table, profile, card = await asyncio.to_thread(_build_profile, df, info, new, plan, domain, masker)

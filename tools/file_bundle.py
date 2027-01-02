@@ -25,11 +25,11 @@ TABLE_EXTENSIONS = (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".json", ".parquet"
 _FIXED_TIME = (1980, 1, 1, 0, 0, 0)  # 같은 파일이면 언제 묶어도 같은 묶음(중복 검사가 맞게)
 
 
-class BundleError(ValueError):
+class BundleError(table_size.TableRefusedError):
     """함께 올린 파일을 받을 수 없다 — 이유를 사용자에게 그대로 보인다."""
 
 
-def _unique(names: list[str]) -> list[str]:
+def _rename_duplicates(names: list[str]) -> list[str]:
     seen: set[str] = set()
     out = []
     for name in names:
@@ -91,7 +91,7 @@ def make_bundle(files: list[tuple[str, bytes]], max_bytes: int) -> tuple[bytes, 
             " 필요한 파일만 남기거나 행을 줄여"
             " 다시 올려 주세요."
         )
-    names = _unique(names)
+    names = _rename_duplicates(names)
     manifest = {
         "version": 1,
         "files": [{"name": n, "bytes": len(b), "sha256": s} for n, (_, b), s in zip(names, files, shas, strict=True)],

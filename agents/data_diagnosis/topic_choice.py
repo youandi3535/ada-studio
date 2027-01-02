@@ -10,6 +10,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from ada.core.logger import get_logger
 from ada.security.pii_masking import Masker, mask_text
 from agents.data_diagnosis.read_once import add_table_text
 from agents.data_diagnosis.table_prompts import (
@@ -21,6 +22,8 @@ from agents.data_diagnosis.table_prompts import (
 )
 from pipelines.tabular_ml.diagnosis.column_names import remove_explanation
 from tools.person_notes import PersonNotes, clean_note
+
+log = get_logger("data_diagnosis.topics")
 
 HOW_MANY = 3
 MAX_TITLE = 40  # 보고서 표지의 제목 칸에 들어가는 글자 수
@@ -78,9 +81,10 @@ async def suggest_topics(
     )
     try:
         said = (await ask(JUDGE_RULES, text, 600)).get("topics")
-    except Exception:  # noqa: BLE001 — 주제는 사람이 직접 적을 수도 있다. 계산으로 채운 것을 보인다
+    except Exception as e:  # noqa: BLE001 — 주제는 사람이 직접 적을 수도 있다. 계산으로 채운 것을 보인다
         if must:
             raise
+        log.warning("topics_filled_without_ai", error=type(e).__name__)
         said = None
     telling, out = set(telling), []
     for t in said if isinstance(said, list) else []:

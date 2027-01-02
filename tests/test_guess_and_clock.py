@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from ada.core.state import PipelineState
 from agents.data_diagnosis import time_plan
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
 from agents.data_diagnosis.time_plan import ONE_ANSWER, seconds_to_wait
@@ -39,11 +40,9 @@ def test_domain_is_confirmed_only_by_a_person(extra, sure):
 
 
 def test_unconfirmed_domain_does_not_reach_report_sentences():
-    from types import SimpleNamespace
-
     from pipelines.tabular_ml.diagnosis import data_profile_and_card as card
 
-    seen = {}
+    seen, state = {}, PipelineState(job_id="j", file_id="f", category="tabular_ml")
 
     class _Agent:
         def contribute_to_context(self, state, stage, payload):
@@ -57,9 +56,7 @@ def test_unconfirmed_domain_does_not_reach_report_sentences():
             "column_meanings": {},
             "domain_confirmed": sure,
         }
-        card.contribute_dataset_and_domain(
-            _Agent(), SimpleNamespace(), _Table(), {}, {"rows": 1, "cols": 1}, domain, _Masker()
-        )
+        card.contribute_dataset_and_domain(_Agent(), state, _Table(), {}, {"rows": 1, "cols": 1}, domain, _Masker())
         assert (seen["domain"]["inferred_industry"] == "통신") is sure
         assert (seen["domain"]["inferred_use_case"] == "고객 해지 자료") is sure
 

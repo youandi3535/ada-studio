@@ -457,8 +457,7 @@ async def gate_detail(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
         except Exception:  # noqa: BLE001
             pass
 
-    # category 누락/pending 보정: target 과 데이터가 있으면 tabular_ml, 아니면 pending 유지
-    # (frontend prefetchResult.category 폴백).
+    # category 누락/pending 보정: target 과 데이터가 있으면 tabular_ml, 아니면 pending 유지.
     if not data.get("category") or data.get("category") == "pending":
         _dp = data.get("data_profile") or {}
         _target = data.get("target_column") or _dp.get("detected_target")

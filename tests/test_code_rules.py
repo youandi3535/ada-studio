@@ -6,6 +6,7 @@ old_rule_breaks.json 에는 기준을 정하기 전부터 어긋나 있던 것�
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 from pathlib import Path
@@ -23,6 +24,10 @@ RULES = {
     ),
     "long_functions": (finders.find_long_functions, f"{finders.LONGEST_FUNCTION}줄이 넘는 함수는 하는 일별로 나눈다"),
     "long_files": (finders.find_long_files, f"{finders.LONGEST_FILE}줄이 넘는 파일은 하는 일별로 나눈다"),
+    "long_lines": (
+        finders.find_long_lines,
+        f"화면 파일의 한 줄이 {finders.LONGEST_LINE}칸(한글은 두 칸)을 넘는다. 한 줄에 한 가지 일만 적는다",
+    ),
     "wrong_way_imports": (
         finders.find_wrong_way_imports,
         "기준 1절 표의 아랫줄 폴더를 가져다 쓴다. 함께 쓰는 것을 윗줄 폴더로 옮긴다",
@@ -46,6 +51,26 @@ def test_new_code_keeps_the_rule(rule):
     assert not new, f"{advice}: {new}"
     gone = [place for place, n in old.items() if found.get(place, 0) < (1 if rule in LENGTH_RULES else n)]
     assert not gone, f"고쳐졌거나 옮겨졌다. {OLD_BREAKS.name} 에서 지우거나 경로를 바꾼다: {gone}"
+
+
+def test_long_line_is_found_in_every_kind_of_screen_file(tmp_path):
+    folder = tmp_path / "frontend"
+    folder.mkdir()
+    for kind in finders.SCREEN_FILES:
+        (folder / f"wide{kind}").write_text("짧은 줄\n" + "가" * 61 + "\n" + "a" * 121 + "\n", encoding="utf-8")
+        (folder / f"fits{kind}").write_text("가" * 60 + "\n" + "a" * 120 + "\n", encoding="utf-8")
+    assert finders.find_long_lines(folder) == {f"frontend/wide{kind}": 2 for kind in finders.SCREEN_FILES}
+
+
+def test_error_raised_only_sometimes_still_needs_a_trace(monkeypatch):
+    sometimes = "try:\n    go()\nexcept Exception:\n    if last:\n        raise\n"
+    files = {
+        "빠짐.py": sometimes,
+        "기록함.py": sometimes + "    log.info('again')\n",
+        "늘 던짐.py": "try:\n    go()\nexcept Exception:\n    undo()\n    raise\n",
+    }
+    monkeypatch.setattr(finders, "_read_trees", lambda: {name: ast.parse(text) for name, text in files.items()})
+    assert finders.find_swallowed_errors() == {"빠짐.py": 1}
 
 
 def test_old_breaks_only_shrink():

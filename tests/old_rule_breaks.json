@@ -1,12 +1,6 @@
 {
   "one_word_functions": {
     "ada/core/langfuse_client.py:flush": 1,
-    "ada/core/stage_records.py:_check": 1,
-    "ada/core/stage_records.py:_envelope": 1,
-    "ada/core/stage_records.py:_kept": 1,
-    "ada/core/stage_records.py:_saved": 1,
-    "ada/core/stage_records.py:_store": 1,
-    "ada/core/stage_records.py:_write": 1,
     "ada/failures/record.py:_insert": 1,
     "ada/failures/record.py:fingerprint": 1,
     "ada/memory/distiller.py:_upsert": 1,
@@ -29,7 +23,6 @@
     "agents/handlers/tabular/preprocessor.py:_ts": 1,
     "agents/handlers/tabular/threshold_optimizer.py:_confusion": 1,
     "agents/handlers/tabular/threshold_optimizer.py:_grid": 1,
-    "api/routes/upload.py:_store": 1,
     "orchestrator/backup_tasks.py:_failed": 1,
     "orchestrator/backup_tasks.py:_log": 1,
     "orchestrator/backup_tasks.py:_prune": 1,
@@ -65,23 +58,8 @@
     "outputs/pptx_rendering/template_registry.py:get": 1,
     "outputs/pptx_rendering/template_registry.py:register": 1,
     "pipelines/tabular_ml/diagnosis/measure_data_signals.py:profile": 1,
-    "tools/file_bundle.py:_unique": 1,
     "tools/file_store.py:_path": 1,
-    "tools/file_store.py:stats": 1,
-    "tools/number_spelling.py:lengthened": 1,
-    "tools/person_notes.py:_key": 1,
-    "tools/table_finder.py:_cells": 1,
-    "tools/table_finder.py:_plain": 1,
-    "tools/table_finder.py:_question": 1,
-    "tools/table_finder.py:_runs": 1,
-    "tools/table_finder.py:_split": 1,
-    "tools/table_finder.py:_spread": 1,
-    "tools/table_finder.py:_stacked": 1,
-    "tools/table_finder.py:_texts": 1,
-    "tools/table_finder.py:_titled": 1,
-    "tools/table_finder.py:_turn": 1,
-    "tools/table_size.py:_rough": 1,
-    "tools/table_size.py:memory": 1
+    "tools/file_store.py:stats": 1
   },
   "long_functions": {
     "ada/memory/distiller.py:distill_from_job": 142,
@@ -116,7 +94,6 @@
     "agents/training_executor.py:__call__": 163,
     "api/routes/admin.py:storage_overview": 855,
     "api/routes/pipeline.py:gate_detail": 163,
-    "api/routes/upload.py:prefetch_analyze": 122,
     "orchestrator/graph.py:build_graph": 126,
     "orchestrator/runner.py:_resume": 335,
     "outputs/architect/skeletons/ml_pitch.py:_build_kpi_with_baseline": 111,
@@ -147,8 +124,7 @@
     "outputs/pptx_rendering/pptx_infographics.py:draw_split_compare": 113,
     "outputs/pptx_rendering/pptx_infographics.py:draw_swot_matrix": 109,
     "outputs/visuals/render.py:_render_bar": 108,
-    "pipelines/tabular_ml/pipeline.py:evaluate": 121,
-    "tools/table_reader.py:_read_text": 103
+    "pipelines/tabular_ml/pipeline.py:evaluate": 121
   },
   "long_files": {
     "agents/base.py": 1246,
@@ -161,8 +137,15 @@
     "outputs/pptx_rendering/pptx_designer.py": 1638,
     "outputs/pptx_rendering/pptx_infographics.py": 4225
   },
+  "long_lines": {
+    "frontend/admin_dashboard.html": 90,
+    "frontend/agent_board.html": 66,
+    "frontend/agent_engines.html": 14,
+    "frontend/agent_engines_flow.html": 53,
+    "frontend/agent_flow.html": 76,
+    "frontend/agent_intro.html": 5
+  },
   "wrong_way_imports": {
-    "ada/core/stage_records.py -> tools.file_store.get_store": 1,
     "ada/db/seeds.py -> agents.personas.PERSONAS": 1,
     "outputs/base.py -> agents.handlers.get_handler": 1,
     "outputs/pptx_rendering/llm_copywriter.py -> agents.base.BaseAgent": 1,
@@ -180,7 +163,6 @@
   "swallowed_errors": {
     "ada/core/circuit_breaker.py": 1,
     "ada/core/langfuse_client.py": 1,
-    "ada/core/stage_records.py": 1,
     "ada/db/models.py": 1,
     "ada/memory/rag.py": 3,
     "ada/observability/metrics.py": 7,
@@ -209,7 +191,6 @@
     "api/routes/admin.py": 17,
     "api/routes/auth.py": 1,
     "api/routes/pipeline.py": 11,
-    "api/routes/upload.py": 2,
     "frontend/app.py": 5,
     "orchestrator/graph.py": 7,
     "orchestrator/guardian_tasks.py": 1,
@@ -236,14 +217,9 @@
     "pipelines/base.py": 1,
     "pipelines/tabular_ml/pipeline.py": 15,
     "tools/file_store.py": 1,
-    "tools/person_notes.py": 1,
-    "tools/saved_ai_answers.py": 2,
-    "tools/table_reader.py": 3,
-    "tools/table_size.py": 1,
     "tools/visual/svg_tool.py": 1
   },
   "duplicate_functions": {
-    "ada/core/stage_records.py:_with_records | agents/data_diagnosis/saved_diagnosis.py:with_diagnosis": 1,
     "agents/eda_agent.py:eda_insights_cache_get | agents/preprocessing_strategist.py:preprocessing_plan_cache_get": 1,
     "api/routes/admin.py:_daily | api/routes/admin.py:_hourly": 1,
     "orchestrator/guardian_tasks.py:decay_kb | orchestrator/guardian_tasks.py:retract_kb": 1,
