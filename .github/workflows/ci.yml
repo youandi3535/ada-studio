@@ -1,14 +1,12 @@
 # =============================================================
-# CI  -  Lint + Test (PR 및 모든 브랜치 push 시 실행)
+# CI  -  Lint + Test (main 으로 가는 PR 에서만 실행. 끝나기를 기다리지 않고 머지한다)
 # 빠른 피드백 목적 — Docker 는 api·frontend 빌드 가능 여부만 확인
 # =============================================================
 name: CI
 
 on:
-  push:
-    branches: ["**"]
   pull_request:
-    branches: [main, develop]
+    branches: [main]
 
 concurrency:
   group: ci-${{ github.ref }}

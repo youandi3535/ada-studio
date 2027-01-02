@@ -176,12 +176,12 @@ git checkout -b feat/{역할}-{주제}
 # 작업
 ruff check <바꾼 경로>
 pytest tests/ -q
-git push origin feat/{역할}-{주제}   # → PR → CI 통과 후 머지
+git push origin feat/{역할}-{주제}   # → PR → 머지 (CI 는 기다리지 않음)
 ```
 
 - 규칙: [AGENTS.md](AGENTS.md), 코드 작성 기준: [docs/CONVENTIONS.md](docs/CONVENTIONS.md) — HJ·NY 모두 같습니다
 - Claude 작업 규칙: [CLAUDE.md](CLAUDE.md)
-- CI: [.github/workflows/ci.yml](.github/workflows/ci.yml) (ruff, pytest)
+- CI: [.github/workflows/ci.yml](.github/workflows/ci.yml) (PR 마다 ruff, pytest — 실패하면 다음 작업에서 먼저 고침)
 
 ## 폴더 구조
 

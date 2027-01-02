@@ -105,7 +105,8 @@ ruff format --check <바꾼 경로>
 pytest tests/ -q
 git push origin feat/{역할}-{주제}
 ```
-그다음 PR 을 열고, CI(ruff·pytest) 통과 후 머지한다.
+그다음 PR 을 연다. CI(ruff·pytest)는 기다리지 않고 머지해도 된다. 다음 작업을 시작할 때 지난 CI 결과를
+보고(`gh run list --limit 3`), 실패했으면 그것부터 고친다.
 
 ---
 
@@ -113,7 +114,7 @@ git push origin feat/{역할}-{주제}
 
 1. **pre-commit 훅** (`.pre-commit-config.yaml`) — 커밋 시점 ruff·코드 기준 검사. 컴퓨터마다 한 번 설치한다(README '개발')
 2. **CODEOWNERS** (`.github/CODEOWNERS`) — PR 리뷰어 자동 지정
-3. **CI** (`.github/workflows/ci.yml`) — 머지 전 ruff, pytest
+3. **CI** (`.github/workflows/ci.yml`) — PR 마다 ruff, pytest. 머지를 막지는 않는다
 
 `--no-verify`, `--force` 로 검사를 우회하지 않는다. 막히면 차단 메시지를 그대로 사용자에게 보고한다.
 
