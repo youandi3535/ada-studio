@@ -75,7 +75,8 @@ const FinalCheck = (() => {
     const text = S.finished ? '모두 확인하고 주제를 정했습니다.' : S.stopped && realFixes().length ? '고친 뒤에 진단이 멈췄습니다. 고친 것을 거둘 수 있습니다.'
       : !left.length ? (toFix().length ? `고칠 것을 적은 단계가 ${toFix().length}개 있습니다.` : '모두 확인했습니다.')
       : R.waiting ? `아직 확인하지 않은 단계가 ${left.length}개 있습니다. 모두 확인해야 주제 선정으로 넘어갑니다.`
-      : ready ? `끝난 단계 가운데 ${ready}개를 아직 확인하지 않았습니다. 지금 확인해 두셔도 됩니다.` : '끝난 단계는 모두 확인했습니다. 나머지는 끝나는 대로 확인해 주세요.';
+      : ready ? `끝난 단계 가운데 ${ready}개를 아직 확인하지 않았습니다. 지금 확인해 두셔도 됩니다.` 
+      : n ? '끝난 단계는 모두 확인했습니다. 나머지는 끝나는 대로 확인해 주세요.' : '단계가 끝나는 대로 확인해 주세요. 지금 하셔도, 나중에 하셔도 됩니다.';
     const bad = !S.finished && (left.length > 0 && (R.waiting || ready > 0));
     const bar = steps().map((id, i) => `<button class="${finished(id) ? 'fc-' + SAY[stateOf(id)][1] : ''}" data-fc="see" data-id="${id}" ${finished(id) ? '' : 'disabled'} title="${i + 1}. ${esc(step(id).name)}: ${finished(id) ? SAY[stateOf(id)][0] : '진단 전'}" aria-label="${i + 1}번 ${esc(step(id).name)}">${i + 1}</button>`).join('');
     const asked = S.steps.findIndex(s => s.status === 'ask');
