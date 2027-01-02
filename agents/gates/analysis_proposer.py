@@ -361,8 +361,44 @@ def _learned_in_stage_one(state: PipelineState) -> dict[str, Any]:
         "basic_facts": [*(about.get("kinds") or []), *(about.get("facts") or [])][:8],
         "column_meanings": {n: _short(str(meanings[n]), 60) for n in names[:25]},
         "look_closer": (about.get("explore") or [])[:5],
+        "left_to_check": _list_left_to_check(record.get("plan") or {}),
     }
     return {k: v for k, v in said.items() if v}
+
+
+_AIMS = {"whether": "그 값인지 아닌지를", "some": "그 값이 아닐 때 얼마인지를"}
+_LEFT_COLUMNS = {
+    "limits": "측정 한계로 적힌 값(<, >)이 있는 열",
+    "kind_numbers": "숫자지만 종류를 뜻하는 열",
+    "undated": "언제 적은 값인지 모르는 열",
+}
+
+
+def _list_left_to_check(plan: dict[str, Any]) -> list[str]:
+    """1단계가 확인만 하고 정하지 않은 것 — 어긋난 곳, 빈칸의 까닭, 결과를 알려 주는 것으로 보이는 열 등."""
+
+    def name_columns(*columns: Any) -> str:
+        return ", ".join(str(convert_to_new_name(plan, c)) for c in columns)
+
+    def get_items(key: str) -> Any:
+        return (plan.get(key) or {}).items()
+
+    said = [f"결과를 이미 알려 주는 열로 보임: {name_columns(c)} - {why}" for c, why in get_items("look_into")]
+    aim = plan.get("target_aim") or {}
+    if aim.get("aim"):
+        said.append(f"맞힐 값이 {aim['value']} 에 몰려 있어 {_AIMS.get(aim['aim'], '모두')} 알고 싶어 함")
+    said += [f"{name_columns(*x['columns'])}: {x['text']}" for _, x in get_items("relations")]
+    said += [f"빈칸의 까닭 {name_columns(c)}: {x['why']}" for c, x in get_items("blank_why") if x["why"]]
+    said += [str(x) for x in plan.get("later") or []]
+    said += [f"{name_columns(c)} 의 방향: {x['means']}" for c, x in get_items("directions")]
+    for key, text in _LEFT_COLUMNS.items():
+        if plan.get(key):
+            said.append(f"{text}: {name_columns(*plan[key])}")
+    if plan.get("same_labels"):
+        said.append(f"같은 것을 다르게 적은 이름이 {len(plan['same_labels'])}쌍 있음")
+    if plan.get("links"):
+        said.append(f"합치지 않고 연결만 한 파일이 {len(plan['links'])}개 있음")
+    return [_short(x, 140) for x in said][:12]
 
 
 def _short(text: str, most: int) -> str:
@@ -751,6 +787,14 @@ class AnalysisProposerAgent(BaseGate):
         tgt = uc.get("target_column") or uc.get("target")
         if isinstance(tgt, str) and tgt in allowed:
             updates["target_column"] = tgt
+
+        # 결과를 이미 알려 주는 것으로 보이는 열 — 사람이 화면에서 확인한 것만 학습에서 뺀다
+        doubtful = plan.get("look_into") or {}
+        if doubtful and isinstance(uc.get("leave_out"), list):
+            extras = dict(state.category_extras or {})
+            confirmed = {**plan, "leave_out": [c for c in doubtful if c in uc["leave_out"]]}
+            extras["tabular"] = {**extras["tabular"], "diagnosis": {**diagnosis, "plan": confirmed}}
+            updates["category_extras"] = extras
 
         # custom_intent 우선 확인 (adopted_rank=0 + custom_intent 조합)
         custom = uc.get("custom_intent")

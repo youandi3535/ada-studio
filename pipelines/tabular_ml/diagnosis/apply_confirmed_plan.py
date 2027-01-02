@@ -17,7 +17,7 @@ from pipelines.tabular_ml.diagnosis.column_checks import is_date, is_number, par
 from pipelines.tabular_ml.diagnosis.copy_checks import find_copies
 from pipelines.tabular_ml.diagnosis.diagnosis_format import Plan
 from pipelines.tabular_ml.diagnosis.row_checks import find_summary_rows
-from pipelines.tabular_ml.diagnosis.target_meaning import apply_target_rule
+from pipelines.tabular_ml.diagnosis.target_meaning import apply_target_rule, format_as_text
 from pipelines.tabular_ml.diagnosis.value_shape_checks import find_shifted_rows, find_test_rows
 
 _ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
@@ -231,4 +231,23 @@ def apply_plan(df: pd.DataFrame, info: dict[str, Any], plan: Plan) -> pd.DataFra
     rename = plan.get("rename") or {}
     if rename:  # 1단계의 유일한 고침 — 모든 열 이름을 영어 소문자·밑줄로(모델 도구가 읽을 수 있게). 맨 마지막에
         out = out.rename(columns={c: rename.get(str(c), c) for c in out.columns})
+    return out
+
+
+def make_learning_table(table: pd.DataFrame, plan: Plan) -> pd.DataFrame:
+    """분석용 표 → 학습할 표. 사람이 빼기로 한 열을 빼고, '그 값인지 아닌지'를 맞히기로 했으면 두 값으로 바꾼다.
+
+    EDA 는 바꾸기 전의 표를 본다 — 뺀 열과 원래 크기도 사람이 볼 수 있어야 한다.
+    """
+    rename, target = plan.get("rename") or {}, plan.get("target")
+    name = rename.get(target, target)
+    gone = {rename.get(c, c) for c in plan.get("leave_out") or []} - {name}
+    out = table.drop(columns=[c for c in table.columns if c in gone])
+    aim = plan.get("target_aim") or {}
+    if aim.get("aim") == "whether" and aim.get("column") == target and name in out.columns:
+        y, value = out[name], format_as_text(aim["value"])
+        is_value = y.map(format_as_text, na_action="ignore") == value
+        out = out.assign(
+            **{name: pd.Series(np.where(is_value, value, f"{value} 아님"), index=y.index).where(y.notna())}
+        )
     return out

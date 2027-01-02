@@ -250,7 +250,7 @@ def build_stage_record(report: dict[str, Any]) -> dict[str, Any]:
         "findings": [{k: f[k] for k in ("level", "text", "columns")} for f in report["findings"]],
         "assumptions": report["assumptions"],
         "target": {k: v for k, v in (report["target"] or {}).items() if k in (
-            "name", "type", "classes", "scores", "leaks", "rows", "missing", "n_unique")},
+            "name", "type", "classes", "scores", "leaks", "rows", "missing", "n_unique", "event")},
         "past_cases": agent.get("past_cases") or [],
         # 2단계 이후가 1단계를 다시 하지 않고 이어받는 것 — 어떤 열을 어떻게 쓰기로 했는지와, 무엇을 확인했는지
         "plan": {k: v for k, v in (report.get("plan") or {}).items() if k in _CARRIED_PLAN},
@@ -261,6 +261,7 @@ def build_stage_record(report: dict[str, Any]) -> dict[str, Any]:
         "steps": [{k: s.get(k) for k in ("step_id", "name", "status", "decided_by", "elapsed_sec", "note")}
                   for s in report.get("step_log") or []],
         "ledger": _mask_ledger(report),
+        "walk": report.get("walk") or [],  # 세부 단계마다 확인한 것과 사람의 답
     }  # fmt: skip
 
 
@@ -290,6 +291,18 @@ _CARRIED_PLAN = (
     "rename",
     "split_column",
     "censoring",
+    "blank_why",
+    "limits",
+    "directions",
+    "links",
+    "later",
+    "target_aim",
+    "same_labels",
+    "relations",
+    "kind_numbers",
+    "look_when",
+    "undated",
+    "look_into",
 )
 
 

@@ -184,6 +184,7 @@ services:
     #   도중 사망·재시작 → 실행 중이던 job 이 고아가 되어 "running" 고착(팝업 글자 0) 되던 원인.
     #   1개씩 처리하면 단일 task 가 2.5GB 예산을 온전히 써 OOM 을 막는다(분석은 큐로 직렬화).
     command: celery -A orchestrator.runner worker -Q pipeline -c 1 -n pipeline@%h --loglevel=info
+    stop_grace_period: 60s   # 끄라고 해도 묻고 있던 AI 의 답까지는 받아 적는다. 1단계는 적은 자리부터 잇는다
     env_file: ../.env
     environment:
       CUDA_VISIBLE_DEVICES: ""

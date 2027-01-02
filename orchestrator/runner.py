@@ -764,10 +764,18 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
     ETA: agent_runs 실측 평균(``_stage_eta_now``) 우선, 학습 데이터 부족 시
     file_size + 확장자 기반 baseline 으로 폴백 — 첫 publish 에 사용.
     """
-    log.info("pipeline_start", job_id=job_id)
-    stopped = _not_to_start(job_id, str(self.request.id or job_id))
-    if stopped:
-        return stopped
+    r, task_id = get_redis(), str(self.request.id or job_id)
+    if not enter(r, job_id, task_id):  # 이 작업을 이미 다른 일이 하고 있다
+        log.warning("pipeline_start_skipped", job_id=job_id)
+        return {"status": "skipped", "reason": "already running"}
+    try:
+        log.info("pipeline_start", job_id=job_id)
+        return _not_to_start(job_id, task_id) or _start_pipeline(job_id, initial_state, task_id)
+    finally:
+        leave(r, job_id, task_id)
+
+
+def _start_pipeline(job_id: str, initial_state: dict, task_id: str) -> dict:
     file_id = initial_state.get("file_id") if isinstance(initial_state, dict) else None
     file_size, _ext = _get_file_meta(file_id)
 
@@ -787,6 +795,8 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
         )
         return {"status": "failed", "error": err_msg}
 
+    save_full_state(get_redis(), job_id, state.to_dict())  # 첫 질문 전에 프로그램이 죽어도 여기서 이어 갈 수 있다
+
     async def _start() -> dict:
         # G1 baseline — DB 실측 평균 우선, 부족하면 file_size + 확장자 기반 baseline.
         # _invoke 와 동일 이벤트 루프에서 계산해야 DB 커넥션 풀이 루프 간에 어긋나지 않는다.
@@ -802,7 +812,7 @@ def run_pipeline_task(self: Any, job_id: str, initial_state: dict) -> dict:
     #   여기로 올라온다. 이걸 잡아 failure_logs 기록 + 잡 failed 로 종료한다 → 멈춤도 '오류'로 남고,
     #   잡이 running 좀비로 남지 않는다. (하드 kill·진짜 고아는 watchdog 가 보완.)
     try:
-        return asyncio.run(_until_cancelled(job_id, _start()))
+        return asyncio.run(_until_cancelled(job_id, _start(), task_id))
     except SoftTimeLimitExceeded:
         import traceback as _tb2
 
@@ -868,6 +878,7 @@ async def _prefetch_eda_insights(job_id: str) -> dict:
         compute_eda_rule_insights,
         eda_insights_cache_get,
         eda_insights_cache_set,
+        task_of_whole_table,
     )
     from agents.handlers.table_and_chart_io import load_dataframe_from_state
 
@@ -879,8 +890,8 @@ async def _prefetch_eda_insights(job_id: str) -> dict:
     # 이미 캐시돼 있으면 skip
     if eda_insights_cache_get(state.job_id, state.category, state.target_column):
         return {"status": "already_cached"}
-    df = load_dataframe_from_state(state)
-    insights = compute_eda_rule_insights(df, state.target_column, state.task)
+    df = load_dataframe_from_state(state, for_learning=False)
+    insights = compute_eda_rule_insights(df, state.target_column, task_of_whole_table(state))
     if not insights:
         return {"status": "no_insights"}
     upgraded = await EDAAgent()._dynamic_insights(

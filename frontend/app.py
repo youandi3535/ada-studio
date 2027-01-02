@@ -54,6 +54,7 @@ st.markdown(
 # ===========================================================================
 # 프로세스 재시작마다 고유값 — React가 srcdoc 변화를 감지해 iframe 을 반드시 재생성하게 함
 _FLOW_NONCE: str = _time.strftime("%Y%m%d%H%M%S")
+_DIAGNOSIS_FILES = ("diagnosis_screen", "diagnosis_in_app")  # 1단계 화면. 읽는 차례대로 적는다
 
 _FLOW_HTML = """
 <!doctype html><html lang="ko"><head><meta charset="utf-8">
@@ -194,48 +195,6 @@ _FLOW_HTML = """
   .topicfoot{display:flex;justify-content:flex-end;margin-top:28px;flex:0 0 auto;}
   .topicbtn{display:inline-flex;align-items:center;gap:8px;background:#1f3e5c;color:#fff;border:none;border-radius:999px;padding:11px 26px;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer;box-shadow:0 8px 18px rgba(31,62,92,.26);}
   .topicbtn:disabled{opacity:.45;cursor:default;box-shadow:none;}
-  .dgverdict{border:2px solid;border-radius:18px;padding:20px 26px;margin:18px 0;}
-  .dgvt{font-size:28px;font-weight:800;} .dgvt span{font-size:20px;font-weight:600;margin-left:10px;}
-  .dgverdict ul{margin:12px 0 0;padding-left:24px;font-size:19px;line-height:1.6;color:#33445a;}
-  .dgnote{background:#f4f1fb;border:1px solid #d9d0ee;color:#4d3f7a;border-radius:12px;padding:12px 18px;font-size:18px;margin-bottom:16px;}
-  .dgfacts{display:grid;grid-template-columns:150px 1fr;gap:10px 18px;border:1px solid var(--line);border-radius:16px;background:#f7faff;padding:20px 26px;font-size:19px;line-height:1.5;}
-  .dgfacts .k{color:var(--muted);font-weight:600;} .dgfacts .v{color:var(--ink);overflow-wrap:anywhere;min-width:0;}
-  .dgh{font-size:23px;font-weight:800;color:var(--ink);margin:28px 0 12px;}
-  .dgtag{font-size:14px;font-weight:700;color:#fff;background:#1f4e8c;border-radius:999px;padding:3px 11px;margin-right:9px;vertical-align:middle;}
-  .dgopt{font-family:inherit;font-size:18px;font-weight:600;color:var(--deep);background:#fff;border:1px solid var(--line2);border-radius:12px;padding:11px 18px;cursor:pointer;text-align:left;max-width:100%;overflow-wrap:anywhere;}
-  .dgopt:hover{background:#f3f8ff;} .dgopt.on{background:var(--deep);color:#fff;border-color:var(--deep);}
-  .dgsel{font-family:inherit;font-size:18px;color:var(--ink);border:1px solid var(--line2);border-radius:12px;padding:11px 16px;background:#fff;max-width:100%;}
-  .dgqa{border:1px solid var(--line);border-radius:16px;padding:8px 24px 18px;background:#fff;font-size:18px;}
-  .dgqa .row{display:grid;grid-template-columns:1fr minmax(160px,38%);gap:18px;padding:13px 0;border-bottom:1px solid var(--line);line-height:1.5;color:#33445a;}
-  .dgqa .row>div{overflow-wrap:anywhere;min-width:0;} .dgqa .a{font-weight:700;color:var(--ink);} .dgqa .a.no{color:#b5481f;} .dgqa .dgopt{margin-top:16px;}
-  /* 사람에게 묻는 팝업 */
-  .ask{position:fixed;inset:0;z-index:9500;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(15,30,50,.55);}
-  .askcard{display:flex;flex-direction:column;background:#fff;border-radius:24px;width:100%;max-width:820px;max-height:92vh;box-shadow:0 30px 80px rgba(10,25,45,.4);outline:none;}
-  .askhead{display:flex;align-items:center;gap:14px;padding:24px 32px 0;font-size:17px;font-weight:700;color:#1f4e8c;}
-  .askdots{display:flex;gap:7px;margin-left:auto;} .askdots i{width:26px;height:6px;border-radius:3px;background:#dbe4ef;} .askdots i.on{background:#1f4e8c;}
-  .askbody{overflow-y:auto;padding:16px 32px 22px;}
-  .asktitle{font-size:27px;font-weight:800;line-height:1.35;color:var(--ink);margin:0;overflow-wrap:anywhere;}
-  .askwhy{font-size:18px;line-height:1.6;color:#52647d;margin:10px 0 18px;overflow-wrap:anywhere;}
-  .askopts{display:flex;flex-direction:column;gap:11px;} .askopts .dgopt{font-size:20px;padding:16px 20px;border-radius:14px;} .askbody>.dgsel{width:100%;font-size:20px;padding:15px 18px;}
-  .askai{background:#f4f1fb;border:1px solid #d9d0ee;color:#4d3f7a;border-radius:12px;padding:11px 16px;font-size:17px;line-height:1.5;margin:0 0 16px;overflow-wrap:anywhere;} .askrow .askai{font-size:15px;padding:9px 13px;margin:0 0 12px;}
-  .dgwhy{font-size:16px;color:#6b7c95;margin-top:4px;overflow-wrap:anywhere;}
-  .dgauto{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#f4f1fb;border:1px solid #d9d0ee;color:#4d3f7a;border-radius:14px;padding:12px 20px;font-size:17px;margin-bottom:16px;} .dgauto .dgopt{font-size:16px;padding:8px 16px;margin-left:auto;}
-  .askrow{border:1px solid var(--line);border-radius:16px;padding:16px 20px;margin-bottom:12px;} .askrow.need{border-color:#1f4e8c;}
-  .askrow .t{font-size:19px;font-weight:700;color:var(--ink);overflow-wrap:anywhere;} .askrow .w{font-size:16px;color:#52647d;line-height:1.5;margin:5px 0 12px;overflow-wrap:anywhere;}
-  .askrow .dgopts{display:flex;flex-wrap:wrap;gap:8px;} .askrow .dgopt{font-size:16px;padding:9px 14px;} .askrow .dgsel{font-size:17px;}
-  .askalls{display:flex;gap:10px;margin:14px 0;} .askalls .dgopt{flex:1;font-size:16px;padding:11px 14px;background:#eef4fd;} .askopts+.dgsel{margin-top:11px;}
-  .askopts.pick{flex-direction:row;flex-wrap:wrap;gap:9px;} .askopts.pick .dgopt{font-size:17px;padding:11px 16px;border-radius:12px;} .askopts.pick .dgopt.none{flex:1 0 100%;font-size:20px;padding:16px 20px;} .dgopt.more{border-style:dashed;color:#52647d;}
-  .dgtext{width:100%;box-sizing:border-box;font-family:inherit;font-size:18px;color:var(--ink);border:1px solid var(--line2);border-radius:12px;padding:12px 16px;background:#fff;}
-  .askerr{background:#fdf0ef;color:#9b2c1f;border-radius:12px;padding:12px 16px;font-size:17px;margin-bottom:14px;}
-  .askfoot{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:18px 32px 26px;border-top:1px solid var(--line);} .askfoot .sp{flex:1;}
-  .askfoot button{font-family:inherit;font-size:19px;font-weight:700;border-radius:999px;padding:13px 26px;cursor:pointer;border:1px solid var(--line2);background:#fff;color:var(--deep);}
-  .askfoot button.go{background:var(--deep);color:#fff;border-color:var(--deep);} .askfoot button:disabled{opacity:.4;cursor:default;} .askfoot button.later{border-color:transparent;color:#6b7c95;}
-  .ask button:focus-visible,.ask select:focus-visible,.ask input:focus-visible{outline:3px solid #7fb0ee;outline-offset:2px;}
-  @media (max-width:640px){.ask{padding:10px;} .askhead,.askbody,.askfoot{padding-left:18px;padding-right:18px;} .asktitle{font-size:22px;} .dgqa .row{grid-template-columns:1fr;gap:4px;}}
-  .dglist{margin:0;padding-left:24px;font-size:18px;line-height:1.6;color:#33445a;} .dglist li{margin-bottom:8px;overflow-wrap:anywhere;}
-  .dglist .fx{color:#6b7c95;font-size:17px;} .dglist .lv-strong,.dglist .lv-reject{color:#9b2c1f;font-weight:600;} .dglist .lv-strong .fx,.dglist .lv-reject .fx{font-weight:400;}
-  .dgfold{margin-top:14px;border-top:1px solid var(--line);padding-top:12px;} .dgfoldbtn{font-family:inherit;font-size:19px;font-weight:700;color:var(--deep);background:none;border:none;cursor:pointer;padding:4px 0;} .dgfoldin{margin-top:10px;}
-  .dgtblw{overflow-x:auto;} .dgtbl{border-collapse:collapse;width:100%;font-size:16px;} .dgtbl th,.dgtbl td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top;} .dgtbl th{color:var(--muted);}
   .footer{display:flex;align-items:center;gap:16px;margin-top:28px;padding-top:24px;border-top:1px solid #eef2f8;}
   .spacer{flex:1;}
   .btn{font-family:inherit;font-weight:600;border-radius:999px;cursor:pointer;font-size:24px;white-space:nowrap;display:inline-flex;align-items:center;gap:10px;}
@@ -327,7 +286,7 @@ _FLOW_HTML = """
   .modal-card .ms-bar{min-height:96px;border-radius:14px;max-width:none;}
   .modal-card .ms-seg{font-size:24px;padding:12px 8px;}
   @media(max-width:1100px){ .opts,.res .grid2{grid-template-columns:1fr;} }
-/*__LIVE_DIAGNOSIS_CSS__*/
+/*__DIAGNOSIS_CSS__*/
 </style></head><body>
   <!-- 랜딩 오버레이 — G1 이전 단계 클릭 시 표시. 원본 Python 랜딩과 동일한 스타일 -->
   <div id="landingOverlay" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;
@@ -376,8 +335,6 @@ _FLOW_HTML = """
   <div id="rollbackBanner" style="display:none;position:fixed;right:24px;bottom:24px;z-index:99999;max-width:344px;background:#fff5f5;border:2px solid #e23b3b;border-radius:14px;box-shadow:0 12px 34px rgba(180,30,30,.30);padding:16px 18px;font-family:'Pretendard','Inter',-apple-system,sans-serif;"></div>
   <!-- G5 baseline 미달 선택 팝업: 화면 중앙 오버레이(백드롭 + 가운데 카드). -->
   <div id="baselineChoiceOverlay" style="display:none;position:fixed;inset:0;z-index:100000;background:rgba(18,28,42,.62);align-items:center;justify-content:center;padding:24px;font-family:'Pretendard','Inter',-apple-system,sans-serif;"></div>
-  <!-- 1단계에서 사람에게 묻는 팝업 — updateAsk() 가 질문이 있을 때 바로 띄운다. -->
-  <div id="askOverlay" class="ask" style="display:none"></div>
   <!-- 모달 ✕ 닫은 후 화면 가운데에 표시되는 '다시 열기' 버튼. 1~6단계 모두 지원.
        render() 가 modalDismissed && _shouldModalBeShown() 시점에만 display:flex 토글.
        2026-06-11 수정 — 우측 하단 floating → 화면 가운데, 크기 2배 (눈에 띄는 큰 박스 버튼). -->
@@ -497,7 +454,7 @@ var AUTH_TOKEN="__AUTH_TOKEN__", AUTH_ROLE="__AUTH_ROLE__";
 let cur=0, frontier=0, maxReached=0, paused=false, follow=true, busy=false, polling=false, pollTimer=null;
 // 정지 토글: 눌림(navUnlocked=true) 상태에서만 이전/다음 단계 활성. 1~6단계(cur=0~5) 적용.
 let navUnlocked=false;
-let diagAnswers={}, diagOpen={}, _diagSentRound=0;  // 1단계 — 고른 답, 펼친 칸, 답을 보낸 진단의 회차
+let _diagSentRound=0;  // 1단계 — 답을 보낸 진단의 회차
 let _suppressG1Advance=false; // 사용자가 뒤로가기로 G1 으로 이동했을 때 자동 G1→G2 전환 억제
 let jobId=null, fileId=null, selectedFile=null, selectedFiles=[], status={}, errMsg='';
 let filePreview=null;                  // {cols, columns} — 고른 파일의 열 이름 미리보기
@@ -658,11 +615,11 @@ function _stateRead(){
 }
 function saveState(){
   if(!jobId) return;
-  if(isFailed()){ clearState(); return; }  // 완료 시엔 유지 — F5 새로고침 후 결과 화면 복원
+  if(isFailed() && cur>0){ clearState(); return; }  // 1단계는 멈춘 자리부터 이어서 할 수 있다. 완료 시엔 유지 — F5 새로고침 후 결과 화면 복원
   // G2 Sub-1 (주제 팝업) 상태도 보존 (F5 새로고침 시 복원)
   var d=JSON.stringify({jobId:jobId,fileId:fileId,cur:cur,maxReached:maxReached,
     g2SubStage:g2SubStage,selectedTopic:selectedTopic,topicCustomText:topicCustomText,g2DirectionsReady:g2DirectionsReady,
-    diagSent:_diagSentRound,diagAnswers:diagAnswers});
+    diagSent:_diagSentRound});
   try{
     var u=window.parent.location;
     window.parent.history.replaceState({}, '', u.pathname+u.search+'#ada='+encodeURIComponent(d));
@@ -729,8 +686,8 @@ function resetAll(){
   status={}; gateData={}; selId=null; selectedFile=null; selectedFiles=[];
   errMsg=''; analyzeStart=null; animatedGate=null;
   gateCache={}; lastSubmittedGate=null; selGate=null; g5Checked={}; _g5ContinueChosen=false;
-  diagAnswers={}; diagOpen={}; _diagSentRound=0; askKey=null; askOpen=false; _suppressG1Advance=false;
-  filePreview=null; notesReset(null); topicReset(); liveReset();
+  _diagSentRound=0; _suppressG1Advance=false;
+  filePreview=null; notesReset(null); diagReset();
   _progressKey=null; _shownPct=0; _sawAnalyzingAfterSubmit=false; _stageStart=null; _barFlowPct=0;
   _awaitingResume=0; _resumeSubmitMs=0;
   // 전체 초기화 시에도 G2 주제 sub-stage 상태를 디폴트('topic')로 되돌려, 다음 분석이
@@ -1111,256 +1068,6 @@ function isCompleted(){
   return false;
 }
 function analyzing(){ return !!(jobId && !curGate() && !atDiagnosis() && !isCompleted() && !isFailed()); }
-// ── 1단계 데이터 진단 화면 ─────────────────────────────────────
-// 지금 답을 기다리는 진단. 방금 보낸 답의 결과가 아직 안 왔으면(회차가 그대로면) null.
-function waitingDiagnosis(){
-  const d=gateData.diagnosis;
-  return (gateData.gate==='G1' && d && (d.round||0)>_diagSentRound) ? d : null;
-}
-function atDiagnosis(){ return !!(jobId && !isFailed() && waitingDiagnosis()); }
-// 화면에 그릴 진단 — 기다리는 것, 또는 뒤 단계에서 1단계로 되돌아왔을 때의 마지막 결과.
-function shownDiagnosis(){
-  if(!jobId) return null;
-  return waitingDiagnosis() || (_suppressG1Advance ? (gateData.diagnosis||(gateCache.G1||{}).diagnosis||null) : null);
-}
-// 주제까지 정해져 1단계를 지났다 — 방금 보낸 것의 결과일 때만(회차로 안다)
-function diagPassed(){ const d=gateData.diagnosis; return !!(cur===0 && jobId && !_suppressG1Advance && d && d.passed!=null && (d.round||0)>_diagSentRound && gateData.gate!=='G1'); }
-function leaveDiagnosis(){ lastSubmittedGate=null; _sawAnalyzingAfterSubmit=false; cur=1; maxReached=Math.max(maxReached,1); frontier=Math.max(frontier,1); follow=true; g2SubStage=(gateData.diagnosis||{}).topic?'direction':'topic'; }
-function diagForward(){ _suppressG1Advance=false; cur=1; follow=true; render(); if(!polling) startPolling(); }
-function diagChanged(){ return Object.keys(diagAnswers).length>0; }
-function diagNoAi(d){ const a=(d||{}).agent||{}; return !!a.cut || /^(offline|failed)$/.test(a.status||''); }   // AI 진단을 마치지 못했다
-function diagHas(v){ return Array.isArray(v) ? v.length>0 : v!=null; }   // 여러 개 고르는 질문에서 아무것도 고르지 않은 것은 답이 아니다
-function diagUnanswered(d){
-  return (d.questions||[]).filter(function(q){ return q.blocking && !diagHas(diagPicked(q,d)); });
-}
-function diagReady(d){
-  const lv=(d.verdict||{}).level;
-  if(diagNoAi(d) && lv!=='reject' && !!waitingDiagnosis()) return true;   // 질문에 답하기 전에도 다시 진단할 수 있다
-  if(diagUnanswered(d).length) return false;
-  if(d.waiting_topic && !diagChanged()) return false;   // 주제를 골라야 넘어간다
-  return diagChanged() || ((lv==='pass'||lv==='caution') && !!waitingDiagnosis());
-}
-function diagPicked(q, d){
-  if(diagAnswers[q.id]!=null) return diagAnswers[q.id];
-  if(q.answer!=null) return q.answer;
-  if(q.blocking) return null;   // 꼭 답해야 하는 질문은 직접 고르기 전까지 비워 둔다(추천은 글로만 표시)
-  if(q.id==='target') return (d.target||{}).name;
-  return q.default;
-}
-function diagToggle(key){ diagOpen[key]=!diagOpen[key]; render(); }
-function diagActions(s){
-  return (s.actions||[]).map(function(a){ return a.label+(a.on?' ('+a.on+')':'')+(a.ok?'':' — 다시 확인'); }).join(' · ');
-}
-function diagFold(key, title, inner){
-  return '<div class="dgfold"><button class="dgfoldbtn" onclick="diagToggle(&quot;'+key+'&quot;)" aria-expanded="'+(!!diagOpen[key])+'">'
-    +(diagOpen[key]?'▾ ':'▸ ')+esc(title)+'</button>'+(diagOpen[key]?'<div class="dgfoldin">'+inner+'</div>':'')+'</div>';
-}
-function diagAnswerText(q, d){
-  const v=diagPicked(q,d); if(q.blocking ? !diagHas(v) : v==null) return null;
-  if(q.kind==='text') return v==='unknown'?((q.options||[]).length?'확인하지 않음 — AI 가 짐작한 뜻으로 진단':'뜻을 모름 — 값만 보고 진단'):v;
-  const name=function(x){ const o=q.options.find(function(o){return o.value===x;}); return o?o.label:x; };
-  return Array.isArray(v) ? (v.map(name).join(', ')||'없음') : name(v);
-}
-// ── 사람에게 묻는 팝업 ─────────────────────────────────────────
-// AI 가 먼저 스스로 정하고, AI 도 정하지 못한 것이 있을 때만 바로 뜬다 — 조사 전이거나 조사가 끝난 뒤.
-// 고른 답은 diagAnswers 에 모아 두었다가 마지막 쪽에서 한꺼번에 보낸다.
-let askKey=null, askPages=[], askAt=0, askOpen=false, askAll=false;
-function askSource(){
-  if(cur!==0 || !jobId || busy || isFailed() || notes.open || topic.open || notesLate(waitingDiagnosis())) return null;   // 다른 팝업이 닫힌 뒤에 묻는다
-  const d=waitingDiagnosis();
-  if(d) return {key:jobId+':'+d.round, d:d};
-  return _suppressG1Advance&&askAll&&shownDiagnosis() ? {key:jobId+':past', d:shownDiagnosis()} : null;
-}
-const ASK_TOGETHER={
-  code:['값 대신 적은 표시인가요?','아래 값은 실제 값이 아니라 무응답·재지 않음을 뜻하는 표시일 수 있습니다. 표시를 값으로 쓰면 평균과 관계가 틀어집니다.'],
-  leak:['예측하기 전에 이미 아는 값인가요?','아래 열은 예측하는 시점에는 아직 모르는 값일 수 있습니다. 결과가 나온 뒤에 적는 값이면 실제로 예측할 때는 쓸 수 없습니다.'],
-  meaning:['열의 뜻이 맞는지 확인해 주세요','AI 가 문맥으로 짐작했거나 알아내지 못한 열입니다. 사용자님의 판단이 필요합니다. 맞으면 ‘맞습니다’를 누르고, 다른 뜻이 있으면 적어 주세요. 답은 이 뒤의 진단에 그대로 쓰입니다. 모르는 열은 비워 두세요.'],
-  range:['있을 수 없는 값인가요?','아래 값은 잘못 적은 것일 수 있습니다. 실제로 있을 수 있는 값인지 골라 주세요.'],
-  entity:['같은 값이 반복되는 열은 무엇인가요?','같은 사람·설비의 기록이 여러 행이면, 그 대상을 외워서 맞힌 점수가 실력처럼 보입니다.'],
-  pii:['개인정보인가요?','개인정보로 보여 가리고 분석에서 뺐습니다. 직급·지역 같은 분류 값이면 알려 주세요.'],
-  number:['숫자 열인가요?','숫자와 글자가 섞여 있습니다. 글자로 두면 크기를 비교하지 못합니다.']};
-const ASK_ALL=['code','range','pii'];   // 한 번에 같은 답을 골라도 되는 종류 — 나머지는 열마다 답이 다르다
-function askBuild(src, all){
-  const d=src.d, lv=(d.verdict||{}).level, qs=d.questions||[];
-  if(lv==='reject') return [];
-  const row=function(q){ return all && q.by==='ai' && q.kind!=='text' && q.id!=='target'; };   // AI 가 정한 것은 질문마다 넘기지 않고 한 쪽에 모아 보인다
-  const must=qs.filter(function(q){ return q.blocking && !row(q) && (all || q.confirm || !diagHas(diagPicked(q,d))); });
-  const pages=must.filter(function(q){ return !ASK_TOGETHER[q.group]; })
-    .sort(function(a,b){ return (b.id==='target')-(a.id==='target'); })
-    .map(function(q){ return {kind:'one', ids:[q.id]}; });
-  Object.keys(ASK_TOGETHER).forEach(function(g){   // 같은 종류의 질문은 한 쪽에 모은다
-    const ids=must.filter(function(q){ return q.group===g; }).map(function(q){ return q.id; });
-    if(ids.length) pages.push({kind:ids.length>1||g==='meaning'?g:'one', ids:ids});
-  });
-  const turn=function(p){ return Math.min.apply(null, must.filter(function(q){ return p.ids.indexOf(q.id)>=0; }).map(function(q){ return q.phase||9; })); };
-  pages.sort(function(a,b){ return turn(a)-turn(b); });   // 앞 차례의 답이 뒤 질문을 돕는다 — 열의 뜻을 먼저, 정답에 달린 것을 나중에
-  const rest=qs.filter(function(q){ return row(q) || !q.blocking && (all || q.confirm); });   // AI 가 정한 것은 '바꾸기'를 눌렀을 때만 보인다
-  if(rest.length && !diagNoAi(d)) pages.push({kind:'check', ids:rest.map(function(q){return q.id;})});
-  return pages;
-}
-function askShow(){ askAll=true; const src=askSource(); if(!src) return; askPages=askBuild(src,true); askKey=src.key; askAt=0; askOpen=askPages.length>0; render(); askFocus(); }
-function askLater(){ askOpen=false; askAll=false; render(); const b=document.getElementById('askAgainBtn'); if(b) b.focus(); }
-function askFocus(){ const c=document.querySelector('#askOverlay .askcard'); if(c) c.focus(); }
-function askQuestion(id){ const src=askSource(); return src ? (src.d.questions||[]).find(function(q){return q.id===id;}) : null; }
-function askNewTarget(d){ return !!(diagAnswers.target && (d.target||{}).name && diagAnswers.target!==d.target.name); }
-function askRows(page, d){   // 예측할 열을 바꿨으면 그 열에 달린 확인은 새 조사 뒤에 다시 묻는다
-  return page.ids.filter(function(id){ return !(page.kind==='check' && askNewTarget(d) && (askQuestion(id)||{}).by_target); });
-}
-let askTurned=0;   // 쪽이 넘어간 때 — 두 번 누른 것이 다음 질문의 답이 되지 않게 잠깐 받지 않는다
-function askPick(k, oi){
-  if(Date.now()-askTurned<400) return;
-  const page=askPages[askAt], q=page&&askQuestion(page.ids[k]); if(!q) return;
-  const v=q.options[oi].value, src=askSource();
-  if(q.kind==='multi'){
-    let now=(diagPicked(q,src.d)||[]).slice(); const at=now.indexOf(v);
-    if(at>=0) now.splice(at,1);
-    else now=v==='__none__' ? [v] : now.filter(function(x){ return x!=='__none__'; }).concat([v]);   // '없습니다'와 열은 함께 고를 수 없다
-    diagAnswers[q.id]=now;
-  } else diagAnswers[q.id]=v;
-  const next=page.kind==='one' && q.kind!=='multi' && askAt<askPages.length-1;
-  if(next){ askAt++; askTurned=Date.now(); }
-  saveState(); render(); if(next) askFocus();
-}
-function askPickAll(oi){ askPages[askAt].ids.forEach(function(id){ const q=askQuestion(id); if(q) diagAnswers[id]=q.options[oi].value; }); saveState(); render(); }
-// 적는 칸 — 적는 동안 화면을 다시 그리지 않게 값만 담아 둔다(한글 조합이 끊기지 않게)
-function askAgreeAll(){   // 짐작이 적힌 열을 한 번에 '맞습니다'로 — 이미 다른 뜻을 적은 열은 그대로 둔다
-  askPages[askAt].ids.forEach(function(id,k){ const q=askQuestion(id), src=askSource(), now=q&&diagPicked(q,src.d);
-    if(q && !q.alone && q.kind==='text' && (q.options||[]).length && (now==null||now==='unknown')){ askSuggest(k,0); askBulk(q.id,true); } });
-}
-// 한 열씩 보지 않고 넘긴 뜻은 따로 적어 보낸다 — 나중에 '사람이 하나씩 확인한 뜻'과 섞이지 않게
-function askBulk(id, on){ const now=(diagAnswers.bulk_agreed||[]).filter(function(x){ return x!==id; }); if(on) now.push(id); if(now.length) diagAnswers.bulk_agreed=now; else delete diagAnswers.bulk_agreed; saveState(); }
-function askType(k, text){ const q=askQuestion(askPages[askAt].ids[k]); if(q){ diagAnswers[q.id]=text.trim()||'unknown'; if(diagAnswers.bulk_agreed) askBulk(q.id,false); askMark(k,q); } }
-function askMark(k, q){   // 칸의 글과 같은 보기에 눌린 표시를 한다 — 적는 동안 화면을 다시 그리지 않으므로 직접 바꾼다
-  (q.options||[]).forEach(function(o,j){ const b=document.querySelector('[data-k="g'+k+'-'+j+'"]'), on=diagAnswers[q.id]===o.value; if(b){ b.classList.toggle('on',on); b.setAttribute('aria-pressed',on); } });
-}
-function askFill(el){   // 적어 둔 글을 칸에 되돌려 놓는다
-  const src=askSource(), page=askPages[askAt]; if(!src||!page) return;
-  el.querySelectorAll('.dgtext').forEach(function(box){ const q=askQuestion(page.ids[+box.getAttribute('data-k').slice(1)]), v=q&&diagPicked(q,src.d); box.value=v==null||v==='unknown'?'':v; });
-}
-function askBlank(d){   // 비워 둔 채 넘어간 칸은 '모름'이라는 답이다
-  askPages[askAt].ids.forEach(function(id){ const q=askQuestion(id); if(q && q.kind==='text' && diagPicked(q,d)==null) diagAnswers[id]='unknown'; });
-}
-let askMore={};   // 긴 목록을 펼친 질문
-function askShowMore(id){ askMore[id]=true; render(); }
-function askGo(step){ const src=askSource(); if(step>0&&src) askBlank(src.d); askTurned=Date.now(); saveState(); askAt+=step; render(); askFocus(); }
-function askDone(){
-  const src=askSource(); if(!src) return;
-  askBlank(src.d); saveState();
-  // 직접 고른 것만 사람의 답으로 보낸다. 미리 골라 두고 다시 보인 것(confirm)은 바꾸지 않았어도 본 대로 보낸다
-  askPages.forEach(function(p){
-    askRows(p,src.d).forEach(function(id){ const q=askQuestion(id); if(q && q.confirm && diagHas(diagPicked(q,src.d))) diagAnswers[id]=diagPicked(q,src.d); });
-  });
-  const past=!waitingDiagnosis() && !diagChanged();   // 지나온 진단을 보기만 했다 — 다시 진단하지 않는다
-  askAll=false;
-  if(past){ askOpen=false; render(); return; }
-  doResume();
-}
-function askQuick(q, v){ return v===q.default||v==='unknown'||v==='__none__'; }   // 긴 목록을 펼치지 않고 바로 누를 답
-function askSuggest(k, j){   // 글로 답하는 질문의 보기 — 누르면 그 글이 칸에 들어가고 답이 된다
-  const q=askQuestion(askPages[askAt].ids[k]); if(!q) return;
-  const box=document.querySelector('.dgtext[data-k="t'+k+'"]'), text=q.options[j].value;
-  if(box) box.value=text;
-  askType(k, text); saveState();
-}
-function askOptions(q, k, d){
-  if(q.kind==='text' && (q.options||[]).length) return '<div class="askopts">'+q.options.map(function(o,j){ const on=diagPicked(q,d)===o.value; return '<button class="dgopt'+(on?' on':'')+'" data-k="g'+k+'-'+j+'" aria-pressed="'+on+'" onclick="askSuggest('+k+','+j+')">'+esc(o.label)+'</button>'; }).join('')+'</div>'+askOptions(Object.assign({}, q, {options: [], guessed: q.id!=='about_data'}), k, d);
-  if(q.kind==='text') return '<input class="dgtext" type="text" maxlength="'+(q.id==='about_data'?300:60)+'" data-k="t'+k+'" aria-label="'+attrEsc(q.title)+'" placeholder="'+(q.id==='about_data'?'예: 공장 설비 점검 기록이고, 고장을 미리 알고 싶어요 (모르면 비워 두세요)':q.guessed?'다른 뜻이 있으면 적어 주세요 (모르면 비워 두세요)':'예: 나이, 결제 금액 (모르면 비워 두세요)')+'" oninput="askType('+k+',this.value)" onchange="saveState()">';
-  const picked=diagPicked(q,d), isOn=function(v){ return q.kind==='multi' ? (picked||[]).indexOf(v)>=0 : picked===v; };
-  const label=function(o){ return esc(o.label)+(q.blocking&&q.default!=null&&o.value===q.default?' · 추천':''); };
-  const button=function(o,j){
-    return '<button class="dgopt'+(isOn(o.value)?' on':'')+(q.kind==='multi'&&o.value==='__none__'?' none':'')+'" data-k="o'+k+'-'+j+'" aria-pressed="'+isOn(o.value)+'" onclick="askPick('+k+','+j+')">'+(isOn(o.value)?'✓ ':'')+label(o)+'</button>';
-  };
-  if(q.kind!=='multi' && q.options.length>6){
-    // 추천과 '모르겠습니다'는 목록을 펼치지 않고 바로 누를 수 있게 꺼내 둔다
-    const quick=q.blocking?q.options.map(function(o,j){ return askQuick(q,o.value)?button(o,j):''; }).join(''):'';
-    const inList=picked!=null&&!(q.blocking&&askQuick(q,picked));
-    return (quick?'<div class="askopts">'+quick+'</div>':'')+'<select class="dgsel" data-k="s'+k+'" aria-label="'+attrEsc(q.title)+'" onchange="askPick('+k+',+this.value)">'
-      +(inList?'':'<option value="" selected disabled>'+(quick?'다른 것 고르기':'골라 주세요')+'</option>')
-      +q.options.map(function(o,j){ return '<option value="'+j+'"'+(inList&&isOn(o.value)?' selected':'')+'>'+label(o)+'</option>'; }).join('')+'</select>';
-  }
-  if(q.kind==='multi' && q.options.length>15 && !askMore[q.id]){   // 앞의 것과 이미 고른 것만 먼저 보인다
-    const shown=q.options.map(function(o,j){ return j<=Math.max(12,q.suspects||0)||isOn(o.value)?button(o,j):''; }), hidden=shown.filter(function(x){ return !x; }).length;
-    if(hidden) return shown.join('')+'<button class="dgopt more" data-k="more'+k+'" onclick="askShowMore(&quot;'+attrEsc(q.id)+'&quot;)">나머지 '+hidden+'개 보기</button>';
-  }
-  return q.options.map(button).join('');
-}
-function askAi(q){   // AI 가 그렇게 본 이유, 또는 정하지 못한 이유
-  return q.ai_why ? '<div class="askai">'+(q.by==='ai'?'🤖 AI 가 정한 이유: ':'🤖 ')+esc(q.ai_why)+'</div>' : '';
-}
-function askHtml(src){
-  const d=src.d, page=askPages[askAt], last=askAt===askPages.length-1;
-  const qs=askRows(page,d).map(askQuestion).filter(Boolean);
-  if(!qs.length) return '';   // 그 사이에 사라진 질문
-  const ready=qs.every(function(q){ return !q.blocking || q.kind==='text' || diagHas(diagPicked(q,d)); });
-  let body=errMsg?'<div class="askerr">⚠ '+esc(errMsg)+'</div>':'';
-  if(page.kind==='one'){
-    const q=qs[0], opts=askOptions(q,0,d);
-    body+='<h2 class="asktitle" id="askTitle">'+esc(q.title)+'</h2><div class="askwhy">'+esc(q.why)+'</div>'+askAi(q)+(q.kind!=='multi'&&q.options.length>6?opts:'<div class="askopts'+(q.kind==='multi'?' pick':'')+'">'+opts+'</div>');
-  } else {
-    const many=ASK_TOGETHER[page.kind];
-    body+='<h2 class="asktitle" id="askTitle">'+(many?many[0]:waitingDiagnosis()?'이대로 진행할까요?':'바꿀 것이 있나요?')+'</h2><div class="askwhy">'
-      +(many?many[1]
-        :askNewTarget(d)?'예측할 열을 바꾸면 AI 가 새 열에 맞춰 다시 조사합니다.':'지금은 아래처럼 보고 있습니다. 다른 것만 바꿔 주세요.')+'</div>'
-      +(ASK_ALL.indexOf(page.kind)>=0?'<div class="askalls">'+[0,1].map(function(j){ return '<button class="dgopt" data-k="all'+j+'" onclick="askPickAll('+j+')">모두: '+esc(qs[0].options[j].label)+'</button>'; }).join('')+'</div>':'')
-      +(page.kind==='meaning'&&qs.filter(function(q){ return !q.alone&&(q.options||[]).length; }).length>1?'<div class="askalls"><button class="dgopt" data-k="agree" onclick="askAgreeAll()">'+(qs.some(function(q){ return q.alone; })?'‘따로 확인’ 열을 뺀 나머지는 짐작한 뜻이 모두 맞습니다':'짐작한 뜻이 모두 맞습니다')+'</button></div>':'');
-    body+=qs.map(function(q){
-      const opts=askOptions(q,page.ids.indexOf(q.id),d), need=q.blocking&&q.kind!=='text'&&!diagHas(diagPicked(q,d));
-      return '<div class="askrow'+(need?' need':'')+'"><div class="t">'+esc(many?q.column:q.title)+(q.alone?' <span class="chip c2">따로 확인</span>':'')+'</div><div class="w">'+esc(many?q.reason:q.why)+(q.kind==='multi'?' (여러 개 고를 수 있습니다)':'')+'</div>'+askAi(q)+'<div class="dgopts">'+opts+'</div></div>';
-    }).join('');
-  }
-  return '<div class="askcard" role="dialog" aria-modal="true" aria-labelledby="askTitle" tabindex="-1">'
-    +'<div class="askhead"><span>'+(diagNoAi(d)?'AI 연결이 끊겨 정하지 못한 것입니다':askAll&&!diagUnanswered(d).length?'AI 가 정한 것을 바꿀 수 있습니다':d.before_ai?'AI 가 스스로 정하지 못했습니다. 답해 주시면 조사를 시작합니다':'AI 가 스스로 정하지 못한 것입니다')+'</span>'
-    +(askPages.length>1?'<span class="askdots" role="img" aria-label="'+askPages.length+'개 중 '+(askAt+1)+'번째">'+askPages.map(function(_,i){return '<i class="'+(i<=askAt?'on':'')+'"></i>';}).join('')+'</span>':'')+'</div>'
-    +'<div class="askbody">'+body+'</div>'
-    +'<div class="askfoot"><button class="later" data-k="later" onclick="askLater()"'+(!waitingDiagnosis()&&!diagChanged()?' hidden':'')+'>'+(askAll?'닫기':'나중에 답하기')+'</button><span class="sp"></span>'
-    +(askAt>0?'<button data-k="prev" onclick="askGo(-1)">← 이전</button>':'')
-    +(last?'<button class="go" data-k="go" '+(ready?'':'disabled ')+'onclick="askDone()">'+(!waitingDiagnosis()?(diagChanged()?'바꾼 답으로 다시 진단 ▸':'닫기'):page.kind==='check'?'이대로 진행 ▸':'답 보내기 ▸')+'</button>'
-      :'<button class="go" data-k="next" '+(ready?'':'disabled ')+'onclick="askGo(1)">다음 →</button>')+'</div></div>';
-}
-function askSeen(){ return askPages[askAt].ids.filter(askQuestion).join('|')+'/'+(errMsg||''); }   // 이 쪽에 보이는 것 — 바뀌지 않았으면 적는 동안 다시 그리지 않는다
-function updateAsk(){
-  const el=document.getElementById('askOverlay'); if(!el) return;
-  const src=askSource();
-  let opened=false;
-  if(src && askKey!==src.key){   // 새 질문이 왔다 — 이미 답한 것은 빼고 바로 띄운다
-    askKey=src.key; askPages=askBuild(src,false); askAt=0; askAll=false; opened=askOpen=askPages.length>0 && !diagNoAi(src.d);   // AI 연결이 끊겼으면 묻지 않고 다시 진단하게 한다
-  }
-  if(src && askOpen && askPages[askAt] && !askPages[askAt].ids.some(askQuestion)){   // 보던 질문이 사라졌다
-    askPages=askBuild(src,false); askAt=0; askOpen=askPages.length>0;
-  }
-  if(!src || !askOpen || !askPages[askAt]){ if(el.style.display!=='none'){ el.style.display='none'; el.innerHTML=''; el._last=null; } return; }
-  const html=askHtml(src), typing=el.contains(document.activeElement) && document.activeElement.classList.contains('dgtext');
-  if(el._last!==html && !(typing && el._page===askKey+'/'+askAt && el._shown===askSeen())){
-    const inside=el.contains(document.activeElement), k=inside&&document.activeElement.getAttribute('data-k');
-    const old=el.querySelector('.askbody'), top=old?old.scrollTop:0, page=askKey+'/'+askAt, same=el._page===page;
-    el._last=html; el._page=page; el._shown=askSeen(); el.innerHTML=html; askFill(el);
-    if(same) el.querySelector('.askbody').scrollTop=top;
-    const back=k&&el.querySelector('[data-k="'+k+'"]'); if(back&&same) back.focus({preventScroll:true}); else if(inside) askFocus();
-  }
-  if(el.style.display!=='flex') el.style.display='flex';
-  if(opened) askFocus();
-}
-document.addEventListener('keydown', function(e){
-  const el=document.getElementById('askOverlay'); if(!el || el.style.display==='none') return;
-  if(e.key==='Escape'){ e.preventDefault(); askLater(); return; }
-  if(e.key!=='Tab') return;   // 팝업 밖으로 초점이 나가지 않게 한다
-  const f=Array.from(el.querySelectorAll('button:not([disabled]),select,input')), first=f[0], end=f[f.length-1], now=document.activeElement;
-  if(!first) return;
-  if(!el.contains(now) || (e.shiftKey && (now===first || now.classList.contains('askcard')))){ e.preventDefault(); (e.shiftKey?end:first).focus(); }
-  else if(!e.shiftKey && now===end){ e.preventDefault(); first.focus(); }
-});
-const DIAG_AI={offline:'AI 에게 연결하지 못했습니다. AI 연결을 확인한 뒤 아래 「다시 진단」을 눌러 주세요. 지금 보이는 것은 계산으로 확인한 결과입니다.',
-  failed:'AI 가 조사를 끝내지 못했습니다. 아래 「다시 진단」을 눌러 주세요. 지금 보이는 것은 계산 결과와 그때까지 확인한 것입니다.',
-  cut:'AI 가 조사는 마쳤지만, 남은 것을 정하다가 연결이 끊겼습니다. 아래 「다시 진단」을 누르면 남은 것부터 이어서 정합니다.',
-  out_of_steps:'AI 가 정해진 횟수 안에 조사를 끝내지 못했습니다. 확인한 것만 보여 드립니다.'};
-// 1단계를 멈추지 않고 지나왔을 때, AI 가 무엇을 정했는지 2단계 화면에서 바로 볼 수 있게 한다
-function diagNotice(){
-  const d=gateData.diagnosis||(gateCache.G1||{}).diagnosis; if(cur!==1 || !d || d.passed==null) return '';
-  const n=(d.questions||[]).filter(function(q){ return q.by==='ai'; }).length, t=(d.topic||{}).title, care=(d.findings||[]).filter(function(f){ return f.level==='strong'; });
-  return '<div class="dgauto"><span>'+(t?'분석 주제 <b>'+esc(t)+'</b><br>':'')+'1단계 데이터 진단 <b>'+esc((d.verdict||{}).label||'통과')+'</b>'+((d.target||{}).name?' · 예측할 값 <b>'+esc(d.target.name)+'</b>':'')
-    +(n?' · AI 가 스스로 정한 것 <b>'+n+'개</b>':'')+(care.length?'<br>조심해서 볼 점: '+care.slice(0,2).map(function(f){ return esc(f.text); }).join(' ')+(care.length>2?' 외 '+(care.length-2)+'개':''):'')+'</span><button class="dgopt" onclick="diagBack()">보기 · 바꾸기</button></div>';
-}
-function diagBack(){ _suppressG1Advance=true; cur=0; follow=false; paused=false; render(); }
 // 이전 단계(뒤로가기) 게이트 표시. 정지 후 prev 로 지난 단계로 가면
 //   분석/로딩 화면이 아니라 그 단계의 옵션 카드(첫 화면)가 떠야 한다.
 //   기존엔 상위 단계 분석이 계속 도는 동안 analyzing()=true 라 캐시를 버리고 로딩을 띄웠다.
@@ -1466,9 +1173,9 @@ async function doUpload(){
     // G2 proposals 도착 시점에 poll() 안에서 명시적으로 cur=1 전환 + follow=true 부여.
     // G1 단축 fix — busy=false 직후 render() 로 G1 진행 화면 즉시 표시.
     // render() 없으면 첫 poll() 완료(~2.5s)까지 업로드 화면이 그대로 남는다.
-    jobId=stt.job_id; notesReset(jobId); topicReset(); notesSave(); follow=false; cur=0; frontier=0; maxReached=0; busy=false;
+    jobId=stt.job_id; notesReset(jobId); diagReset(); notesSave(); follow=false; cur=0; frontier=0; maxReached=0; busy=false;
     gateData={}; analyzeStart=Date.now(); gateCache={}; lastSubmittedGate=null;
-    diagAnswers={}; diagOpen={}; _diagSentRound=0; askKey=null; askOpen=false;
+    _diagSentRound=0;
     // 새 분석 시작 시 G2 주제 sub-stage 상태 초기화. 이전 분석에서 'direction' 으로
     //   넘어간 g2SubStage 가 남아 있으면 새 job 이 G2 에 도달할 때 주제 선택 팝업을 건너뛰고 바로
     //   방향 분석으로 빠지던 버그 방지(주제 화면 → 옵션 화면 순서 복원).
@@ -1480,7 +1187,8 @@ async function doUpload(){
     startPolling();
   }catch(e){ errMsg='업로드/시작 실패 — '+e.message; busy=false; render(); }
 }
-async function doResume(){
+// action: 1단계 화면에서 한 행동. 보냈으면 참
+async function doResume(action){
   const tg='G'+(cur+1);  // cur(화면 인덱스) → 백엔드 게이트 코드. cur=1(분석방향)=G2 ... cur=5(산출물)=G6
   const ag=curGate();
   // cur 기준으로 올바른 proposals 선택 (이전 단계 재진행 시 캐시 사용)
@@ -1496,8 +1204,7 @@ async function doResume(){
   }
   let choice;
   if(tg==='G1'){
-    const _dg=shownDiagnosis(); if(!_dg||!(topic.send||notes.applying||diagReady(_dg))) return;
-    choice={answers:diagAnswers}; if(topic.send) choice.topic=topic.send;
+    choice=action;
   } else if(tg==='G6'){
     const outs=[];
     props.forEach(function(p){ if(g5Checked[p.id]&&p.outputs){ p.outputs.forEach(function(o){outs.push(o);}); } });
@@ -1510,6 +1217,7 @@ async function doResume(){
   else { choice={adopted_rank:(props[0]&&props[0].id)||1}; }
   // G2 일 때 선택된 주제도 choice 에 포함
   if(tg==='G2' && window._g2_selectedTopicText){ choice.topic=window._g2_selectedTopicText; }
+  if(tg==='G2'){ const _tell=telltaleColumns(); if(_tell.length) choice.leave_out=_tell.filter(function(c){return c.out;}).map(function(c){return c.name;}); }
   const gate=tg;  // curGate() 대신 cur 기준 게이트 코드 사용
   errMsg=''; busy=true; startBusyTimer(); navUnlocked=false; paused=false; _pauseStart=null; render();  // 재진행 확정 → 정지 해제(정상 진행 복귀)
   try{
@@ -1517,7 +1225,7 @@ async function doResume(){
       body:JSON.stringify({gate:gate,choice:choice,turn:(gateData||{}).turn||null})});   // 같은 화면의 답은 두 번 눌러도 한 번만 쓰인다
     lastSubmittedGate=gate;
     if(gate==='G1'){
-      _diagSentRound=(shownDiagnosis()||{}).round||0; diagAnswers={}; _suppressG1Advance=false; modalDismissed=false;
+      _diagSentRound=(shownDiagnosis()||{}).round||_diagSentRound; status={}; _suppressG1Advance=false; modalDismissed=false;
       // 진단이 바뀌면 2단계는 주제 고르기부터 다시 한다(앞 실행의 '방향 고르기' 상태가 남으면 로딩에서 멈춘다)
       g2SubStage='topic'; selectedTopic={id:1}; topicCustomText=''; g2DirectionsReady=false;
       g2DirectionsBusy=false; topicDismissed=false; _topicDismissedCur=-1; window._g2_selectedTopicText=null; _g2PrefetchedJob=null;
@@ -1544,7 +1252,8 @@ async function doResume(){
     _twState={}; _twAllDoneAt=null; _twDotsShownAt=0;
     saveState();
     startPolling();
-  }catch(e){ errMsg='전송 실패 — '+e.message; busy=false; render(); }
+    return true;
+  }catch(e){ errMsg='전송 실패 — '+e.message; busy=false; render(); return false; }
 }
 async function poll(){
   if(!jobId) return;
@@ -1579,20 +1288,8 @@ async function poll(){
     errMsg='이전 분석 세션이 만료됐습니다. 새 파일을 업로드해 주세요.';
     render(); return;
   }
-  // job이 failed 상태이고 업로드 화면(cur=0)에 머물고 있으면 자동 초기화.
-  // 사용자가 F12 → localStorage 직접 지울 필요 없이 다음 폴링 시 자동 리셋.
-  // clearState()/jobId=null 만으론 메모리 status·gateData 의 failed 플래그가
-  //   남아 isFailed()=true 가 고착(jobId=null → poll 조기 return 으로 영영 갱신 안 됨) → 새 파일을
-  //   올려도 '⛔ 실패' 배지·배너가 안 사라지던 회귀 수정. 여기서 두 변수를 비워 잔상을 끊는다.
-  //   이미 새 파일을 고른 상태면 '업로드해 주세요' 안내는 오히려 오해라 errMsg 를 비운다.
-  if(isFailed() && cur===0){
-    const why=String(status.error||gateData.pipeline_error||'').slice(0,300);   // 왜 실패했는지 지우지 않고 보여 준다
-    clearState();
-    jobId=null; cur=0; frontier=0; maxReached=0; polling=false;
-    status={}; gateData={};
-    errMsg = '분석을 마치지 못했습니다. '+(why?'이유: '+why:'새 파일을 업로드해 주세요.');
-    render(); return;
-  }
+  // 1단계에서 실패했으면 지금까지 한 것을 그대로 두고, 멈춘 자리부터 이어서 할지 사람이 고르게 한다.
+  if(isFailed() && cur===0){ lastSubmittedGate=null; _awaitingResume=0; polling=false; saveState(); render(); return; }
   computeFrontier();
   // 백엔드가 일시적으로 stale gate (예: 4단계 진행 중 G2 로 publish) 를 반환해도
   // 사용자 진행 상태를 절대 regress 시키지 않도록 보호. maxReached 는 위로만 갱신.
@@ -1671,7 +1368,7 @@ function startPolling(){ if(polling){ render(); return; } polling=true; clearTim
 // 0.5초 틱 — 진행률 보간용 render 트리거 (현재 agent 변경에 따라 마일스톤 갱신).
 setInterval(function(){
   if(paused) return;
-  if(cur===0 && shownDiagnosis() && !busy) return;  // 진단 결과를 읽는 중
+  if(cur===0 && (shownDiagnosis() || isFailed()) && !busy && Date.now()>walk.hintUntil+1000) return;  // 진단 결과를 읽는 중
   if(!jobId && cur===0) return;  // 업로드 대기 화면 — textarea 포커스 보호
   // g2DirectionsBusy 동안에도 render → "분석 방향 생성 중 (N초)" 라벨 1초 단위 갱신.
   if(analyzing() || _shownPct < 100 || (cur===0 && jobId) || g2DirectionsBusy) render();
@@ -2086,7 +1783,7 @@ function _modalShouldBeActive(){
   if(isFailed()) return false;
   // 정지 후 prev 로 G1(업로드 첫 화면)로 돌아온 경우엔 분석 모달을 띄우지 않는다.
   //   (업로드 드롭존을 모달이 덮어 새 분석을 못 하는 것을 방지.)
-  if(cur===0) return false;   // 1단계는 본문의 장면으로 보인다(live_diagnosis.js)
+  if(cur===0) return false;   // 1단계는 본문의 세부 단계 화면으로 보인다(diagnosis_in_app.js)
   // G6 는 완료돼도 팝업 타이핑이 끝나기 전이면 모달 유지 (조기 종료·7단계 점프 방지).
   if(isCompleted() && !_g6TypingHold()) return false;
   // G6 산출물 생성 중 '선택화면 리셋' 버그 수정.
@@ -2821,9 +2518,7 @@ function content(i){
     // 정지 후 prev 로 G1 복귀(_suppressG1Advance) 시엔 분석 화면이 아니라
     //   업로드 첫 화면(드롭존)을 띄운다. 사용자가 다른 파일·의도로 새로 분석할 수 있게.
     //   (라이브 G1 분석 중에는 _suppressG1Advance=false 라 기존 분석 화면 유지.)
-    const _dg=shownDiagnosis();
-    if(_dg) return diagnosisScreen(_dg);
-    if(jobId && !_suppressG1Advance) return '<div class="lv" id="live"></div>';   // updateLive() 가 장면을 그린다
+    if(shownDiagnosis() || (jobId && !_suppressG1Advance)) return '<div id="stage1"></div><div id="stage1Foot"></div>';   // updateDiagnosis() 가 그린다
     const has=!!selectedFile;
     const _many=selectedFiles.length>1, _mb=selectedFiles.reduce(function(a,f){return a+f.size;},0)/1048576;
     const t=has?('선택됨: '+esc(selectedFile.name)+(_many?(' 외 '+(selectedFiles.length-1)+'개 (합계 '+_mb.toFixed(1)+' MB)'):'')):'파일을 끌어다 놓거나 선택 (여러 개 가능)';
@@ -2845,16 +2540,7 @@ function content(i){
 function primaryLabel(){
   if(busy){ const _bSec = busyStartedAt ? Math.floor((Date.now()-busyStartedAt)/1000) : 0; return '… 처리 중 ('+_bSec+'초)'; }
   if(paused) return '▶ 재시작';
-  if(cur===0 && jobId){
-    const _dg=shownDiagnosis();
-    if(!_dg) return '진단 중';
-    if((_dg.verdict||{}).level==='reject') return '📁 다른 파일 올리기';
-    if(diagNoAi(_dg) && (_dg.verdict||{}).level!=='reject') return '다시 진단 ▸';
-    if(diagUnanswered(_dg).length) return '질문에 답하기 ▸';
-    if(_dg.waiting_topic && !diagChanged()) return '주제 고르기 ▸';
-    if(!diagReady(_dg) && (_dg.verdict||{}).level==='hold') return '답 바꾸기 ▸';   // 답은 다 했지만 그 답으로는 넘어갈 수 없다
-    return !diagChanged() && !!waitingDiagnosis() && /^(pass|caution)$/.test((_dg.verdict||{}).level) ? '진행 ▸' : '다시 판정 ▸';
-  }
+  if(cur===0 && jobId) return diagPrimary().label;
   if(cur===0) return '⬆ 업로드';
   if(cur===LAST) return '📥 완료';
   // 정지(navUnlocked) 눌림 중에는 어느 단계든 '재진행' 표기.
@@ -2939,8 +2625,7 @@ function render(){
   document.getElementById('pb-area').innerHTML=progressBar();
   try{ updateRollbackBanner(); }catch(e){}
   try{ updateBaselineChoice(); }catch(e){}
-  try{ updateLive(); }catch(e){}
-  updateAsk();
+  updateDiagnosis();
   // loadMsg·agentLabel 은 DOM 파괴 없이 직접 갱신 (innerHTML 리셋 방지 → SVG 애니메이션 유지)
   var _lmEl=document.getElementById('lmsg');
   if(_lmEl) _lmEl.textContent=loadMsg()+'…';
@@ -3093,7 +2778,7 @@ function render(){
   prim.classList.toggle('resume', paused);
   if(busy) prim.disabled=true;
   else if(paused) prim.disabled=false;
-  else if(cur===0){ const _dg=shownDiagnosis(); prim.disabled=_dg?!(diagReady(_dg)||(_dg.verdict||{}).level==='reject'||_dg.waiting_topic||(_dg.verdict||{}).level==='hold'):(!selectedFile || !!jobId); }
+  else if(cur===0) prim.disabled=jobId?!diagPrimary().run:!selectedFile;
   else if(cur===LAST) prim.disabled=true;
   else if(_submitAnalyzing) prim.disabled=true;
   else prim.disabled=!atGate||!g5ok;
@@ -3237,10 +2922,10 @@ document.getElementById('primaryBtn').onclick=function(){
   //   비활성화가 몇 초 늦게 보였다(1단계는 render 가 가벼워 즉시). → 여기서 동기로 먼저 비활성화하고
   //   실제 작업은 setTimeout(0) 으로 한 틱 미뤄 브라우저가 비활성화를 먼저 그리게 한다.
   this.disabled=true;
-  if(cur===0){ const _dg=shownDiagnosis(); if(_dg){ setTimeout((_dg.verdict||{}).level==='reject'?resetAll:diagReady(_dg)?doResume:_dg.waiting_topic&&!diagUnanswered(_dg).length?topicShow:askShow, 0); return; } _suppressG1Advance=false; setTimeout(doUpload, 0); return; }
+  if(cur===0){ const _run=jobId?diagPrimary().run:null; if(_run){ setTimeout(_run, 0); return; } _suppressG1Advance=false; setTimeout(doUpload, 0); return; }
   if(cur>=1 && cur<=5){ setTimeout(doResume, 0); return; }
 };
-/*__LIVE_DIAGNOSIS_JS__*/
+/*__DIAGNOSIS_JS__*/
 // ── F5 복원: localStorage 에 저장된 jobId 있으면 현재 단계 유지, API 폴링 재개 ──
 // _FRESH_START=true 면 시작 버튼으로 진입 → 상태 초기화 후 업로드 화면
 (function(){
@@ -3256,7 +2941,7 @@ document.getElementById('primaryBtn').onclick=function(){
     var s=JSON.parse(raw||'null');
     if(s && s.jobId){
       jobId=s.jobId; fileId=s.fileId||null;
-      cur=(typeof s.cur==='number')?s.cur:1; _diagSentRound=s.diagSent||0; diagAnswers=s.diagAnswers||{};
+      cur=(typeof s.cur==='number')?s.cur:1; _diagSentRound=s.diagSent||0;
       maxReached=s.maxReached||cur; frontier=cur;
       // G2 Sub-1 (주제 팝업) 상태 복원
       if(s.g2SubStage) g2SubStage=s.g2SubStage;
@@ -3265,7 +2950,7 @@ document.getElementById('primaryBtn').onclick=function(){
       if(s.g2DirectionsReady) g2DirectionsReady=s.g2DirectionsReady;
       // gateCache 복원: F5 후 이전 단계 옵션 카드(정지/완료 상태)가 로딩 대신 뜨도록.
       try{ var _gcRaw=window.parent.localStorage.getItem(_SK+'_gc'); if(_gcRaw){ var _gcObj=JSON.parse(_gcRaw); if(_gcObj&&typeof _gcObj==='object') gateCache=_gcObj; } }catch(e){}
-      liveReset(); live.restored=true; notesRestore();
+      notesRestore();
       render();  // 폴링 완료 전에 로딩 상태 즉시 렌더링
       startPolling(); return;
     }
@@ -3276,12 +2961,12 @@ document.getElementById('primaryBtn').onclick=function(){
 """
 
 
-def _with_live_diagnosis(html: str) -> str:
-    """1단계 화면(live_diagnosis.css·js)을 끼워 넣는다. 매번 읽어 새로고침만으로 고친 것이 보인다."""
+def _with_diagnosis_screen(html: str) -> str:
+    """1단계 화면 파일을 끼워 넣는다. 매번 읽어 새로고침만으로 고친 것이 보인다."""
     here = Path(__file__).parent
-    for kind in ("css", "js"):
-        text = (here / f"live_diagnosis.{kind}").read_text(encoding="utf-8")
-        html = html.replace(f"/*__LIVE_DIAGNOSIS_{kind.upper()}__*/", text)
+    for kind in ("css", "js"):  # 혼자 도는 서버와 함께 쓰는 것 먼저, 앱에서만 쓰는 것이 뒤
+        texts = [(here / f"{name}.{kind}").read_text(encoding="utf-8") for name in _DIAGNOSIS_FILES]
+        html = html.replace(f"/*__DIAGNOSIS_{kind.upper()}__*/", "\n".join(texts))
     return html
 
 
@@ -3304,7 +2989,7 @@ def _flow_screen() -> None:
     )
     # 시작 버튼으로 진입 시 _FRESH_START=true 주입 → IIFE가 localStorage 초기화
     fresh = bool(st.session_state.pop("_fresh_start", False))
-    flow_html = _with_live_diagnosis(_FLOW_HTML).replace("__NONCE__", _FLOW_NONCE)
+    flow_html = _with_diagnosis_screen(_FLOW_HTML).replace("__NONCE__", _FLOW_NONCE)
     # 로그인 유지 — '처음으로' reload 시 재인증에 쓸 토큰·역할 주입 (goToStart 가 쿼리로 실어 보냄).
     import json as _json
 

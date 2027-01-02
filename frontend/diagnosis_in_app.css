@@ -1,0 +1,29 @@
+/* 1단계 화면을 앱에 넣을 때만 쓰는 모양 — 글 적는 팝업, 아래 줄, 2단계 위의 1단계 요약. app.py 가 읽어 화면에 넣는다.
+   .shell 은 0.675배로 줄여 그린다. 1단계 화면은 실제 크기로 그리려고 되돌려 놓는다. */
+#stage1{zoom:1.4815;text-align:left;}
+.shell.wide{max-width:2120px;} .shell.wide .card{width:100%;padding:32px 34px;} .shell.wide .brand,.shell.wide .steps{width:1360px;max-width:100%;margin-left:auto;margin-right:auto;box-sizing:border-box;}
+#stage1 .s1-main{padding:0;grid-template-columns:220px minmax(0,1fr) 270px;gap:14px;}
+#stage1 .work{min-height:420px;}
+.now-doing{margin-top:18px;background:#eef6ef;color:#215c3c;border-radius:10px;padding:9px 14px;font-size:14.5px;line-height:1.5;display:flex;gap:9px;align-items:center;flex-wrap:wrap;text-align:left;}
+.now-doing i{width:9px;height:9px;border-radius:50%;background:#2aa566;animation:notesBlink 1s infinite alternate;flex:none;} .now-doing i.still{background:#8a97a8;animation:none;}
+.now-doing div{margin-left:auto;display:flex;gap:8px;align-items:center;} .now-doing button{border:1px solid #b9dcc6;background:#fff;color:#215c3c;border-radius:9px;padding:5px 12px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer;}
+#stage1Foot{zoom:1.4815;}
+.notes-pop{--blue:#257de0;position:fixed;inset:0;z-index:9600;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(15,30,48,.5);color:var(--ink);font-size:15px;line-height:1.5;word-break:keep-all;overflow-wrap:anywhere;} .notes-pop.on{display:flex;}
+.notes-pop button{font-family:inherit;cursor:pointer;} .notes-pop button:focus-visible,.now-doing button:focus-visible,.dgauto button:focus-visible{outline:3px solid #7fb0ee;outline-offset:2px;}
+.notes-pop .win{background:#fff;border-radius:22px;width:620px;max-width:100%;max-height:96vh;overflow:auto;padding:26px 30px 22px;outline:none;animation:notesUp .4s;box-shadow:0 30px 80px rgba(10,25,45,.4);}
+.notes-pop h2{margin:0 0 4px;font-size:23px;font-weight:800;} .notes-pop .lead{margin:0 0 18px;color:var(--muted);font-size:15.5px;}
+.notes-pop .q{margin-bottom:16px;} .notes-pop .hd{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:7px;} .notes-pop label{font-weight:800;font-size:17px;}
+.notes-pop .none{border:1px solid var(--line2);background:#fff;color:var(--muted);border-radius:9px;padding:5px 15px;font-size:14.5px;font-weight:700;white-space:nowrap;} .notes-pop .none.on{background:var(--deep);color:#fff;border-color:var(--deep);}
+.notes-pop textarea{display:block;width:100%;height:82px;border:1.5px solid var(--line2);border-radius:12px;padding:11px 14px;font-family:inherit;font-size:16px;line-height:1.5;resize:none;color:var(--ink);background:#fff;}
+.notes-pop textarea:focus{outline:2px solid var(--blue);border-color:transparent;} .notes-pop textarea:disabled{background:#f2f4f7;color:#75859a;} .notes-pop textarea::placeholder{color:#6f7f93;}
+.notes-pop .feet{display:flex;gap:10px;align-items:center;} .notes-pop .go{flex:1;border:0;background:var(--deep);color:#fff;font-weight:800;font-size:17px;border-radius:12px;padding:13px;} .notes-pop .go:disabled{background:#c4cfdb;color:#42526a;cursor:default;}
+.notes-pop .later{border:0;background:none;color:var(--muted);font-weight:700;font-size:15px;padding:12px 10px;}
+.notes-pop .bad{background:#fdeceb;color:#8f2419;border-radius:12px;padding:10px 15px;margin:0 0 14px;} .notes-pop .bad:empty{display:none;}
+.dgauto{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#f4f1fb;border:1px solid #d9d0ee;color:#4d3f7a;border-radius:14px;padding:12px 20px;font-size:17px;line-height:1.5;margin-bottom:16px;text-align:left;}
+.dgauto>button{font-family:inherit;font-size:16px;font-weight:600;color:var(--deep);background:#fff;border:1px solid var(--line2);border-radius:12px;padding:8px 16px;margin-left:auto;cursor:pointer;}
+.dgauto fieldset{flex-basis:100%;margin:0;border:0;border-top:1px solid #d9d0ee;padding:10px 0 0;min-width:0;} .dgauto legend{float:left;width:100%;padding:0 0 6px;font-weight:700;} .dgauto legend+*{clear:both;}
+.dgauto label{display:flex;gap:10px;align-items:baseline;padding:4px 0;overflow-wrap:anywhere;cursor:pointer;} .dgauto input{width:18px;height:18px;flex:none;transform:translateY(3px);}
+@keyframes notesUp{from{opacity:0;transform:translateY(10px)}} @keyframes notesBlink{to{opacity:.25}}
+@media (max-width:1180px){#stage1 .s1-main{grid-template-columns:180px minmax(0,1fr);} #stage1 .acc{grid-column:1/-1;}}
+@media (max-width:760px){.footer,.brand{flex-wrap:wrap;} .footer .btn{padding:12px 24px;} .step .lab{display:none;} .step.active .lab{display:block;} .card{padding:34px 26px 26px;} #stage1 .s1-main{grid-template-columns:minmax(0,1fr);} .notes-pop .win{padding:20px 18px 16px;}}
+@media (prefers-reduced-motion:reduce){.now-doing i,.notes-pop *{animation:none!important;}}

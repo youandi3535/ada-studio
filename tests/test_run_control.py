@@ -198,6 +198,23 @@ async def test_double_click_runs_once(api):
     assert len(sent) == 1
 
 
+async def test_stage_one_answer_is_refused_while_it_is_still_running(api):
+    """줄 세워 두면 한참 뒤에 지난 질문의 답으로 적용된다. 다른 단계의 선택은 앞 실행이 끝나기를 기다린다."""
+    from fastapi import HTTPException
+
+    from api.schemas.pipeline import PipelineResumeRequest
+
+    routes, sent, r = api
+    rc.enter(r, JOB, "running")
+    with pytest.raises(HTTPException) as e:
+        await routes.resume(JOB, PipelineResumeRequest(gate="G1", choice={"do": "again"}, turn="t1"), _DB(_Job()))
+    assert e.value.status_code == 409 and not sent
+    rc.leave(r, JOB, "running")
+    job = _Job(status="failed", current_gate=None, error_message="멈춤")  # 멈춘 작업은 그 자리부터 잇는다
+    again = PipelineResumeRequest(gate="G1", choice={"do": "continue"}, turn="t1")
+    assert (await routes.resume(JOB, again, _DB(job)))["queued"] is True and job.error_message is None
+
+
 async def test_old_completion_is_cleared_before_the_run_is_queued(api, runner, monkeypatch):
     """끝난 뒤 앞 단계로 돌아가 다시 고르면, 실행기가 바빠도 옛 완료 화면으로 튀지 않는다."""
     from api.schemas.pipeline import PipelineResumeRequest

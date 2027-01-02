@@ -33,7 +33,16 @@ from api.schemas.pipeline import (
     PipelineStartResponse,
     PipelineStatusResponse,
 )
-from orchestrator.run_control import EXPIRED, KEEP_SEC, ask_to_cancel, give_back_turn, newest, take_turn
+from orchestrator.run_control import (
+    EXPIRED,
+    KEEP_SEC,
+    STILL_RUNNING,
+    ask_to_cancel,
+    give_back_turn,
+    is_running,
+    newest,
+    take_turn,
+)
 from orchestrator.saved_state import has_full_state, load_full_state, save_full_state
 
 log = get_logger("api.pipeline")
@@ -186,6 +195,8 @@ async def resume(job_id: str, req: PipelineResumeRequest, db: AsyncSession = Dep
     r = get_redis()
     if not has_full_state(r, job_id):  # Redis 가 비었어도 파일에 남아 있으면 이어 간다
         raise HTTPException(410, detail=EXPIRED)
+    if req.gate == "G1" and is_running(r, job_id):  # 줄 세워 두면 한참 뒤에 지난 질문의 답으로 적용된다
+        raise HTTPException(409, detail=STILL_RUNNING)
     if not take_turn(r, job_id, req.turn):
         return {"job_id": job_id, "gate": req.gate, "queued": False, "reason": "already"}
     r.delete(f"ada:cancel:{job_id}")  # 멈춘 줄 알고 끝냈던 작업을 사람이 다시 이어 간다

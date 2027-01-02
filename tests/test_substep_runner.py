@@ -525,7 +525,7 @@ DRAWN = {"gate", "tiles", "split", "bars", "stacks", "pairs", "map", "cards", "l
 async def test_steps_with_numbers_are_drawn_and_the_page_knows_every_chart(tmp_path):
     w = make_runner(table(), tmp_path)
     await go(w)
-    page = (Path(__file__).parents[1] / "frontend" / "step_diagnosis.html").read_text()
+    page = (Path(__file__).parents[1] / "frontend" / "diagnosis_screen.js").read_text()
     by_step = {s["id"]: [c["type"] for c in s["charts"]] for s in build_screen_view(w)["steps"]}
     # 셀 것이 없는 단계만 그래프가 없다: 표 읽기(앞 줄), 합치기(합칠 것이 없음), 새 이름, 주제
     assert {k for k, v in by_step.items() if not v} == {"read", "join", "names", "topic"}

@@ -6,6 +6,7 @@ import hashlib
 import json
 from typing import Any
 
+from ada.core.stage_records import digest_of
 from ada.core.state import PipelineState
 from agents.data_diagnosis.ai_report import trusted_report
 from pipelines.tabular_ml.diagnosis.data_profile_and_card import sanitize_for_serialization
@@ -30,6 +31,11 @@ def with_diagnosis(state: PipelineState, report: dict[str, Any]) -> PipelineStat
 def make_diagnosis_fingerprint(file_id: str, answers: dict[str, Any], target: str | None) -> str:
     body = json.dumps([file_id, {**answers, "target": target}], ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+
+
+def make_passed_mark(file_id: str, records: str, target: str) -> str:
+    """통과한 진단의 표시 — 파일이나 세부 단계 기록이나 맞힐 열이 달라지면 달라진다."""
+    return digest_of([file_id, records, target])[:16]
 
 
 def validation_summary(report: dict[str, Any]) -> dict[str, Any]:

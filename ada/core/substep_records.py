@@ -1,10 +1,10 @@
 """한 단계 안의 세부 단계 기록 — 과정과 결과를 하나씩 남기고, 다음 세부 단계가 앞의 것을 모두 받는다.
 
 - ``steps/{job}/{번호}-{id}/{digest16}.json`` : 바꾸지 않는 기록. 받은 앞 기록들의 지문(based_on)을 함께 적는다.
-- ``steps/{job}/HEAD.json``    : 지금 쓰는 기록들의 차례.
-- ``steps/{job}/WAITING.json`` : 사람의 답을 기다리는 질문. 다시 켜도 AI 를 또 부르지 않고 같은 질문을 보인다.
+- ``steps/{job}/PROGRESS.json`` : 지금 쓰는 기록들의 차례(done), 사람의 답을 기다리는 자리(waiting),
+  앞 단계로 돌아가도 남는 것(kept). 한 파일이라 한 번에 바뀐다 — 쓰다 끊겨도 셋이 서로 어긋나지 않는다.
 
-앞 단계의 답을 고치면 그 단계부터 HEAD 에서 빠진다. 파일은 지우지 않아 이력으로 남는다.
+앞 단계의 답을 고치면 그 단계부터 done 에서 빠진다. 파일은 지우지 않아 이력으로 남는다.
 """
 
 from __future__ import annotations
@@ -62,9 +62,14 @@ class SubstepRecords:
         if not re.fullmatch(r"[\w-]{1,64}", job_id):
             raise ValueError("작업 번호에 쓸 수 없는 글자가 있습니다.")
         self._store, self._base = store, f"steps/{job_id}"
-        self.done: list[dict[str, Any]] = self._load_records()
+        saved = self._load_progress()
+        self.done: list[dict[str, Any]] = self._load_records(saved.get("done") or [])
+        self.waiting: dict[str, Any] | None = saved.get("waiting")
+        # 되돌아가도 남는 것 — 시작한 날, 목적, 마지막으로 적용한 행동, 읽은 글, 아직 적용하지 않은 수정(corrections)
+        self.kept: dict[str, Any] = saved.get("kept") or {}
 
     def add_record(self, step_id: str, name: str, body: dict[str, Any]) -> dict[str, Any]:
+        """끝난 세부 단계를 더한다. ``save_progress`` 를 불러야 지금 쓰는 기록이 된다."""
         body = json.loads(_format_as_json(body))  # 저장한 모양과 메모리의 모양이 늘 같게
         envelope = {
             "schema": SCHEMA, "no": len(self.done) + 1, "step": step_id, "name": name,
@@ -73,24 +78,23 @@ class SubstepRecords:
         }  # fmt: skip
         self._write_json(self._make_key(envelope), envelope)
         self.done = [*self.done, envelope]
-        self._save_head()
-        self.save_waiting(None)
         return envelope
 
     def back_to(self, step_id: str) -> list[dict[str, Any]]:
-        """이 단계부터 다시 한다. 지금 기록에서 빠진 것들을 돌려준다(파일은 남는다)."""
+        """이 단계부터 다시 한다. 빠진 기록을 돌려준다(파일은 남는다). ``save_progress`` 를 불러야 적힌다."""
         at = next((i for i, e in enumerate(self.done) if e["step"] == step_id), len(self.done))
         dropped, self.done = self.done[at:], self.done[:at]
-        self._save_head()
-        self.save_waiting(None)
         return dropped
 
-    def save_waiting(self, asked: dict[str, Any] | None) -> None:
-        self._write_json(f"{self._base}/WAITING.json", asked)
+    def save_progress(self, waiting: dict[str, Any] | None) -> None:
+        """끝난 기록의 차례와 기다리는 자리와 남길 것을 한 번에 적는다."""
+        self.waiting = waiting
+        done = [{"key": self._make_key(e), "digest": e["digest"]} for e in self.done]
+        self._write_json(f"{self._base}/PROGRESS.json", {"done": done, "waiting": waiting, "kept": self.kept})
 
-    def load_waiting(self) -> dict[str, Any] | None:
-        key = f"{self._base}/WAITING.json"
-        return json.loads(self._store.download_bytes(key)) if self._store.object_exists(key) else None
+    def make_fingerprint(self) -> str:
+        """지금 쓰는 기록 전체의 지문."""
+        return digest_of([e["digest"] for e in self.done])[:16]
 
     # ------------------------------------------------------------------
     def _make_key(self, e: dict[str, Any]) -> str:
@@ -100,17 +104,13 @@ class SubstepRecords:
     def _write_json(self, key: str, value: Any) -> None:
         self._store.upload_bytes(_format_as_json(value).encode("utf-8"), key, "application/json")
 
-    def _save_head(self) -> None:
-        self._write_json(
-            f"{self._base}/HEAD.json", [{"key": self._make_key(e), "digest": e["digest"]} for e in self.done]
-        )
+    def _load_progress(self) -> dict[str, Any]:
+        key = f"{self._base}/PROGRESS.json"
+        return json.loads(self._store.download_bytes(key)) if self._store.object_exists(key) else {}
 
-    def _load_records(self) -> list[dict[str, Any]]:
-        head = f"{self._base}/HEAD.json"
-        if not self._store.object_exists(head):
-            return []
+    def _load_records(self, done: list[dict[str, str]]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
-        for at in json.loads(self._store.download_bytes(head)):
+        for at in done:
             e = json.loads(self._store.download_bytes(at["key"]))
             if digest_of(e["body"]) != e["digest"] or e["digest"] != at["digest"]:
                 raise StageChainError(f"'{e['name']}' 기록의 내용이 지문과 다릅니다(깨진 기록).")

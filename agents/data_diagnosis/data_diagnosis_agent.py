@@ -52,6 +52,16 @@ from agents.data_diagnosis.column_meanings import (
     is_complete,
     revise_and_ask_unknown,
 )
+from agents.data_diagnosis.diagnosis_session import (
+    build_waiting_report,
+    change_target,
+    is_still_passed,
+    open_runner,
+    pass_through,
+    read_action,
+    run_with_action,
+    wait_for_person,
+)
 from agents.data_diagnosis.diagnosis_tools import TOOL_LABEL, DiagnosisTools
 from agents.data_diagnosis.investigation_prompt import (
     ENGLISH_NAMES,
@@ -74,6 +84,7 @@ from agents.data_diagnosis.live_scenes import (
     target_scene,
     verdict_scene,
 )
+from agents.data_diagnosis.next_stage_handover import pass_to_next_stage, show_progress
 from agents.data_diagnosis.numbered_answers import (
     ask_shorter,
     asks_by_number,
@@ -125,7 +136,6 @@ from agents.data_diagnosis.topic_choice import (
     Topic,
     fill_topics,
     make_choice_topics,
-    read_picked_topic,
     read_topic,
     suggest_topics,
 )
@@ -136,7 +146,6 @@ from pipelines.tabular_ml.diagnosis.column_names import clean_meaning, find_sile
 from pipelines.tabular_ml.diagnosis.column_rename import (
     build_rename,
     convert_to_new_name,
-    convert_to_original_name,
     make_ascii_name,
 )
 from pipelines.tabular_ml.diagnosis.data_description import build_stage_record, describe_data, list_far_values
@@ -299,47 +308,26 @@ class DataDiagnosisAgent(ToolUsingAgent):
 
     async def __call__(self, state: PipelineState) -> PipelineState:
         async with self.log_agent_run(state):
-            self._clock, self._sent = Clock(), set()
+            self._sent = set()
             problem = _input_problem(state)
             if problem:
                 return state.with_update(error=problem, next_agent="error_recovery")
             previous = saved_diagnosis(state)
-            if not previous.get("passed"):  # 1단계 전체에 시계는 하나 — 사람의 답을 듣고 다시 볼 때도 이어서 센다
-                self._clock = Clock.resume_clock(previous.get("clock"))
-            if (previous.get("plan") or {}).get("rename"):  # 진단은 원래 열 이름으로 — 뒤 단계가 바꾼 이름을 되돌린다
-                state = state.with_update(target_column=convert_to_original_name(previous["plan"], state.target_column))
-            choice = ((state.gate_responses or {}).get(self.gate_code) or {}).get("user_choice")
-            picked = read_picked_topic(choice, previous)
-            if self._has_already_passed(state, previous, picked, answered=choice is not None):
-                # 이미 통과한 진단 — 그대로 지나간다. 자료에 없는 열이 타깃으로 들어와 있으면 확정한 타깃으로 되돌린다
-                return state.with_update(
-                    target_column=convert_to_new_name(previous["plan"], previous["plan"]["target"]),
-                    user_intent=(previous.get("topic") or {}).get("title"),
-                    current_gate=None, re_loop_count=0,
-                )  # fmt: skip
-            moves = 0
-            while True:
-                try:
-                    return await self._diagnose_file(state, previous, picked)
-                except OtherTableError as e:  # 다른 표는 다른 자료다 — 앞 표에 준 답과 주제는 쓰지 않는다
-                    moves, settled = moves + 1, (previous.get("plan") or {}).get("target")
-                    previous = {"decided": {"sheet": e.picked}, "notes": e.notes.as_dict(), "waiting_table": True,
-                                "round": previous.get("round"), "table_settled": moves >= MAX_MOVES}  # fmt: skip
-                    state, picked = _without_answers(state, settled), None
-                    self._reading = ReadOnce()  # 앞 표의 설명이 남으면 두 표를 섞어 본다
-
-    def _has_already_passed(
-        self, state: PipelineState, previous: dict[str, Any], picked: Topic | None, *, answered: bool
-    ) -> bool:
-        answers, target, _ = merge_answers(state, previous)
-        settled = (previous.get("plan") or {}).get("target")
-        if previous.get("passed") != make_diagnosis_fingerprint(state.file_id, answers, target or settled) or picked:
-            return False
-        if not (state.data_profile and looked_into(previous.get("agent"))):
-            return False
-        # 늦게 적은 글은 1단계로 돌아와 다시 진단할 때만 반영한다 — 뒤 단계를 이어 갈 때 1단계가 다시 돌지 않는다
-        now = load_notes(state.job_id) if answered else PersonNotes()
-        return not (now.text and now.version > read_notes(previous.get("notes")).version)
+            action = read_action(((state.gate_responses or {}).get(self.gate_code) or {}).get("user_choice"))
+            if action is None and is_still_passed(state, previous):  # 뒤 단계를 이어 가는 길 — 표를 열지 않고 지나간다
+                return pass_through(state, previous)
+            try:
+                runner = await asyncio.to_thread(open_runner, self, state, partial(show_progress, str(state.job_id)))
+            except Exception as e:  # noqa: BLE001 — 파일 저장소 오류 등 자료 탓이 아닌 실패
+                self.logger.warning("diagnosis_open_failed", error=f"{type(e).__name__}: {e}"[:200])
+                return state.with_update(error=f"file load failed: {e}", next_agent="error_recovery")
+            if action is None and previous.get("passed"):
+                change_target(runner, state, previous)
+            notice = await run_with_action(runner, action)
+            self._run_payload_extra["diagnosis"] = {"steps_done": len(runner.records.done), "asks": len(runner.asks)}
+            if runner.finished:
+                return await pass_to_next_stage(self, state, runner)
+            return wait_for_person(state, build_waiting_report(runner, previous, notice))
 
     async def _diagnose_file(
         self, state: PipelineState, previous: dict[str, Any], picked: Topic | None, opened: Checkup | None = None

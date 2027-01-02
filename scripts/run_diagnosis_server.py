@@ -2,6 +2,7 @@
 
     python scripts/run_diagnosis_server.py [표 파일] [--port 8765] [--records 기록 폴더]
 
+사람의 행동은 서비스와 똑같이 ``diagnosis_session.run_with_action`` 으로 적용한다 — 여기서 본 대로 서비스에서도 돈다.
 기록 폴더를 그대로 두고 같은 파일로 다시 켜면 멈춘 곳부터 이어 간다.
 """
 
@@ -21,18 +22,20 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:1/0")  # 화면 표시는 이 서버가 한다 — 다른 Redis 에 붙지 않게
 
 import uvicorn  # noqa: E402
-from fastapi import FastAPI, Request, UploadFile  # noqa: E402
+from fastapi import FastAPI, HTTPException, Request, UploadFile  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from starlette.middleware.trustedhost import TrustedHostMiddleware  # noqa: E402
 
 from ada.core.config import settings  # noqa: E402
 from ada.core.substep_records import FolderStore, SubstepRecords  # noqa: E402
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent  # noqa: E402
+from agents.data_diagnosis.diagnosis_session import read_action, run_with_action
 from agents.data_diagnosis.substep_runner import SubstepRunner, build_screen_view
 from agents.data_diagnosis.substep_tasks import TASKS
 from agents.data_diagnosis.substep_work import WrongAnswerError
 
 PAGE = ROOT / "frontend" / "step_diagnosis.html"
+SHARED = ("diagnosis_screen.css", "diagnosis_screen.js")  # 앱(app.py)과 함께 쓰는 화면
 LARGEST = 200 * 1024 * 1024
 
 
@@ -42,7 +45,7 @@ class Desk:
     def __init__(self, records: Path, today: str) -> None:
         self.records, self.today = records, today
         self.runner: SubstepRunner | None = None
-        self.error = ""
+        self.error = self.notice = ""
         self._job: Any = None
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
@@ -56,13 +59,13 @@ class Desk:
         )  # fmt: skip
         self.start_diagnosis()
 
-    def start_diagnosis(self) -> None:
-        self.error = ""
-        self._job = asyncio.run_coroutine_threadsafe(self._run_until_blocked(self.runner), self.loop)
+    def start_diagnosis(self, action: dict[str, Any] | None = None) -> None:
+        self.error = self.notice = ""
+        self._job = asyncio.run_coroutine_threadsafe(self._run_until_blocked(self.runner, action), self.loop)
 
-    async def _run_until_blocked(self, runner: SubstepRunner) -> None:
+    async def _run_until_blocked(self, runner: SubstepRunner, action: dict[str, Any] | None) -> None:
         try:
-            await runner.run_until_blocked()
+            self.notice = await run_with_action(runner, action)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001 — 화면에 그대로 알린다
@@ -70,14 +73,24 @@ class Desk:
 
             traceback.print_exc()
             self.error = f"처리하다 오류가 났습니다: {type(e).__name__}"
-            runner.notify_change()
+        runner.notify_change()
+
+    def take_action(self, said: dict[str, Any]) -> None:
+        """화면에서 한 행동 하나. 보고 있는 중이면 되돌리기만 받는다(하던 일을 멈추고 돌아간다)."""
+        action = read_action(said)
+        if self.runner is None:
+            raise WrongAnswerError("먼저 표를 열어 주세요.")
+        if action is None:
+            raise WrongAnswerError("알 수 없는 행동입니다.")
+        if self._job and not self._job.done():
+            if action["do"] != "redo":
+                raise WrongAnswerError("지금은 받을 수 없습니다. 보고 있는 것이 끝난 뒤에 눌러 주세요.")
+            self.stop_diagnosis()
+        self.start_diagnosis(action)
 
     def stop_diagnosis(self) -> None:
         if self._job and not self._job.done():
             self._job.cancel()
-
-    def wait_for_answer(self, coroutine: Any) -> Any:
-        return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(timeout=150)
 
 
 def make_app(desk: Desk, port: int) -> FastAPI:
@@ -101,9 +114,16 @@ def make_app(desk: Desk, port: int) -> FastAPI:
     def page() -> FileResponse:
         return FileResponse(PAGE, headers={"Cache-Control": "no-store"})
 
+    @app.get("/{name}")
+    def shared(name: str) -> FileResponse:
+        if name not in SHARED:
+            raise HTTPException(404)
+        return FileResponse(PAGE.parent / name, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/state")
     def state() -> dict[str, Any]:
-        return {**(build_screen_view(desk.runner) if desk.runner else {"steps": []}), "error": desk.error}
+        view = build_screen_view(desk.runner) if desk.runner else {"steps": []}
+        return {**view, "error": desk.error, "notice": desk.notice}
 
     @app.post("/api/open")
     def open_file(file: UploadFile, goal: str = "") -> dict[str, Any]:
@@ -113,48 +133,10 @@ def make_app(desk: Desk, port: int) -> FastAPI:
         desk.open_table(body, Path(file.filename or "표.csv").name, goal.strip()[:300])
         return {"ok": True}
 
-    @app.post("/api/answer")
-    def answer(said: dict[str, Any]) -> dict[str, Any]:
-        if desk.runner is None:
-            raise WrongAnswerError("먼저 표를 열어 주세요.")
-        desk.runner.accept_answers(str(said.get("step")), said.get("answers") or {})
-        desk.start_diagnosis()
+    @app.post("/api/action")
+    def take_action(said: dict[str, Any]) -> dict[str, Any]:
+        desk.take_action(said)
         return {"ok": True}
-
-    @app.post("/api/redo")
-    def redo(said: dict[str, Any]) -> dict[str, Any]:
-        if desk.runner is None or said.get("step") not in {s["step"] for s in desk.runner.records.done} | (
-            {desk.runner.now.spec["id"]} if desk.runner.now else set()
-        ):
-            raise WrongAnswerError("아직 하지 않은 단계입니다.")
-        desk.stop_diagnosis()
-        desk.runner.go_back(said["step"])
-        desk.start_diagnosis()
-        return {"ok": True}
-
-    @app.post("/api/again")
-    def again(said: dict[str, Any]) -> dict[str, Any]:
-        """AI 의 답을 받지 못해 멈춘 자리에서 다시 시도한다."""
-        if desk.runner is None:
-            raise WrongAnswerError("먼저 표를 열어 주세요.")
-        desk.runner.try_again(go_without=bool(said.get("go_without")))
-        desk.start_diagnosis()
-        return {"ok": True}
-
-    @app.post("/api/fix")
-    def fix(said: dict[str, Any]) -> dict[str, Any]:
-        if desk.runner is None or desk.runner.busy:
-            raise WrongAnswerError("지금은 고칠 수 없습니다. 보고 있는 단계가 끝난 뒤에 눌러 주세요.")
-        desk.stop_diagnosis()
-        desk.runner.correct_by_person(str(said.get("column") or ""), str(said.get("text") or ""))
-        desk.start_diagnosis()
-        return {"ok": True}
-
-    @app.post("/api/read")
-    def read_words(said: dict[str, Any]) -> dict[str, Any]:
-        if desk.runner is None:
-            raise WrongAnswerError("먼저 표를 열어 주세요.")
-        return desk.wait_for_answer(desk.runner.read_words(str(said.get("id")), str(said.get("text") or "")))
 
     return app
 

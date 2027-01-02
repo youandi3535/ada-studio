@@ -33,12 +33,19 @@ from agents.data_diagnosis.substep_work import (
     WrongAnswerError,
 )
 from agents.data_diagnosis.time_plan import Clock
+from agents.data_diagnosis.used_code import CODE
 from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.diagnosis_report import NOTHING, UNKNOWN
 from pipelines.tabular_ml.diagnosis.substep_list import STEPS
 from pipelines.tabular_ml.diagnosis.target_questions import NO_TARGET
+from tools.person_notes import PersonNotes
 from tools.table_combine import base_of, combine_name, recipe_from
 from tools.table_reader import TableReadError, read_table
+
+READS_NOTES = {"file": ("about", "goal"), "meaning": ("about",), "purpose": ("goal",)}  # 사람이 적은 글을 쓰는 단계
+
+# '이 쪽은 모두 네' 로 한꺼번에 답하지 않는 질문 — 틀리면 뒤의 결과가 통째로 달라진다
+ANSWERED_ALONE = ("meaning", "short_names:", "target", "goal", "topic", "combine:", "stacked", "future_cols", "leak:")
 
 
 class SubstepRunner:
@@ -56,10 +63,15 @@ class SubstepRunner:
         today: str = "",
         on_change: Callable[[], None] | None = None,
         look_deep: bool = False,
+        read_notes: Callable[[], PersonNotes] = PersonNotes,
     ) -> None:
         self.agent, self.records, self.body, self.file_name, self.tasks = agent, records, body, file_name, tasks
         self.look_deep = look_deep  # 숨은 이상한 값을 AI 로 깊게 찾는 일. 1단계는 하지 않고 2단계에 넘긴다
-        self.goal, self.today = goal, today
+        kept = records.kept  # 날이 바뀌거나 프로그램을 다시 켜도 처음 시작한 날과 목적으로 본다
+        self.today = kept.setdefault("today", today)
+        self.goal = kept.setdefault("goal", goal)
+        self.read_notes = read_notes  # 분석하는 동안 사람이 적은 글을 가져온다
+        self.heard_version = 0  # 마지막으로 살펴본 글의 번호. 화면이 그 뒤에 적은 글이 있는지 견준다
         agent.reads_table_first = True
         self.fmt = file_name.rsplit(".", 1)[-1].lower()
         self.busy: dict[str, Any] | None = None
@@ -75,8 +87,11 @@ class SubstepRunner:
         self._memo: dict[Any, Any] = {}
         self._lock = asyncio.Lock()
         self.source = digest_of([file_name, len(body), body[:4096].hex(), body[-4096:].hex()])
-        saved = records.load_waiting()
+        saved, same_code = records.waiting, kept.get("code") == CODE
+        kept["code"] = CODE
         self.draft = saved if self._is_draft_current(saved) else self._make_draft()
+        if not same_code:  # 프로그램이 바뀌었다. 답은 두고, 옛 프로그램이 받은 AI 의 답만 버린다
+            self.draft["memo"] = {}
         self._start_clock()
 
     # ---- 이어 가기 -------------------------------------------------------------
@@ -108,7 +123,7 @@ class SubstepRunner:
 
     def keep_draft(self) -> None:
         self.draft["clock"] = self.agent._clock.save_clock()
-        self.records.save_waiting(self.draft)
+        self.records.save_progress(self.draft)
 
     def notify_change(self) -> None:
         self.version += 1
@@ -182,7 +197,9 @@ class SubstepRunner:
 
     async def _run_substeps(self) -> None:
         while not self.finished and not self.stopped:
+            self._hear_notes()
             step = self.now = SubstepWork(self, self.draft)
+            step.save_decision(**self.draft.get("told", {}))
             self.notify_change()
             try:
                 await self.tasks[step.spec["id"]](step)
@@ -228,11 +245,43 @@ class SubstepRunner:
                 "received": [e["step"] for e in self.records.done],
                 "delta": step.delta,
                 "clock": self.draft["clock"],
+                "code": CODE,  # 어느 프로그램이 정한 것인지
             },
         )
         earlier = {k: v for k, v in self.draft["earlier"].items() if k not in given}
         self.draft = self._make_draft(earlier)
+        self.keep_draft()
         self.notify_change()
+
+    # ---- 분석하는 동안 적은 글 ---------------------------------------------------
+    def _hear_notes(self) -> None:
+        """글을 쓰는 단계가 시작할 때 한 번만 읽는다 — 그 단계를 다시 불러도 같은 글로 본다."""
+        reads = READS_NOTES.get(STEPS[self.draft["at"]]["id"])
+        if not reads or "told" in self.draft:
+            return
+        notes = self.read_notes()
+        told: dict[str, Any] = {k: v for k in reads if (v := getattr(notes, k))}
+        if "goal" in told:
+            self.goal = self.records.kept["goal"] = told["goal"]
+        if "goal" in reads and notes.intent:
+            told["answers"] = {f"intent_{k}": v for k, v in notes.intent.items()}
+        self.draft["told"] = told
+        self.records.kept.setdefault("heard", {}).update({k: getattr(notes, k) for k in reads})
+
+    def hear_late_notes(self) -> bool:
+        """그 단계를 지난 뒤에 적은 글이 있으면 그 단계로 돌아가 다시 보게 한다. 돌아갔으면 참."""
+        notes, heard = self.read_notes(), self.records.kept.get("heard") or {}
+        self.heard_version = notes.version
+        at = {spec["id"]: i for i, spec in enumerate(STEPS)}
+        for key, step in (("about", "meaning"), ("goal", "purpose")):
+            text = getattr(notes, key)
+            if not text or key not in heard or text == heard[key] or self.draft["at"] < at[step]:
+                continue
+            if self.draft["at"] == at[step] and "told" not in self.draft:
+                continue  # 이 단계가 시작할 때 읽는다
+            self.go_back(step, ask_all=False)
+            return True
+        return False
 
     def accept_answers(self, step_id: str, answers: dict[str, Answer]) -> None:
         """기다리던 질문의 답을 받는다. 지금 기다리는 질문이 아니면 받지 않는다(두 번 누름·지난 창)."""
@@ -293,17 +342,18 @@ class SubstepRunner:
 
         go_without: 한 번 더 해도 안 될 때 사람이 고른다. 지금 막힌 확인 하나만 '확인 못 함'으로 적고 간다.
         """
-        if not self.no_answer or go_without and not self.may_go_without:
+        if not self.draft.get("failed") or go_without and not self.may_go_without:
             raise WrongAnswerError("지금은 다시 시도할 것이 없습니다.")
         self.stopped, self.no_answer = "", False
         if go_without:
             self.draft["go_without"] = [*self.draft.get("go_without", ()), self.draft["failed"]["key"]]
         self.agent.read_afresh()
+        self.keep_draft()
 
     @property
     def may_go_without(self) -> bool:
-        """한 번은 다시 해 본 뒤에만 확인 없이 갈 수 있다."""
-        return self.no_answer and self.draft["failed"]["times"] > 1
+        """한 번은 다시 해 본 뒤에만 확인 없이 갈 수 있다. 막힌 것을 적어 두어, 프로그램을 다시 켠 뒤에도 안다."""
+        return (self.draft.get("failed") or {}).get("times", 0) > 1
 
     async def redo_from(self, step_id: str) -> None:
         self.go_back(step_id)
@@ -370,7 +420,7 @@ def build_screen_view(runner: SubstepRunner) -> dict[str, Any]:
         "file": runner.file_name,
         "goal": runner.goal,
         "steps": steps,
-        "asks": asks,
+        "asks": [{**a, "mark": mark_question(a), "alone": a["id"].startswith(ANSWERED_ALONE)} for a in asks],
         "busy": runner.busy and {"say": runner.busy["say"], "sec": round(time.time() - runner.busy["since"], 1)},
         "stopped": runner.stopped,
         "no_answer": runner.no_answer,
@@ -378,6 +428,11 @@ def build_screen_view(runner: SubstepRunner) -> dict[str, Any]:
         "finished": runner.finished,
         "replaced": runner.replaced,
     }
+
+
+def mark_question(ask: Ask) -> str:
+    """질문의 지문 — 화면에서 본 뒤에 보기나 짐작이 바뀐 질문에 그 답을 적용하지 않는다."""
+    return digest_of([ask["title"], ask["suggest"], ask["options"], ask.get("codes"), ask.get("fill")])[:16]
 
 
 def write_answer_for_screen(ask: Ask) -> str:

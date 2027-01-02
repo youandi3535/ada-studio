@@ -370,6 +370,8 @@ class SubstepWork:
                 memo[key] = {"value": empty, "missed": "AI 의 답을 받지 못해, 사람이 이 확인 없이 계속하기로 했습니다."}
             self.runner.busy = None
             memo[key]["sec"] = round(time.monotonic() - began, 1)
+            if (self.draft.get("failed") or {}).get("key") == key:
+                del self.draft["failed"]  # 막혔던 것이 풀렸다
             self.runner.keep_draft()
         if memo[key].get("missed"):
             self.not_seen(memo[key]["missed"])

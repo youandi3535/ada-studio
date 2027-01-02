@@ -36,7 +36,12 @@ def wait(page, done):
 def send(page, state):
     step = next(s["id"] for s in state["steps"] if s["status"] == "ask")
     answers = {a["id"]: {"how": "yes" if a["suggest"] is not None else "unknown"} for a in state["asks"]}
-    return page.post("/api/answer", json={"step": step, "answers": answers}, headers=OURS)
+    seen = {a["id"]: a["mark"] for a in state["asks"]}
+    return act(page, "answer", step=step, answers=answers, seen=seen)
+
+
+def act(page, do, **more):
+    return page.post("/api/action", json={"do": do, "at": time.time(), **more}, headers=OURS)
 
 
 def open_table(page):
@@ -45,7 +50,7 @@ def open_table(page):
 
 
 def test_only_our_own_page_may_send(page):
-    assert page.post("/api/answer", json={}).status_code == 403
+    assert page.post("/api/action", json={}).status_code == 403
     assert (
         page.post("/api/open", files={"file": ("t.csv", b"a")}, headers={"origin": "http://evil.test"}).status_code
         == 403
@@ -55,9 +60,14 @@ def test_only_our_own_page_may_send(page):
 
 
 def test_answers_before_a_table_are_refused(page):
-    assert page.post("/api/answer", json={"step": "file", "answers": {}}, headers=OURS).status_code == 409
-    assert page.post("/api/redo", json={"step": "file"}, headers=OURS).status_code == 409
-    assert page.post("/api/again", json={}, headers=OURS).status_code == 409
+    assert act(page, "answer", step="file", answers={}).status_code == 409
+    assert act(page, "redo", step="file").status_code == 409
+    assert act(page, "again").status_code == 409
+
+
+def test_only_the_shared_screen_files_are_served(page):
+    assert "DiagnosisScreen" in page.get("/diagnosis_screen.js").text
+    assert page.get("/app.py").status_code == 404
 
 
 def test_a_missing_answer_can_be_tried_again_on_the_page(page, monkeypatch):
@@ -72,9 +82,11 @@ def test_a_missing_answer_can_be_tried_again_on_the_page(page, monkeypatch):
     assert open_table(page).status_code == 200
     state = wait(page, lambda s: s["stopped"])
     assert state["no_answer"] and not state["may_go_without"] and state["steps"][0]["status"] == "stop"
-    assert page.post("/api/again", json={"go_without": True}, headers=OURS).status_code == 409
+    assert act(page, "without").status_code == 200
+    state = wait(page, lambda s: s["notice"])
+    assert "다시 시도할 것이 없습니다" in state["notice"] and state["stopped"]  # 한 번은 다시 해 본 뒤에만 건너뛴다
     down[0] = False
-    assert page.post("/api/again", json={}, headers=OURS).status_code == 200
+    assert act(page, "again").status_code == 200
     assert not wait(page, lambda s: s["asks"] or s["finished"])["no_answer"]
 
 
@@ -89,8 +101,10 @@ def test_whole_walk_over_the_page(page):
         if state["finished"]:
             break
     assert state["finished"] and all(s["status"] == "done" for s in state["steps"])
-    assert send(page, old).status_code == 409  # 지난 창에서 늦게 온 답
-    assert page.post("/api/redo", json={"step": "target"}, headers=OURS).status_code == 200
+    done = state["steps"]
+    send(page, old)  # 지난 창에서 늦게 온 답
+    assert wait(page, lambda s: s["notice"])["steps"] == done
+    assert act(page, "redo", step="target").status_code == 200
     again = wait(page, lambda s: s["asks"])
     assert again["asks"][0]["earlier"]["how"] == "yes" and again["replaced"] > 0
 
@@ -101,15 +115,17 @@ def test_a_meaning_can_be_corrected_on_the_page(page, monkeypatch):
     assert open_table(page).status_code == 200
     state = wait(page, lambda s: s["steps"] and s["asks"])
     fix = {"column": "amount", "text": "물건값"}
-    assert page.post("/api/fix", json=fix, headers=OURS).status_code == 409  # 아직 뜻을 읽지 않았다
+    act(page, "fix", **fix)
+    assert wait(page, lambda s: s["notice"])["asks"]  # 아직 뜻을 읽지 않았다
     for _ in range(40):
         send(page, state)
         state = wait(page, lambda s: s["asks"] or s["finished"] or s["stopped"])
         if state["finished"]:
             break
-    assert page.post("/api/fix", json={**fix, "column": "없는 열"}, headers=OURS).status_code == 409
-    assert page.post("/api/fix", json=fix).status_code == 403  # 다른 누리집에서 보낸 것
-    assert page.post("/api/fix", json=fix, headers=OURS).status_code == 200
+    act(page, "fix", **{**fix, "column": "없는 열"})
+    assert "확인해 주세요" in wait(page, lambda s: s["notice"])["notice"]
+    assert page.post("/api/action", json={"do": "fix", **fix}).status_code == 403  # 다른 누리집에서 보낸 것
+    assert act(page, "fix", **fix).status_code == 200
 
     def cards(s):
         at = next(x for x in s["steps"] if x["id"] == "meaning")
