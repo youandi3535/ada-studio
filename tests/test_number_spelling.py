@@ -129,3 +129,23 @@ def test_money_of_any_country_is_a_number(one):
     body = "\n".join(["날짜,금액", *(f'0{i % 9 + 1}/01/2024,"{one.format(i + 10)}"' for i in range(60))])
     df, _ = read_table(body.encode(), "csv")
     assert pd.api.types.is_numeric_dtype(df["금액"]) and df["금액"].notna().all()
+
+
+@pytest.mark.parametrize(
+    ("write", "read_as"),
+    [
+        (lambda i: f"{140 + i}k,{i}" if i % 3 == 0 else f"{(140 + i) * 1000 + 37},{i}", 140_000),  # 142k 와 227400
+        (lambda i: f"{12 + i % 7}만,{i}" if i % 3 == 0 else f"{(12 + i % 7) * 10000 + 500},{i}", 120_000),
+        (
+            lambda i: f"{5 + i % 4}K,{i}" if i % 3 == 0 else f"{40 + i},{i}",
+            None,
+        ),  # 크기가 맞지 않으면 다른 것을 적은 값이다
+    ],
+    ids=["k", "만", "크기가 안 맞음"],
+)
+def test_a_column_where_only_some_numbers_are_shortened(write, read_as):
+    df, info = _read(write)
+    if read_as is None:
+        assert not info["columns"]["v"].get("shortened")
+    else:
+        assert df["v"].iloc[0] == read_as and df["v"].notna().all() and info["columns"]["v"]["shortened"]

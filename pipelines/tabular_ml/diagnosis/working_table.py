@@ -1,7 +1,7 @@
 """진단하는 동안의 표 — 지금까지 정리한 표와, 그 표에서 읽은 열 사실을 한곳에 둔다.
 
 정리하는 순서는 ``apply_confirmed_plan.ROW_STEPS`` 하나뿐이다. 진단이 끝난 표는 같은 plan 으로
-``rows_for_diagnosis`` 를 부른 표와 언제나 같다.
+``prepare_rows`` 를 부른 표와 언제나 같다.
 """
 
 from __future__ import annotations
@@ -27,12 +27,13 @@ class WorkingTable:
         self.columns: list[ColumnFact] = []
         self._counted: dict[str, Counted] = {}
         self.examined: set[str] = set()  # 값 점검을 실제로 거친 열 — 장부는 이 열에만 '문제없음'을 적는다
+        self.hidden: set[str] = set()  # 개인정보 열 — 값을 질문이나 알림에 옮겨 적지 않는다
 
-    def apply(self, step: RowStep) -> None:
+    def apply_step(self, step: RowStep) -> None:
         """표를 정리하는 일 하나를 한다. 무엇을 할지는 지금까지 정한 plan 에 적혀 있다."""
         self.table = step(self.table, self.info, self.plan)
 
-    def read(self, only: Collection[str] | None = None) -> None:
+    def read_columns(self, only: Collection[str] | None = None) -> None:
         """지금 표에서 열 사실을 다시 읽는다. only: 값이 바뀐 열만(행이 그대로일 때)."""
         order = self.plan.get("date_order") or {}
         self._counted = {} if only is None else {c: v for c, v in self._counted.items() if c not in only}
@@ -44,7 +45,7 @@ class WorkingTable:
             self.work = self.work.assign(**{c: work[c] for c in work.columns})
             self.columns = [fresh.get(c["name"], c) for c in self.columns]
 
-    def count(self, name: str) -> Counted:
+    def count_values(self, name: str) -> Counted:
         """지금 표의 숫자 열을 값마다 센 것. 여러 검사가 함께 쓴다."""
         if name not in self._counted:
             self._counted[name] = count_values(self.work[name])

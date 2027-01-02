@@ -12,10 +12,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from pipelines.tabular_ml.diagnosis.calculation_cache import cache_by_content
 from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, ID_NAME, has_decimals, is_date, is_number
-from pipelines.tabular_ml.diagnosis.column_names import named_like, said
+from pipelines.tabular_ml.diagnosis.column_names import get_readable_name, is_named_like
 from pipelines.tabular_ml.diagnosis.diagnosis_format import ColumnFact, Plan
-from pipelines.tabular_ml.diagnosis.diagnosis_report import DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.diagnosis_report import DiagnosisReport, join_names
 
 Facts = dict[str, Any]
 
@@ -59,7 +60,7 @@ def collect_facts(
     found = {
         "key": find_key(work, open_columns, plan),
         "period": find_period(work, open_columns, plan),
-        "repeats": _repeats(work, plan),
+        "repeats": _count_repeats(work, plan),
         "computed": computed,
         "upside_down": find_upside_down(work, open_columns),
         "split_answer": find_split_answer(work, open_columns),
@@ -99,14 +100,16 @@ def find_key(work: pd.DataFrame, columns: list[ColumnFact], plan: Plan) -> dict[
     marks = [
         c for c in columns
         if c["n_unique"] >= 0.9 * max(1, n - c["n_missing"]) and c["missing"] <= 0.05 and c["kind"] != "date"
-        and (c["role"] == "id" or named_like(ENTITY_NAME, c["name"]) or named_like(ID_NAME, c["name"]))
+        and (c["role"] == "id" or is_named_like(ENTITY_NAME, c["name"]) or is_named_like(ID_NAME, c["name"]))
         and not (c["kind"] == "number" and has_decimals(work[c["name"]]))
     ]  # fmt: skip
     if len(marks) > 1:  # 행 번호(rownames · index 의 1, 2, 3 …)는 진짜 번호 열이 있으면 그 열에 자리를 내준다
         # 대상 번호라고 이름에 적힌 열(customer_id 1, 2, 3 …)은 차례대로 매겼어도 행 번호가 아니다
-        marks = [c for c in marks if named_like(ENTITY_NAME, c["name"]) or not _row_numbers(work[c["name"]])] or marks
+        marks = [
+            c for c in marks if is_named_like(ENTITY_NAME, c["name"]) or not _is_row_number(work[c["name"]])
+        ] or marks
     if marks:
-        best = max(marks, key=lambda c: (named_like(ENTITY_NAME, c["name"]) or named_like(ID_NAME, c["name"]),
+        best = max(marks, key=lambda c: (is_named_like(ENTITY_NAME, c["name"]) or is_named_like(ID_NAME, c["name"]),
                                          c["n_unique"]))  # fmt: skip
         names = [best["name"]]
     else:
@@ -119,7 +122,7 @@ def find_key(work: pd.DataFrame, columns: list[ColumnFact], plan: Plan) -> dict[
     return {"columns": names, "twice": int(again.sum()), "clash": clash}
 
 
-def _row_numbers(s: pd.Series) -> bool:
+def _is_row_number(s: pd.Series) -> bool:
     """행 번호처럼 1씩 늘어나는 정수인지."""
     if not is_number(s) or has_decimals(s) or len(s) < 3:
         return False
@@ -128,23 +131,23 @@ def _row_numbers(s: pd.Series) -> bool:
 
 def find_period(work: pd.DataFrame, columns: list[ColumnFact], plan: Plan) -> dict[str, Any] | None:
     """자료가 다루는 기간. {"column", "from", "to", "step"}."""
-    dates = [c["name"] for c in columns if is_date(work[c["name"]]) and not named_like(_BIRTH, c["name"])]
+    dates = [c["name"] for c in columns if is_date(work[c["name"]]) and not is_named_like(_BIRTH, c["name"])]
     if dates:
         name = plan["time_column"] if plan.get("time_column") in dates else dates[0]
         times = work[name].dropna()
         if times.empty:
             return None
         ends = [times.min().strftime("%Y-%m-%d"), times.max().strftime("%Y-%m-%d")]
-        return {"column": name, "from": ends[0], "to": ends[1], "step": _step(times)}
+        return {"column": name, "from": ends[0], "to": ends[1], "step": _describe_time_step(times)}
     for c in columns:
         s = work[c["name"]]
-        if is_number(s) and named_like(_YEAR_NAME, c["name"]) and not named_like(_BIRTH, c["name"]):
+        if is_number(s) and is_named_like(_YEAR_NAME, c["name"]) and not is_named_like(_BIRTH, c["name"]):
             if not has_decimals(s) and 1900 <= s.min() and s.max() <= 2100:
                 return {"column": c["name"], "from": f"{s.min():.0f}년", "to": f"{s.max():.0f}년", "step": ""}
     return None
 
 
-def _step(times: pd.Series) -> str:
+def _describe_time_step(times: pd.Series) -> str:
     """기록의 간격. 때마다 줄 수가 고르고 간격이 대부분 같을 때만 말한다(하루에 여러 번 일어나는 거래는 간격이 없다)."""
     rows = times.value_counts()
     if len(rows) < 4 or rows.value_counts(normalize=True).iloc[0] < 0.8:
@@ -160,7 +163,7 @@ def _step(times: pd.Series) -> str:
     return ""
 
 
-def _repeats(work: pd.DataFrame, plan: Plan) -> dict[str, Any] | None:
+def _count_repeats(work: pd.DataFrame, plan: Plan) -> dict[str, Any] | None:
     """되풀이되는 대상마다 몇 줄인지."""
     name = plan.get("group_column")
     if name not in work:
@@ -172,6 +175,7 @@ def _repeats(work: pd.DataFrame, plan: Plan) -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------
 # 계산으로 나온 열
 # ---------------------------------------------------------------------------
+@cache_by_content
 def find_computed(work: pd.DataFrame, columns: list[ColumnFact]) -> list[dict[str, Any]]:
     """다른 열로 계산해 적은 열들. [{"column", "parts", "text": '금액 = 수량 × 단가', "off": 어긋난 줄 수}]."""
     numbers = [
@@ -182,22 +186,22 @@ def find_computed(work: pd.DataFrame, columns: list[ColumnFact]) -> list[dict[st
         return []
     sample = work[numbers] if len(work) <= 400 else work[numbers].sample(400, random_state=0)
     table = sample.astype(float).replace([np.inf, -np.inf], np.nan).to_numpy()
-    places = np.array([_decimals(work[c]) for c in numbers])
-    usual = np.array([_usual(work[c]) for c in numbers])
+    places = np.array([_count_decimal_places(work[c]) for c in numbers])
+    usual = np.array([_find_usual_value(work[c]) for c in numbers])
     found: dict[frozenset[int], dict[str, Any]] = {}
-    for how, parts, values in _ways(table):
-        for c in np.flatnonzero(_fit(values, table, usual, places, how) >= _FITS - 0.02):
+    for how, parts, values in _list_formulas(table):
+        for c in np.flatnonzero(_measure_formula_fit(values, table, usual, places, how) >= _FITS - 0.02):
             used = frozenset([int(c), *parts])
-            if int(c) in parts or used in found or any(_same(table[:, c], table[:, p]) for p in parts):
+            if int(c) in parts or used in found or any(_is_same_column(table[:, c], table[:, p]) for p in parts):
                 continue
             rule = {"column": numbers[c], "parts": [numbers[p] for p in parts], "how": how[0], "times": how[1]}
-            off, share = _off_rows(work, rule, int(places[c]), usual[c])
+            off, share = _count_broken_rows(work, rule, int(places[c]), usual[c])
             if share >= _FITS:
-                found[used] = {**rule, "text": f"{numbers[c]} = {_spell(rule)}", "off": off}
+                found[used] = {**rule, "text": f"{numbers[c]} = {_write_formula(rule)}", "off": off}
     return list(found.values())[:6]
 
 
-def _ways(table: np.ndarray) -> Any:
+def _list_formulas(table: np.ndarray) -> Any:
     """(어떻게, 재료 열, 계산한 값). 곱과 합을 먼저 보아, 같은 관계를 나눗셈·뺄셈으로 또 적지 않는다."""
     k = table.shape[1]
     pairs = list(combinations(range(k), 2))
@@ -220,13 +224,15 @@ def _ways(table: np.ndarray) -> Any:
                 yield ("square", times), (b, a), table[:, b] / table[:, a] ** 2 * times
 
 
-def _usual(s: pd.Series) -> float:
+def _find_usual_value(s: pd.Series) -> float:
     """절반 넘게 되풀이되는 값. 없으면 0."""
     often = s.value_counts(normalize=True)
     return float(often.index[0]) if len(often) and often.iloc[0] > 0.5 else 0.0
 
 
-def _fit(values: np.ndarray, table: np.ndarray, usual: np.ndarray, places: np.ndarray, how: Any) -> np.ndarray:
+def _measure_formula_fit(
+    values: np.ndarray, table: np.ndarray, usual: np.ndarray, places: np.ndarray, how: Any
+) -> np.ndarray:
     """열마다, 이 계산 값과 같은 줄의 비율.
 
     0 이거나 늘 같은 값(usual)인 줄은 근거로 세지 않는다 — 거의 한 값뿐인 열은 무엇과도 맞는 것처럼 보인다.
@@ -235,19 +241,21 @@ def _fit(values: np.ndarray, table: np.ndarray, usual: np.ndarray, places: np.nd
     if fine.sum() < 30:
         return np.zeros(table.shape[1])
     told = np.isfinite(table[fine]) & (table[fine] != 0) & (table[fine] != usual)
-    near = told & (np.abs(table[fine] - values[fine, None]) <= _slack(values[fine, None], places, how[0]))
+    near = told & (
+        np.abs(table[fine] - values[fine, None]) <= _calculate_rounding_gap(values[fine, None], places, how[0])
+    )
     both = told.sum(axis=0)
     return np.where(both >= 30, near.sum(axis=0) / np.maximum(both, 1), 0.0)
 
 
-def _slack(values: Any, places: Any, how: str) -> Any:
+def _calculate_rounding_gap(values: Any, places: Any, how: str) -> Any:
     """반올림해 적은 만큼의 차이."""
     if how == "sum":
         return np.where(places > 0, 1.6 * 10.0**-places, 0.0) + 1e-9 * np.abs(values)
     return 0.51 * 10.0**-places + 1e-4 * np.abs(values)
 
 
-def _off_rows(work: pd.DataFrame, rule: dict[str, Any], places: int, usual: float) -> tuple[int, float]:
+def _count_broken_rows(work: pd.DataFrame, rule: dict[str, Any], places: int, usual: float) -> tuple[int, float]:
     """(식과 어긋나는 줄 수, 맞는 비율) — 표 전체에서."""
     d = work[[rule["column"], *rule["parts"]]].astype(float).replace([np.inf, -np.inf], np.nan).dropna()
     parts = [d[p] for p in rule["parts"]]
@@ -261,12 +269,14 @@ def _off_rows(work: pd.DataFrame, rule: dict[str, Any], places: int, usual: floa
     fine = np.isfinite(values)
     if not fine.any():
         return 0, 0.0
-    near = (d[rule["column"]] - values).abs()[fine] <= _slack(values[fine], np.float64(places), rule["how"])
+    near = (d[rule["column"]] - values).abs()[fine] <= _calculate_rounding_gap(
+        values[fine], np.float64(places), rule["how"]
+    )
     told = near[~d[rule["column"]][fine].isin([0, usual])]
     return int((~near).sum()), float(told.mean()) if len(told) else 0.0
 
 
-def _spell(rule: dict[str, Any]) -> str:
+def _write_formula(rule: dict[str, Any]) -> str:
     parts, times = rule["parts"], rule["times"]
     if rule["how"] == "sum":
         return " + ".join(parts)
@@ -276,12 +286,12 @@ def _spell(rule: dict[str, Any]) -> str:
     return over + (f" × {times:,.0f}" if times != 1 else "")
 
 
-def _same(a: np.ndarray, b: np.ndarray) -> bool:
+def _is_same_column(a: np.ndarray, b: np.ndarray) -> bool:
     ok = np.isfinite(a) & np.isfinite(b)
     return bool(ok.any()) and float(np.isclose(a[ok], b[ok]).mean()) >= 0.9
 
 
-def _decimals(s: pd.Series) -> int:
+def _count_decimal_places(s: pd.Series) -> int:
     """소수점 아래 몇 자리까지 적었는지(6자리까지)."""
     if not has_decimals(s):
         return 0
@@ -294,7 +304,7 @@ def _decimals(s: pd.Series) -> int:
 # ---------------------------------------------------------------------------
 def find_upside_down(work: pd.DataFrame, columns: list[ColumnFact]) -> list[dict[str, Any]]:
     """최저가 최고보다 큰 줄. [{"low", "high", "count"}]."""
-    numbers = {said(c["name"]).lower(): c["name"] for c in columns if is_number(work[c["name"]])}
+    numbers = {get_readable_name(c["name"]).lower(): c["name"] for c in columns if is_number(work[c["name"]])}
     out, seen = [], set()
     for text, low in numbers.items():
         for small, large in _LOW_HIGH:
@@ -373,12 +383,12 @@ def split_by_unit(work: pd.DataFrame, by: str, names: list[str]) -> list[str]:
     for name in names:
         middle = work[name].where(work[name] > 0).groupby(work[by]).agg(["median", "count"])
         middle = middle.loc[middle["count"] >= 5, "median"].dropna()
-        if len(middle) >= 2 and (middle.max() >= _APART * middle.min() or _follows(middle, size)):
+        if len(middle) >= 2 and (middle.max() >= _APART * middle.min() or _is_unit_ratio(middle, size)):
             out.append(name)
     return out
 
 
-def _follows(middle: pd.Series, size: dict[str, float]) -> bool:
+def _is_unit_ratio(middle: pd.Series, size: dict[str, float]) -> bool:
     """보통 값이 단위의 크기만큼 다른지 — 킬로그램 값과 파운드 값은 2.2배 다르다."""
     sizes = pd.Series({k: size.get(str(k).strip().lower(), np.nan) for k in middle.index})
     if sizes.isna().any() or sizes.max() < 1.8 * sizes.min():
@@ -391,45 +401,45 @@ def _follows(middle: pd.Series, size: dict[str, float]) -> bool:
 # 글로 적기
 # ---------------------------------------------------------------------------
 def note_facts(r: DiagnosisReport, facts: Facts, target: str | None) -> None:
-    """살펴봐야 할 것만 찾은 것으로 남긴다. 나머지는 ``fact_lines`` 가 알린다."""
+    """살펴봐야 할 것만 찾은 것으로 남긴다. 나머지는 ``write_fact_lines`` 가 알린다."""
     key = facts.get("key")
     if key and key["twice"]:
         differ = f" 그중 {key['clash']:,}개 줄은 나머지 내용이 서로 다릅니다." if key["clash"] else ""
-        r.find(
+        r.add_finding(
             2, "key_twice", "caution",
-            f"거의 한 줄에 하나씩인 {names_of(key['columns'])} 이(가) 겹친 줄이 {key['twice']:,}개 있습니다.{differ}",
+            f"거의 한 줄에 하나씩인 {join_names(key['columns'])} 이(가) 겹친 줄이 {key['twice']:,}개 있습니다.{differ}",
             "같은 대상이 여러 번 나올 수 있는 자료면 그대로 두면 되고, 아니면 번호를 잘못 적었는지 확인해 주세요.",
             key["columns"],
         )  # fmt: skip
     for x in facts.get("computed") or []:
-        r.find(
+        r.add_finding(
             3, "computed_off" if x["off"] else "computed", "caution" if x["off"] else "info",
             f"계산으로 이어진 열입니다: {x['text']}."
             + (f" 식과 맞지 않는 줄이 {x['off']:,}개 있습니다." if x["off"] else ""),
             "어느 값을 잘못 적었는지 확인해 주세요." if x["off"] else "", [x["column"], *x["parts"]],
         )  # fmt: skip
     for x in facts.get("upside_down") or []:
-        r.find(
+        r.add_finding(
             5, "upside_down", "caution",
             f"'{x['low']}' 이(가) '{x['high']}' 보다 큰 줄이 {x['count']:,}개 있습니다.",
             "두 값을 바꿔 적었거나 잘못 적은 줄인지 확인해 주세요.", [x["low"], x["high"]],
         )  # fmt: skip
     split = facts.get("split_answer")
     if split:
-        r.find(
+        r.add_finding(
             3, "split_answer", "strong" if target in split else "info",
-            f"{names_of(split)} 은(는) 한 가지 답을 여러 열로 나눠 적은 것입니다(줄마다 하나만 1).",
+            f"{join_names(split)} 은(는) 한 가지 답을 여러 열로 나눠 적은 것입니다(줄마다 하나만 1).",
             "이 답을 맞히려면 한 열로 합쳐 다시 올려 주세요." if target in split else "", split,
         )  # fmt: skip
     for x in facts.get("units") or []:
-        r.find(
+        r.add_finding(
             5, "unit_by_column", "strong" if target in x["columns"] else "caution",
-            f"{names_of(x['columns'])} 은(는) '{x['by']}' 에 따라 단위가 다릅니다({', '.join(x['values'])}).",
+            f"{join_names(x['columns'])} 은(는) '{x['by']}' 에 따라 단위가 다릅니다({', '.join(x['values'])}).",
             "한 가지 단위로 바꾸거나 단위마다 나눠 보아야 합니다.", x["columns"],
         )  # fmt: skip
 
 
-def fact_lines(facts: Facts) -> list[str]:
+def write_fact_lines(facts: Facts) -> list[str]:
     """기본 사실을 짧은 글로. 사람과 AI 가 같은 글을 본다."""
     out = []
     key, period, again = facts.get("key"), facts.get("period"), facts.get("repeats")

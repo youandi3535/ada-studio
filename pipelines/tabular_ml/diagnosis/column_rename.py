@@ -20,7 +20,7 @@ _MARKS = (("%", "pct"), ("+", "plus"), ("#", "no"), ("&", "and"), ("@", "at"), (
           ("<", "lt"), (">", "gt"), ("=", "eq"))  # fmt: skip
 
 
-def ascii_name(name: Any) -> str | None:
+def make_ascii_name(name: Any) -> str | None:
     """영어·숫자로만 된 이름을 소문자·밑줄로. 한글 등 다른 글자가 있으면 None(뜻을 보고 영어로 옮겨야 한다)."""
     text = str(name).strip()
     if not text or re.search(r"[^\x00-\x7f]", text):
@@ -40,7 +40,7 @@ _MIDDLE = "a ae ya yae eo e yeo ye o wa wae oe yo u wo we wi yu eu ui i".split()
 _LAST = " k k k n n n t l k m l l l p l m p p t t ng t t k t p t".split(" ")
 
 
-def _by_sound(name: str) -> str | None:
+def _romanize_korean(name: str) -> str | None:
     """한글을 글자마다 로마자로(외래환자수 → oeraehwanjasu). 다른 나라 글자가 섞였거나 한글이 없으면 None."""
     out = []
     for ch in name:
@@ -50,7 +50,7 @@ def _by_sound(name: str) -> str | None:
         else:
             out.append(ch)
     text = "".join(out)
-    return ascii_name(text) if text != name else None
+    return make_ascii_name(text) if text != name else None
 
 
 def build_rename(names: Iterable[Any], english: Mapping[str, Any] | None = None) -> dict[str, str]:
@@ -60,7 +60,7 @@ def build_rename(names: Iterable[Any], english: Mapping[str, Any] | None = None)
     used: set[str] = set()
     for i, name in enumerate(names, 1):
         key = str(name)
-        base = ascii_name(key) or ascii_name(english.get(key) or "") or _by_sound(key) or f"col_{i}"
+        base = make_ascii_name(key) or make_ascii_name(english.get(key) or "") or _romanize_korean(key) or f"col_{i}"
         new, n = base, 2
         while new in used:
             new, n = f"{base}_{n}", n + 1
@@ -69,14 +69,14 @@ def build_rename(names: Iterable[Any], english: Mapping[str, Any] | None = None)
     return out
 
 
-def renamed(plan: Mapping[str, Any] | None, name: Any) -> Any:
+def convert_to_new_name(plan: Mapping[str, Any] | None, name: Any) -> Any:
     """plan 의 원래 열 이름을 바뀐 이름으로. 바꾸지 않은 이름·None 은 그대로."""
     if name is None:
         return None
     return ((plan or {}).get("rename") or {}).get(str(name), name)
 
 
-def original(plan: Mapping[str, Any] | None, name: Any) -> Any:
+def convert_to_original_name(plan: Mapping[str, Any] | None, name: Any) -> Any:
     """바뀐 이름을 원래 이름으로(1단계를 다시 볼 때)."""
     back = {v: k for k, v in ((plan or {}).get("rename") or {}).items()}
     return back.get(name, name) if name is not None else None

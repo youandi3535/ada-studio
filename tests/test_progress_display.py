@@ -33,7 +33,7 @@ def screen(monkeypatch):
 def test_scenes_and_progress_reach_the_screen(screen):
     live = LiveScreen(JOB)
     for n, share in ((1, 0.1), (2, 0.6)):
-        live.show(lambda n=n: {"id": f"look-{n}", "at": 4, "doing": "보는 중"}, share)
+        live.show_scene(lambda n=n: {"id": f"look-{n}", "at": 4, "doing": "보는 중"}, share)
     assert [s["id"] for s in screen["parts"][-1]["diagnosis_scenes"]] == ["look-1", "look-2"]
     assert len(screen["progress"]) == 2 and screen["progress"][0] < screen["progress"][1]
 
@@ -60,8 +60,8 @@ def test_next_screen_is_announced(screen):
 def test_every_tool_has_a_label():
     import pandas as pd
 
-    from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+    from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 
     df = pd.DataFrame({"a": range(60), "churn": [0, 1] * 30})
-    kit = DiagnosisTools(df, {}, diagnose(df, {}, target="churn"), Masker({}))
-    assert {t.name for t in kit.tools()} == set(TOOL_LABEL)
+    kit = DiagnosisTools(df, {}, diagnose_table(df, {}, target="churn"), Masker({}))
+    assert {t.name for t in kit.list_tools()} == set(TOOL_LABEL)

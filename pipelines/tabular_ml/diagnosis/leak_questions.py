@@ -6,10 +6,12 @@ from typing import Any
 
 import pandas as pd
 
-from pipelines.tabular_ml.diagnosis.column_names import find_nameless, meaning_of, shown
-from pipelines.tabular_ml.diagnosis.diagnosis_report import ASK_PERSON, UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.column_names import find_nameless, get_display_name, get_person_meaning
+from pipelines.tabular_ml.diagnosis.diagnosis_report import ASK_PERSON, UNKNOWN, DiagnosisReport, join_names
 from pipelines.tabular_ml.diagnosis.leak_checks import FORMULA
 from pipelines.tabular_ml.diagnosis.target_checks import NOTABLE, check_target, look_for_leak
+
+WORKED_OUT = "함께 정해지는 값이면 예측이 아니라 계산이 됩니다."
 
 
 def ask_leaks(
@@ -37,7 +39,7 @@ def ask_leaks(
     asked = set()
     hints: dict[str, str] = {}
 
-    def ask(column: str, reason: str, *, sure: bool) -> None:
+    def ask_one_column(column: str, reason: str, *, sure: bool) -> None:
         asked.add(column)
         if all_at_once and not sure and f"leak:{column}" not in r.answers:
             hints[column] = reason
@@ -48,7 +50,7 @@ def ask_leaks(
 
     for c, why in (firm or {}).items():
         if c in inputs and c not in gone:
-            ask(c, why, sure=True)
+            ask_one_column(c, why, sure=True)
 
     # AI 가 의심한 열과 이미 답한 열 — 답이 있으면 점검하기 전에 먼저 뺀다
     answered = [k.removeprefix("leak:") for k in r.answers if k.startswith("leak:")]
@@ -61,15 +63,15 @@ def ask_leaks(
             # 우연히 나올 만한 점수면 급히 물을 일이 아니다 — 마지막 확인에서 함께 보여 준다
             # 모든 열을 한 쪽에서 확인받을 때는 계산으로도 새는 것이 분명한 열만 따로 묻는다
             clear = bool(found and found["sure"]) if all_at_once else score >= _score_by_chance(work[target], kind)
-            ask(c, f"AI 가 본 이유: {late[c]} {seen}", sure=clear)
+            ask_one_column(c, f"AI 가 본 이유: {late[c]} {seen}", sure=clear)
             # 정답을 거의 맞히지 못하는 열이면 새더라도 결과를 바꾸지 않는다 — 조심할 점으로만 적는다
-            r.find(
+            r.add_finding(
                 7, "leak_by_meaning", "strong" if score >= NOTABLE else "caution",
                 f"AI 의견: '{c}' 은(는) 결과가 나온 뒤에 적는 값일 수 있습니다. {late[c]}",
                 "예측하는 시점에 알 수 있는 값인지 확인해 주세요.", [c],
             )  # fmt: skip
         else:
-            ask(
+            ask_one_column(
                 c,
                 f"{found['why']} {seen}." if found else f"앞에서 답한 열입니다 {seen}.",
                 sure=not found or found["sure"],
@@ -81,27 +83,33 @@ def ask_leaks(
         # 약하게만 물어 둔 열이라도 계산으로 분명해지면 따로 묻는다
         fresh = [s for s in out.get("leaks") or [] if s["column"] not in asked or s["sure"] and s["column"] in hints]
         for s in fresh:
-            ask(s["column"], f"{s['why']} (이 열만으로 맞힌 정도 {s['score']:.0%}).", sure=s["sure"])
+            ask_one_column(s["column"], f"{s['why']} (이 열만으로 맞힌 정도 {s['score']:.0%}).", sure=s["sure"])
         formula = out.get("formula")
         # 약하게 의심해 둔 열이라도 계산식을 이루면 따로 묻는다
         parts = [c for c in formula["columns"] if c not in asked or c in hints] if formula else []
         for c in parts:
-            ask(c, f"{_formula_text(target, formula)} 함께 정해지는 값이면 예측이 아니라 계산이 됩니다.", sure=True)
+            ask_one_column(c, f"{_write_formula(target, formula)} {WORKED_OUT}", sure=True)
         for c in out.get("pair") or []:
             if c not in asked or c in hints:
-                ask(c, f"{names_of(out['pair'])} 을(를) 함께 보면 답이 정해집니다.", sure=True)
+                ask_one_column(c, f"{join_names(out['pair'])} 을(를) 함께 보면 답이 정해집니다.", sure=True)
         leaky = drop | {s["column"] for s in out.get("leaks") or [] if s["sure"]}
         for x in made or []:
             used = set(x["parts"]) & leaky
             # 재료가 모두 새는 열이면 처음 값을 나눠 적은 것일 수 있다(대출액 = 잔액 + 갚은 원금)
             if x["column"] in kept and x["column"] not in asked and used and not set(x["parts"]) <= leaky:
-                ask(x["column"], f"새는 열로 의심되는 {names_of(sorted(used))} 을(를) 재료로 만든 값입니다"
+                ask_one_column(x["column"], f"새는 열로 의심되는 {join_names(sorted(used))} 을(를) 재료로 만든 값입니다"
                                  f"({x['text']}).", sure=True)  # fmt: skip
         if not drop & set(kept):
             break
+    _note_leaks(out, r, target)
+    return kept, drop, out, hints, asked - set(hints)
+
+
+def _note_leaks(out: list[dict[str, Any]], r: DiagnosisReport, target: str) -> None:
+    """정답이 새는 것으로 보이는 열과 계산식을 적는다."""
     for s in out.get("leaks") or []:
         c, copied = s["column"], s["code"] == "copy"
-        r.find(
+        r.add_finding(
             7,
             "leak" if copied else "leak_check",
             "strong",
@@ -110,13 +118,18 @@ def ask_leaks(
             [c],
         )
     if out.get("pair"):
-        r.find(7, "leak_pair", "strong", f"{names_of(out['pair'])} 을(를) 함께 보면 '{target}' 이(가) 정해집니다.",
-               "예측하는 시점에 이 열들을 이미 아는지 확인해 주세요.", out["pair"])  # fmt: skip
+        r.add_finding(
+            7,
+            "leak_pair",
+            "strong",
+            f"{join_names(out['pair'])} 을(를) 함께 보면 '{target}' 이(가) 정해집니다.",
+            "예측하는 시점에 이 열들을 이미 아는지 확인해 주세요.",
+            out["pair"],
+        )
     if out.get("formula"):
-        text = f"{_formula_text(target, out['formula'])} (설명되는 정도 {out['formula']['fit']:.1%})"
-        r.find(7, "formula", "strong", text, "예측하는 시점에 이 열들을 이미 아는지 확인해 주세요.",
+        text = f"{_write_formula(target, out['formula'])} (설명되는 정도 {out['formula']['fit']:.1%})"
+        r.add_finding(7, "formula", "strong", text, "예측하는 시점에 이 열들을 이미 아는지 확인해 주세요.",
                out["formula"]["columns"])  # fmt: skip
-    return kept, drop, out, hints, asked - set(hints)
 
 
 def _score_by_chance(y: pd.Series, kind: str) -> float:
@@ -129,7 +142,7 @@ def _score_by_chance(y: pd.Series, kind: str) -> float:
 
 
 def _ask_leak(r: DiagnosisReport, column: str, reason: str, *, sure: bool) -> Any:
-    return r.ask(
+    return r.ask_question(
         f"leak:{column}", f"'{column}' 은(는) 예측하기 전에 이미 아는 값인가요?",
         f"{reason} 결과가 나온 뒤에 적는 값이면 실제로 예측할 때는 쓸 수 없습니다.",
         [("known", "네, 미리 압니다"),
@@ -138,13 +151,13 @@ def _ask_leak(r: DiagnosisReport, column: str, reason: str, *, sure: bool) -> An
         blocking=sure, default=None if sure else "known",
         unknown_ok="예측 시점을 확인할 때까지 이 열을 빼고 진행합니다.",
         safe=ASK_PERSON,  # 정답을 거의 맞히는 열이라 넣고 빼는 데 따라 결과가 통째로 달라진다
-        hard_to_know=bool(find_nameless([column])) and not meaning_of(column),
+        hard_to_know=bool(find_nameless([column])) and not get_person_meaning(column),
         assumed=f"'{column}' 은(는) 예측하기 전에 이미 아는 값으로 보았습니다.",
-        group="leak", column=shown(column), reason=reason, by_target=True,
+        group="leak", column=get_display_name(column), reason=reason, by_target=True,
     )  # fmt: skip
 
 
-def _formula_text(target: str, formula: dict[str, Any]) -> str:
+def _write_formula(target: str, formula: dict[str, Any]) -> str:
     how = {"sum": "더하거나 뺀", "product": "곱하거나 나눈", "mixed": "곱하고 더한"}[formula["how"]]
     close = "거의" if formula["fit"] >= FORMULA else "대체로"
-    return f"'{target}' 은(는) {names_of(formula['columns'], 10)} 을(를) {how} 값과 {close} 같습니다."
+    return f"'{target}' 은(는) {join_names(formula['columns'], 10)} 을(를) {how} 값과 {close} 같습니다."

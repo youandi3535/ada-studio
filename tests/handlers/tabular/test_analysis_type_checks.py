@@ -7,16 +7,16 @@ import pandas as pd
 import pytest
 
 from agents.data_diagnosis.own_decisions import next_questions
-from pipelines.tabular_ml.diagnosis.analysis_type_checks import find_wide_series, time_in
+from pipelines.tabular_ml.diagnosis.analysis_type_checks import find_wide_series, split_time_from_name
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.row_checks import find_unlabeled_totals
 from tools.table_reader import read_table
 
 
 def _run(df, target=None, answers=None, **kw):
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    return diagnose(table, info, target=target, answers=answers or {}, **kw)
+    return diagnose_table(table, info, target=target, answers=answers or {}, **kw)
 
 
 def _blocking(r):
@@ -118,9 +118,13 @@ def test_numbered_columns_are_not_periods(names):
 
 
 def test_reading_the_period_in_a_name():
-    assert time_in("2021년 매출")[2] == (2021,) and time_in("sales_202103")[2] == (2021, 3)
-    assert time_in("3월")[2] == (3,) and time_in("Q2 2023")[2] == (2023, 2) and time_in("Mar")[2] == (3,)
-    assert time_in("나이") is None and time_in("marriage") is None
+    assert split_time_from_name("2021년 매출")[2] == (2021,) and split_time_from_name("sales_202103")[2] == (2021, 3)
+    assert (
+        split_time_from_name("3월")[2] == (3,)
+        and split_time_from_name("Q2 2023")[2] == (2023, 2)
+        and split_time_from_name("Mar")[2] == (3,)
+    )
+    assert split_time_from_name("나이") is None and split_time_from_name("marriage") is None
 
 
 def test_survival_records():
@@ -175,11 +179,11 @@ def test_unmerged_cells_are_filled_only_when_the_person_says_so():
          "판정": [g.choice(["합격", "불합격"]) if i % 5 == 0 else "" for i in range(600)]}
     )  # fmt: skip
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    r = diagnose(table, info, target="판정")
+    r = diagnose_table(table, info, target="판정")
     assert _first(r) == ["fill:묶음"]
-    r = diagnose(table, info, target="판정", answers={"fill:묶음": "yes"})
+    r = diagnose_table(table, info, target="판정", answers={"fill:묶음": "yes"})
     assert apply_plan(table, info, r["plan"])[["묶음", "판정"]].notna().all().all() and "entity:묶음" in _blocking(r)
-    r = diagnose(table, info, target="판정", answers={"fill:묶음": "no"})
+    r = diagnose_table(table, info, target="판정", answers={"fill:묶음": "no"})
     assert r["plan"].get("fill_down") is None
 
 
@@ -200,8 +204,8 @@ def test_source_name_does_not_hide_copies():
             z.writestr(f"{m}월말.csv", _customers().to_csv(index=False))
     table, info = read_table(out.getvalue(), "zip", sheet="모두 이어 붙인 표")
     answers = {"sheet": info["sheet"]}
-    assert "copies" in _blocking(diagnose(table, info, target="churn", answers=answers))
-    r = diagnose(table, info, target="churn", answers={**answers, "copies": "dedupe"})
+    assert "copies" in _blocking(diagnose_table(table, info, target="churn", answers=answers))
+    r = diagnose_table(table, info, target="churn", answers={**answers, "copies": "dedupe"})
     assert len(apply_plan(table, info, r["plan"])) == 1200
 
 
@@ -269,8 +273,8 @@ def test_unrelated_column_suspected_by_ai_does_not_interrupt():
 
 
 def test_numbered_columns_are_not_years():
-    assert time_in("c1950") is None and time_in("x2001") is None
-    assert time_in("y2024") and time_in("sales2019") and time_in("2024년")
+    assert split_time_from_name("c1950") is None and split_time_from_name("x2001") is None
+    assert split_time_from_name("y2024") and split_time_from_name("sales2019") and split_time_from_name("2024년")
 
 
 def test_bare_time_and_status_columns_mean_survival_only_together():
@@ -289,7 +293,7 @@ def test_records_without_an_answer_say_how_to_make_one():
     df = pd.DataFrame(
         {"고객번호": rng.integers(1, 60, 900), "금액": rng.normal(50, 9, 900).round(1), "수량": rng.integers(1, 9, 900)}
     )
-    report = diagnose(df, {}, answers={"target": "__none__"})
+    report = diagnose_table(df, {}, answers={"target": "__none__"})
     assert report["beyond"] == (report["verdict"]["level"] == "hold")
     assert any("한 줄로 모으고 맞힐 값을 붙이면" in f["text"] for f in report["findings"])
 

@@ -8,7 +8,7 @@ import pytest
 
 from ada.security.pii_masking import Masker
 from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 
 
 @pytest.fixture
@@ -25,7 +25,7 @@ def kit():
         }
     )
     d.loc[:4, "tenure"] = np.nan
-    return DiagnosisTools(d, {}, diagnose(d, {}, target="churn"), Masker({}))
+    return DiagnosisTools(d, {}, diagnose_table(d, {}, target="churn"), Masker({}))
 
 
 @pytest.mark.parametrize("value", [40, "40", 40.0, "40.0"])

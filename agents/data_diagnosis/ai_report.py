@@ -7,8 +7,8 @@ from typing import Any
 
 from agents.data_diagnosis.diagnosis_tools import DiagnosisTools
 from pipelines.tabular_ml.diagnosis.analysis_type_checks import OTHER_ANALYSIS
-from pipelines.tabular_ml.diagnosis.data_description import GUESSED, domain_confirmed, said_wrong
-from pipelines.tabular_ml.diagnosis.meaning_questions import as_answer
+from pipelines.tabular_ml.diagnosis.data_description import GUESSED, is_description_rejected, is_domain_confirmed
+from pipelines.tabular_ml.diagnosis.meaning_questions import write_guess_as_answer
 
 NO_END = 1e300  # 범위의 끝이 없다는 뜻. 무한대는 JSON 으로 저장할 수 없다
 
@@ -17,13 +17,11 @@ def looked_into(agent: dict[str, Any] | None) -> bool:
     """에이전트가 조사를 했는지. 연결이 안 됐거나 답을 내지 못한 조사는 진단으로 치지 않는다.
 
     ``cut`` 이 있으면 조사는 했지만, 남은 것을 정하다 연결이 끊긴 것이다.
-    ``out_of_time`` 은 끊긴 것이 아니라 5분을 다 쓴 것이다 — 다시 해도 마칠 수 없으므로 보류로 막지 않고, AI 가
-    정하지 못한 것을 사람에게 묻는다. 못 본 단계는 단계 기록과 장부에 '시간 안에 못 봄'으로 남는다.
     """
-    return (agent or {}).get("status") in ("done", "out_of_steps", "out_of_time")
+    return (agent or {}).get("status") in ("done", "out_of_steps")
 
 
-def _texts(value: Any) -> list[str]:
+def _read_text_list(value: Any) -> list[str]:
     """LLM 이 목록 대신 다른 모양을 줘도 글자 목록으로 읽는다."""
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
@@ -46,14 +44,14 @@ def read_ranges(value: Any) -> list[dict[str, Any]]:
             said = [None if x == "null" else float(x) for x in re.findall(r"null|(?<![\d.])-?\d+(?:\.\d+)?", said)]
         if not isinstance(said, list) or len(said) != 2:
             continue
-        ends = [_end(v) for v in said]
+        ends = [_read_range_end(v) for v in said]
         low, high = (-NO_END if ends[0] is None else ends[0]), (NO_END if ends[1] is None else ends[1])
         if low < high and (ends[0] is not None or ends[1] is not None):
             out.append({"column": str(column), "doubt": "range", "why": "", "low": low, "high": high})
     return out
 
 
-def _end(value: Any) -> float | None:
+def _read_range_end(value: Any) -> float | None:
     """범위의 한쪽 끝. 숫자가 아니거나 무한대·터무니없이 큰 수면 끝이 없는 것으로 본다."""
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not abs(value) < NO_END:
         return None
@@ -82,7 +80,7 @@ def build_agent_part(
         "status": status,
         "steps": steps,
         "report": {
-            "analysis": _analysis(answer.get("analysis")),
+            "analysis": _read_analysis_type(answer.get("analysis")),
             "target": target if isinstance(target, str) and target in report["target_options"] else None,
             "target_reason": str(answer.get("target_reason") or "")[:300],
         },
@@ -92,11 +90,11 @@ def build_agent_part(
             *(q for q in read_ranges(answer.get("possible_range")) if q["column"] in kit.facts),
         ],
         "cautions": kit.notes,
-        "past_cases": [c for c in _texts(answer.get("past_cases")) if c in kit.cited],
+        "past_cases": [c for c in _read_text_list(answer.get("past_cases")) if c in kit.cited],
     }
 
 
-def _analysis(value: Any) -> str:
+def _read_analysis_type(value: Any) -> str:
     """에이전트가 적은 분석 종류. 'recommend(추천)' 처럼 설명을 붙여 적어도 읽는다."""
     word = str(value or "").strip().lower().split("(")[0].strip()
     return word if word in OTHER_ANALYSIS else "predict" if word == "predict" else ""
@@ -156,7 +154,7 @@ def columns_to_confirm(known: dict[str, Any] | None) -> dict[str, dict[str, Any]
     for c, v in ((known or {}).get("columns") or {}).items():
         guess = v.get("was") or v
         if guess.get("ask") and guess["state"] == "guess":
-            out[c] = {"guess": as_answer(guess), "family": guess.get("family") or []}
+            out[c] = {"guess": write_guess_as_answer(guess), "family": guess.get("family") or []}
     return out
 
 
@@ -187,21 +185,21 @@ def understanding_text(agent_report: dict[str, Any]) -> str:
 def trusted_report(report: dict[str, Any]) -> dict[str, Any]:
     """뒤 단계에 넘길 AI 의 설명. 사람이 틀렸다고 한 것은 '무슨 자료인지'이므로 그 설명만 빼고, 열의 뜻은 남긴다."""
     said = (report.get("agent") or {}).get("report") or {}
-    if said_wrong(report):
+    if is_description_rejected(report):
         said = {**said, "domain": "", "summary": "", "row_meaning": ""}
     return {
-        **said, "column_meanings": _with_doubt(said.get("column_meanings") or {}, report),
-        "domain_confirmed": domain_confirmed(report),  # 아니면 뒤 단계는 분야·요약을 사실 문장에 쓰지 않는다
+        **said, "column_meanings": _mark_guessed_meanings(said.get("column_meanings") or {}, report),
+        "domain_confirmed": is_domain_confirmed(report),  # 아니면 뒤 단계는 분야·요약을 사실 문장에 쓰지 않는다
     }  # fmt: skip
 
 
-def _with_doubt(meanings: dict[str, str], report: dict[str, Any]) -> dict[str, str]:
+def _mark_guessed_meanings(meanings: dict[str, str], report: dict[str, Any]) -> dict[str, str]:
     """짐작한 뜻에는 짐작이라고 적는다 — 뒤 단계가 확인된 사실로 읽지 않게."""
     known = (report.get("understood") or {}).get("columns") or {}
-    wrong = said_wrong(report)
+    wrong = is_description_rejected(report)
 
-    def sure(column: str) -> bool:
+    def is_sure_meaning(column: str) -> bool:
         k = known.get(column) or {}
         return k.get("state") == "sure" and (not wrong or k.get("basis") != "name")
 
-    return {c: m if sure(c) or m.endswith(GUESSED) else m + GUESSED for c, m in meanings.items()}
+    return {c: m if is_sure_meaning(c) or m.endswith(GUESSED) else m + GUESSED for c, m in meanings.items()}

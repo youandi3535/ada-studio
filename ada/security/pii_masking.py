@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from typing import Any
 
@@ -61,6 +63,15 @@ _KOREAN_NAME = re.compile(rf"[{_SURNAMES}][가-힣]{{2}}\Z")
 _ANY_KOREAN_NAME = re.compile(rf"(?:[{_SURNAMES}]|남궁|황보|제갈|선우|독고)[가-힣]{{1,2}}\Z")
 _LATIN_NAME = re.compile(r"(?:[A-Z][a-z]+[ ,.]+){1,3}[A-Z][a-z]+\d*\Z|[A-Z][a-z]+ [A-Z]\.? ?[A-Z][a-z]+\Z")
 _CAPITAL_NAME = re.compile(r"[A-Z]{2,}(?:[ ,-]+[A-Z]{2,}){1,3}\Z")
+# 언제나 한 사람을 부르는 말. '공급자 · 수신자 · 배송자 · operator' 는 회사일 때가 많아 넣지 않는다(Global Foods)
+_SOMEONE = re.compile(
+    r"(?i)(?:(?:작업|근무|검사|접수|책임|신고|지원|참가|응답|관리|점검|근로|종사|인솔|동행|승인"
+    r"|결재|운전|심사|방문|상담|진행|감독)자"
+    r"|(?:직원|상담원|조사원|연구원|의뢰인|신고인|대리인|[조반팀]장))(?:명|이름|성명)?$"
+    r"|(?:^|[_ .-])(?:operator[_ .-](?=name|nm)|technician|worker|inspector|staff|assignee|engineer|officer|analyst"
+    r"|clerk|supervisor|instructor|trainer|coach|assistant|consultant|requester|approver|reviewer|recipient|tenant|resident"
+    r"|participant|candidate|applicant)(?:[_ .-]?(?:name|nm))?$"
+)
 # 로마자로 적은 한국 성. 열 이름에 단서가 없어도 값의 절반 이상이 이 성으로 시작하거나 끝나면 사람 이름이다
 _ROMAN_SURNAMES = frozenset(
     "kim lee yi park pak choi choe jung jeong chung cho kang yoon yun jang chang lim im han oh seo shin kwon hwang ahn"
@@ -143,6 +154,22 @@ def _are_roman_korean_names(text: list[str]) -> bool:
     return len(text) >= 3 and len(surnames) >= 0.5 * len(text) and len(set(surnames)) >= 2
 
 
+_TITLE = re.compile(
+    r"(?<=[가-힣]{2})\s*(?:님|씨)\Z|\s+(?:사원|주임|대리|과장|차장|부장|팀장|실장|이사|상무|전무|대표|교수|원장|선생님?)님?\Z"
+)
+
+
+def _look_like_names(text: list[str]) -> bool:
+    """사람을 적었다는 단서가 따로 있을 때, 값의 모양이 이름과 맞는지."""
+    if len(text) < 3:
+        return False
+    # 두 글자 이름만 있는 열은 '차장·이사·전무' 같은 말과 구별되지 않는다 — 세 글자 이름이 함께 있어야 한다
+    korean = sum(bool(_ANY_KOREAN_NAME.match(v)) for v in text) >= 0.6 * len(text)
+    if korean and sum(bool(_KOREAN_NAME.match(v)) for v in text) >= 0.4 * len(text):
+        return True
+    return sum(bool(_LATIN_NAME.match(v) or _CAPITAL_NAME.match(v)) for v in text) >= 0.6 * len(text)
+
+
 def _number_kind(text: list[str]) -> str | None:
     """구분 기호 없이 숫자로만 적힌 번호. 우연히 맞은 것이 아니도록 대부분의 값이 맞을 때만 인정한다."""
     digits = [re.sub(r"\.0$", "", v) for v in text]
@@ -192,24 +219,85 @@ def pii_kind(name: str, values: Iterable[Any]) -> str | None:
         found = _has_rrn if kind == "주민번호" else pattern.search
         if sum(bool(found(v)) for v in text) >= max(1, 0.02 * len(text)):
             return kind
-    if _PERSON_HINT.search(base) and len(text) >= 3:
-        # 두 글자 이름만 있는 열은 '차장·이사·전무' 같은 말과 구별되지 않는다 — 세 글자 이름이 함께 있어야 한다
-        korean = sum(bool(_ANY_KOREAN_NAME.match(v)) for v in text) >= 0.6 * len(text)
-        if korean and sum(bool(_KOREAN_NAME.match(v)) for v in text) >= 0.4 * len(text):
-            return "이름"
-        if sum(bool(_LATIN_NAME.match(v) or _CAPITAL_NAME.match(v)) for v in text) >= 0.6 * len(text):
-            return "이름"
-    if _are_korean_names(text) or _are_roman_korean_names(text):
+    people = [_TITLE.sub("", v) for v in text]  # '허솔 과장' 도 사람 이름이다
+    if (_PERSON_HINT.search(base) or _SOMEONE.search(base)) and _look_like_names(people):
+        return "이름"
+    if _are_korean_names(people) or _are_roman_korean_names(people):
         return "이름"
     # 한 칸에 두세 사람을 이어 적은 열('김민수, 이서연') — 나눈 조각이 사람 이름이다
     pieces = [p for v in text for p in _MANY.split(v) if p]
     if len(pieces) >= 1.2 * len(text) and (_are_korean_names(pieces[:2000]) or _are_roman_korean_names(pieces[:2000])):
         return "이름"
-    if len(text) >= 20 and sum(bool(_KOREAN_NAME.match(v)) for v in text) / len(text) >= 0.9:
+    if len(text) >= 20 and sum(bool(_KOREAN_NAME.match(v)) for v in people) / len(text) >= 0.9:
         return "이름"
     if sum(bool(_KOREAN_ADDRESS.search(v)) for v in text) / len(text) >= 0.5:
         return "주소"
     return None
+
+
+def hide_personal_headers(names: Iterable[Any], key: bytes = b"") -> list[Any]:
+    """열 이름 자리에 적힌 전화번호·이메일과, 사람마다 한 열인 표의 사람 이름을 '가린 이름 3f9a1c' 처럼 바꾼다.
+
+    열 이름은 AI·기록·화면에 그대로 나가므로 표를 읽는 자리에서 가린다. 다른 이름은 그대로 돌려준다.
+    같은 이름은 같은 표시가 된다 — 자리 번호로 바꾸면 여러 파일을 이을 때 다른 사람의 열이 섞인다.
+    key: 파일마다 다른 값. 표시만 보고 이름을 되짚지 못하게 한다.
+    """
+    names = list(names)
+    text = [str(n).strip() for n in names]
+    # '강원도·여성용' 처럼 갈래를 적은 열 이름은 세지 않는다. 앞쪽 한 열은 '문항' 같은 제목이다
+    named = [[t for t in part if not re.search(r"[도시군구용]\Z", t)] for part in (text, text[1:])]
+    people = any(pii_kind("", part) == "이름" for part in named)
+
+    def person(v: str) -> bool:
+        korean = _ANY_KOREAN_NAME.match(v) and len(v) >= 3  # 두 글자는 '문항·지점·고객' 과 구별되지 않는다
+        return bool(korean or _LATIN_NAME.match(v) or _CAPITAL_NAME.match(v))
+
+    def mark(v: str) -> str:
+        return "가린 이름 " + hmac.new(key, v.encode(), hashlib.sha256).hexdigest()[:6]
+
+    return [mark(t) if mask_text(t) != t or (people and person(t)) else n for n, t in zip(names, text, strict=True)]
+
+
+def without_people(
+    low: Iterable[Any], up: Iterable[Any], below: Iterable[Iterable[Any]], is_word: Callable[[str], bool]
+) -> list[Any]:
+    """열 이름 줄이 둘일 때, 아랫줄에서 사람 이름일 수도 있는 칸을 윗줄의 제목으로 바꾼다.
+
+    아랫줄이 사실은 첫 기록이면 그 칸의 이름이 열 이름이 되어 AI·화면·기록에 그대로 나간다.
+    'Ivan' 인지 'Rotor' 인지는 모양으로 가릴 수 없다. 윗줄의 제목을 쓰면 어느 쪽이든 이름이 새지 않고, 그 열을 부르는
+    맞는 말이 남는다. is_word: 열 이름에 흔히 쓰는 영어 낱말인지 — 'Product Name' 은 그대로 둔다.
+    """
+
+    def unsure(c: Any, text: list[str]) -> bool:
+        name = _TITLE.sub("", str(c or "").strip())
+        if not name or _PERSON_HINT.search(name) or len(set(text)) < 2:
+            return False
+        if sum(any(ch.isdigit() for ch in v) for v in text) > 0.1 * len(text):
+            return False  # 숫자가 든 값은 사람 이름이 아니다
+        words = re.findall(r"[A-Za-z]+", name)
+        if words:
+            return len(name) > 2 and not all(map(is_word, words))  # 'Dx' · 'Rh' 는 줄임말이다
+        return pii_kind("", text) == "이름" or bool(_ANY_KOREAN_NAME.match(name)) and _look_like_names(text)
+
+    def also_a_name(title: Any, text: list[str]) -> bool:
+        """윗줄마저 사람 이름인지 — 제목 줄이 아예 없는 표다."""
+        name = str(title or "").strip()
+        if _PERSON_HINT.search(name) or _SOMEONE.search(name):
+            return False
+        latin = _LATIN_NAME.match(name) or _CAPITAL_NAME.match(name) or re.fullmatch("[A-Z][a-z]+", name)
+        if latin:
+            return not all(map(is_word, re.findall(r"[A-Za-z]+", name)))
+        return bool(_ANY_KOREAN_NAME.match(name)) and _are_korean_names(text)
+
+    low, out = list(low), []
+    for c, title, values in zip(low, up, below, strict=True):
+        text = [_TITLE.sub("", str(v).strip()) for v in values if v is not None and str(v).strip()]
+        if unsure(c, text):
+            c = title if str(title or "").strip() and not also_a_name(title, text) else "이름을 가린 열"
+            taken = [*out, *low[len(out) + 1 :]]
+            c = next(n for i in range(1, len(low) + 2) if (n := c if i == 1 else f"{c} {i}") not in taken)
+        out.append(c)
+    return out
 
 
 def find_pii_columns(df: Any, *, sample: int = 500) -> dict[str, str]:
@@ -245,6 +333,8 @@ class Masker:
     def value(self, column: str, value: Any, *, limit: int = 60) -> Any:
         if value is None or (isinstance(value, (bool, int, float)) and column not in self._kinds):
             return value
+        if value != value or not str(value).strip():  # 빈칸에 가명을 붙이면 적혀 있는 것처럼 보인다
+            return ""
         kind = self._kinds.get(column)
         if kind is None:
             return mask_text(redact(str(value))[0])[:limit]

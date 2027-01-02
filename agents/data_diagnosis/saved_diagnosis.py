@@ -27,7 +27,7 @@ def with_diagnosis(state: PipelineState, report: dict[str, Any]) -> PipelineStat
     return state.with_update(category_extras=extras)
 
 
-def fingerprint(file_id: str, answers: dict[str, Any], target: str | None) -> str:
+def make_diagnosis_fingerprint(file_id: str, answers: dict[str, Any], target: str | None) -> str:
     body = json.dumps([file_id, {**answers, "target": target}], ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
@@ -61,11 +61,14 @@ def case_summary(report: dict[str, Any]) -> str:
     answered = [
         q for q in report["questions"] if q["answer"] is not None and q["id"] != "target" and q["kind"] != "text"
     ]
-    by = {who: [f"{q['title']} → {_label(q)}" for q in answered if q["by"] == who] for who in ("person", "ai")}
+    by = {
+        who: [f"{q['title']} → {_write_answer_label(q)}" for q in answered if q["by"] == who]
+        for who in ("person", "ai")
+    }
     parts = [
         f"주제: {(report.get('topic') or {}).get('title') or '미정'}",
         f"분야: {agent.get('domain') or '미확인'}. {agent.get('summary') or ''}",
-        f"열: {', '.join(_with_meaning(c['name'], plan) for c in report['columns'][:25])}",
+        f"열: {', '.join(_add_meaning_to_name(c['name'], plan) for c in report['columns'][:25])}",
         f"예측: {target.get('name')} ({target.get('type')}), {report['table'].get('rows')}행",
         f"뺀 열: {', '.join(plan.get('exclude') or []) or '없음'}",
         f"사람의 결정: {' / '.join(by['person'][:8]) or '없음'}",
@@ -74,12 +77,12 @@ def case_summary(report: dict[str, Any]) -> str:
     return "\n".join(parts)[:1000]
 
 
-def _with_meaning(name: str, plan: dict[str, Any]) -> str:
+def _add_meaning_to_name(name: str, plan: dict[str, Any]) -> str:
     meaning = (plan.get("meanings") or {}).get(name)
     return f"{name}({meaning})" if meaning else name
 
 
-def _label(q: dict[str, Any]) -> str:
+def _write_answer_label(q: dict[str, Any]) -> str:
     if q["by_target"] and not q["column"]:  # 정답의 뜻을 묻는 질문은 선택지 글에 실제 값이 들어 있다
         return str(q["answer"]) or "없음"
     return answer_label(q, q["answer"])

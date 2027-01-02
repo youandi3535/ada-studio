@@ -126,7 +126,7 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
             # Union-Find 로 연결 컴포넌트 구성
             parent = {c: c for c in num_cols}
 
-            def find(x: str) -> str:
+            def find_cluster_root(x: str) -> str:
                 while parent[x] != x:
                     parent[x] = parent[parent[x]]
                     x = parent[x]
@@ -135,13 +135,13 @@ def profile(df: Any, state: Any) -> dict[str, Any]:
             for i, ci in enumerate(num_cols):
                 for cj in num_cols[i + 1 :]:
                     if corr_mat.loc[ci, cj] >= 0.7:
-                        ri, rj = find(ci), find(cj)
+                        ri, rj = find_cluster_root(ci), find_cluster_root(cj)
                         if ri != rj:
                             parent[rj] = ri
 
             clusters: dict[str, list[str]] = {}
             for c in num_cols:
-                root = find(c)
+                root = find_cluster_root(c)
                 clusters.setdefault(root, []).append(c)
 
             # 단독 컬럼(클러스터 크기 1)은 제외하고 인덱스 재부여

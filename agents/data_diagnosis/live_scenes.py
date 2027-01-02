@@ -16,7 +16,12 @@ import pandas as pd
 
 from ada.security.pii_masking import Masker, mask_text
 from pipelines.tabular_ml.diagnosis.column_checks import is_date, is_number
-from pipelines.tabular_ml.diagnosis.data_description import can_measure_far, count_known, far_values, late_columns
+from pipelines.tabular_ml.diagnosis.data_description import (
+    can_measure_far,
+    count_known,
+    list_far_values,
+    list_late_columns,
+)
 
 Scene = dict[str, Any]
 RAIL = ("파일 열기", "크기와 구성", "상태 훑기", "열의 뜻 파악", "맞힐 값", "판정")
@@ -37,7 +42,7 @@ _KIND = {"number": "숫자", "category": "글자", "text": "긴 글", "date": "�
 _KNOWN = {"told": "알려 주신 뜻", "named": "이름으로 파악", "guess": "추정", "unknown": "모름"}
 
 
-def scene(sid: str, at: int, title: str, note: str, doing: str, kind: str, data: dict[str, Any]) -> Scene:
+def make_scene(sid: str, at: int, title: str, note: str, doing: str, kind: str, data: dict[str, Any]) -> Scene:
     return {"id": sid, "at": at, "title": title, "note": note, "doing": doing, "kind": kind, "data": data}
 
 
@@ -45,8 +50,8 @@ def open_scene(df: pd.DataFrame, info: dict[str, Any], masker: Masker) -> Scene:
     """표를 열었다 — 처음 몇 줄."""
     names = [str(c) for c in df.columns[:_FIRST_COLUMNS]]
     private = [masker.hides(c) for c in names]
-    alone = [_differs_by_row(df.iloc[:, i]) for i in range(len(names))]
-    rows = [[_cell(masker, c, v, hide) for c, v, hide in zip(names, row, alone, strict=True)]
+    alone = [_is_different_by_row(df.iloc[:, i]) for i in range(len(names))]
+    rows = [[_show_cell(masker, c, v, hide) for c, v, hide in zip(names, row, alone, strict=True)]
             for row in df.iloc[:_FIRST_ROWS, :_FIRST_COLUMNS].itertuples(index=False)]  # fmt: skip
     left = df.shape[1] - len(names)
     foot = [f"열 {df.shape[1]:,}개 가운데 {len(names)}개만 보여 드려요."] if left > 0 else []
@@ -59,7 +64,7 @@ def open_scene(df: pd.DataFrame, info: dict[str, Any], masker: Masker) -> Scene:
         heading = "제목 줄이 없어서 열마다 임시 이름을 붙였어요."
     totals = len(info.get("total_rows") or [])
     about = f"합계로 보이는 줄이 {totals}개 있어요." if totals else "합계 줄은 따로 없어요."
-    return scene(
+    return make_scene(
         "open", OPEN, "표를 잘 열었어요!", f"{heading} {about}", "표를 여는 중", "table",
         {"columns": names, "rows": rows, "foot": " ".join(foot)},
     )  # fmt: skip
@@ -81,10 +86,10 @@ def size_scene(df: pd.DataFrame, report: dict[str, Any], info: dict[str, Any]) -
         if rows < 200_000
         else "꽤 크고,"
     )
-    tiles = [_tile(f"{rows:,}", "행 (줄)"), _tile(f"{len(columns):,}", "열 (칸)")]
+    tiles = [_make_tile(f"{rows:,}", "행 (줄)"), _make_tile(f"{len(columns):,}", "열 (칸)")]
     if info.get("bytes"):
-        tiles.append(_tile(_file_size(info["bytes"]), "파일 크기"))
-    return scene(
+        tiles.append(_make_tile(_format_file_size(info["bytes"]), "파일 크기"))
+    return make_scene(
         "size", SIZE, f"{rows:,}줄, {len(columns):,}칸짜리 표네요.",
         f"크기가 {size} " + ", ".join(f"{c['label']} {c['count']:,}개" for c in counts) + "로 이루어져 있어요.",
         "크기를 세는 중", "size",
@@ -99,60 +104,69 @@ def missing_scene(report: dict[str, Any]) -> Scene:
     blank = sorted((c for c in report["columns"] if c["n_missing"]), key=lambda c: -c["n_missing"])
     doing = "빈칸을 세는 중"
     if not blank:
-        return scene("missing", STATE, "빈칸이 하나도 없어요!", "모든 칸이 채워져 있네요.", doing, "tiles",
-                     {"tiles": [_tile("0", "빈칸"),
-                                _tile(f"{rows * len(report['columns']):,}", "살펴본 칸")]})  # fmt: skip
+        return make_scene("missing", STATE, "빈칸이 하나도 없어요!", "모든 칸이 채워져 있네요.", doing, "tiles",
+                     {"tiles": [_make_tile("0", "빈칸"),
+                                _make_tile(f"{rows * len(report['columns']):,}", "살펴본 칸")]})  # fmt: skip
     top = blank[0]
     full = len(report["columns"]) - len(blank)
     foot = f"나머지 {full:,}개 열은 빈칸이 없어요." if full else "모든 열에 빈칸이 조금씩 있어요."
     title = f"빈칸은 ‘{top['name']}’ 열에 제일 많네요."
-    return scene(
-        "missing", STATE, title, f"{_how_many(top['missing'])} 비었어요. 빈칸이 있는 열은 모두 {len(blank):,}개예요.",
-        doing, "bars",
-        {"heading": f"열마다 빈칸이 몇 개인지 (전체 {rows:,}줄)", "foot": foot,
-         "bars": [_bar(c["name"], c["missing"], f"{c['n_missing']:,}개 ({_percent(c['missing'])})", i == 0)
-                  for i, c in enumerate(blank[:_BARS])]},
-    )  # fmt: skip
+    return make_scene(
+        "missing",
+        STATE,
+        title,
+        f"{_say_share_in_words(top['missing'])} 비었어요. 빈칸이 있는 열은 모두 {len(blank):,}개예요.",
+        doing,
+        "bars",
+        {
+            "heading": f"열마다 빈칸이 몇 개인지 (전체 {rows:,}줄)",
+            "foot": foot,
+            "bars": [
+                _make_bar(c["name"], c["missing"], f"{c['n_missing']:,}개 ({_format_percent(c['missing'])})", i == 0)
+                for i, c in enumerate(blank[:_BARS])
+            ],
+        },
+    )
 
 
 def odd_scene(table: pd.DataFrame, report: dict[str, Any], masker: Masker) -> Scene:
     """유난히 튀는 값이 어느 열에 많은지."""
     doing = _ODD_DOING
-    every = far_values(table, report, masker)
+    every = list_far_values(table, report, masker)
     found = [f for f in every if not f["long_tail"]]
     copies = int(table.duplicated().sum()) if table.shape[1] else 0
-    tiles = [_tile(f"{len(found):,}", "튀는 값이 있는 열"), _tile(f"{copies:,}", "똑같은 줄"),
-             _tile(f"{len(report['pii']):,}", "개인정보 열")]  # fmt: skip
+    tiles = [_make_tile(f"{len(found):,}", "튀는 값이 있는 열"), _make_tile(f"{copies:,}", "똑같은 줄"),
+             _make_tile(f"{len(report['pii']):,}", "개인정보 열")]  # fmt: skip
     numbers = [c for c in report["columns"] if c["kind"] == "number" and c["role"] == "input" and not c.get("pii")]
     if not numbers:
         title = "숫자를 잰 열이 없어서 튀는 값은 볼 게 없어요."
-        return scene("odd", STATE, title, _about_copies(copies), doing, "tiles", {"tiles": tiles})
+        return make_scene("odd", STATE, title, _describe_copies(copies), doing, "tiles", {"tiles": tiles})
     measured = [c for c in numbers if can_measure_far(c)]
     if not measured:
         title = "튀는 값을 잴 만한 숫자 열이 없어요."
-        note = f"숫자 열의 값이 몇 가지뿐이거나 대부분 같은 값이에요. {_about_copies(copies)}"
-        return scene("odd", STATE, title, note, doing, "tiles", {"tiles": tiles})
+        note = f"숫자 열의 값이 몇 가지뿐이거나 대부분 같은 값이에요. {_describe_copies(copies)}"
+        return make_scene("odd", STATE, title, note, doing, "tiles", {"tiles": tiles})
     flat = sum(c["n_unique"] >= 10 for c in numbers) - len(measured)
     flat_note = f" 열 {flat:,}개는 대부분 같은 값이라 재지 않았어요." if flat else ""
     if not found:
         tail = every[0] if every else None
         name = tail["name"] if tail else max(measured, key=lambda c: c["n_unique"])["name"]
-        title, note = "유난히 튀는 값은 보이지 않아요.", _about_copies(copies) + flat_note
+        title, note = "유난히 튀는 값은 보이지 않아요.", _describe_copies(copies) + flat_note
         if tail:
             title = f"튀는 값이라기보다 ‘{name}’ 열이 한쪽으로 길게 퍼져 있어요."
-            note = f"멀리 떨어진 값이 {_percent(tail['share'])}나 돼요. 다음 단계에 알려 둘게요.{flat_note}"
-        shape = histogram(table[name], tail["low"], tail["high"]) if tail else histogram(table[name])
+            note = f"멀리 떨어진 값이 {_format_percent(tail['share'])}나 돼요. 다음 단계에 알려 둘게요.{flat_note}"
+        shape = make_histogram(table[name], tail["low"], tail["high"]) if tail else make_histogram(table[name])
         data = {"heading": f"‘{name}’ 열의 값이 퍼진 모양", "tiles": tiles, **shape}
-        return scene("odd", STATE, title, note, doing, "histogram", data)
+        return make_scene("odd", STATE, title, note, doing, "histogram", data)
     top = found[0]
     side = "크거나 작은" if top["low_count"] and top["high_count"] else "큰" if top["high_count"] else "작은"
     note = f"나머지 값보다 훨씬 {side} 값이에요. 실제 값일 수도 있어서 고치지 않고 다음 단계에 알려 둘게요.{flat_note}"
     title = f"유난히 튀는 값은 ‘{top['name']}’ 열에 제일 많네요. {top['count']:,}개예요."
-    return scene(
+    return make_scene(
         "odd", STATE, title, note, doing, "histogram",
         {"heading": f"‘{top['name']}’ 열의 값이 퍼진 모양", "tiles": tiles,
-         **histogram(table[top["name"]], top["low"], top["high"]),
-         "bars": [_bar(f["name"], f["count"] / top["count"], f"{f['count']:,}개", i == 0)
+         **make_histogram(table[top["name"]], top["low"], top["high"]),
+         "bars": [_make_bar(f["name"], f["count"] / top["count"], f"{f['count']:,}개", i == 0)
                   for i, f in enumerate(found[:5])]},
     )  # fmt: skip
 
@@ -180,7 +194,7 @@ def meaning_scene(report: dict[str, Any], understood: dict[str, Any], *, finishe
         note = f"열의 뜻을 하나씩 알아보고 있어요. {len(names):,}개 중 {len(known):,}개" + (
             f" ({tally})" if tally else ""
         )
-    return scene("meaning", MEANING, title, note, "열의 뜻을 알아보는 중", "cards",
+    return make_scene("meaning", MEANING, title, note, "열의 뜻을 알아보는 중", "cards",
                  {"cards": cards, "more": max(0, len(names) - _CARDS), "counts": count})  # fmt: skip
 
 
@@ -197,18 +211,18 @@ def target_scene(table: pd.DataFrame, report: dict[str, Any], known: dict[str, A
         total = max(1, found["rows"])
         top = found["classes"][:5]
         rest = total - sum(n for _, n in top)
-        data["split"] = [{"label": _with_meaning(k, codes), "count": n, "share": n / total} for k, n in top]
+        data["split"] = [{"label": _add_meaning_to_value(k, codes), "count": n, "share": n / total} for k, n in top]
         if rest > 0:
             label = f"나머지 {found['n_unique'] - len(top)}가지"
             data["split"].append({"label": label, "count": rest, "share": rest / total})
         data["heading"] = f"값마다 몇 줄인지 (전체 {total:,}줄)"
     elif name in table and is_number(table[name]):
-        data.update(histogram(table[name]), heading=f"‘{name}’ 열의 값이 퍼진 모양")
+        data.update(make_histogram(table[name]), heading=f"‘{name}’ 열의 값이 퍼진 모양")
     scores = sorted((found.get("scores") or {}).items(), key=lambda kv: -kv[1])[:5]
-    data["strong"] = [_bar(c, s, f"{s:.0%}", i == 0) for i, (c, s) in enumerate(scores) if s > 0.02]
-    data["late"] = sorted(late_columns(report))[:8]
+    data["strong"] = [_make_bar(c, s, f"{s:.0%}", i == 0) for i, (c, s) in enumerate(scores) if s > 0.02]
+    data["late"] = sorted(list_late_columns(report))[:8]
     note = mask_text(" ".join(x for x in (f"{meaning}." if meaning else "", why) if x))[:300]
-    return scene("target", TARGET, title, note, "맞힐 값을 정하는 중", "target", data)
+    return make_scene("target", TARGET, title, note, "맞힐 값을 정하는 중", "target", data)
 
 
 def look_scene(step: int, thought: str, columns: list[str], table: pd.DataFrame, masker: Masker, label: str) -> Scene:
@@ -223,28 +237,28 @@ def look_scene(step: int, thought: str, columns: list[str], table: pd.DataFrame,
         data.update(column_chart(table[name], name, masker))
         break
     title = f"{label}: ‘{columns[0]}’ 열" if columns else label
-    return scene(f"look-{step}", TARGET, title, _first_words(mask_text(thought)),
+    return make_scene(f"look-{step}", TARGET, title, _take_first_sentences(mask_text(thought)),
                  f"의심스러운 곳을 조사하는 중 ({label})", "look", data)  # fmt: skip
 
 
-def plain_words(thought: str) -> str:
+def replace_internal_words(thought: str) -> str:
     """AI 의 생각에 섞인 내부 이름을 우리말로."""
     return _INNER.sub(lambda m: _INNER_WORDS[m[1].lower()], thought)
 
 
-def _first_words(thought: str) -> str:
+def _take_first_sentences(thought: str) -> str:
     """장면에는 앞의 두 문장만 보인다. 전체는 끝난 뒤 'AI 가 조사한 과정'에서 본다."""
-    return " ".join(re.split(r"(?<=[다요]\.)\s+", plain_words(thought).strip())[:2])[:200]
+    return " ".join(re.split(r"(?<=[다요]\.)\s+", replace_internal_words(thought).strip())[:2])[:200]
 
 
 def column_chart(s: pd.Series, name: str, masker: Masker) -> dict[str, Any]:
     """열 하나의 모양. 숫자는 막대가 이어진 그림, 글자는 많은 값부터."""
     if is_number(s) and s.nunique() > 12:
-        return {"heading": f"‘{name}’ 열의 값이 퍼진 모양", **histogram(s)}
+        return {"heading": f"‘{name}’ 열의 값이 퍼진 모양", **make_histogram(s)}
     values = s.dropna()
     if values.empty:
         return {"heading": f"‘{name}’ 열은 비어 있어요."}
-    if _differs_by_row(values):
+    if _is_different_by_row(values):
         return {"heading": f"‘{name}’ 열은 줄마다 값이 달라서 그림으로 볼 게 없어요."}
     if is_date(values):
         values = values.dt.strftime("%Y-%m")
@@ -252,7 +266,7 @@ def column_chart(s: pd.Series, name: str, masker: Masker) -> dict[str, Any]:
     most = int(counts.iloc[0])
     return {
         "heading": f"‘{name}’ 열에 많은 값",
-        "bars": [_bar(_show(masker, name, k), int(n) / most, f"{int(n):,}개", i == 0)
+        "bars": [_make_bar(_show_masked(masker, name, k), int(n) / most, f"{int(n):,}개", i == 0)
                  for i, (k, n) in enumerate(counts.head(6).items())],
         "foot": f"모두 {len(counts):,}가지 값이 있어요." if len(counts) > 6 else "",
     }  # fmt: skip
@@ -261,7 +275,7 @@ def column_chart(s: pd.Series, name: str, masker: Masker) -> dict[str, Any]:
 def decide_scene(items: list[dict[str, str]]) -> Scene:
     """애매한 것을 스스로 정했다."""
     n = len(items)
-    return scene("decide", TARGET, f"애매한 것 {n}가지는 제가 먼저 정했어요.",
+    return make_scene("decide", TARGET, f"애매한 것 {n}가지는 제가 먼저 정했어요.",
                  "근거도 함께 적어 둘게요. 다르면 끝난 뒤에 바꾸실 수 있어요.", "애매한 것을 정하는 중", "decisions",
                  {"items": items[:20], "more": max(0, n - 20)})  # fmt: skip
 
@@ -290,7 +304,7 @@ def verdict_scene(report: dict[str, Any]) -> Scene:
         if d["ready"] in ("ask", "known", "unfit") and reasons
         else "살펴본 내용은 모두 다음 단계로 넘길게요."
     )
-    return scene(
+    return make_scene(
         "verdict", VERDICT, title, note, "판정하는 중", "verdict",
         {"ready": d["ready"], "label": label, "reasons": reasons[:6], "fix": d["fix"][:6], "watch": watch[:4],
          "explore": d["explore"][:6], "what": d["what"], "row": d["row"], "rows": d["rows"], "cols": d["cols"],
@@ -298,7 +312,7 @@ def verdict_scene(report: dict[str, Any]) -> Scene:
     )  # fmt: skip
 
 
-def histogram(s: pd.Series, low: float | None = None, high: float | None = None) -> dict[str, Any]:
+def make_histogram(s: pd.Series, low: float | None = None, high: float | None = None) -> dict[str, Any]:
     """값이 퍼진 모양. 값의 절반 넘게 low·high 밖에 있는 칸은 강조한다."""
     values = pd.to_numeric(s, errors="coerce").to_numpy(dtype=float)
     values = values[np.isfinite(values)]
@@ -306,33 +320,41 @@ def histogram(s: pd.Series, low: float | None = None, high: float | None = None)
         return {"counts": [], "hot": [], "ends": []}
     span = float(values.max()) - float(values.min())
     if not np.isfinite(span) or span == 0:
-        return {"counts": [int(len(values))], "hot": [], "ends": [_number(values.min()), _number(values.max())]}
+        return {
+            "counts": [int(len(values))],
+            "hot": [],
+            "ends": [_format_number(values.min()), _format_number(values.max())],
+        }
     counts, edges = np.histogram(values, bins=BINS)
     far = np.zeros(len(values), dtype=bool)
     if low is not None and high is not None:
         far = (values < low) | (values > high)
     outside = np.histogram(values[far], bins=edges)[0]
     hot = [i for i in range(BINS) if outside[i] * 2 > counts[i]]
-    return {"counts": [int(n) for n in counts], "hot": hot, "edges": [_number(e) for e in edges],
-            "ends": [_number(edges[0]), _number(edges[BINS // 2]), _number(edges[-1])]}  # fmt: skip
+    return {
+        "counts": [int(n) for n in counts],
+        "hot": hot,
+        "edges": [_format_number(e) for e in edges],
+        "ends": [_format_number(edges[0]), _format_number(edges[BINS // 2]), _format_number(edges[-1])],
+    }
 
 
 # ---------------------------------------------------------------------------
-def _with_meaning(value: str, codes: dict[str, str]) -> str:
+def _add_meaning_to_value(value: str, codes: dict[str, str]) -> str:
     """값에 뜻을 붙인다. 빈칸이 섞인 열은 1 이 1.0 으로 읽힌다."""
     meaning = codes.get(value) or codes.get(value.removesuffix(".0"))
     return f"{value} ({meaning})" if meaning else value
 
 
-def _tile(value: str, label: str) -> dict[str, str]:
+def _make_tile(value: str, label: str) -> dict[str, str]:
     return {"value": value, "label": label}
 
 
-def _bar(name: str, share: float, text: str, hot: bool) -> dict[str, Any]:
+def _make_bar(name: str, share: float, text: str, hot: bool) -> dict[str, Any]:
     return {"name": str(name)[:60], "share": round(float(share), 4), "text": text, "hot": hot}
 
 
-def _differs_by_row(s: pd.Series) -> bool:
+def _is_different_by_row(s: pd.Series) -> bool:
     """줄마다 다른 글자인지. 이름·전화·메모처럼 한 사람을 가리킬 수 있는데, 열 이름만으로는 알 수 없는 것이 있다."""
     if is_number(s) or is_date(s) or pd.api.types.is_bool_dtype(s.dtype):
         return False
@@ -343,13 +365,13 @@ def _differs_by_row(s: pd.Series) -> bool:
     return len(words) >= 20 and words.nunique() > len(words) / 2
 
 
-def _cell(masker: Masker, column: str, value: Any, hide: bool) -> str | None:
+def _show_cell(masker: Masker, column: str, value: Any, hide: bool) -> str | None:
     if value is None or value is pd.NaT or (isinstance(value, float) and np.isnan(value)) or value is pd.NA:
         return None
-    return HIDDEN if hide or masker.hides(column) else _show(masker, column, value)
+    return HIDDEN if hide or masker.hides(column) else _show_masked(masker, column, value)
 
 
-def _show(masker: Masker, column: str, value: Any) -> str:
+def _show_masked(masker: Masker, column: str, value: Any) -> str:
     if isinstance(value, pd.Timestamp):
         return value.strftime("%Y-%m-%d")
     value = value.item() if hasattr(value, "item") else value
@@ -358,16 +380,16 @@ def _show(masker: Masker, column: str, value: Any) -> str:
     return str(masker.value(column, value, limit=24))
 
 
-def _number(value: float) -> str:
+def _format_number(value: float) -> str:
     value = float(value)
     return f"{value:,.0f}" if abs(value) >= 1000 or value == int(value) else f"{value:.4g}"
 
 
-def _percent(share: float) -> str:
+def _format_percent(share: float) -> str:
     return "0.1% 미만" if share < 0.001 else f"{share:.1%}" if share < 0.1 else f"{share:.0%}"
 
 
-def _how_many(share: float) -> str:
+def _say_share_in_words(share: float) -> str:
     """비율을 눈에 그려지게."""
     if share >= 0.95:
         return "거의 모든 칸이"
@@ -376,11 +398,11 @@ def _how_many(share: float) -> str:
     return f"100칸 중 {round(share * 100)}칸쯤이" if share >= 0.01 else "아주 조금만"
 
 
-def _about_copies(copies: int) -> str:
+def _describe_copies(copies: int) -> str:
     return f"똑같은 줄이 {copies:,}개 있어요." if copies else "똑같은 줄도 없어요."
 
 
-def _file_size(size: int) -> str:
+def _format_file_size(size: int) -> str:
     return f"{size / 1_048_576:,.1f}MB" if size >= 1_048_576 else f"{max(1, round(size / 1024)):,}KB"
 
 

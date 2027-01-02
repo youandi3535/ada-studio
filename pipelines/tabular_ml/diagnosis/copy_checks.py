@@ -16,9 +16,11 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 from scipy.stats import poisson
 
+from pipelines.tabular_ml.diagnosis.calculation_cache import cache_by_content
 from pipelines.tabular_ml.diagnosis.column_checks import has_decimals, is_number
 
 
+@cache_by_content
 def find_copies(df: pd.DataFrame, ignore: Collection[str]) -> dict[str, Any] | None:
     """복사된 행을 찾는다. 겹친 행이 하나도 없으면 None.
 
@@ -32,10 +34,10 @@ def find_copies(df: pd.DataFrame, ignore: Collection[str]) -> dict[str, Any] | N
     # 내용이 같은 열(구매 횟수와 구매량 = 횟수 x 250)은 하나만 본다. 둘 다 세면 우연히 겹친 행이 복사로 보인다
     again = {c for group in find_same_columns(df, columns) for c in group[1:]}
     columns = [c for c in columns if c not in again]
-    codes = column_codes(df, columns)
-    same = _same_rows(df, columns, codes)
-    near = _near_rows(df, columns, codes)
-    twice = 0 if len(same) else len(df) - len(np.unique(row_codes(codes)))
+    codes = encode_columns(df, columns)
+    same = _find_same_rows(df, columns, codes)
+    near = _find_near_rows(df, columns, codes)
+    twice = 0 if len(same) else len(df) - len(np.unique(encode_rows(codes)))
     if not len(same) and not len(near) and not twice:
         return None
     return {"rows": np.union1d(same, near).astype(int), "same": len(same),
@@ -62,7 +64,7 @@ def find_same_columns(df: pd.DataFrame, columns: list[str]) -> list[list[str]]:
         else:
             key = hash((False, codes.tobytes()))
         group.setdefault(by_codes.setdefault(key, c), []).append(c)
-    for a, b in _proportional(df, whole):
+    for a, b in _find_proportional_pairs(df, whole):
         one, two = (next(g for g in group.values() if c in g) for c in (a, b))
         if one is not two:
             one.extend(two)
@@ -70,7 +72,7 @@ def find_same_columns(df: pd.DataFrame, columns: list[str]) -> list[list[str]]:
     return [g for g in group.values() if len(g) > 1]
 
 
-def _proportional(df: pd.DataFrame, names: list[str]) -> list[tuple[str, str]]:
+def _find_proportional_pairs(df: pd.DataFrame, names: list[str]) -> list[tuple[str, str]]:
     """한쪽에 일정한 수를 곱하고 더하면 다른 쪽이 되는 숫자 열의 짝."""
     if len(names) < 2:
         return []
@@ -94,20 +96,20 @@ def _proportional(df: pd.DataFrame, names: list[str]) -> list[tuple[str, str]]:
 # ---------------------------------------------------------------------------
 # 똑같은 행
 # ---------------------------------------------------------------------------
-def column_codes(df: pd.DataFrame, columns: list[str]) -> np.ndarray:
+def encode_columns(df: pd.DataFrame, columns: list[str]) -> np.ndarray:
     """열마다 값을 0,1,2… 번호로 바꾼 표(열 x 행). 빈 값은 -1. copies 와 hidden_entity 가 함께 쓴다."""
     return np.stack([pd.factorize(df[c])[0].astype(np.int32) for c in columns])
 
 
-def row_codes(codes: np.ndarray) -> np.ndarray:
+def encode_rows(codes: np.ndarray) -> np.ndarray:
     """행마다 숫자 하나 — 모든 열이 같은 행끼리만 같다."""
     total = np.zeros(codes.shape[1], dtype=np.uint64)
     for i, c in enumerate(codes):
-        total += mix_codes(c, i)
+        total += mix_column_codes(c, i)
     return total
 
 
-def mix_codes(codes: np.ndarray, column: int) -> np.ndarray:
+def mix_column_codes(codes: np.ndarray, column: int) -> np.ndarray:
     """열 하나의 번호를 흩뜨린 64비트 값. 더하고 뺄 수 있어 '이 열만 뺀 행'의 값을 바로 얻는다."""
     z = (codes.astype(np.int64) + 2).astype(np.uint64) + np.uint64((column + 1) << 33)
     z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
@@ -123,7 +125,7 @@ def count_pairs(h: np.ndarray) -> int:
     return int((size * (size - 1) // 2).sum())
 
 
-def _chance_pairs(codes: np.ndarray, mixed: list[np.ndarray], total: np.ndarray) -> tuple[int, float]:
+def _count_chance_pairs(codes: np.ndarray, mixed: list[np.ndarray], total: np.ndarray) -> tuple[int, float]:
     """(모든 열이 같은 쌍, 그중 우연으로 설명되는 쌍).
 
     우연이면 (i 만 다른 쌍)x(j 만 다른 쌍)/(i,j 만 다른 쌍) 만큼은 모든 열이 같아진다. 복사는 이 값을 키우지 못한다.
@@ -143,28 +145,28 @@ def _chance_pairs(codes: np.ndarray, mixed: list[np.ndarray], total: np.ndarray)
     return same, chance
 
 
-def _same_rows(df: pd.DataFrame, columns: list[str], codes: np.ndarray) -> np.ndarray:
+def _find_same_rows(df: pd.DataFrame, columns: list[str], codes: np.ndarray) -> np.ndarray:
     """똑같은 행이 우연히 겹친 것보다 훨씬 많으면, 먼저 나온 것만 남기고 지울 행의 자리."""
     n, none = len(df), np.zeros(0, dtype=int)
-    total = row_codes(codes)
+    total = encode_rows(codes)
     _, first, group, size = np.unique(total, return_index=True, return_inverse=True, return_counts=True)
     again = np.flatnonzero(size > 1)
     if not len(again):
         return none
     # 흔한 값만 모인 행(모두 3점, 모두 0)은 몇 번을 겹쳐도 복사의 근거가 아니다 — 뺀 나머지로만 따진다
-    plain = again[_surprise(df[columns], codes, first[again]) <= np.log(n) + 1]
+    plain = again[_measure_rarity(df[columns], codes, first[again]) <= np.log(n) + 1]
     keep = ~np.isin(group, plain)
     if len(plain) == len(again):
         return none
     codes = codes[:, keep]
-    same, chance = _chance_pairs(codes, [mix_codes(c, i) for i, c in enumerate(codes)], total[keep])
+    same, chance = _count_chance_pairs(codes, [mix_column_codes(c, i) for i, c in enumerate(codes)], total[keep])
     if same <= 3 * chance or poisson.sf(same - 1, 1.5 * chance + 0.05) > 1e-3:
         return none
     extra = keep & (first[group] != np.arange(n))
     return np.flatnonzero(extra)
 
 
-def _surprise(d: pd.DataFrame, codes: np.ndarray, rows: np.ndarray) -> np.ndarray:
+def _measure_rarity(d: pd.DataFrame, codes: np.ndarray, rows: np.ndarray) -> np.ndarray:
     """행마다 값 조합이 얼마나 드문지(-로그 확률의 합). 한 행에서 되풀이되는 같은 값은 한 번만 센다."""
     n = len(d)
     values = np.empty((len(rows), len(codes)), dtype=np.uint64)
@@ -198,7 +200,7 @@ def _surprise(d: pd.DataFrame, codes: np.ndarray, rows: np.ndarray) -> np.ndarra
 # ---------------------------------------------------------------------------
 # 조금 다른 행
 # ---------------------------------------------------------------------------
-def _near_rows(df: pd.DataFrame, columns: list[str], codes: np.ndarray) -> np.ndarray:
+def _find_near_rows(df: pd.DataFrame, columns: list[str], codes: np.ndarray) -> np.ndarray:
     """소수점 아래만 조금 다른 복제에서, 먼저 나온 것만 남기고 지울 행의 자리.
 
     종류를 적은 열은 모두 같고 재어 적은 열만 아주 조금 다른 짝을 센다. 간격을 좁혀도 짝이 줄지 않으면 복제다 —
@@ -208,13 +210,14 @@ def _near_rows(df: pd.DataFrame, columns: list[str], codes: np.ndarray) -> np.nd
     measured = [i for i, c in enumerate(columns) if is_number(df[c]) and _is_measured(df[c])]
     if len(measured) < 2 or len(df) < 50:
         return none
-    _, rows = np.unique(row_codes(codes), return_index=True)  # 똑같은 행은 따로 셌다
+    _, rows = np.unique(encode_rows(codes), return_index=True)  # 똑같은 행은 따로 셌다
     rows.sort()
-    values, units = zip(*(_scaled(df[columns[i]].to_numpy(dtype=float, na_value=np.nan)[rows]) for i in measured),
-                        strict=True)  # fmt: skip
+    values, units = zip(
+        *(_scale_to_unit(df[columns[i]].to_numpy(dtype=float, na_value=np.nan)[rows]) for i in measured), strict=True
+    )
     x, blank = np.column_stack(values), np.isnan(np.column_stack(values))
     same_kind = [c[rows] for i, c in enumerate(codes) if i not in measured]
-    kind = np.unique(row_codes(np.vstack([*same_kind, *blank.T.astype(np.int32)])), return_inverse=True)[1]
+    kind = np.unique(encode_rows(np.vstack([*same_kind, *blank.T.astype(np.int32)])), return_inverse=True)[1]
     x = np.where(blank, 0.0, x)
     look = sorted(range(x.shape[1]), key=lambda i: units[i])[:6]  # 가장 잘게 적은 열부터 여섯 개로 찾는다
     tree = cKDTree(np.column_stack([x[:, look], kind * 10.0]))
@@ -252,7 +255,7 @@ def _is_measured(s: pd.Series) -> bool:
     return kinds > 300 and s.max() - s.min() + 1 > 1.2 * kinds  # 1, 2, 3 … 으로 이어지는 것은 번호다
 
 
-def _scaled(v: np.ndarray) -> tuple[np.ndarray, float]:
+def _scale_to_unit(v: np.ndarray) -> tuple[np.ndarray, float]:
     """(퍼진 폭을 1로 맞춘 값, 그 크기로 본 적는 단위)."""
     v = np.where(np.isfinite(v), v, np.nan)
     seen = np.unique(v[~np.isnan(v)])
@@ -264,7 +267,7 @@ def _scaled(v: np.ndarray) -> tuple[np.ndarray, float]:
     return (v - seen[0]) / width, float(np.quantile(np.diff(seen), 0.1)) / width
 
 
-def corr(a: np.ndarray, b: np.ndarray) -> float:
+def measure_correlation(a: np.ndarray, b: np.ndarray) -> float:
     ok = np.isfinite(a) & np.isfinite(b)
     return float(np.corrcoef(a[ok], b[ok])[0, 1]) if ok.sum() > 2 else 0.0
 

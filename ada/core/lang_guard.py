@@ -91,11 +91,16 @@ def has_non_korean_options(options: list[dict[str, Any]]) -> bool:
     return False
 
 
-def strip_cjk_han(text: str) -> str:
-    """한자를 모두 제거 (마지막 폴백). 의미 손상 가능."""
+def strip_cjk_han(text: str, asked: str = "") -> str:
+    """한자를 제거 (마지막 폴백). 의미 손상 가능.
+
+    asked: 모델에게 보낸 글. 거기에 있던 한자(일본어·중국어 표의 열 이름과 값)는 모델이 지어낸 말이 아니라
+    우리가 물은 이름이다. 지우면 어느 열의 답인지 알 수 없으므로 남긴다.
+    """
     if not text:
         return text
-    return _CJK_HAN_RE.sub("", text)
+    ours = set(_CJK_HAN_RE.findall(asked))
+    return _CJK_HAN_RE.sub(lambda m: m[0] if m[0] in ours else "", text)
 
 
 def with_korean_guard(system_prompt: str) -> str:

@@ -1,4 +1,4 @@
-"""5분을 다 쓴 진단 — AI 를 더 부르지 않고, 막다른 멈춤 없이, 정하지 못한 것을 사람에게 묻고 끝까지 간다.
+"""아무리 오래 걸려도 해야 할 확인을 하나도 건너뛰지 않는다.
 
 그리고 처음 보는 표(R 세트)에서 드러난 잘못의 까닭마다, 그 표가 아닌 다른 표로 일반 규칙을 확인한다.
 """
@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import numpy as np
 import pandas as pd
@@ -14,11 +15,11 @@ import pytest
 from ada.core.state import PipelineState
 from agents.data_diagnosis import time_plan
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
-from agents.data_diagnosis.own_decisions import _guard, decide
-from agents.data_diagnosis.person_answers import merge_answers, to_ask_again
+from agents.data_diagnosis.own_decisions import _hand_over_risky_decisions, _must_ask, decide_questions
+from agents.data_diagnosis.person_answers import list_answers_to_ask_again, merge_answers
 from agents.data_diagnosis.saved_diagnosis import saved_diagnosis
 from pipelines.tabular_ml.diagnosis import check_ledger as cl
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.plain_names import name_tells
 from pipelines.tabular_ml.diagnosis.value_checks import count_values, find_unit_mix
 from pipelines.tabular_ml.diagnosis.value_shape_checks import is_pair_matrix
@@ -37,91 +38,30 @@ from tests.test_data_diagnosis_agent import (  # noqa: F401
 from tools.table_reader import read_table
 
 
-def _runs_out(monkeypatch, after):
-    """AI 를 after 번 부른 뒤 시계가 다 된 것으로 만든다. 부른 횟수를 센다."""
-    calls = {"n": 0}
-    real = DataDiagnosisAgent._call_llm
+async def test_however_slow_the_computer_is_the_ai_is_asked_everything(monkeypatch, put):  # noqa: F811
+    """기계가 느려 한 시간이 걸려도 AI 에게 묻는 것은 빠를 때와 글자까지 같다."""
+    asked: dict[str, list[str]] = {}
+    real, clock = DataDiagnosisAgent._ask_once, time.monotonic
+    data = _frame().to_csv(index=False).encode()
+    for speed, seconds in (("fast", 0), ("slow", 400)):
+        mine, late = asked.setdefault(speed, []), [0]
 
-    async def counted(self, **kw):
-        calls["n"] += 1
-        return await real(self, **kw)
+        async def once(self, system, prompt, *, mine=mine, late=late, seconds=seconds, **kw):
+            mine.append(prompt)
+            late[0] += seconds  # 답 하나마다 이만큼씩 시간이 흐른다
+            return await real(self, system, prompt, **kw)
 
-    monkeypatch.setattr(DataDiagnosisAgent, "_call_llm", counted)
-    monkeypatch.setattr(time_plan.Clock, "wall", lambda self: 299.0 if calls["n"] >= after else 1.0)
-    return calls
-
-
-@pytest.mark.parametrize("after", range(0, 13))
-async def test_wherever_time_runs_out_the_person_can_always_go_on(monkeypatch, put, after):  # noqa: F811
-    agent, _ = _agent(monkeypatch, [LOOK, FINISH], late=("close_code",), pick_topic=False)
-    calls = _runs_out(monkeypatch, after)
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
-    for _ in range(8):
-        d = saved_diagnosis(out)
-        if out.current_gate is None:
-            break
-        assert not any("마치지 못했습니다" in x for x in d["verdict"]["reasons"]), (
-            "시간이 다 된 것은 연결 끊김이 아니다"
-        )
-        assert d["waiting_topic"] if d.get("waiting_topic") else _open(out), "물을 것도 없이 멈추면 나갈 길이 없다"
-        answers = {**_answer_all(out)}
-        if "target" in answers:
-            answers["target"] = "churn"
-        if "future_cols" in answers:
-            answers["future_cols"] = ["close_code"]
-        out = await agent(_reply(out, answers, topic={"pick": 1} if d.get("waiting_topic") else None))
-    assert out.current_gate is None and out.error is None
-    assert calls["n"] <= after, "시간이 다 된 뒤에는 한 번도 부르지 않는다"
-
-
-@pytest.mark.parametrize(
-    ("typed", "first"), [("해지할 고객을 미리 찾기", "churn"), ("spend 값을 미리 알아내기", "spend")]
-)
-async def test_a_topic_typed_after_the_time_is_up_is_settled_by_choosing_a_column(monkeypatch, put, typed, first):  # noqa: F811
-    """AI 가 못 읽는다고 같은 글을 다시 적게 하면 끝나지 않는다 — 열을 보기로 내고, 고르면 그 열로 끝까지 간다."""
-    agent, _ = _agent(monkeypatch, [LOOK, FINISH], late=("close_code",), pick_topic=False)
-    calls = _runs_out(monkeypatch, 99)
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
-    for _ in range(4):
-        if saved_diagnosis(out).get("waiting_topic"):
-            break
-        out = await agent(_reply(out, _answer_all(out)))
-    calls["n"] = 99
-    out = await agent(_reply(out, {}, topic={"text": typed}))
-    d = saved_diagnosis(out)
-    assert d["topic_problem"]["choose"] and "5분" in d["topic_problem"]["why"]
-    assert (d["topics"][0]["target"], d["topics"][0]["title"]) == (first, typed)
-    out = await agent(_reply(out, {}, topic={"pick": 1}))
-    for _ in range(3):
-        if out.current_gate is None:
-            break
-        out = await agent(_reply(out, _answer_all(out)))
-    assert out.current_gate is None and out.target_column == first and out.user_intent == typed
-
-
-async def test_a_diagnosis_the_ai_never_looked_at_is_not_a_pass(monkeypatch, put):  # noqa: F811
-    agent, _ = _agent(monkeypatch, [LOOK, FINISH], pick_topic=False)
-    _runs_out(monkeypatch, 0)
-    df = _frame().drop(columns=["close_code", "customer_name"])
-    out = await agent(_state(put(df.to_csv(index=False).encode())))
-    for _ in range(4):
-        d = saved_diagnosis(out)
-        if d.get("waiting_topic"):
-            break
-        out = await agent(_reply(out, {**_answer_all(out), "target": "churn"}))
-    assert d["verdict"]["level"] == "caution" and any("조사하지 못했습니다" in x for x in d["verdict"]["reasons"])
-
-
-async def test_a_note_the_ai_never_read_is_not_written_down_as_read(monkeypatch, put):  # noqa: F811
-    import agents.data_diagnosis.data_diagnosis_agent as stage
-    from tools.person_notes import PersonNotes
-
-    agent, _ = _agent(monkeypatch, [LOOK, FINISH], pick_topic=False)
-    _runs_out(monkeypatch, 0)
-    monkeypatch.setattr(stage, "load_notes", lambda job: PersonNotes("요금은 천 원 단위입니다", "", 5))
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
-    said = json.dumps(saved_diagnosis(out)["findings"], ensure_ascii=False)
-    assert "다시 읽지 못했습니다" in said
+        monkeypatch.setattr(DataDiagnosisAgent, "_ask_once", once)
+        monkeypatch.setattr(time_plan.time, "monotonic", lambda late=late: clock() + late[0])
+        agent, _ = _agent(monkeypatch, [LOOK, FINISH], late=("close_code",), pick_topic=False)
+        out = await agent(_state(put(data)))
+        for _ in range(8):
+            if out.current_gate is None:
+                break
+            topic = {"pick": 1} if saved_diagnosis(out).get("waiting_topic") else None
+            out = await agent(_reply(out, _answer_all(out), topic=topic))
+        assert out.current_gate is None and out.error is None
+    assert asked["fast"] == asked["slow"] and len(asked["fast"]) > 5
 
 
 async def test_a_right_guess_about_the_data_is_not_worked_out_again(monkeypatch, put):  # noqa: F811
@@ -139,21 +79,6 @@ async def test_a_right_guess_about_the_data_is_not_worked_out_again(monkeypatch,
     assert "about_data" not in _open(out) and saved_diagnosis(out)["understood"]["about"]["what"] == about["what"]
 
 
-class _Late:
-    """어림 시간은 다 됐지만 아직 멈추지는 않은 시계."""
-
-    step = "S10"
-
-    def past(self, seconds):
-        return True
-
-    def stopped(self):
-        return True
-
-    def note(self, *a):
-        pass
-
-
 @pytest.mark.parametrize(
     ("known", "goes_to_person"),
     [
@@ -162,18 +87,18 @@ class _Late:
         ({"meaning": "쉰 시간", "open": False, "was": {"meaning": "쉰 시간"}}, False),  # 짐작이 맞다고 했다
     ],
 )
-async def test_value_questions_on_a_new_meaning_are_not_closed_by_the_clock(known, goes_to_person):
+def test_value_questions_on_a_new_meaning_are_never_left_out(known, goes_to_person):
+    """비슷한 질문이 많아 줄일 때도, 뜻이 확인되지 않은 열의 값은 꼭 묻는다."""
     q = {"id": "code:rest=0", "for_person": "", "kind": "choice", "safe": "unknown", "by_target": False, "phase": 5,
          "options": [{"value": "missing", "label": "재지 않음"}, {"value": "real", "label": "실제 값"}], "changes": (),
          "backed": False, "title": "0 은 무엇인가요", "why": "", "blocking": True}  # fmt: skip
     report = {"target": {"name": "y"}, "understood": {"columns": {"rest": known}}, "columns": [], "plan": {}}
-    out = await decide(None, report, [q], None, "", clock=_Late())
-    assert (out["code:rest=0"]["value"] is None) is goes_to_person
+    assert _must_ask({**q, "safe": "real"}, report) is goes_to_person
 
 
 def _ledger(df, target, **kw):
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    return diagnose(table, info, target=target, **kw)
+    return diagnose_table(table, info, target=target, **kw)
 
 
 def _cell(r, p, col=None):
@@ -239,7 +164,7 @@ def test_a_date_that_values_cannot_settle_is_asked_with_a_guess():
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
 
     def run(answers):
-        return diagnose(table, info, target="불량", answers={"target": "불량", **answers}, ask_when=True)
+        return diagnose_table(table, info, target="불량", answers={"target": "불량", **answers}, ask_when=True)
 
     q = next(q for q in run({})["questions"] if q["id"] == "row_date")
     assert q["blocking"] and q["for_person"] and q["options"][0]["value"] == "점검일" and "맞습니까" in q["title"]
@@ -247,23 +172,6 @@ def test_a_date_that_values_cannot_settle_is_asked_with_a_guess():
     assert done["plan"]["time_column"] == "설치일"
     cell = _cell(done, "time_column", None)
     assert (cell["v"], cell["by"]) == ("ok", "person")
-
-
-@pytest.mark.parametrize("after", [1, 2])
-async def test_a_note_read_only_in_part_is_said_so(monkeypatch, put, after):  # noqa: F811
-    """글을 한 번은 읽었지만 열의 뜻을 묻기 전에 시간이 끝났다 — 다 반영한 것처럼 넘기지 않는다."""
-    import agents.data_diagnosis.data_diagnosis_agent as stage
-    from tools.person_notes import PersonNotes
-
-    agent, _ = _agent(monkeypatch, [LOOK, FINISH], pick_topic=False)
-    calls = _runs_out(monkeypatch, after)
-    note = PersonNotes("요금은 천 원 단위입니다", "", 5)
-    monkeypatch.setattr(stage, "load_notes", lambda job: note if calls["n"] >= after - 1 else PersonNotes())
-    out = await agent(_state(put(_frame().to_csv(index=False).encode())))
-    d = saved_diagnosis(out)
-    columns = d["understood"]["columns"].values()
-    if any(c.get("why") == time_plan.OUT_OF_TIME for c in columns):
-        assert "5분을 다 써서" in json.dumps(d["findings"], ensure_ascii=False)
 
 
 def test_a_caution_also_says_the_table_was_not_looked_into():
@@ -276,21 +184,6 @@ def test_a_caution_also_says_the_table_was_not_looked_into():
         assert report["verdict"]["reasons"] == reasons
 
 
-@pytest.mark.parametrize(
-    ("title", "among"),
-    [("돈을 늦게 낼지 미리 알기", "churn"), ("연체 여부 미리 알기", "late_pay"), ("late pay 예측", "late_pay")],
-)
-def test_the_choices_for_a_topic_are_close_to_what_was_typed(title, among):
-    from agents.data_diagnosis.topic_choice import columns_to_choose
-
-    names = ["age", "gender", "region", "late_pay", "churn"]
-    meanings = {"late_pay": {"meaning": "요금 연체 여부"}, "age": {"meaning": "나이"}}
-    report = {"plan": {"target": "churn"}, "target_options": names, "columns": [{"name": c} for c in names],
-              "understood": {"columns": meanings}}  # fmt: skip
-    picked = columns_to_choose(title, report)
-    assert picked[0] == among and "churn" in picked and len(picked) <= 4
-
-
 @pytest.mark.parametrize("meaning", ["반추 횟수 또는 시간", "되새김한 시간(분)", "하루 이용 건수"])
 def test_an_answer_about_a_value_survives_learning_what_the_column_means(meaning):
     """'0 은 재지 않음'이라고 답한 뒤에 뜻을 확인하면, 뜻으로는 0 이 있을 만해 질문이 사라지고 답도 버려졌다."""
@@ -301,7 +194,7 @@ def test_an_answer_about_a_value_survives_learning_what_the_column_means(meaning
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
 
     def run(answers):
-        return diagnose(table, info, target="y", answers={"target": "y", **answers}, ask_when=True)
+        return diagnose_table(table, info, target="y", answers={"target": "y", **answers}, ask_when=True)
 
     assert any(q["id"] == "code:rst=0" for q in run({})["questions"])
     r = run({"code:rst=0": "missing", "meaning:rst": meaning})
@@ -311,7 +204,7 @@ def test_an_answer_about_a_value_survives_learning_what_the_column_means(meaning
 def test_an_answer_that_no_longer_fits_is_not_dropped_silently():
     df = pd.DataFrame({"a": np.arange(300) % 7 + 1.5, "y": np.arange(300) % 2})
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    r = diagnose(table, info, target="y", answers={"target": "y", "range:a": "missing"}, ask_when=True)
+    r = diagnose_table(table, info, target="y", answers={"target": "y", "range:a": "missing"}, ask_when=True)
     assert r["answers"]["range:a"] == "missing" and any(f["code"] == "answer_lost" for f in r["findings"])
 
 
@@ -342,16 +235,18 @@ def test_an_undecided_value_question_is_not_written_down_as_fine():
     rest = rng.normal(400, 40, 800).round(0)
     rest[rng.choice(800, 40, replace=False)] = 0
     df = pd.DataFrame({"rst": rest, "age": rng.integers(20, 70, 800), "y": rng.integers(0, 2, 800)})
-    done = {"code:rst=0": {"value": "unknown", "why": time_plan.OUT_OF_TIME, "filled": "time"}}
+    done = {"code:rst=0": {"value": "unknown", "why": "비슷한 질문이 많았습니다.", "filled": "too_many"}}
     r = _ledger(df, "y", answers={"meaning:rst": "쉰 시간"}, decided=done)
     assert any(q["id"] == "code:rst=0" and q["answer"] == "unknown" for q in r["questions"])
     cell = _cell(r, "hidden_missing", "rst")
-    assert cell["v"] == "unknown" and cell["by"] in ("time_cut", "assumed")
+    assert cell["v"] == "unknown" and cell["by"] == "assumed"
 
 
 def test_a_column_only_the_ai_skimmed_is_not_a_calculated_role():
     r = _ledger(_meters(), "leak_30d")
-    done = cl.settle(r["ledger"], meanings={}, scan={"use": ("before", "")}, time_cut_steps=[], skipped_steps=[])
+    done = cl.record_ai_views(
+        r["ledger"], meanings={}, scan={"use": ("before", "")}, shortened_steps=[], skipped_steps=[]
+    )
     role = next(c for c in done["cells"] if c["p"] == "role" and c["col"] == "use")
     assert role["by"] == "ai_scan" and not cl.check_complete(done, list(_meters().columns))
 
@@ -435,14 +330,14 @@ def test_an_answer_is_asked_again_when_the_meaning_is_corrected_later(qid, odd, 
     rest[rng.choice(800, 40, replace=False)] = odd
     df = pd.DataFrame({"rst": rest, "age": rng.integers(20, 70, 800), "y": rng.integers(0, 2, 800)})
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    first = diagnose(table, info, target="y", answers={"target": "y", qid: "missing"}, ask_when=True)
+    first = diagnose_table(table, info, target="y", answers={"target": "y", qid: "missing"}, ask_when=True)
     assert first["plan"]["missing_codes"] == {"rst": [float(odd)]}
     previous = {**first, "understood": {"columns": {"rst": {"meaning": "반추 시간", "state": "guess"}}}}
 
     answers, _, _ = merge_answers(_answered({"meaning:rst": meaning}), previous)
-    again = to_ask_again(previous, answers)
+    again = list_answers_to_ask_again(previous, answers)
     assert qid not in answers and again == {qid: "missing"}
-    second = diagnose(table, info, target="y", answers=answers, ask_when=True, ask_again=again)
+    second = diagnose_table(table, info, target="y", answers=answers, ask_when=True, ask_again=again)
     asked = {q["id"]: q for q in second["questions"]}
     assert (
         asked[qid]["answer"] is None and asked[qid]["blocking"] and asked[qid]["for_person"]
@@ -452,16 +347,20 @@ def test_an_answer_is_asked_again_when_the_meaning_is_corrected_later(qid, odd, 
     # 다른 것만 답하면 계속 들고 있고, 다시 답하면 그대로 쓴다
     previous = {**second, "understood": previous["understood"]}
     waiting, _, _ = merge_answers(_answered({"future_cols": ["__none__"]}), previous)
-    assert to_ask_again(previous, waiting) == {qid: "missing"}
+    assert list_answers_to_ask_again(previous, waiting) == {qid: "missing"}
     done, _, _ = merge_answers(_answered({qid: "missing"}), previous)
-    third = diagnose(table, info, target="y", answers=done, ask_when=True, ask_again=to_ask_again(previous, done))
+    third = diagnose_table(
+        table, info, target="y", answers=done, ask_when=True, ask_again=list_answers_to_ask_again(previous, done)
+    )
     assert third["plan"]["missing_codes"] == {"rst": [float(odd)]} and third["ask_again"] == {}
 
 
 def test_an_answer_that_cannot_be_asked_again_is_told():
     df = pd.DataFrame({"a": np.arange(300) % 7 + 1.5, "y": np.arange(300) % 2})
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    r = diagnose(table, info, target="y", answers={"target": "y"}, ask_when=True, ask_again={"range:a": "missing"})
+    r = diagnose_table(
+        table, info, target="y", answers={"target": "y"}, ask_when=True, ask_again={"range:a": "missing"}
+    )
     assert any(f["code"] == "answer_lost" for f in r["findings"]) and r["ask_again"] == {"range:a": "missing"}
     assert "range:a" not in r["answers"]  # 반영하지 못했다고 알린 답이 다음 차례에 몰래 쓰이지 않는다
 
@@ -486,10 +385,10 @@ def _purity():
 @pytest.mark.parametrize("said", ["real", "missing", "unknown"])
 @pytest.mark.parametrize("filled", [None, "time", "tie", "unknowable"])
 def test_a_lonely_zero_is_never_closed_by_the_ai_alone(said, filled):
-    r = diagnose(_purity(), {}, target="pur", ask_when=True)
+    r = diagnose_table(_purity(), {}, target="pur", ask_when=True)
     q = next(q for q in r["questions"] if q["id"] == "code:pur=0")
     said = {q["id"]: {"value": said, "why": "분포 차이가 크지 않다", **({"filled": filled} if filled else {})}}
-    assert _guard(said, [q], r)[q["id"]]["value"] is None
+    assert _hand_over_risky_decisions(said, [q], r)[q["id"]]["value"] is None
 
 
 @pytest.mark.parametrize("filled", ["time", "tie", "unknowable"])
@@ -497,9 +396,9 @@ def test_mixed_units_are_not_left_as_unknown_without_asking(filled):
     rng = np.random.default_rng(4)
     tall = np.r_[rng.normal(170, 8, 940).round(1), rng.normal(1.70, 0.08, 60).round(2)]
     df = pd.DataFrame({"tall": tall, "x": rng.normal(size=1000), "y": rng.integers(0, 2, 1000)})
-    r = diagnose(df, {}, target="y", ask_when=True)
+    r = diagnose_table(df, {}, target="y", ask_when=True)
     q = next(q for q in r["questions"] if q["id"] == "scale:tall")
-    out = _guard({q["id"]: {"value": q["safe"], "why": "", "filled": filled}}, [q], r)
+    out = _hand_over_risky_decisions({q["id"]: {"value": q["safe"], "why": "", "filled": filled}}, [q], r)
     assert out[q["id"]]["value"] is None
 
 
@@ -521,7 +420,7 @@ def test_tables_of_pairs_are_refused_with_the_reason():
     like = pd.DataFrame(np.corrcoef(np.random.default_rng(2).normal(size=(35, 90))).round(3))
     like.columns = [f"v{i}" for i in range(35)]
     for table in (named, half, one_way, far, like):
-        r = diagnose(table, {})
+        r = diagnose_table(table, {})
         assert r["verdict"]["level"] == "reject" and r["verdict"]["back_to"] == "upload"
         assert any(f["code"] == "pair_matrix" for f in r["findings"])
 
@@ -546,15 +445,15 @@ def test_strong_inputs_the_person_already_knows_do_not_lower_the_verdict():
         "soil_depth": rng.uniform(20, 90, 1500).round(0),
         "height_m": (0.4 * size + rng.normal(0, 1.2, 1500) + 20).round(1),
     })  # fmt: skip
-    asked = diagnose(df, {}, target="height_m", ask_when=True)
+    asked = diagnose_table(df, {}, target="height_m", ask_when=True)
     assert any(f["code"] == "leak_check" for f in asked["findings"])
     known = {"target": "height_m", "future_cols": ["__none__"]}
-    r = diagnose(df, {}, target="height_m", answers=known, ask_when=True)
+    r = diagnose_table(df, {}, target="height_m", answers=known, ask_when=True)
     assert "age_years" not in str(r["verdict"]["reasons"])
     cell = _cell(r, "known_at_prediction", "age_years")
     assert (cell["v"], cell["by"]) == ("ok", "person")
     by_ai = {"future_cols": {"value": ["__none__"], "why": "모두 미리 압니다"}}  # AI 의 말만으로는 풀지 않는다
-    r = diagnose(df, {}, target="height_m", answers={"target": "height_m"}, decided=by_ai, ask_when=True)
+    r = diagnose_table(df, {}, target="height_m", answers={"target": "height_m"}, decided=by_ai, ask_when=True)
     assert r["verdict"]["level"] == "caution" and "age_years" in str(r["verdict"]["reasons"])
 
 
@@ -578,7 +477,7 @@ def test_analysable_tables_that_resemble_pairs_are_never_refused():
     survey.insert(0, "응답자", range(1, 49))
     for table in (notes, spread, survey, _stations(60)):
         assert not is_pair_matrix(table)
-        assert all(f["code"] != "pair_matrix" for f in diagnose(table, {})["findings"])
+        assert all(f["code"] != "pair_matrix" for f in diagnose_table(table, {})["findings"])
     far, names = _matrix()
     assert is_pair_matrix(far.assign(이름=names, 번호=range(1, 41))[["번호", "이름", *names]])  # 번호 열은 쓸 것이 없다
 
@@ -588,20 +487,26 @@ def test_any_lonely_value_the_calculation_points_at_is_not_closed_by_the_ai(odd)
     rng = np.random.default_rng(2)
     heat = rng.normal(36.5, 0.4, 900).round(1)
     heat[rng.choice(900, 30, replace=False)] = odd
-    r = diagnose(pd.DataFrame({"m1": heat, "y": rng.integers(0, 2, 900)}), {}, target="y", ask_when=True)
+    r = diagnose_table(pd.DataFrame({"m1": heat, "y": rng.integers(0, 2, 900)}), {}, target="y", ask_when=True)
     asked = [q for q in r["questions"] if q["id"].startswith("code:m1")]
-    assert asked and _guard({asked[0]["id"]: {"value": "real", "why": "x"}}, asked, r)[asked[0]["id"]]["value"] is None
+    assert (
+        asked
+        and _hand_over_risky_decisions({asked[0]["id"]: {"value": "real", "why": "x"}}, asked, r)[asked[0]["id"]][
+            "value"
+        ]
+        is None
+    )
 
 
 def test_only_what_the_person_saw_for_this_target_counts_as_confirmed():
     names = [f"c{i}" for i in range(20)]
     q = {"id": "future_cols", "by": "person", "answer": ["__none__"],
          "options": [{"value": "__none__"}, *({"value": c} for c in names)]}  # fmt: skip
-    assert cl.seen_as_known(q) == names[:12]  # 화면이 접어 둔 열은 보지 못했을 수 있다
+    assert cl.list_known_in_advance(q) == names[:12]  # 화면이 접어 둔 열은 보지 못했을 수 있다
     q["options"] = q["options"][:10]
-    assert cl.seen_as_known(q) == names[:9]
-    assert cl.seen_as_known({**q, "answer": ["c1"]}) == [c for c in names[:9] if c != "c1"]
-    assert not cl.seen_as_known({**q, "carried": True}) and not cl.seen_as_known({**q, "by": "ai"})
+    assert cl.list_known_in_advance(q) == names[:9]
+    assert cl.list_known_in_advance({**q, "answer": ["c1"]}) == [c for c in names[:9] if c != "c1"]
+    assert not cl.list_known_in_advance({**q, "carried": True}) and not cl.list_known_in_advance({**q, "by": "ai"})
 
 
 def test_a_target_in_front_of_unnamed_pairs_or_repeated_serial_codes_is_not_refused():
@@ -625,10 +530,10 @@ def test_a_target_in_front_of_unnamed_pairs_or_repeated_serial_codes_is_not_refu
 
 def test_zero_in_air_and_weight_columns_is_still_doubted():
     """기다림 · 배송비의 0 은 당연하지만, 이름이 비슷한 공기 · 무게의 0 까지 당연하다고 보지 않는다."""
-    from pipelines.tabular_ml.diagnosis.column_names import named_like
+    from pipelines.tabular_ml.diagnosis.column_names import is_named_like
     from pipelines.tabular_ml.diagnosis.value_checks import _ZERO_IS_FINE
 
     for name in ("대기압", "대기온도", "대기오염농도", "대기_오염", "대기분진", "shipping_weight", "waist"):
-        assert not named_like(_ZERO_IS_FINE, name), name
+        assert not is_named_like(_ZERO_IS_FINE, name), name
     for name in ("대기시간", "대기 일수", "대기_분", "대기인원", "배송비", "wait_time", "waiting_min", "shipping_cost"):
-        assert named_like(_ZERO_IS_FINE, name), name
+        assert is_named_like(_ZERO_IS_FINE, name), name

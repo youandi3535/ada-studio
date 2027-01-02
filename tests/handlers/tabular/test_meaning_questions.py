@@ -9,8 +9,8 @@ import pytest
 from ada.security.pii_masking import find_pii_columns
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
 from pipelines.tabular_ml.diagnosis.column_checks import describe_columns
-from pipelines.tabular_ml.diagnosis.column_names import clean_meaning, find_nameless, shown, using_meanings
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.column_names import clean_meaning, find_nameless, get_display_name, use_meanings
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.row_checks import find_entities
 from tools.table_reader import read_table
 
@@ -34,7 +34,7 @@ def df():
 
 def run(df, answers=None, info=None, **kw):
     kw.setdefault("target", "해지")
-    return diagnose(df, info or {}, answers=answers or {}, pii=find_pii_columns(df), **kw)
+    return diagnose_table(df, info or {}, answers=answers or {}, pii=find_pii_columns(df), **kw)
 
 
 def ask(r, qid):
@@ -242,9 +242,9 @@ def test_what_the_person_wrote_is_cleaned():
     assert clean_meaning("모름") is None and clean_meaning(" ? ") is None and clean_meaning(None) is None
     assert len(clean_meaning("가" * 500)) == 60
     assert "010-1234-5678" not in clean_meaning("담당자 010-1234-5678")
-    with using_meanings({"x0": "나이"}):
-        assert shown("x0") == "x0(나이)"
-    assert shown("x0") == "x0"
+    with use_meanings({"x0": "나이"}):
+        assert get_display_name("x0") == "x0(나이)"
+    assert get_display_name("x0") == "x0"
 
 
 def test_changing_one_meaning_keeps_the_other_answers(df):
@@ -361,7 +361,7 @@ def test_only_values_answered_as_wrong_are_blanked_in_every_combination(df, targ
     doubt = [{"column": "금액", "doubt": "range", "why": "", "low": 0, "high": 10_000}]
     for said in product(["real", "missing", "unknown", None], repeat=3):
         answers = {**KNOWN, **{k: v for k, v in zip(kinds, said, strict=True) if v}}
-        r = diagnose(df, {}, target=target, answers=answers, pii=find_pii_columns(df), extra_questions=doubt)
+        r = diagnose_table(df, {}, target=target, answers=answers, pii=find_pii_columns(df), extra_questions=doubt)
         assert [q["id"] for q in r["questions"] if q["id"].startswith("range:금액")] == list(kinds)
         plan = r["plan"]
         wanted = {v for (k, values), a in zip(kinds.items(), said, strict=True) if a == "missing" for v in values}
@@ -386,7 +386,9 @@ def test_value_answered_as_wrong_is_blanked_even_after_matching_units(df, target
     df = df.assign(키=tall)
     said = {"scale:키": "convert", "range:키=far": "real", "range:키=meaning": "missing"}
     doubt = [{"column": "키", "doubt": "range", "why": "", "low": 120, "high": 202}]
-    r = diagnose(df, {}, target=target, answers={**KNOWN, **said}, pii=find_pii_columns(df), extra_questions=doubt)
+    r = diagnose_table(
+        df, {}, target=target, answers={**KNOWN, **said}, pii=find_pii_columns(df), extra_questions=doubt
+    )
     assert {"scale:키", "range:키=far", "range:키=meaning"} <= {q["id"] for q in r["questions"]}
     left = clean_values(df[["키"]], {}, r["plan"])["키"]
     assert set(np.flatnonzero(left.isna())) == {0, 1, 2, *range(300, 306)}

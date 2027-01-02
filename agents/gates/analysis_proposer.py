@@ -19,7 +19,7 @@ from ada.core.lang_guard import has_non_korean_options
 from ada.core.stage_records import records_before
 from ada.core.state import CATEGORIES, PipelineState
 from agents.gates._base_gate import BaseGate
-from pipelines.tabular_ml.diagnosis.column_rename import renamed
+from pipelines.tabular_ml.diagnosis.column_rename import convert_to_new_name
 
 # G1 단축 U — system_prompt 압축 (1500t → ~500t).
 # 핵심 규칙·enum·rationale 형식 모두 유지. 반복 강조·영어 중복 제거.
@@ -351,7 +351,7 @@ def _learned_in_stage_one(state: PipelineState) -> dict[str, Any]:
     order = {"target": 0, "input": 1}
     columns = sorted(about.get("columns") or [], key=lambda c: order.get(c["use"], 2))
     plan = (((state.category_extras or {}).get("tabular") or {}).get("diagnosis") or {}).get("plan") or {}
-    shown = [renamed(plan, c["name"]) for c in columns]  # 뜻은 1단계 끝에서 바꾼 영어 이름으로 적혀 있다
+    shown = [convert_to_new_name(plan, c["name"]) for c in columns]  # 뜻은 1단계 끝에서 바꾼 영어 이름으로 적혀 있다
     names = [n for n in shown if n in meanings] or list(meanings)
     guess = "" if about.get("domain_confirmed") else "(추측) "  # 사람이 확인하지 않은 AI 의 짐작이라고 적어 넘긴다
     said = {
@@ -744,7 +744,7 @@ class AnalysisProposerAgent(BaseGate):
         # 1단계 진단이 예측할 수 있다고 확인한 열만 타깃으로 받는다(LLM 이 없는 열을 지어낼 수 있다)
         diagnosis = ((state.category_extras or {}).get("tabular") or {}).get("diagnosis") or {}
         plan = diagnosis.get("plan") or {}  # 1단계가 끝날 때 열 이름을 영어 소문자로 바꿨다 — 바뀐 이름으로 견준다
-        allowed = {renamed(plan, c) for c in diagnosis.get("target_options") or []} or set(
+        allowed = {convert_to_new_name(plan, c) for c in diagnosis.get("target_options") or []} or set(
             (state.data_profile or {}).get("columns") or []
         )
 

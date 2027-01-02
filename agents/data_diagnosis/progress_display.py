@@ -9,23 +9,23 @@ from typing import Any
 from ada.core.logger import get_logger
 from ada.core.state import PipelineState
 from agents.data_diagnosis.diagnosis_tools import TOOL_LABEL
-from agents.data_diagnosis.live_scenes import TARGET, Scene, plain_words
+from agents.data_diagnosis.live_scenes import TARGET, Scene, replace_internal_words
 from agents.data_diagnosis.saved_diagnosis import answer_label, saved_diagnosis
 
 log = get_logger("data_diagnosis.screen")
 
 
 def step_for_screen(record: dict[str, Any]) -> dict[str, Any]:
-    def args(a: dict[str, Any]) -> str:
+    def format_arguments(a: dict[str, Any]) -> str:
         keys = ("names", "column", "name", "a", "b", "target", "query", "columns")
         shown = [v for k, v in a["args"].items() if k in keys]
         return ", ".join(str(x) for v in shown for x in (v if isinstance(v, list) else [v]))[:120]
 
     return {
         "step": record["step"],
-        "thought": plain_words(record["thought"]),
+        "thought": replace_internal_words(record["thought"]),
         "actions": [
-            {"label": TOOL_LABEL.get(a["tool"], a["tool"]), "on": args(a), "ok": "error" not in a}
+            {"label": TOOL_LABEL.get(a["tool"], a["tool"]), "on": format_arguments(a), "ok": "error" not in a}
             for a in record["actions"]
         ],
         "finished": bool(record.get("finished")),
@@ -54,23 +54,23 @@ class LiveScreen:
         self.job_id = job_id
         self.scenes = [s for s in scenes or [] if s["id"] != "verdict"]  # 판정은 이번에 다시 한다
         if self.scenes:
-            self._publish()
+            self._publish_scene()
 
-    def has(self, sid: str) -> bool:
+    def has_scene(self, sid: str) -> bool:
         return any(s["id"] == sid for s in self.scenes)
 
-    def clear(self) -> None:
+    def clear_scenes(self) -> None:
         self.scenes = []
 
     def drop_target(self) -> None:
         """맞힐 값이 바뀌었다 — 앞의 값으로 본 장면은 더 맞지 않는다."""
         self.scenes = [s for s in self.scenes if s["at"] < TARGET]
 
-    def say(self, doing: str) -> None:
+    def say_progress(self, doing: str) -> None:
         """장면은 그대로 두고 지금 하는 일만 알린다."""
-        self._publish(doing)
+        self._publish_scene(doing)
 
-    def show(self, make: Callable[[], Scene | None], share: float) -> None:
+    def show_scene(self, make: Callable[[], Scene | None], share: float) -> None:
         """장면을 만들어 내보낸다. 그리다 실패해도 진단은 이어 간다. share: 1단계를 얼마나 했는지(0~1)."""
         try:
             new = make()
@@ -86,9 +86,9 @@ class LiveScreen:
             self.scenes.append(new)
         else:
             self.scenes[at] = new
-        self._publish(new["doing"], share)
+        self._publish_scene(new["doing"], share)
 
-    def _publish(self, doing: str = "", share: float | None = None) -> None:
+    def _publish_scene(self, doing: str = "", share: float | None = None) -> None:
         try:
             from orchestrator.runner import AGENT_PHASE_MAP, publish_progress, publish_stage_partial
 

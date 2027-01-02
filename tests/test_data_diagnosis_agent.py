@@ -79,6 +79,11 @@ def _say_when(text, late=()):
     return {i: {"fixed": "해지 뒤에 적는다", "when": "after" if c in late else "before"} for i, c in asked}
 
 
+def _asks(task, text):
+    """이 질문인지. 답 예시는 목록 길이에 맞춰 짧아지므로 그 앞까지만 견준다."""
+    return task.split("\n답:")[0] in text
+
+
 ABOUT = {"domain": "통신", "what": "고객별 해지 기록", "row": "고객 한 명", "who": None, "purpose": None}
 MEANINGS = {
     "tenure": "가입 기간", "fee": "요금", "churn": "떠난 고객인지", "spend": "쓴 금액", "close_code": "마감 코드",
@@ -190,17 +195,17 @@ def _agent(
         if "[목표]" in "".join([*talk, text]):  # 조사 — 앞에서 주고받은 말까지 모델이 본 글 전체
             prompts.append("\n".join([rules, *talk, text]))
             return json.dumps(queue.pop(0), ensure_ascii=False)
-        task = next((t for t in others if t in text), None)
+        task = next((t for t in others if _asks(t, text)), None)
         if task:
             agent.understanding.append(text)
             said = others[task](text) if callable(others[task]) else others[task]
             return said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
         agent.decisions.append(text)
-        if TARGET_TASK in text:
+        if _asks(TARGET_TASK, text):
             said = {"why": "해지가 결과다", "target": in_turn("target", target)}
-        elif RECHECK_TASK in text:
+        elif _asks(RECHECK_TASK, text):
             said = {"why": "다시 보니", **(recheck or {})}
-        elif WHEN_TASK in text:
+        elif _asks(WHEN_TASK, text):
             said = _say_when(text, late)
         else:
             said = choose(text)
@@ -624,25 +629,25 @@ async def test_late_llm_does_not_change_the_target_the_person_saw(monkeypatch, p
 
 
 async def test_keep_answer_to_agent_question_is_asked_again_for_a_new_target(monkeypatch, put):
-    from agents.data_diagnosis.person_answers import _for_new_target
+    from agents.data_diagnosis.person_answers import _reset_for_new_target
     from pipelines.tabular_ml.diagnosis.diagnosis_report import CARRIED
 
     given = {"agent:fee": "keep", "agent:tenure": "exclude", "leak:a": "later", "leak:b": "known", "sheet": "S"}
     before = {"questions": [{"id": k, "by_target": k.startswith("leak:")} for k in given]}
-    kept = _for_new_target(given, "churn", before)
+    kept = _reset_for_new_target(given, "churn", before)
     # 옮겨 온 답에는 표시가 붙는다 — 새 맞힐 값을 두고 사람이 직접 확인한 답으로 세지 않는다
     assert kept == {"agent:tenure": "exclude", "sheet": "S", "future_cols": ["a", CARRIED]}
 
 
 def test_what_was_settled_about_the_old_investigation_is_settled_again():
     """다시 조사하면 짚는 값과 범위가 달라진다. 번호가 같아도 앞의 답을 쓰지 않는다."""
-    from agents.data_diagnosis.person_answers import still_decided
+    from agents.data_diagnosis.person_answers import keep_valid_decisions
 
     decided = {k: {"value": "missing"} for k in ("range:age=meaning", "agent:fee", "range:age", "code:fee=-1")}
     previous = {"decided": decided, "by_target": []}
-    assert set(still_decided(previous, {}, target_changed=True)) == {"range:age", "code:fee=-1"}
-    assert set(still_decided(previous, {}, target_changed=False)) == set(decided)
-    again = still_decided(previous, {}, target_changed=False, look_again=True)
+    assert set(keep_valid_decisions(previous, {}, target_changed=True)) == {"range:age", "code:fee=-1"}
+    assert set(keep_valid_decisions(previous, {}, target_changed=False)) == set(decided)
+    again = keep_valid_decisions(previous, {}, target_changed=False, look_again=True)
     assert set(again) == {"range:age", "code:fee=-1"}, "마치지 못한 조사를 다시 할 때도 같다"
 
 
@@ -1172,10 +1177,10 @@ async def test_vote_split_after_the_investigation_counts_what_it_chose(monkeypat
 def test_question_from_an_unfinished_investigation_waits_for_the_next_one():
     """마치지 못한 조사가 말한 범위는 다시 조사하기 전에 정하지 않는다."""
     from agents.data_diagnosis.own_decisions import next_questions
-    from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+    from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 
     said = [{"column": "fee", "doubt": "range", "why": "", "low": 50.0, "high": 70.0}]
-    report = diagnose(_frame(), {}, target="churn", extra_questions=said)
+    report = diagnose_table(_frame(), {}, target="churn", extra_questions=said)
     asked = {b: {q["id"] for q in next_questions(report, {}, before=b, target_set=True)} for b in (True, False)}
     assert "range:fee=meaning" not in asked[True] and "range:fee=meaning" in asked[False]
 
@@ -1269,9 +1274,9 @@ async def test_new_target_goes_on_when_nothing_was_removed(monkeypatch, put):
 
 
 async def test_odd_digits_in_an_answer_are_unread_not_an_error(monkeypatch, put):
-    from agents.data_diagnosis.own_decisions import _picked
+    from agents.data_diagnosis.own_decisions import _read_picked_option
 
-    assert [_picked({"answer": x}, ["a", "b"])[0] for x in ("②", "²", "2", 1)] == [None, None, "b", "a"]
+    assert [_read_picked_option({"answer": x}, ["a", "b"])[0] for x in ("②", "²", "2", 1)] == [None, None, "b", "a"]
 
 
 async def test_ai_does_not_decide_when_copies_would_leave_too_few_rows(monkeypatch, put):
@@ -1304,7 +1309,7 @@ async def test_column_without_a_meaningful_name_is_not_judged_by_its_name(monkey
     out = await agent(_state(put(df.to_csv(index=False).encode())))
     d = saved_diagnosis(out)
     assert d["plan"]["exclude"] == []
-    asked = next(x for x in agent.decisions if WHEN_TASK in x).split("[따질 열]\n")[-1]
+    asked = next(x for x in agent.decisions if _asks(WHEN_TASK, x)).split("[따질 열]\n")[-1]
     assert "'spend'" in asked and "'V1'" not in asked
     # 정답을 잘 맞히는데 뜻을 몰라 따질 수 없는 열은 '없다'로 풀지 않고 사람에게 보인다 — 조용히 남기지 않는다
     assert out.current_gate == "G1" and "future_cols" in _open(out)
@@ -1368,7 +1373,7 @@ def test_every_question_has_a_way_for_the_ai_to_judge():
     found = set()
     for f in Path("pipelines/tabular_ml/diagnosis").glob("*.py"):
         text = f.read_text(encoding="utf-8")
-        found |= set(re.findall(r"\.ask\(\s*f?\"([a-z_]+)[:\"]", text))
+        found |= set(re.findall(r"\.ask_question\(\s*f?\"([a-z_]+)[:\"]", text))
         found |= set(re.findall(r"^    \(\n        \"\w+\", \"(\w+)\"", text, re.M))
     assert len(found) > 30 and found - enough - own_way - person_only - not_must - set(HOW) == set()
 
@@ -1377,7 +1382,7 @@ def test_safe_answer_must_be_one_of_the_choices():
     from pipelines.tabular_ml.diagnosis.diagnosis_report import DiagnosisReport
 
     with pytest.raises(ValueError, match="안전한 답"):
-        DiagnosisReport({}).ask("x", "x", "x", [("a", "A")], blocking=True, safe="b")
+        DiagnosisReport({}).ask_question("x", "x", "x", [("a", "A")], blocking=True, safe="b")
 
 
 def _no_names(n=500):
@@ -1408,7 +1413,7 @@ async def test_a_table_that_says_nothing_is_asked_about_with_one_question(monkey
     assert d["notes"]["about"].startswith("설비 점검 기록") and d["answers"]["about_data"].startswith("설비 점검 기록")
     agent.understanding.clear()
     again = await agent(_reply(out, d["answers"]))  # 같은 답이 또 와도 처음부터 다시 보지 않는다
-    assert again.error is None and not any(COLUMNS_TASK in x for x in agent.understanding)
+    assert again.error is None and not any(_asks(COLUMNS_TASK, x) for x in agent.understanding)
 
 
 async def test_a_field_guessed_only_from_short_names_is_asked_with_the_guesses(monkeypatch, put):
@@ -1467,7 +1472,7 @@ async def test_a_computed_target_is_weighed_once_more(monkeypatch, put):
     )
     out = await agent(_state(put(df.to_csv(index=False).encode())))
     d = saved_diagnosis(out)
-    assert d["target"]["name"] == "재구매" and sum(RECHECK_TASK in x for x in agent.decisions) == 1
+    assert d["target"]["name"] == "재구매" and sum(_asks(RECHECK_TASK, x) for x in agent.decisions) == 1
     assert "'재구매' (으)로 정해졌습니다" in prompts[0]
     agent, _ = _agent(monkeypatch, [_look("수량"), done], target="금액", meanings={}, recheck={"target": None})
     out = await agent(_state(put(df.to_csv(index=False).encode())))

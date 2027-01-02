@@ -10,8 +10,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from agents.data_diagnosis.own_decisions import _guard
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from agents.data_diagnosis.own_decisions import _hand_over_risky_decisions
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.diagnosis_report import UNKNOWN
 
 N = 1000
@@ -40,22 +40,24 @@ def _filled(report):
 
 
 def test_filled_answers_never_make_a_value_call(messy):
-    r = diagnose(messy, {}, target="결과")
+    r = diagnose_table(messy, {}, target="결과")
     assert any(q["changes"] for q in r["questions"])
-    decided = {k: d for k, d in _guard(_filled(r), r["questions"], r).items() if d["value"] is not None}
-    again = diagnose(messy, {}, decided=decided, target="결과")
+    decided = {
+        k: d for k, d in _hand_over_risky_decisions(_filled(r), r["questions"], r).items() if d["value"] is not None
+    }
+    again = diagnose_table(messy, {}, decided=decided, target="결과")
     assert all(x["by"] == "rule" for x in again["plan"]["value_calls"]), again["plan"]["value_calls"]
     assert not again["plan"].get("missing_codes") and not again["plan"].get("valid_range")
 
 
 def test_no_one_answering_makes_no_value_call(messy):
-    r = diagnose(messy, {}, target="결과")
+    r = diagnose_table(messy, {}, target="결과")
     assert all(x["by"] == "rule" for x in r["plan"]["value_calls"]), r["plan"]["value_calls"]
 
 
 def test_unknown_option_says_what_happens(messy):
     """'모름'을 고르면 판정이 생기는 질문은 보기 글자에 결과가 적혀 있다 — 사람이 모르고 고르지 않게."""
-    r = diagnose(messy, {}, target="결과")
+    r = diagnose_table(messy, {}, target="결과")
     for q in r["questions"]:
         if UNKNOWN in q["changes"]:
             label = next(o["label"] for o in q["options"] if o["value"] == UNKNOWN)
@@ -63,24 +65,24 @@ def test_unknown_option_says_what_happens(messy):
 
 
 def test_ai_call_needs_a_marker_shape_or_a_person(messy):
-    r = diagnose(messy, {}, target="결과")
+    r = diagnose_table(messy, {}, target="결과")
     marker = next(q for q in r["questions"] if q["id"].startswith("code:만족도"))
     assert marker["backed"]
     said = {marker["id"]: {"value": "missing", "why": "1~5 점수에 99 는 무응답"}}
-    kept = _guard(dict(said), r["questions"], r)
+    kept = _hand_over_risky_decisions(dict(said), r["questions"], r)
     assert kept[marker["id"]]["value"] == "missing"
-    again = diagnose(messy, {}, decided=kept, target="결과")
+    again = diagnose_table(messy, {}, decided=kept, target="결과")
     assert {"id": marker["id"], "answer": "missing", "by": "ai"} in again["plan"]["value_calls"]
     # 계산이 받치지 않는 값(표시 모양이 아님)을 AI 가 직접 빈 값으로 보자고 하면 사람에게
     plain = {**marker, "id": "code:형제수=8", "backed": False}
-    out = _guard({"code:형제수=8": {"value": "missing", "why": "많아 보임"}}, [plain], r)
+    out = _hand_over_risky_decisions({"code:형제수=8": {"value": "missing", "why": "많아 보임"}}, [plain], r)
     assert out["code:형제수=8"]["value"] is None
 
 
 def test_target_values_are_always_judged_by_a_person(messy):
-    r = diagnose(messy, {}, target="결과")
+    r = diagnose_table(messy, {}, target="결과")
     q = {"id": "code:결과=99", "changes": ["missing"], "backed": True, "by_target": True}
-    out = _guard({"code:결과=99": {"value": "missing", "why": "표시"}}, [q], r)
+    out = _hand_over_risky_decisions({"code:결과=99": {"value": "missing", "why": "표시"}}, [q], r)
     assert out["code:결과=99"]["value"] is None
 
 
@@ -99,11 +101,11 @@ def dated():
 
 def test_reversed_dates_are_judged_by_a_person_not_the_ai(dated):
     """날짜가 거꾸로인 행을 빈 값으로 두는 답은 값을 바꾸는 답이라, AI 가 직접 골라도 사람에게 넘어간다."""
-    r = diagnose(dated, {}, target="해지")
+    r = diagnose_table(dated, {}, target="해지")
     q = next(q for q in r["questions"] if q["id"].startswith("reversed:"))
     assert tuple(q["changes"]) == ("missing",)
     said = {q["id"]: {"value": "missing", "why": "잘못 적은 듯"}}
-    assert _guard(said, r["questions"], r)[q["id"]]["value"] is None
-    by_person = diagnose(dated, {}, answers={q["id"]: "missing"}, target="해지")
+    assert _hand_over_risky_decisions(said, r["questions"], r)[q["id"]]["value"] is None
+    by_person = diagnose_table(dated, {}, answers={q["id"]: "missing"}, target="해지")
     calls = [c for c in by_person["plan"]["value_calls"] if c["id"] == q["id"]]
     assert calls and calls[0]["by"] != "ai"

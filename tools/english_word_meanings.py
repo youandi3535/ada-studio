@@ -319,7 +319,7 @@ _MEANINGS: dict[str, tuple[str, ...]] = {
 }
 
 
-def words_for(word: str) -> tuple[str, ...] | None:
+def get_korean_words(word: str) -> tuple[str, ...] | None:
     """그 영어 낱말을 한국어로 옮길 때 쓰는 말들. 모르는 낱말이면 None."""
     word = word.lower()
     if word in _MEANINGS:
@@ -330,9 +330,9 @@ def words_for(word: str) -> tuple[str, ...] | None:
     return None
 
 
-def left_out(words: list[str], meaning: str) -> tuple[list[str], int]:
+def find_left_out_words(words: list[str], meaning: str) -> tuple[list[str], int]:
     """(뜻에 나오지 않은 낱말, 뜻에서 찾은 낱말 수). 옮길 말을 모르는 낱말은 어느 쪽에도 넣지 않는다."""
     said = meaning.replace(" ", "")
-    known = [(w, hints) for w in dict.fromkeys(w.lower() for w in words) if (hints := words_for(w))]
+    known = [(w, hints) for w in dict.fromkeys(w.lower() for w in words) if (hints := get_korean_words(w))]
     missing = [w for w, hints in known if not any(h in said for h in hints)]
     return missing, len(known) - len(missing)

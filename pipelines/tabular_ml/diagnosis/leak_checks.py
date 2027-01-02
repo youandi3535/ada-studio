@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import is_date, is_number
-from pipelines.tabular_ml.diagnosis.column_names import named_like, said
+from pipelines.tabular_ml.diagnosis.column_names import get_readable_name, is_named_like
 
 COPY = 0.95  # 열 하나로 맞힌 정도(0=찍기, 1=완벽). 이 이상이면 정답을 옮겨 적은 것으로 의심한다
 STRONG = 0.80  # 혼자서 많이 맞히는 열 — 원래 중요한 열일 수도 있어 가볍게 묻는다
@@ -42,7 +42,7 @@ _RESULT_NAME = re.compile(
 ENOUGH = 50  # 값이 이만큼은 있어야 식이나 순서를 확인한다. 분석을 받는 가장 적은 행 수(MIN_ROWS)와 같다
 
 
-def same_order(x: pd.Series, y: pd.Series) -> float:
+def measure_same_order(x: pd.Series, y: pd.Series) -> float:
     """숫자 정답과 크기 순서가 같은 정도(순위 상관의 제곱). 반올림하거나 로그를 취한 사본도 1 에 가깝다."""
     if not is_number(x) or not is_number(y):
         return 0.0
@@ -53,7 +53,7 @@ def same_order(x: pd.Series, y: pd.Series) -> float:
     return 0.0 if pd.isna(r) else float(r * r)
 
 
-def value_groups(x: pd.Series) -> tuple[pd.Series, str | None]:
+def group_values(x: pd.Series) -> tuple[pd.Series, str | None]:
     """(값 묶음, 유난히 잦은 값). 숫자 열은 '빈 값 · 잦은 값(보통 0) · 그 밖의 값' 으로 묶는다."""
     if not is_number(x) and not is_date(x):
         return x.where(x.notna(), "빈 값"), None
@@ -69,14 +69,14 @@ def value_groups(x: pd.Series) -> tuple[pd.Series, str | None]:
     return key.replace("값 있음", f"{common} 이외"), common
 
 
-def giveaway(x: pd.Series, y: pd.Series) -> str | None:
+def find_giveaway_value(x: pd.Series, y: pd.Series) -> str | None:
     """어떤 값이면 답이 거의 정해지는지. 그런 값이 있으면 그 값을 설명하는 말.
 
     - 어느 열이든: 그 값인 행의 98% 이상이 드문 종류 하나(30행 이상, 그 종류의 20% 이상)
     - 빈 값·0 이 많은 숫자 열: 값이 적힌 행의 85% 이상이 한 종류이고 그 종류의 절반 이상이 거기 있다.
       결과가 나온 대상에게만 적는 값(위약금·회수 금액)이 이런 모양이다.
     """
-    key, common = value_groups(x)
+    key, common = group_values(x)
     if key.nunique() > 1000:
         return None
     if common is None and (is_number(x) or is_date(x)) and x.notna().all():
@@ -99,7 +99,31 @@ def giveaway(x: pd.Series, y: pd.Series) -> str | None:
     return None
 
 
-def filled_up(d: pd.DataFrame, y: pd.Series, columns: list[str]) -> list[tuple[str, str, str]]:
+def find_cut_rule(x: pd.Series, y: pd.Series) -> str | None:
+    """숫자인 맞힐 값을 어느 기준에서 끊어 정한 열인지(질소 10 초과 → 부적합). 그렇다면 어떻게 갈리는지.
+
+    종류마다(날짜나 숫자는 비었는지 적혔는지로) 맞힐 값의 범위가 서로 겹치지 않아야 한다. 잘못 적힌 줄이 있을 수 있어
+    종류마다 1%는 어긋나도 된다. 다섯 줄이 우연히 한쪽 끝에만 몰리는 일은 없다고 봐도 된다.
+    """
+    key, _ = group_values(x)
+    if is_number(x) and 2 <= x.nunique() <= 12:  # 0 · 1 이나 1 · 2 로 적은 판정
+        key = x.map("{:g}".format).where(x.notna(), "빈 값")
+    sizes = key.value_counts()
+    if not 2 <= len(sizes) <= 12 or sizes.iloc[-1] < 5 or y.nunique() < 10:
+        return None
+    spans = []
+    for k in sizes.index:
+        v = np.sort(y[(key == k).to_numpy()].to_numpy(dtype=float))
+        off = int(0.01 * len(v))
+        spans.append((v[off], v[len(v) - 1 - off], str(k)))
+    spans.sort()
+    # 두 종류가 한 값에서만 맞닿아도(둘 다 0) 기준으로 끊은 것이라 할 수 없다
+    if any(a[1] >= b[0] for a, b in zip(spans, spans[1:], strict=False)):
+        return None
+    return ", ".join(f"'{k}' 는 {low:g} ~ {high:g}" for low, high, k in spans[:4])
+
+
+def find_filled_up_columns(d: pd.DataFrame, y: pd.Series, columns: list[str]) -> list[tuple[str, str, str]]:
     """[(쌓인 열, 한도 열, 그 종류)]. 어떤 결과인 줄에서만 쌓인 값이 한도에 다 찬다(다 갚음 → 갚은 원금 = 대출액).
 
     한쪽이 늘 다른 쪽 이하이고, 둘이 같은 줄은 드물며, 그 줄의 98% 이상이 드문 결과 하나다.
@@ -135,36 +159,36 @@ def filled_up(d: pd.DataFrame, y: pd.Series, columns: list[str]) -> list[tuple[s
     return out
 
 
-def decides_by_kind(x: pd.Series) -> bool:
+def is_category_like(x: pd.Series) -> bool:
     """몇 가지로 나눠 적은 열인지(색·모양). 결과가 나온 대상에게만 적는 금액·번호와 다르다."""
     return not is_number(x) and not is_date(x) and x.isna().mean() < 0.05
 
 
-def sounds_late(name: str) -> bool:
+def is_late_sounding(name: str) -> bool:
     """이름이 '결과가 나온 뒤에 적는 값'처럼 들리는지."""
-    words = re.findall(r"[a-z]+", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", said(name)).lower())
-    return bool(named_like(_LATE_NAME, name) or _LATE_WORD & set(words)) and not named_like(_EARLY_NAME, name)
+    words = re.findall(r"[a-z]+", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", get_readable_name(name)).lower())
+    return bool(is_named_like(_LATE_NAME, name) or _LATE_WORD & set(words)) and not is_named_like(_EARLY_NAME, name)
 
 
-def sibling_result(name: str, target: str) -> bool:
+def is_sibling_result(name: str, target: str) -> bool:
     """'불량A_여부' 와 '불량B_여부' 처럼 정답과 함께 나오는 다른 결과로 보이는지."""
-    if name == target or not (named_like(_RESULT_NAME, name) and named_like(_RESULT_NAME, target)):
+    if name == target or not (is_named_like(_RESULT_NAME, name) and is_named_like(_RESULT_NAME, target)):
         return False
-    a, b = said(name), said(target)
+    a, b = get_readable_name(name), get_readable_name(target)
     start = len(os.path.commonprefix([a, b]))
     end = len(os.path.commonprefix([a[start:][::-1], b[start:][::-1]]))
     return start + end >= 0.6 * max(len(a), len(b))
 
 
-def suspect(name: str, target: str, score: float, value: str | None) -> dict[str, Any] | None:
+def explain_suspicion(name: str, target: str, score: float, value: str | None) -> dict[str, Any] | None:
     """열 하나를 의심하는 이유. sure=True 면 답을 듣기 전에는 다음으로 넘어가지 않는다."""
     if score >= COPY:
         code, why, sure = "copy", "이 열 하나로 답을 거의 맞힙니다", True
     elif value is not None:
         code, why, sure = "value", f"값이 '{value}' 이면 답이 거의 정해집니다", True
-    elif score >= 0.3 and sibling_result(name, target):
+    elif score >= 0.3 and is_sibling_result(name, target):
         code, why, sure = "sibling", f"'{target}' 과(와) 같은 때에 나오는 다른 결과로 보입니다", True
-    elif score >= 0.1 and sounds_late(name):  # 이름만으로는 약한 근거다. 답도 꽤 맞힐 때만 막는다
+    elif score >= 0.1 and is_late_sounding(name):  # 이름만으로는 약한 근거다. 답도 꽤 맞힐 때만 막는다
         code, why, sure = "name", "이름을 보면 결과가 나온 뒤에 적는 값일 수 있습니다", score >= 0.5
     elif score >= STRONG:
         code, why, sure = "strong", "혼자서도 답을 많이 맞힙니다", False
@@ -187,19 +211,19 @@ def find_formula(d: pd.DataFrame, y: pd.Series, columns: list[str]) -> dict[str,
     table = d[numbers].astype(float).replace([np.inf, -np.inf], np.nan)
     truth = y.astype(float).replace([np.inf, -np.inf], np.nan)
     parts = {(c,): table[c] for c in numbers}
-    found = [_parts_of(parts, truth, "sum")]
-    partly = _adds_up(table, truth, found[0])
+    found = [_find_sum_parts(parts, truth, "sum")]
+    partly = _find_hidden_sum(table, truth, found[0])
     if len(numbers) <= _MAX_PAIRED:
         pairs = {(a, b): table[a] * table[b] for a, b in combinations(numbers, 2)}
-        found.append(_parts_of({**parts, **pairs}, truth, "sum"))
+        found.append(_find_sum_parts({**parts, **pairs}, truth, "sum"))
     # 로그를 취하면 곱은 합이, 몫은 차가 된다
     logs = {(c,): np.log(table[c].where(table[c] > 0)) for c in numbers}
-    found.append(_parts_of(logs, np.log(truth.where(truth > 0)), "product"))
+    found.append(_find_sum_parts(logs, np.log(truth.where(truth > 0)), "product"))
     best = [f for f in found if f and f["fit"] >= FORMULA and len(f["columns"]) >= 2]
     return max(best, key=lambda f: (round(f["fit"], 3), -len(f["columns"])), default=partly)
 
 
-def _adds_up(table: pd.DataFrame, y: pd.Series, found: dict[str, Any] | None) -> dict[str, Any] | None:
+def _find_hidden_sum(table: pd.DataFrame, y: pd.Series, found: dict[str, Any] | None) -> dict[str, Any] | None:
     """표에 없는 항목이 있어 딱 맞지는 않아도, 다른 열을 그대로 더하고 뺀 값인지(팁 = 총액 - 요금 - 수수료).
 
     그대로 더하고 뺐을 때 남는 값이 몇 가지뿐이면, 우연이 아니라 셈으로 만든 값이다.
@@ -214,11 +238,11 @@ def _adds_up(table: pd.DataFrame, y: pd.Series, found: dict[str, Any] | None) ->
         return None
     left = d["_y"] - sum(np.sign(b) * d[c] for c, b in zip(found["columns"], by, strict=True))
 
-    def few(v: pd.Series) -> float:
+    def measure_top_share(v: pd.Series) -> float:
         """가장 잦은 값 20가지가 차지하는 비율."""
         return float(v.round(6).value_counts(normalize=True).head(20).sum())
 
-    return found if few(left) >= 0.9 and few(d["_y"]) <= 0.6 else None
+    return found if measure_top_share(left) >= 0.9 and measure_top_share(d["_y"]) <= 0.6 else None
 
 
 def find_pair(d: pd.DataFrame, y: pd.Series, columns: list[str]) -> list[str]:
@@ -230,28 +254,28 @@ def find_pair(d: pd.DataFrame, y: pd.Series, columns: list[str]) -> list[str]:
     if n < 200 or size < 2 or size > 20:
         return []
 
-    def right(key: np.ndarray) -> float:
+    def measure_hit_rate(key: np.ndarray) -> float:
         """이 값마다 가장 잦은 답을 고를 때 맞는 비율. 10행이 안 되는 칸은 틀린 것으로 본다."""
         table = np.bincount(key * size + kinds, minlength=(int(key.max()) + 1) * size).reshape(-1, size)
         return float(table.max(axis=1)[table.sum(axis=1) >= 10].sum()) / n
 
-    alone = {c: right(codes[c]) for c in names}
+    alone = {c: measure_hit_rate(codes[c]) for c in names}
     base = float(np.bincount(kinds).max()) / n
 
-    def purity(c: str) -> float:
+    def measure_purity(c: str) -> float:
         """답이 한쪽으로 갈리는 정도 — 어느 값에서나 '아니오'가 더 많아도, 얼마나 많은지가 다르면 높다."""
         table = np.bincount(codes[c] * size + kinds, minlength=12 * size).reshape(-1, size).astype(float)
         return float(((table**2).sum(axis=1) / np.maximum(table.sum(axis=1), 1)).sum())
 
-    top = sorted(names, key=lambda c: -purity(c))[:15]
+    top = sorted(names, key=lambda c: -measure_purity(c))[:15]
     for a, b in combinations(top, 2):
-        both = right(codes[a] * 12 + codes[b])
+        both = measure_hit_rate(codes[a] * 12 + codes[b])
         if both >= FORMULA and 1 - both <= 0.1 * min(1 - base, 1 - alone[a], 1 - alone[b]):
             return [a, b]
     return []
 
 
-def _parts_of(parts: dict[tuple[str, ...], pd.Series], goal: pd.Series, how: str) -> dict[str, Any] | None:
+def _find_sum_parts(parts: dict[tuple[str, ...], pd.Series], goal: pd.Series, how: str) -> dict[str, Any] | None:
     """남은 차이를 가장 잘 설명하는 재료를 하나씩 더하고, 없어도 되는 것은 뺀다."""
     y = goal.to_numpy(dtype=float)
     names = [k for k, v in parts.items() if v.notna().mean() >= 0.7 and v.std() > 0]
@@ -265,21 +289,21 @@ def _parts_of(parts: dict[tuple[str, ...], pd.Series], goal: pd.Series, how: str
         pull = np.abs(filled.T @ rest)
         pull[picked] = -1
         best = int(pull.argmax())
-        new_fit, new_rest = _fit(X[:, [*picked, best]], y)
+        new_fit, new_rest = _fit_linear(X[:, [*picked, best]], y)
         if new_fit - fit < 0.0005 and len(picked) >= 2:
             break
         picked, fit, rest = [*picked, best], new_fit, new_rest
     for i in list(picked):
         others = [j for j in picked if j != i]
-        if others and fit - _fit(X[:, others], y)[0] < 0.002:
+        if others and fit - _fit_linear(X[:, others], y)[0] < 0.002:
             picked = others
-            fit = _fit(X[:, picked], y)[0]
+            fit = _fit_linear(X[:, picked], y)[0]
     used = dict.fromkeys(c for i in picked for c in names[i])
     mixed = any(len(names[i]) > 1 for i in picked)
     return {"columns": list(used), "how": "mixed" if mixed else how, "fit": round(fit, 4)}
 
 
-def _fit(X: np.ndarray, y: np.ndarray) -> tuple[float, np.ndarray]:
+def _fit_linear(X: np.ndarray, y: np.ndarray) -> tuple[float, np.ndarray]:
     """(설명되는 정도, 남은 차이). 빈 값이 있는 행과, 잘못 적힌 극단값일 수 있는 가장 안 맞는 2%는 뺀다."""
     use = np.isfinite(y) & np.isfinite(X).all(axis=1)
     rest = np.zeros(len(y))

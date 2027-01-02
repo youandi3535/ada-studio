@@ -9,7 +9,7 @@ from typing import Any
 
 from ada.core.logger import get_logger
 from pipelines.tabular_ml.diagnosis import measure_data_signals
-from pipelines.tabular_ml.diagnosis.column_rename import renamed
+from pipelines.tabular_ml.diagnosis.column_rename import convert_to_new_name
 from pipelines.tabular_ml.diagnosis.facts_from_diagnosis import Facts, facts_from_diagnosis
 
 log = get_logger("data_profile_and_card")
@@ -62,7 +62,9 @@ def build_profile_and_card(df: Any, state: Any, domain: dict[str, Any]) -> tuple
     card: dict[str, Any] | None = None
     try:
         diagnosis = ((state.category_extras or {}).get("tabular") or {}).get("diagnosis") or {}
-        pii = [renamed(diagnosis.get("plan"), c) for c in diagnosis.get("pii") or {}]  # 표의 열 이름은 바뀌어 있다
+        pii = [
+            convert_to_new_name(diagnosis.get("plan"), c) for c in diagnosis.get("pii") or {}
+        ]  # 표의 열 이름은 바뀌어 있다
         card = _build_data_card(df, state, pii, domain, facts)
     except Exception as e:  # noqa: BLE001
         log.warning("data_card_build_failed", error=str(e))

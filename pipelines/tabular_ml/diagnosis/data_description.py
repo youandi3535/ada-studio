@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from ada.security.pii_masking import Masker
-from pipelines.tabular_ml.diagnosis.basic_facts import fact_lines
+from pipelines.tabular_ml.diagnosis.basic_facts import write_fact_lines
 from pipelines.tabular_ml.diagnosis.column_checks import FAR_MOST, FAR_TIMES, is_number
 
 _MAX_NUMBERS = 400  # 튀는 값을 찾은 열이 이만큼이면 그만 센다
@@ -28,31 +28,31 @@ READY = {
 
 
 def describe_data(report: dict[str, Any], odd: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """odd: 유난히 튀는 값이 있는 열(``far_values``)."""
-    about = {} if said_wrong(report) else (report.get("understood") or {}).get("about") or {}
+    """odd: 유난히 튀는 값이 있는 열(``list_far_values``)."""
+    about = {} if is_description_rejected(report) else (report.get("understood") or {}).get("about") or {}
     columns = describe_every_column(report)
     target, level = report["target"] or {}, report["verdict"]["level"]
-    fix = things_to_fix(report)
+    fix = list_things_to_fix(report)
     waiting = "known" if report.get("beyond") else "ask"
     ready = "unfit" if level == "reject" else waiting if level == "hold" else "fixable" if fix else "ready"
     known = {c["name"]: c for c in columns}.get(target.get("name"), {})
     return {
         "what": about.get("what", ""), "domain": about.get("domain", ""), "row": about.get("row", ""),
         "who": about.get("who", ""), "purpose": about.get("purpose", ""),
-        "domain_confirmed": domain_confirmed(report),
+        "domain_confirmed": is_domain_confirmed(report),
         "rows": report["table"].get("rows"), "cols": report["table"].get("cols"),
         "ready": ready, "ready_label": READY[ready],
         "target": {"name": target["name"], "type": target.get("type"), "meaning": known.get("meaning", "")}
         if target.get("name") else None,
-        "facts": fact_lines(report.get("facts") or {}), "kinds": kinds_of(report),
+        "facts": write_fact_lines(report.get("facts") or {}), "kinds": list_table_kinds(report),
         "columns": columns,
         "counts": count_known(columns),
         "watch": [f["text"] for f in report["findings"] if f["level"] == "strong"],
-        "fix": fix, "explore": things_to_explore(report, odd or [], columns),
+        "fix": fix, "explore": list_things_to_explore(report, odd or [], columns),
     }  # fmt: skip
 
 
-def kinds_of(report: dict[str, Any]) -> list[str]:
+def list_table_kinds(report: dict[str, Any]) -> list[str]:
     """어떤 모양의 자료인지. 여럿일 수 있고, 분석할 수 있는지를 가르지 않는다."""
     facts, codes = report.get("facts") or {}, {f["code"] for f in report["findings"]}
     marks = {
@@ -63,14 +63,14 @@ def kinds_of(report: dict[str, Any]) -> list[str]:
     return [k for k, v in marks.items() if v] or ["한 줄이 한 대상인 자료"]
 
 
-def domain_confirmed(report: dict[str, Any]) -> bool:
+def is_domain_confirmed(report: dict[str, Any]) -> bool:
     """무슨 분야·자료인지를 사람이 확인했는지. AI 의 짐작에 아무 말도 안 한 것은 확인이 아니다.
 
     확인: '이해한 내용이 맞나요?' 에 직접 '맞음', '어떤 자료인가요?' 에 직접 적음, 메모의 '어떤 자료인지' 칸,
     주제 팝업에서 지금 분야에 '맞아요'(domain_ok 에 그 분야 글이 남는다 — 분야가 바뀌면 다시 확인).
     업로드할 때 적은 요청(goal)은 목적이지 분야 확인이 아니다.
     """
-    if said_wrong(report):
+    if is_description_rejected(report):
         return False
     answers = report.get("answers") or {}
     told = answers.get("about_data")
@@ -82,12 +82,12 @@ def domain_confirmed(report: dict[str, Any]) -> bool:
     return bool(domain) and report.get("domain_ok") == domain
 
 
-def said_wrong(report: dict[str, Any]) -> bool:
+def is_description_rejected(report: dict[str, Any]) -> bool:
     """무슨 자료인지 적은 설명을 사람이 틀렸다고 했는지."""
     return (report.get("answers") or {}).get("understanding") == "wrong"
 
 
-def far_values(table: pd.DataFrame, report: dict[str, Any], masker: Masker) -> list[dict[str, Any]]:
+def list_far_values(table: pd.DataFrame, report: dict[str, Any], masker: Masker) -> list[dict[str, Any]]:
     """열마다 가운데 절반에서 아주 멀리 떨어진 값의 수. 많은 것부터.
 
     long_tail: 그런 값이 너무 많아서, 튀는 값이 아니라 한쪽으로 길게 퍼진 열로 본다. 맨 뒤에 둔다.
@@ -131,7 +131,7 @@ def describe_every_column(report: dict[str, Any]) -> list[dict[str, Any]]:
     known = (report.get("understood") or {}).get("columns") or {}
     told = report["plan"].get("meanings") or {}
     target, inputs = (report["target"] or {}).get("name"), set(report["inputs"])
-    late, out = late_columns(report), []
+    late, out = list_late_columns(report), []
     bulk = {q["column"] for q in report.get("questions") or [] if q.get("bulk")}  # 한 열씩 보지 않고 넘긴 뜻
     for c in report["columns"]:
         name = c["name"]
@@ -148,58 +148,58 @@ def describe_every_column(report: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def things_to_fix(report: dict[str, Any]) -> list[str]:
-    """전처리 단계가 고칠 것."""
+def list_things_to_fix(report: dict[str, Any]) -> list[str]:
+    """뒤 단계가 살펴볼 것 — 무엇이 있는지만 적는다. 어떻게 할지는 2단계가 살피고 3단계가 한다."""
     plan, columns = report["plan"], {c["name"]: c for c in report["columns"]}
     used = {*report["inputs"], (report["target"] or {}).get("name")}
     blank = sorted((c for c in columns.values() if c["n_missing"] and c["name"] in used), key=lambda c: -c["n_missing"])
     out = []
     if blank:
-        out.append(f"빈칸 채우기: {_names([c['name'] for c in blank])}")
+        out.append(f"빈칸이 있는 열: {_join_names([c['name'] for c in blank])}")
     if plan.get("missing_codes"):
-        out.append("없다는 뜻으로 적은 값을 빈칸으로 바꾸기: " + _names(list(plan["missing_codes"])))
+        out.append("없다는 뜻으로 적은 값이 있는 열: " + _join_names(list(plan["missing_codes"])))
     if plan.get("valid_range"):
-        out.append("있을 수 없는 값을 빈칸으로 바꾸기: " + _names(list(plan["valid_range"])))
+        out.append("있을 수 없는 값이 있는 열: " + _join_names(list(plan["valid_range"])))
     if plan.get("unit_scale"):
-        out.append("섞인 단위 맞추기: " + _names(list(plan["unit_scale"])))
+        out.append("단위가 섞인 열: " + _join_names(list(plan["unit_scale"])))
     if plan.get("point_thousands"):
-        out.append("천 단위 표시로 쓴 점 바로 읽기: " + _names(list(plan["point_thousands"])))
+        out.append("천 단위 표시로 점을 쓴 열: " + _join_names(list(plan["point_thousands"])))
     facts = report.get("facts") or {}
     if facts.get("units"):
-        out.append("단위를 하나로 맞추기: " + _names(facts["units"][0]["columns"]))
+        out.append("서로 단위가 다른 열: " + _join_names(facts["units"][0]["columns"]))
     if (facts.get("key") or {}).get("twice"):
-        out.append("겹친 번호 확인하기: " + _names(facts["key"]["columns"]))
+        out.append("번호가 겹치는 열: " + _join_names(facts["key"]["columns"]))
     wrong = [f"{x['low']} > {x['high']}" for x in facts.get("upside_down") or []]
     wrong += [x["text"] for x in facts.get("computed") or [] if x["off"]]
     if wrong:
-        out.append("서로 맞지 않는 값 확인하기: " + _names(wrong))
+        out.append("서로 맞지 않는 값: " + _join_names(wrong))
     if plan.get("as_number"):
-        out.append("글자가 섞인 숫자 열 바로잡기: " + _names(plan["as_number"]))
+        out.append("글자가 섞인 숫자 열: " + _join_names(plan["as_number"]))
     ruled = [c for x in plan.get("value_calls") or [] if x["by"] == "rule" for c in x.get("columns") or []]
     if ruled:
-        out.append(
-            "형식상 읽을 수 없어 빈 값으로 둔 값 확인하기(원본에 그대로 있음): " + _names(list(dict.fromkeys(ruled)))
-        )
-    spelled = [c["name"] for c in columns.values() if c["name"] in used and "label_variants" in _issues(c)]
+        out.append("형식상 읽을 수 없는 값이 있는 열(원본에 그대로 있음): " + _join_names(list(dict.fromkeys(ruled))))
+    spelled = [c["name"] for c in columns.values() if c["name"] in used and "label_variants" in _list_issue_codes(c)]
     if spelled:
-        out.append("다르게 적은 같은 값 하나로 합치기: " + _names(spelled))
+        out.append("같은 값을 다르게 적은 열: " + _join_names(spelled))
     if plan.get("dedupe"):
-        out.append("복사된 줄 하나만 남기기")
+        out.append("복사된 줄이 있음")
     same = [f["columns"] for f in report["findings"] if f["code"] == "same_columns"]
     if same:
-        out.append("내용이 같은 열 하나만 남기기: " + " / ".join(_names(g) for g in same[:3]))
-    late = late_columns(report)
+        out.append("내용이 같은 열: " + " / ".join(_join_names(g) for g in same[:3]))
+    late = list_late_columns(report)
     if late:
-        out.append("결과가 나온 뒤에 적히는 열 빼기: " + _names([c for c in columns if c in late]))
+        out.append("결과가 나온 뒤에 적히는 열: " + _join_names([c for c in columns if c in late]))
     unread = [c for c in plan.get("exclude") or [] if c in columns and c not in late and c not in report["pii"]]
     if unread:
-        out.append("읽을 수 없는 열 빼기: " + _names(unread))
+        out.append("읽을 수 없는 열: " + _join_names(unread))
     if report["pii"]:
-        out.append("개인정보 열 빼기: " + _names(list(report["pii"])))
+        out.append("개인정보 열: " + _join_names(list(report["pii"])))
     return out
 
 
-def things_to_explore(report: dict[str, Any], odd: list[dict[str, Any]], columns: list[dict[str, Any]]) -> list[str]:
+def list_things_to_explore(
+    report: dict[str, Any], odd: list[dict[str, Any]], columns: list[dict[str, Any]]
+) -> list[str]:
     """EDA 단계가 깊이 볼 것."""
     target, out = report["target"] or {}, []
     classes = target.get("classes") or []
@@ -207,25 +207,25 @@ def things_to_explore(report: dict[str, Any], odd: list[dict[str, Any]], columns
         out.append(f"맞힐 값 ‘{target['name']}’이(가) 한쪽으로 치우친 정도")
     strong = [c for c, s in (target.get("scores") or {}).items() if s >= 0.3]
     if strong:
-        out.append("맞힐 값과 관계가 깊은 열: " + _names(strong))
+        out.append("맞힐 값과 관계가 깊은 열: " + _join_names(strong))
     far = [x["name"] for x in odd if not x["long_tail"]]
     if far:
-        out.append("유난히 튀는 값이 실제 값인지: " + _names(far))
+        out.append("유난히 튀는 값이 실제 값인지: " + _join_names(far))
     tails = [x["name"] for x in odd if x["long_tail"]]
     if tails:
-        out.append("한쪽으로 길게 퍼진 열을 어떻게 다룰지: " + _names(tails))
+        out.append("한쪽으로 길게 퍼진 열을 어떻게 다룰지: " + _join_names(tails))
     often = sorted((c for c in columns if c["missing"] >= 0.2), key=lambda c: -c["missing"])
     if often:
-        out.append("왜 많이 비었는지: " + _names([c["name"] for c in often]))
+        out.append("왜 많이 비었는지: " + _join_names([c["name"] for c in often]))
     vague = [c["name"] for c in columns if c["state"] == "unknown"]
     if vague:
-        out.append("뜻을 모르는 열이 무엇을 말하는지: " + _names(vague))
+        out.append("뜻을 모르는 열이 무엇을 말하는지: " + _join_names(vague))
     if report["plan"].get("time_column"):
         out.append(f"시간에 따라 달라지는지: {report['plan']['time_column']}")
     return out
 
 
-def stage_record(report: dict[str, Any]) -> dict[str, Any]:
+def build_stage_record(report: dict[str, Any]) -> dict[str, Any]:
     """다음 단계들이 읽을 1단계의 모든 것 — 결과뿐 아니라 어떻게 그렇게 보았는지도 남긴다."""
     agent = report.get("agent") or {}
     asked = [q for q in report["questions"] if q["answer"] is not None]
@@ -234,10 +234,10 @@ def stage_record(report: dict[str, Any]) -> dict[str, Any]:
         "topic": report.get("topic"),
         "person_notes": report.get("notes") or {},
         "description": report["description"],
-        "statistics": _statistics(report),
+        "statistics": _collect_statistics(report),
         "verdict": report["verdict"],
         "decisions": [
-            {"title": q["title"], "answer": _label(q), "why": q["ai_why"], "by": q["by"]} for q in asked
+            {"title": q["title"], "answer": _write_answer_label(q), "why": q["ai_why"], "by": q["by"]} for q in asked
         ],
         "process": [
             {
@@ -260,7 +260,7 @@ def stage_record(report: dict[str, Any]) -> dict[str, Any]:
         "rename": dict((report.get("plan") or {}).get("rename") or {}),
         "steps": [{k: s.get(k) for k in ("step_id", "name", "status", "decided_by", "elapsed_sec", "note")}
                   for s in report.get("step_log") or []],
-        "ledger": _safe_ledger(report),
+        "ledger": _mask_ledger(report),
     }  # fmt: skip
 
 
@@ -282,6 +282,7 @@ _CARRIED_PLAN = (
     "unit_scale",
     "date_order",
     "point_thousands",
+    "comma_decimals",
     "intent",
     "meanings",
     "sheet",
@@ -292,7 +293,7 @@ _CARRIED_PLAN = (
 )
 
 
-def _safe_ledger(report: dict[str, Any]) -> dict[str, Any]:
+def _mask_ledger(report: dict[str, Any]) -> dict[str, Any]:
     """점검 장부 — 개인정보로 본 열은 '개인정보' 칸 말고는 근거 글을 싣지 않는다(값이 섞일 수 있다)."""
     ledger = report.get("ledger") or {}
     pii = set(report.get("pii") or {}) | {c["name"] for c in report["columns"] if c.get("pii")}
@@ -304,7 +305,7 @@ def _safe_ledger(report: dict[str, Any]) -> dict[str, Any]:
     return {"cells": cells, "summary": ledger.get("summary") or {}}
 
 
-def _statistics(report: dict[str, Any]) -> dict[str, Any]:
+def _collect_statistics(report: dict[str, Any]) -> dict[str, Any]:
     """열마다 잰 값. 개인정보로 알아본 열과 줄마다 다른 글은 누구인지 드러날 수 있어 싣지 않는다."""
     out = {}
     for c in report["columns"]:
@@ -317,21 +318,21 @@ def _statistics(report: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _issues(column: dict[str, Any]) -> set[str]:
+def _list_issue_codes(column: dict[str, Any]) -> set[str]:
     return {i["code"] for i in column["issues"]}
 
 
-def late_columns(report: dict[str, Any]) -> set[str]:
+def list_late_columns(report: dict[str, Any]) -> set[str]:
     """예측하는 시점에는 알 수 없어 빼기로 한 열."""
     return {c for f in report["findings"] if f["code"] == "excluded" for c in f["columns"]}
 
 
-def _label(q: dict[str, Any]) -> str:
+def _write_answer_label(q: dict[str, Any]) -> str:
     labels = {o["value"]: o["label"] for o in q["options"]}
     picked = q["answer"] if isinstance(q["answer"], list) else [q["answer"]]
     return ", ".join(str(labels.get(v, v)) for v in picked)
 
 
-def _names(names: list[str], limit: int = 4) -> str:
+def _join_names(names: list[str], limit: int = 4) -> str:
     more = f" 외 {len(names) - limit}개" if len(names) > limit else ""
     return ", ".join(names[:limit]) + more

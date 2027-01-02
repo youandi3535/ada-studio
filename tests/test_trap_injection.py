@@ -10,9 +10,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from agents.data_diagnosis.own_decisions import _guard
+from agents.data_diagnosis.own_decisions import _hand_over_risky_decisions
 from pipelines.tabular_ml.diagnosis.copy_checks import find_twins
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.time_checks import find_time_order
 from tools.table_reader import read_table
 
@@ -36,7 +36,7 @@ def _clean(seed: int = 7) -> pd.DataFrame:
 def _run(df: pd.DataFrame) -> dict:
     """사람이 올린 CSV 를 읽는 길 그대로 — 글자로 적힌 단위·표시는 읽기 단계에서 짚힌다."""
     table, info = read_table(df.to_csv(index=False).encode(), "csv")
-    return diagnose(table, info, target="이탈")
+    return diagnose_table(table, info, target="이탈")
 
 
 def _asked(report: dict) -> dict[str, dict]:
@@ -78,7 +78,7 @@ def test_mixed_units_are_asked_and_dropping_them_needs_a_person():
     r = _run(df)
     q = _asked(r).get("unit:체중")
     assert q is not None and "exclude" in q["changes"]
-    out = _guard({"unit:체중": {"value": "exclude", "why": "단위가 섞임"}}, r["questions"], r)
+    out = _hand_over_risky_decisions({"unit:체중": {"value": "exclude", "why": "단위가 섞임"}}, r["questions"], r)
     assert out["unit:체중"]["value"] is None
 
 
@@ -113,5 +113,5 @@ def test_ai_cannot_close_against_the_calculation(trap):
     df.loc[len(df)] = ["", "999999.0", "합계", "", "", ""]
     r = _run(df)
     said = {"total_rows": {"value": "keep" if trap == "calc_differs" else "drop", "why": "AI 판단"}}
-    out = _guard(said, r["questions"], r)
+    out = _hand_over_risky_decisions(said, r["questions"], r)
     assert (out["total_rows"]["value"] is None) == (trap == "calc_differs")

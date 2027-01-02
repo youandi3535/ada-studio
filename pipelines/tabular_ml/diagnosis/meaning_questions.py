@@ -14,8 +14,13 @@ import pandas as pd
 
 from ada.security.pii_masking import mask_text, pii_kind
 from pipelines.tabular_ml.diagnosis.column_checks import is_date, is_number
-from pipelines.tabular_ml.diagnosis.column_names import clean_meaning, find_nameless, plain_meaning, said
-from pipelines.tabular_ml.diagnosis.diagnosis_report import NAMES, UNKNOWN, DiagnosisReport, names_of
+from pipelines.tabular_ml.diagnosis.column_names import (
+    clean_meaning,
+    find_nameless,
+    get_readable_name,
+    remove_explanation,
+)
+from pipelines.tabular_ml.diagnosis.diagnosis_report import NAMES, UNKNOWN, DiagnosisReport, join_names
 
 MANY_NAMELESS = 30  # 이보다 많으면 하나씩 적게 하지 않고, 이름을 고쳐 올릴지 한 번만 묻는다
 ABOUT_DATA, LONGEST_ABOUT = "about_data", 300
@@ -86,41 +91,41 @@ _GIVEN_NAMES = frozenset(  # 여러 나라에서 흔한 이름. 사람 이름이
 )
 
 
-def meanings_in(answers: dict[str, Any], columns: Iterable[str]) -> dict[str, str]:
+def get_person_meanings(answers: dict[str, Any], columns: Iterable[str]) -> dict[str, str]:
     """{열: 사람이 적은 뜻}. 다듬은 글만 담는다."""
     texts = {c: clean_meaning(answers.get(f"{_PREFIX}{c}")) for c in map(str, columns) if f"{_PREFIX}{c}" in answers}
     return {c: text for c, text in texts.items() if text}
 
 
-def without_number(meaning: str) -> str:
+def remove_group_number(meaning: str) -> str:
     """'1번 베어링 온도' → '베어링 온도'. 한 열을 보고 적은 뜻을 번호만 다른 묶음 전체에 쓰려고."""
     return _NUMBERED.sub("", meaning).strip() or meaning
 
 
-def spread_meanings(
+def spread_group_meanings(
     answers: dict[str, Any], columns: Iterable[str], confirm: dict[str, dict[str, Any]] | None = None
 ) -> dict[str, str]:
     """{열: 사람이 적은 뜻}. 번호만 다른 묶음은 한 열의 답을 나머지 열에도 쓴다(따로 답한 열은 그 답을 쓴다)."""
     columns = [str(c) for c in columns]
-    told = meanings_in(answers, columns)
+    told = get_person_meanings(answers, columns)
     for c, k in (confirm or {}).items():
         source = next((m for m in [c, *(k.get("family") or [])] if m in told), None)
         for m in k.get("family") or [] if source else []:
             if m in columns and f"{_PREFIX}{m}" not in answers:
-                told[m] = without_number(told[source])
+                told[m] = remove_group_number(told[source])
     return told
 
 
-def as_answer(known: dict[str, Any]) -> str:
+def write_guess_as_answer(known: dict[str, Any]) -> str:
     """AI 가 짐작한 뜻을 '맞습니다'를 눌렀을 때의 답 그대로. 짐작이 없으면 빈 글."""
     meaning, unit = str(known.get("base") or known.get("meaning") or ""), str(known.get("unit") or "")
     return clean_meaning(f"{meaning} ({unit})" if meaning and unit and unit not in meaning else meaning) or ""
 
 
-def agrees(known: dict[str, Any], text: Any) -> bool:
+def is_same_as_guess(known: dict[str, Any], text: Any) -> bool:
     """사람의 답이 AI 가 짐작한 뜻 그대로인지."""
-    return bool(as_answer(known)) and clean_meaning(text) in (
-        as_answer(known), clean_meaning(known.get("base") or known.get("meaning"))
+    return bool(write_guess_as_answer(known)) and clean_meaning(text) in (
+        write_guess_as_answer(known), clean_meaning(known.get("base") or known.get("meaning"))
     )  # fmt: skip
 
 
@@ -131,17 +136,20 @@ def ask_about_data(r: DiagnosisReport, guesses: list[str] | None = None) -> None
     """
     guesses = [g for g in guesses or [] if g]
     why = (
-        f"AI 는 '{guesses[0]}' 로 짐작했지만, 열 이름이 대부분 줄임말이라 확신할 수 없습니다. 무슨 자료인지에 따라 "
+        f"AI 는 '{guesses[0]}' 로 짐작했지만, 뜻이 분명하지 않은 열이 많아 확신할 수 없습니다. 무슨 자료인지에 따라 "
         "열의 뜻과 맞힐 값이 달라집니다. 맞는 것을 누르거나 직접 적어 주세요."
         if guesses
         else "열 이름과 값만으로는 무슨 자료인지 알 수 없습니다. 무엇을 모은 자료이고 무엇이 궁금한지 적어 주시면, "
         "그에 맞춰 다시 봅니다."
     )
-    r.ask(
+    r.ask_question(
         ABOUT_DATA, "어떤 자료인가요?", why, [(g, g) for g in guesses],
         blocking=True, kind="text", unknown_ok="", phase=NAMES, longest=LONGEST_ABOUT,
-        for_person="열 이름이 대부분 줄임말이라" if guesses else "이름과 값 어디에도 실마리가 없어",
+        for_person="뜻이 분명하지 않은 열이 많아" if guesses else "이름과 값 어디에도 실마리가 없어",
     )  # fmt: skip
+
+
+PUZZLED = "AI 도 조사해서 뜻을 알아내지 못한 열입니다. "
 
 
 def ask_meanings(
@@ -162,14 +170,14 @@ def ask_meanings(
     private: 짐작대로면 개인정보인 열 — 수를 세지 않고 맨 먼저 묻는다.
     alone: 뜻이 틀리면 손해가 큰 열(맞힐 값·나중 값 의심) — 앞에 두고, '모두 맞습니다'에 넣지 않는다.
     """
-    confirm, private = _askable(df, confirm or {}, pii), list(private)
+    confirm, private = _find_askable_columns(df, confirm or {}, pii), list(private)
     guesses = {c: text for c, k in confirm.items() if (text := clean_meaning(k.get("guess")))}
     names = [str(c) for c in df.columns]
     # 묶음은 대표 열 하나로 묻는다 — 나머지 열을 또 묻지 않는다
     covered = {
         m for c, k in confirm.items() for m in k.get("family") or [] if m != c and f"{_PREFIX}{m}" not in r.answers
     }
-    worth = {c for c in names if c not in pii and c not in covered and _worth_asking(df[c])}
+    worth = {c for c in names if c not in pii and c not in covered and _is_worth_asking(df[c])}
     nameless = [c for c in find_nameless(names) if c in worth]
     answered = [c for c in names if f"{_PREFIX}{c}" in r.answers and c in worth]
     known = {*nameless, *answered}  # 이름을 모른다고 한 열을 AI 가 또 묻지 않는다
@@ -189,7 +197,7 @@ def ask_meanings(
     order = list(dict.fromkeys([*nameless, *answered, *puzzled]))
     for c in sorted(order, key=lambda c: c not in private and c not in heavy):
         guess = guesses.get(c)
-        looks = "개인정보일 수 있어 값을 보이지 않습니다." if c in hidden else _looks(df[c])
+        looks = "개인정보일 수 있어 값을 보이지 않습니다." if c in hidden else _show_examples(df[c])
         if guess:
             title = f"'{c}' 은(는) 문맥상 '{guess}' 일 가능성이 높습니다. 맞습니까?"
             why = (
@@ -197,13 +205,13 @@ def ask_meanings(
                 "모르면 비워 두세요."
             )
             family = confirm[c].get("family") or []
-            also = f"이름이 같은 꼴인 {len(family)}개 열({names_of(family, 3)})에 함께 적용합니다. " if family else ""
+            also = f"이름이 같은 꼴인 {len(family)}개 열({join_names(family, 3)})에 함께 적용합니다. " if family else ""
             reason = f"문맥상 '{guess}' 일 가능성이 높습니다. 맞습니까? · {also}{looks}"
         else:
             title = f"'{c}' 은(는) 무엇을 적은 열인가요?"
             why = "뜻을 알면 있을 수 없는 값이나 나중에 적는 값을 찾아낼 수 있습니다. 모르면 비워 두세요."
-            reason = f"{'AI 도 조사해서 뜻을 알아내지 못한 열입니다. ' if c in puzzled else ''}{looks}"
-        r.ask(
+            reason = f"{PUZZLED if c in puzzled else ''}{looks}"
+        r.ask_question(
             f"{_PREFIX}{c}", title, why, [(guess, "맞습니다")] if guess else [],
             blocking=True, kind="text", unknown_ok="", phase=NAMES, group="meaning", column=c, reason=reason,
             for_person="뜻을 짐작했을 뿐이라" if guess else "이름과 값만으로는 뜻을 알 수 없어",
@@ -213,38 +221,40 @@ def ask_meanings(
     blank = [c for c in [*left, *over] if c not in guesses]
     guessed = [c for c in [*left, *over] if c in guesses and c not in private]
     if blank:
-        r.assumptions.append(f"뜻을 모르는 열({names_of(blank)})은 이름으로 짐작하지 않고 값만 보고 진단했습니다.")
+        r.assumptions.append(f"뜻을 모르는 열({join_names(blank)})은 이름으로 짐작하지 않고 값만 보고 진단했습니다.")
     if guessed:
-        r.assumptions.append(f"뜻을 확인받지 못한 열({names_of(guessed)})은 AI 가 짐작한 뜻으로 보고 진단했습니다.")
+        r.assumptions.append(f"뜻을 확인받지 못한 열({join_names(guessed)})은 AI 가 짐작한 뜻으로 보고 진단했습니다.")
 
 
-def _askable(df: pd.DataFrame, confirm: dict[str, dict[str, Any]], pii: dict[str, str]) -> dict[str, dict[str, Any]]:
+def _find_askable_columns(
+    df: pd.DataFrame, confirm: dict[str, dict[str, Any]], pii: dict[str, str]
+) -> dict[str, dict[str, Any]]:
     """묶음의 대표가 물을 수 없는 열(행 번호처럼 센 값·개인정보)이면 물을 만한 다음 열로 바꾼다."""
     out = {}
     for c, k in confirm.items():
         members = [m for m in [c, *(k.get("family") or [])] if m in df.columns and m not in pii]
-        out[next((m for m in members if _worth_asking(df[m])), c) if k.get("family") else c] = k
+        out[next((m for m in members if _is_worth_asking(df[m])), c) if k.get("family") else c] = k
     return out
 
 
-def names_what(name: str) -> str | None:
+def find_named_thing(name: str) -> str | None:
     """사람이 적은 뜻(없으면 열 이름)이 무엇의 이름이라고 말하는지. 값의 모양은 보지 않는다.
 
     person(고객 이름) | thing(상품 이름) | unclear(그냥 '이름', '고객 등급 이름', '담당자') | None(이름이 아니다).
     """
-    text = plain_meaning(said(name)).replace("_", " ")
+    text = remove_explanation(get_readable_name(name)).replace("_", " ")
     person, thing = _PERSON_NAME.search(text), _THING_NAME.search(text)
     if person or thing:
         return "unclear" if person and thing else "person" if person else "thing"
     return "unclear" if _ANY_NAME.search(text) or _ENDS_WITH_PERSON.search(text) else None
 
 
-def names_person(meaning: str) -> bool:
+def is_person_name(meaning: str) -> bool:
     """뜻이 사람을 가리킨다고 분명히 말하는지 — '고객 이름' · '담당자'."""
-    return names_what(meaning) == "person" or bool(_ENDS_WITH_PERSON.search(plain_meaning(meaning)))
+    return find_named_thing(meaning) == "person" or bool(_ENDS_WITH_PERSON.search(remove_explanation(meaning)))
 
 
-def pii_by_meaning(df: pd.DataFrame, meanings: dict[str, str], pii: dict[str, str]) -> dict[str, str]:
+def find_pii_by_meaning(df: pd.DataFrame, meanings: dict[str, str], pii: dict[str, str]) -> dict[str, str]:
     """사람이 적은 뜻('고객 이름')이나 열 이름('담당자')으로 알게 된 개인정보 열도 더한다. 찾은 것은 빼지 않는다."""
     out = dict(pii)
     for c in map(str, df.columns):
@@ -255,19 +265,19 @@ def pii_by_meaning(df: pd.DataFrame, meanings: dict[str, str], pii: dict[str, st
         if text:
             joined = re.sub(r"\s+", "", text)  # '핸드폰 번호' → 핸드폰번호
             kind = pii_kind(text, values) or pii_kind(joined, values)
-            if _ONLY_PART.search(text) and _harmless(df[c], values):
+            if _ONLY_PART.search(text) and _is_harmless_value(df[c], values):
                 if kind := pii_kind(c, values):  # 적어 준 뜻은 개인정보가 아니다 — 열 이름과 값의 모양만 본다
                     out[c] = kind
                 continue
         # 사람이 적은 뜻이면 값의 모양을 보지 않고, 열 이름뿐이면 값도 이름처럼 생겼을 때만 의심한다
-        if not kind and not is_number(df[c]) and _may_be_names(c, values, by_person=bool(text)):
+        if not kind and not is_number(df[c]) and _is_maybe_names(c, values, by_person=bool(text)):
             kind = "이름"
         if kind:
             out[c] = kind
     return out
 
 
-def pii_by_guess(df: pd.DataFrame, guesses: dict[str, str], pii: dict[str, str]) -> dict[str, str]:
+def find_pii_by_guess(df: pd.DataFrame, guesses: dict[str, str], pii: dict[str, str]) -> dict[str, str]:
     """AI 가 짐작한 뜻대로라면 개인정보인 열. 사람이 뜻을 알려 줄 때까지 값을 가리고 분석에서 뺀다."""
     out = {}
     for c, guess in ((str(c), g) for c, g in guesses.items() if g):
@@ -275,16 +285,16 @@ def pii_by_guess(df: pd.DataFrame, guesses: dict[str, str], pii: dict[str, str])
             continue
         values = df[c].dropna().head(20_000).unique()[:500]
         kind = pii_kind(guess, values)
-        if _ONLY_PART.search(guess) and _harmless(df[c], values):
+        if _ONLY_PART.search(guess) and _is_harmless_value(df[c], values):
             kind = pii_kind("", values)  # 뜻은 개인정보가 아니다 — 값의 모양만 본다
-        elif not kind and not is_number(df[c]) and len(values) > 2 and names_what(guess) == "person":
+        elif not kind and not is_number(df[c]) and len(values) > 2 and find_named_thing(guess) == "person":
             kind = "이름"  # '고객 이름' 이라고 짐작했다 — 값이 이름처럼 생겼는지는 보지 않는다
         if kind:
             out[c] = kind
     return out
 
 
-def _harmless(s: pd.Series, values: Iterable[Any]) -> bool:
+def _is_harmless_value(s: pd.Series, values: Iterable[Any]) -> bool:
     """'주소의 시도'라는 말대로 짧은 값인지 — 실제로는 전체 주소나 이름이 적혀 있으면 아니다."""
     text = [str(v).strip() for v in values]
     if is_number(s) or not text or max(map(len, text)) <= 6:
@@ -292,20 +302,22 @@ def _harmless(s: pd.Series, values: Iterable[Any]) -> bool:
     return sum(bool(re.search(r"[\s\d]", v)) for v in text) < 0.5 * len(text)
 
 
-def backed_by_values(guess: str, kind: str, values: Iterable[Any]) -> bool:
+def is_backed_by_values(guess: str, kind: str, values: Iterable[Any]) -> bool:
     """개인정보라는 짐작을 값의 모양도 뒷받침하는지. 이름·주소는 뜻만으로도 짐작되므로 값을 따로 본다."""
     values = list(values)
     if kind not in ("이름", "주소"):
         return True
-    return bool(pii_kind("고객 이름" if kind == "이름" else "", values)) or looks_personal(guess, kind, values)
+    return bool(pii_kind("고객 이름" if kind == "이름" else "", values)) or is_personal_looking(guess, kind, values)
 
 
-def _may_be_names(column: str, values: Iterable[Any], *, by_person: bool) -> bool:
-    what = names_what(column)
+def _is_maybe_names(column: str, values: Iterable[Any], *, by_person: bool) -> bool:
+    what = find_named_thing(column)
     if what not in ("person", "unclear"):
         return False
     text = [str(v).strip() for v in values]
-    if by_person and (what == "person" or _ANY_NAME.search(said(column).replace("_", " "))):
+    if what == "unclear" and sum(bool(re.search(r"[+/&=]", v)) for v in text) >= 0.5 * max(1, len(text)):
+        return False  # '코코넛유+올리브유' — 섞은 것의 이름이다
+    if by_person and (what == "person" or _ANY_NAME.search(get_readable_name(column).replace("_", " "))):
         return True  # 이름이라고 적었으면 값의 모양을 보지 않는다
     if len(text) <= 2 or sum(bool(re.search(r"\d", v)) for v in text) >= 0.5 * len(text):
         return False  # '학생: 예/아니오'
@@ -314,7 +326,7 @@ def _may_be_names(column: str, values: Iterable[Any], *, by_person: bool) -> boo
     return by_person or sum(bool(_LIKE_A_NAME.match(v)) for v in text) >= 0.6 * len(text)
 
 
-def looks_personal(column: str, kind: str, values: Iterable[Any]) -> bool:
+def is_personal_looking(column: str, kind: str, values: Iterable[Any]) -> bool:
     """로마자로 적은 사람 이름이나 집 주소인지. 한글은 값의 모양으로 따로 가린다(``pii_kind``).
 
     흔한 이름(John Smith)이 많거나, 제목이 사람을 가리키고(담당자) 값도 이름처럼 생겼으면(Kevin) 사람 이름이다.
@@ -326,26 +338,26 @@ def looks_personal(column: str, kind: str, values: Iterable[Any]) -> bool:
         return sum(bool(_STREET.search(v)) for v in text) >= 0.5 * len(text)
     if sum(not _GIVEN_NAMES.isdisjoint(re.findall(r"[a-z]+", v.lower())[:3]) for v in text) >= 0.3 * len(text):
         return True
-    titled = _ENDS_WITH_PERSON.search(plain_meaning(said(column)).replace("_", " "))
+    titled = _ENDS_WITH_PERSON.search(remove_explanation(get_readable_name(column)).replace("_", " "))
     return bool(titled) and sum(v.isascii() and bool(_LIKE_A_NAME.match(v)) for v in text) >= 0.6 * len(text)
 
 
 def _ask_many(r: DiagnosisReport, nameless: list[str]) -> None:
-    answer = r.ask(
+    answer = r.ask_question(
         "nameless", f"열 {len(nameless)}개의 이름만으로는 무슨 값인지 알 수 없습니다. 어떻게 할까요?",
-        f"{names_of(nameless)} 처럼 이름이 뜻을 말해 주지 않습니다. 이름에 뜻이 있으면 있을 수 없는 값이나 "
+        f"{join_names(nameless)} 처럼 이름이 뜻을 말해 주지 않습니다. 이름에 뜻이 있으면 있을 수 없는 값이나 "
         "나중에 적는 값을 찾아낼 수 있습니다.",
         [("keep", "이름의 뜻을 모릅니다 — 값만 보고 진단합니다"),
          ("fix", "뜻을 압니다 — 열 이름을 고쳐 다시 올리겠습니다")],
         blocking=True, phase=NAMES, for_person="이름만으로는 뜻을 알 수 없어",
     )  # fmt: skip
     if answer == "fix":
-        r.stop("열 이름을 무슨 값인지 알 수 있게 고쳐 다시 올려 주세요.")
+        r.stop_analysis("열 이름을 무슨 값인지 알 수 있게 고쳐 다시 올려 주세요.")
     elif answer == "keep":
         r.assumptions.append(f"이름에 뜻이 없는 열 {len(nameless)}개는 값만 보고 진단했습니다.")
 
 
-def _worth_asking(s: pd.Series) -> bool:
+def _is_worth_asking(s: pd.Series) -> bool:
     """값이 두 가지 이상이고, 그저 0·1·2 … 로 센 행 번호가 아닌 열."""
     values = s.dropna()
     if values.nunique() < 2:
@@ -353,17 +365,17 @@ def _worth_asking(s: pd.Series) -> bool:
     return not (is_number(s) and len(values) == len(s) and (s.astype(float).diff().dropna() == 1).all())
 
 
-def _looks(s: pd.Series) -> str:
+def _show_examples(s: pd.Series) -> str:
     """무슨 값인지 떠올리게 할 보기. 개인정보가 섞여 있으면 가린다."""
     values = s.dropna()
     kinds = int(values.nunique())
-    examples = ", ".join(mask_text(_text(v))[:24] for v in values.drop_duplicates().head(4))
+    examples = ", ".join(mask_text(_format_value(v))[:24] for v in values.drop_duplicates().head(4))
     if is_number(s) and kinds > 4:
-        return f"숫자 {_text(values.min())} ~ {_text(values.max())} · 예: {examples}"
+        return f"숫자 {_format_value(values.min())} ~ {_format_value(values.max())} · 예: {examples}"
     return f"{'날짜' if is_date(s) else '숫자' if is_number(s) else '글자'} {kinds:,}가지 · 예: {examples}"
 
 
-def _text(v: Any) -> str:
+def _format_value(v: Any) -> str:
     if isinstance(v, pd.Timestamp):
         return v.strftime("%Y-%m-%d")
     return f"{v:.6g}" if isinstance(v, float) else str(v)

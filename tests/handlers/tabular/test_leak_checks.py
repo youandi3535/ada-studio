@@ -7,15 +7,15 @@ import pandas as pd
 import pytest
 
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.leak_checks import (
-    filled_up,
+    find_filled_up_columns,
     find_formula,
+    find_giveaway_value,
     find_pair,
-    giveaway,
-    same_order,
-    sibling_result,
-    sounds_late,
+    is_late_sounding,
+    is_sibling_result,
+    measure_same_order,
 )
 
 
@@ -42,26 +42,26 @@ def test_value_written_only_after_the_result_is_asked():
     """해지한 사람에게만 위약금이 적힌다 — 0 이 대부분이라 점수는 낮다."""
     d, g = _customers(), np.random.default_rng(1)
     d["fee"] = np.where((d["churn"] == 1) & (g.random(len(d)) < 0.6), g.gamma(3, 10, len(d)).round(1), 0)
-    r = diagnose(d, {}, target="churn")
+    r = diagnose_table(d, {}, target="churn")
     assert _level(r) == "hold" and _question(r, "leak:fee")["blocking"]
 
 
 def test_the_same_shape_written_as_blanks_is_asked():
     d, g = _customers(), np.random.default_rng(1)
     d["fee"] = np.where((d["churn"] == 1) & (g.random(len(d)) < 0.6), g.gamma(3, 10, len(d)).round(1), np.nan)
-    assert _question(diagnose(d, {}, target="churn"), "leak:fee")["blocking"]
+    assert _question(diagnose_table(d, {}, target="churn"), "leak:fee")["blocking"]
 
 
 def test_mostly_zero_column_unrelated_to_the_answer_is_not_asked():
     d, g = _customers(), np.random.default_rng(1)
     d["gift"] = np.where(g.random(len(d)) < 0.2, g.gamma(3, 10, len(d)).round(1), 0)
-    r = diagnose(d, {}, target="churn")
+    r = diagnose_table(d, {}, target="churn")
     assert _question(r, "leak:") is None and _level(r) == "pass"
 
 
 def test_giveaway_needs_enough_rows():
     y = pd.Series([1] * 20 + [0] * 980)
-    assert giveaway(pd.Series([5.0] * 20 + [0.0] * 980), y) is None
+    assert find_giveaway_value(pd.Series([5.0] * 20 + [0.0] * 980), y) is None
 
 
 # ---------------------------------------------------------------------------
@@ -72,7 +72,7 @@ def test_reshaped_copy_of_a_number_must_be_answered(copy):
     d = _customers()
     d["price"] = (d["tenure"] * 3 + np.random.default_rng(2).normal(200, 40, len(d))).round(2)
     d["copied"] = copy(d["price"])
-    r = diagnose(d.drop(columns="churn"), {}, target="price")
+    r = diagnose_table(d.drop(columns="churn"), {}, target="price")
     assert _level(r) == "hold" and _question(r, "leak:copied")["blocking"]
 
 
@@ -95,13 +95,13 @@ def _invoice(n: int = 1500):
 def test_answer_made_from_other_columns_names_exactly_those_columns(make, parts):
     d = _invoice()
     d["amount"] = make(d)
-    r = diagnose(d, {}, target="amount")
+    r = diagnose_table(d, {}, target="amount")
     ids = {f"leak:{c}" for c in parts}
     assert _level(r) == "hold" and {q["id"] for q in r["questions"] if q["group"] == "leak"} == ids
-    gone = diagnose(d, {}, target="amount", answers=dict.fromkeys(ids, "later"))
+    gone = diagnose_table(d, {}, target="amount", answers=dict.fromkeys(ids, "later"))
     assert parts <= set(gone["plan"]["exclude"]) and "age" in gone["inputs"]
     assert not parts & set(apply_plan(d, {}, gone["plan"]).columns)
-    kept = diagnose(d, {}, target="amount", answers=dict.fromkeys(ids, "known"))
+    kept = diagnose_table(d, {}, target="amount", answers=dict.fromkeys(ids, "known"))
     assert parts <= set(kept["inputs"]) and _level(kept) == "caution"
 
 
@@ -112,34 +112,34 @@ def test_each_part_of_a_formula_keeps_its_own_answer():
     d["total"] = d.rent + d.food + d.etc
     d = d[["rent", "food", "etc", "churn", "total"]]
     answers = {"leak:rent": "later", "leak:etc": "known", "future_cols": ["food"]}
-    r = diagnose(d, {}, target="total", answers=answers)
+    r = diagnose_table(d, {}, target="total", answers=answers)
     assert {"rent", "food"} <= set(r["plan"]["exclude"]) and "etc" in r["inputs"]
-    part = diagnose(d, {}, target="total", answers={"future_cols": ["food"], "leak:rent": "unknown"})
+    part = diagnose_table(d, {}, target="total", answers={"future_cols": ["food"], "leak:rent": "unknown"})
     assert {"rent", "food"} <= set(part["plan"]["exclude"])
 
 
 def test_ordinary_good_prediction_is_not_called_a_formula():
     g, d = np.random.default_rng(4), _invoice()
     y = d.unit * 2 + d.fee * 1.5 + g.normal(0, 40, len(d))  # 설명되는 정도 약 0.9
-    assert find_formula(d, y, list(d.columns)) is None and same_order(d.unit, y) < 0.9
+    assert find_formula(d, y, list(d.columns)) is None and measure_same_order(d.unit, y) < 0.9
 
 
 # ---------------------------------------------------------------------------
 # 이름
 # ---------------------------------------------------------------------------
 def test_names_that_sound_like_results():
-    assert all(map(sounds_late, ["recovered_amount", "위약금", "해지 사유", "closed_at", "refund_yn"]))
+    assert all(map(is_late_sounding, ["recovered_amount", "위약금", "해지 사유", "closed_at", "refund_yn"]))
     assert not any(
-        map(sounds_late, ["previous_cancellations", "이전 해지 횟수", "방문_사유", "poutcome", "credit_score"])
+        map(is_late_sounding, ["previous_cancellations", "이전 해지 횟수", "방문_사유", "poutcome", "credit_score"])
     )
-    assert sibling_result("불량B_여부", "불량A_여부") and sibling_result("defect_b", "defect_a")
-    assert not sibling_result("결혼_여부", "재구매_여부") and not sibling_result("q2", "q1")
+    assert is_sibling_result("불량B_여부", "불량A_여부") and is_sibling_result("defect_b", "defect_a")
+    assert not is_sibling_result("결혼_여부", "재구매_여부") and not is_sibling_result("q2", "q1")
 
 
 def test_suspicious_name_without_any_relation_is_not_asked():
     d = _customers()
     d["close_reason"] = np.random.default_rng(5).choice(["a", "b", "c"], len(d))
-    assert _question(diagnose(d, {}, target="churn"), "leak:") is None
+    assert _question(diagnose_table(d, {}, target="churn"), "leak:") is None
 
 
 # ---------------------------------------------------------------------------
@@ -151,12 +151,12 @@ def _late(column):
 
 def test_column_the_agent_doubts_by_meaning_is_held_until_answered():
     d = _customers()
-    r = diagnose(d, {}, target="churn", extra_questions=_late("spend"))
+    r = diagnose_table(d, {}, target="churn", extra_questions=_late("spend"))
     q = _question(r, "leak:spend")
     assert _level(r) == "hold" and q["blocking"] and "결과가 나온 뒤의 값" in q["why"]
-    later = diagnose(d, {}, target="churn", extra_questions=_late("spend"), answers={"leak:spend": "later"})
+    later = diagnose_table(d, {}, target="churn", extra_questions=_late("spend"), answers={"leak:spend": "later"})
     assert _level(later) != "hold" and "spend" in later["plan"]["exclude"]
-    known = diagnose(d, {}, target="churn", extra_questions=_late("spend"), answers={"leak:spend": "known"})
+    known = diagnose_table(d, {}, target="churn", extra_questions=_late("spend"), answers={"leak:spend": "known"})
     assert "spend" in known["inputs"]
 
 
@@ -165,7 +165,9 @@ def test_the_answer_column_itself_is_never_taken_away(doubt):
     """예측할 열에 '뺄까요?' 를 물으면, '모름' 한 번에 예측할 열이 사라진다."""
     d = _customers()
     q = [{"column": "churn", "doubt": doubt, "why": "뜻을 모르겠다"}]
-    r = diagnose(d, {}, target="churn", extra_questions=q, answers={"agent:churn": "unknown", "leak:churn": "unknown"})
+    r = diagnose_table(
+        d, {}, target="churn", extra_questions=q, answers={"agent:churn": "unknown", "leak:churn": "unknown"}
+    )
     # '결과가 나온 뒤에 안다'는 맞힐 값에는 당연한 말이라 기록만 한다. 맞힐 값이 틀렸다는 의견은 주의
     want = {"meaning": "hold", "wrong": "caution", "late": "pass"}[doubt]
     assert r["target"]["name"] == "churn" and _level(r) == want
@@ -174,10 +176,10 @@ def test_the_answer_column_itself_is_never_taken_away(doubt):
 
 def test_not_picking_more_late_columns_is_written_down():
     d = _customers()
-    assert any("예측하는 시점에" in a for a in diagnose(d, {}, target="churn")["assumptions"])
+    assert any("예측하는 시점에" in a for a in diagnose_table(d, {}, target="churn")["assumptions"])
     assert not any(
         "예측하는 시점에" in a
-        for a in diagnose(d, {}, target="churn", answers={"future_cols": ["__none__"]})["assumptions"]
+        for a in diagnose_table(d, {}, target="churn", answers={"future_cols": ["__none__"]})["assumptions"]
     )
 
 
@@ -205,7 +207,7 @@ def test_formula_is_found_in_messy_tables(shape):
     d = pd.DataFrame({"unit": g.gamma(4, 20, n).round(2), "qty": g.integers(1, 20, n), "fee": g.normal(40, 9, n)})
     d["age"] = g.integers(20, 70, n)
     d["amount"], parts = _amount(d, g, shape)
-    found = {q["column"] for q in diagnose(d, {}, target="amount")["questions"] if q["group"] == "leak"}
+    found = {q["column"] for q in diagnose_table(d, {}, target="amount")["questions"] if q["group"] == "leak"}
     assert found and found <= parts and len(found) >= 2
 
 
@@ -216,13 +218,13 @@ def test_everyday_column_names_never_block():
     near = {"EnclosedPorch": a, "REASON": a, "계약종료일수": b, "cancellation_policy": b, "closing_price": a}
     d = pd.DataFrame({k: (v + g.normal(0, 0.8, n)).round(3) for k, v in near.items()})
     d["churn"] = (a - b + g.normal(0, 1, n) > 1).astype(int)
-    r = diagnose(d, {}, target="churn")
+    r = diagnose_table(d, {}, target="churn")
     assert _level(r) != "hold" and not any(q["blocking"] for q in r["questions"])
 
 
 def test_column_already_removed_is_not_asked_again():
     d = _customers()
-    r = diagnose(d, {}, target="churn", answers={"future_cols": ["spend"]},
+    r = diagnose_table(d, {}, target="churn", answers={"future_cols": ["spend"]},
                  extra_questions=[{"column": "spend", "doubt": "late", "why": "해지 뒤 정산"}])  # fmt: skip
     assert _question(r, "leak:") is None and "spend" in r["plan"]["exclude"]
 
@@ -230,7 +232,7 @@ def test_column_already_removed_is_not_asked_again():
 def test_a_late_sounding_name_with_a_strong_score_blocks():
     d = _customers()
     d["처리결과"] = np.where(np.random.default_rng(9).random(len(d)) < 0.12, 1 - d.churn, d.churn)
-    assert _question(diagnose(d, {}, target="churn"), "leak:처리결과")["blocking"]
+    assert _question(diagnose_table(d, {}, target="churn"), "leak:처리결과")["blocking"]
 
 
 # ---------------------------------------------------------------------------
@@ -262,7 +264,7 @@ def test_column_filled_only_after_the_result_is_asked():
     """값이 저마다 달라도, 적혀 있다는 것만으로 답이 정해진다(해지한 사람에게만 해지 사유 번호)."""
     d, g = _customers(), np.random.default_rng(2)
     d["close_note"] = np.where(d["churn"] == 1, g.normal(50, 9, len(d)).round(2), np.nan)
-    assert _question(diagnose(d, {}, target="churn"), "leak:close_note")["blocking"]
+    assert _question(diagnose_table(d, {}, target="churn"), "leak:close_note")["blocking"]
 
 
 def test_part_of_a_total_is_asked_even_when_it_was_only_weakly_suspected():
@@ -270,7 +272,7 @@ def test_part_of_a_total_is_asked_even_when_it_was_only_weakly_suspected():
     g = np.random.default_rng(0)
     members, guests = g.normal(4000, 1200, 800).round(), g.gamma(2, 300, 800).round()
     df = pd.DataFrame({"members": members, "guests": guests, "temp": g.normal(15, 5, 800), "total": members + guests})
-    r = diagnose(df, {}, target="total", ask_when=True)
+    r = diagnose_table(df, {}, target="total", ask_when=True)
     asked = {q["id"] for q in r["questions"] if q["blocking"]}
     assert {"leak:members", "leak:guests"} <= asked
 
@@ -289,7 +291,7 @@ def _loans(n: int = 3000, seed: int = 0) -> pd.DataFrame:
 
 
 def test_amounts_that_fill_up_only_after_the_result_are_asked():
-    r = diagnose(_loans(), {}, target="loan_status", pii={})
+    r = diagnose_table(_loans(), {}, target="loan_status", pii={})
     asked = {q["id"] for q in r["questions"]}
     assert {"leak:paid_principal", "leak:balance", "leak:paid_total"} <= asked
     assert not {"leak:loan_amount", "leak:income"} & asked  # 재료가 모두 새는 열인 대출액은 묻지 않는다
@@ -302,23 +304,23 @@ def test_two_counts_that_are_both_zero_have_not_filled_up():
     d90 = np.where(churn & (g.random(3000) < 0.5), 0, g.integers(5, 90, 3000))
     d30 = np.where(d90 == 0, 0, (d90 * g.uniform(0.1, 0.9, 3000)).astype(int))
     df = pd.DataFrame({"logins_30d": d30, "logins_90d": d90, "churn": churn.astype(int)})
-    assert not filled_up(df, df["churn"], ["logins_30d", "logins_90d"])
+    assert not find_filled_up_columns(df, df["churn"], ["logins_30d", "logins_90d"])
 
 
 def test_a_value_is_outstanding_only_when_it_is_far_more_common_than_the_next():
     g = np.random.default_rng(1)
     y = pd.Series(g.choice(["a", "b"], 2000, p=[0.95, 0.05]))
     zero_when_b = pd.Series(np.where(y == "b", 0.0, g.uniform(1, 100, 2000).round(1)))
-    assert giveaway(zero_when_b, y) == "0"
+    assert find_giveaway_value(zero_when_b, y) == "0"
     spread = pd.Series(g.integers(0, 60, 2000).astype(float))  # 가장 잦은 값도 다른 값과 비슷하게 나온다
-    assert giveaway(spread, y) is None
+    assert find_giveaway_value(spread, y) is None
 
 
 def test_a_column_the_ai_called_late_is_asked_on_its_own_once_the_numbers_make_it_clear():
     """AI 가 '나중 값일 수 있다'고만 해 마지막 확인에 넣은 열도, 계산으로 분명해지면 따로 묻는다."""
     late = [{"column": "paid_principal", "doubt": "late", "why": "다 갚았을 때만 원금이 다 찹니다"}]
     d = _loans().drop(columns=["balance", "paid_total"])  # 계산으로 이어진 다른 열 없이 이 열만 본다
-    r = diagnose(d, {}, target="loan_status", pii={}, extra_questions=late, ask_when=True)
+    r = diagnose_table(d, {}, target="loan_status", pii={}, extra_questions=late, ask_when=True)
     q = _question(r, "leak:paid_principal")
     assert q is not None and q["blocking"]
 
@@ -332,6 +334,6 @@ def test_one_column_that_alone_tells_the_answer_is_a_firm_doubt_but_several_are_
     y = g.integers(0, 2, 800)
     one = pd.DataFrame({"a": y + g.normal(0, 0.3, 800), "c": g.normal(size=800), "합격": y})
     two = one.assign(b=y + g.normal(0, 0.3, 800))
-    firm = {s["column"]: s["sure"] for s in diagnose(one, {}, target="합격")["target"]["leaks"]}
-    light = {s["column"]: s["sure"] for s in diagnose(two, {}, target="합격")["target"]["leaks"]}
+    firm = {s["column"]: s["sure"] for s in diagnose_table(one, {}, target="합격")["target"]["leaks"]}
+    light = {s["column"]: s["sure"] for s in diagnose_table(two, {}, target="합격")["target"]["leaks"]}
     assert firm == {"a": True} and light == {"a": False, "b": False}

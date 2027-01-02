@@ -8,7 +8,7 @@ from typing import Any
 
 import pandas as pd
 
-from pipelines.tabular_ml.diagnosis.column_names import named_like
+from pipelines.tabular_ml.diagnosis.column_names import is_named_like
 from pipelines.tabular_ml.diagnosis.value_checks import Counted
 
 _DEFAULT_DATES = {
@@ -57,7 +57,7 @@ def find_odd_dates(dates: pd.Series, name: str, today: pd.Timestamp) -> dict[str
         new_year = day.month == 1 and day.day == 1
         if new_year and times >= max(5, 0.005 * len(days)) and len(others) >= 20 and times >= 5 * others.max():
             out["codes"][day.strftime("%Y-%m-%d")] = int(times)
-    if not named_like(_PLANNED, name):
+    if not is_named_like(_PLANNED, name):
         usual = days[~days.dt.strftime("%Y-%m-%d").isin(list(out["codes"]))]
         out["future"] = int((usual > today).sum())
     return out
@@ -68,11 +68,11 @@ def find_number_dates(c: Counted, name: str) -> str | None:
     if len(c.values) < 3:
         return None
     low, high = float(c.values[0]), float(c.values[-1])
-    if named_like(_TIME_NAME, name) and (c.values % 1 == 0).all():
+    if is_named_like(_TIME_NAME, name) and (c.values % 1 == 0).all():
         for unit, size in (("unix_s", 1), ("unix_ms", 1000)):
             if 631_152_000 * size <= low and high <= 4_102_444_800 * size:  # 1990년 ~ 2100년
                 return unit
-    if named_like(_DATE_NAME, name) and 18_000 <= low and high <= 60_000:  # 1949년 ~ 2064년
+    if is_named_like(_DATE_NAME, name) and 18_000 <= low and high <= 60_000:  # 1949년 ~ 2064년
         return "excel"
     return None
 
@@ -96,8 +96,8 @@ def find_reversed_dates(df: pd.DataFrame, dates: list[str]) -> list[tuple[str, s
         before, after = int((both[a] < both[b]).sum()), int((both[a] > both[b]).sum())
         for first, then, normal, wrong in ((a, b, before, after), (b, a, after, before)):
             # 입원일·퇴원일처럼 이름이 차례를 말하면 몇 행이 뒤집혔든 묻는다. 같은 날은 어느 쪽도 아니다
-            named = bool(named_like(_FIRST, first) and named_like(_THEN, then))
-            backwards = bool(named_like(_FIRST, then) and named_like(_THEN, first))
+            named = bool(is_named_like(_FIRST, first) and is_named_like(_THEN, then))
+            backwards = bool(is_named_like(_FIRST, then) and is_named_like(_THEN, first))
             few = len(both) >= 50 and wrong <= 0.15 * len(both) and normal >= max(0.3 * len(both), 5 * wrong)
             if wrong and (named or few and not backwards):
                 out.append((first, then, wrong))

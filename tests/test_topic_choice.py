@@ -12,7 +12,7 @@ from ada.core.intent_tags import strip_intent_tags
 from ada.core.stage_records import add_stage_record, drop_stage_records, records_before
 from ada.core.state import PipelineState
 from agents.data_diagnosis.saved_diagnosis import saved_diagnosis
-from agents.data_diagnosis.topic_choice import MAX_TITLE, clean_title, picked_topic
+from agents.data_diagnosis.topic_choice import MAX_TITLE, clean_title, read_picked_topic
 from tests.test_data_diagnosis_agent import (  # noqa: F401
     FINISH,
     LOOK,
@@ -169,14 +169,14 @@ async def test_picking_a_topic_does_not_judge_the_same_thing_twice(monkeypatch, 
     import agents.data_diagnosis.data_diagnosis_agent as stage
 
     agent, _, waiting = await _finished(monkeypatch, put)
-    real, opened, judged = stage.diagnose, [], []
+    real, opened, judged = stage.diagnose_table, [], []
     load = stage.load_raw_table
-    monkeypatch.setattr(stage, "diagnose", lambda *a, **k: judged.append(k["target"]) or real(*a, **k))
+    monkeypatch.setattr(stage, "diagnose_table", lambda *a, **k: judged.append(k["target"]) or real(*a, **k))
     monkeypatch.setattr(stage, "load_raw_table", lambda *a: opened.append(1) or load(*a))
     out = await agent(_reply(waiting, {}, topic={"pick": 1}))
     assert out.current_gate is None and not judged and len(opened) == 1
     # 다시 판정한 것과 같은 결과가 넘어간다
-    monkeypatch.setattr(stage, "_same_answers", lambda *a: False)
+    monkeypatch.setattr(stage, "_has_same_answers", lambda *a: False)
     slow = await agent(_reply(waiting, {}, topic={"pick": 1}))
     assert judged and _no_wall(saved_diagnosis(slow)) == _no_wall(saved_diagnosis(out))
     assert slow.data_profile == out.data_profile and records_before(slow, 2) == records_before(out, 2)
@@ -319,9 +319,9 @@ def test_titles_fit_the_cover():
     assert clean_title("분석 주제: 고객 예측.") == "고객 예측" and clean_title(None) == clean_title("!!!!!!") == ""
     long = clean_title("아주 " * 30)
     assert len(long) <= MAX_TITLE and not long.endswith(" ")
-    assert picked_topic({"topic": {"pick": 9}}, {"topics": THREE}) is None
-    assert picked_topic({"topic": {"pick": True}}, {"topics": THREE}) is None
-    assert picked_topic({"answers": {}}, {}) is None and picked_topic(None, {}) is None
+    assert read_picked_topic({"topic": {"pick": 9}}, {"topics": THREE}) is None
+    assert read_picked_topic({"topic": {"pick": True}}, {"topics": THREE}) is None
+    assert read_picked_topic({"answers": {}}, {}) is None and read_picked_topic(None, {}) is None
 
 
 def test_records_pile_up_and_going_back_drops_the_later_ones():

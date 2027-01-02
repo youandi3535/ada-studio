@@ -47,8 +47,8 @@ _RULES = """당신은 도구를 써서 스스로 조사하는 에이전트입니
 {tools}"""
 
 
-class OutOfTimeError(Exception):
-    """정해 둔 시간을 다 써서 묻지 않았다. 연결이 끊긴 것이 아니므로 다시 해 보지 않는다."""
+class UnreadableAnswerError(Exception):
+    """AI 가 답했지만 잘렸거나 모양이 깨져 읽을 수 없다."""
 
 
 @dataclass
@@ -56,7 +56,6 @@ class Investigation:
     """조사 한 번의 결과.
 
     status: done(스스로 끝냄) | out_of_steps(차례를 다 씀) | failed(답을 알아들을 수 없음) | offline(LLM 연결 안 됨)
-            | out_of_time(정해 둔 시간을 다 씀 — 그때까지 도구로 확인한 것은 남는다)
     """
 
     status: str = "out_of_steps"
@@ -113,8 +112,6 @@ class ToolUsingAgent(BaseAgent):
         clean: Callable[[str], str] = str,
         news: Callable[[], str] | None = None,
         shared: tuple[str, str] | None = None,
-        hurry: Callable[[], bool] = lambda: False,
-        first_look: Sequence[dict[str, Any]] = (),
     ) -> Investigation:
         """goal 을 이룰 때까지 도구를 골라 쓴다.
 
@@ -124,9 +121,6 @@ class ToolUsingAgent(BaseAgent):
         on_step: 한 차례가 끝날 때마다 불린다(진행 화면용).
         news: 조사하는 동안 사람이 새로 알려 준 것. 차례마다 묻고, 빈 글이면 새 소식이 없는 것이다.
         shared: (지시, 자료) — 다른 질문과 똑같은 글로 시작해, 모델이 이미 읽은 자료를 다시 읽지 않게 한다.
-
-        hurry: 참이면 다음 차례를 마지막으로 삼는다(시간이 다 됐다). 도구를 한 번은 쓴 뒤에만 따른다.
-        first_look: 시작할 때 이미 시간이 다 됐으면 무엇을 볼지 묻지 않고 이 도구들을 먼저 쓴다(actions 와 같은 모양).
 
         한 번 주고받은 말은 고치지 않고 뒤에 잇기만 한다. 그래야 차례마다 새로 온 것만 읽는다.
         """
@@ -155,16 +149,8 @@ class ToolUsingAgent(BaseAgent):
         async def ask(prompt: str) -> str:
             return await self._ask_once(system, prompt, max_tokens=2000, earlier=talk)
 
-        if first_look and hurry():
-            record = {"step": 0, "thought": "시간이 넉넉하지 않아 꼭 볼 것부터 확인합니다.", "actions": []}
-            seen = [await self._use(action, by_name, done, record) for action in first_look]
-            message += "\n\n[먼저 확인한 것]\n" + _short("\n".join(seen), _MAX_TURN_CHARS)
-            out.trace.append(record)
-            if on_step:
-                on_step(record)
-
         for step in range(1, steps + 2):  # 마지막 차례라고 했는데도 도구를 썼으면 결론만 한 번 더 듣는다
-            last = step >= steps or bool(done) and hurry()
+            last = step >= steps
             heard = news() if news else ""
             if heard:
                 message = f"{message}\n[새 소식] {heard}"
@@ -179,16 +165,11 @@ class ToolUsingAgent(BaseAgent):
             try:
                 try:
                     text = await ask(prompt)
-                except OutOfTimeError:
-                    raise
                 except Exception:  # noqa: BLE001 — 잠깐의 오류·시간 초과는 조사 전체에서 한 번만 다시 해 본다
                     if retried:
                         raise
                     retried = True
                     text = await ask(prompt)
-            except OutOfTimeError:
-                out.status = "out_of_time"
-                break
             except Exception as e:  # noqa: BLE001 — 연결이 안 되면 지금까지 본 것만으로 돌아간다
                 self.logger.warning("tool_use_loop_llm_unavailable", step=step, error=str(e)[:200])
                 out.status = "offline" if step == 1 else "failed"

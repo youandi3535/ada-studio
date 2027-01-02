@@ -549,17 +549,20 @@ class BaseAgent(abc.ABC):
         # qwen2.5:7b 가 가끔 한자 섞어 응답하는 경우 (영문 컬럼명 입력 등) 대응.
         # 한자 발견 시: 로그 경고 + strip_cjk_han 으로 한자만 제거 (한국어 문장 보존).
         try:
-            from ada.core.lang_guard import contains_cjk_han, count_cjk_han, strip_cjk_han
+            from ada.core.lang_guard import count_cjk_han, strip_cjk_han
 
-            if text and contains_cjk_han(text):
-                n_han = count_cjk_han(text)
+            # 물은 글에 있던 한자(일본어·중국어 열 이름)는 남긴다
+            asked = "".join([system_prompt, user_prompt, *(part for turn in earlier for part in turn)])
+            kept = strip_cjk_han(text, asked)
+            if kept != text:
+                n_han = count_cjk_han(text) - count_cjk_han(kept)
                 self.logger.warning(
                     "llm_response_contained_cjk_han_stripped",
                     agent=self.__class__.__name__,
                     han_count=n_han,
                     sample=text[:100],
                 )
-                text = strip_cjk_han(text)
+                text = kept
         except Exception:  # noqa: BLE001
             # 가드 실패해도 본 흐름 영향 없음
             pass

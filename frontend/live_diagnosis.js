@@ -171,7 +171,7 @@ function diagnosisScreen(d){
   return h+'</div>';
 }
 // 고정 단계 — 어떤 표든 같은 순서로 본다. 막힌 곳이 어느 단계인지 바로 보이게 한다
-const STEP_MARK={done:['✓','c1','끝'],waiting:['…','c2','답을 기다림'],held:['…','c2','멈춤 — 답이 필요함'],skipped:['!','c2','AI 가 보지 못함'],not_reached:['–','c2','앞에서 멈춰 보지 않음'],time_cut:['!','c2','시간 때문에 줄여 봄'],single_vote:['!','c2','AI 가 한 번만 봄'],assumed:['~','c2','가정으로 진행'],rejected:['✕','c4','여기서 막힘']}, STEP_BY={person:'사람',ai:'AI',default:'기본값'};
+const STEP_MARK={done:['✓','c1','끝'],waiting:['…','c2','답을 기다림'],held:['…','c2','멈춤 — 답이 필요함'],skipped:['!','c2','AI 가 보지 못함'],not_reached:['–','c2','앞에서 멈춰 보지 않음'],too_many:['!','c2','질문이 많아 줄여 봄'],assumed:['~','c2','가정으로 진행'],rejected:['✕','c4','여기서 막힘']}, STEP_BY={person:'사람',ai:'AI',default:'기본값'};
 function stepsHtml(log){
   // 멈춘 것은 막힘·답 기다림·보류뿐이다. 가정이나 한 번만 본 단계는 끝까지 갔고, 살펴볼 곳일 뿐이다
   const first=log.find(function(x){ return ['rejected','waiting','held'].indexOf(x.status)>=0; }), look=log.filter(function(x){ return x.status!=='done'; }), blind=log.filter(function(x){ return x.status==='skipped'||x.status==='not_reached'; });
@@ -181,9 +181,9 @@ function stepsHtml(log){
   return diagFold('stepl', head, '<div class="scroll"><table><tr><th>단계</th><th>무엇을 보나</th><th>상태</th><th>누가</th></tr>'+log.map(row).join('')+'</table></div>');
 }
 // 점검 장부 — 모든 열 × 모든 점검 항목의 판정. 문제·확인 못 한 칸을 앞에, AI 만 본 칸은 한 묶음으로
-const LEDGER_BY={calc:'계산',calc_candidate:'계산(의심)',ai:'AI',ai_scan:'AI 훑어봄',person:'사람',person_bulk:'사람(한꺼번에)',assumed:'가정',not_checked:'확인 못 함',time_cut:'시간 때문에 못 봄'};
+const LEDGER_BY={calc:'계산',calc_candidate:'계산(의심)',ai:'AI',ai_scan:'AI 훑어봄',person:'사람',person_bulk:'사람(한꺼번에)',assumed:'가정',not_checked:'확인 못 함',too_many:'질문이 많아 못 봄'};
 function ledgerHtml(lg){
-  const cells=lg.cells||[], lab=(lg.summary||{}).labels||{}, OPEN=['ai','ai_scan','not_checked','time_cut','assumed'];
+  const cells=lg.cells||[], lab=(lg.summary||{}).labels||{}, OPEN=['ai','ai_scan','not_checked','too_many','assumed'];
   const bad=cells.filter(function(c){ return c.v==='issue'; }), unk=cells.filter(function(c){ return c.v==='unknown'&&OPEN.indexOf(c.by)<0; });
   const aiOnly=cells.filter(function(c){ return c.v!=='na'&&OPEN.indexOf(c.by)>=0; }), okN=cells.filter(function(c){ return c.v==='ok'&&OPEN.indexOf(c.by)<0; }).length;
   const row=function(c,chip){ return '<tr><td>'+esc(lab[c.p]||c.p)+'</td><td>'+(c.col==null?'표 전체':'<b>'+esc(c.col)+'</b>')+'</td><td>'+chip+'</td><td>'+esc(LEDGER_BY[c.by]||c.by)+(c.why?'<div class="sub">'+esc(c.why)+'</div>':'')+'</td></tr>'; };

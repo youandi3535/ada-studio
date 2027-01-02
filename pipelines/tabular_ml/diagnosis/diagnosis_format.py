@@ -24,6 +24,7 @@ class Plan(TypedDict, total=False):
     point_thousands: dict[
         str, str
     ]  # 1.234 의 점을 천 단위 표시로 읽을 열 → all(모든 값에 점) | some(점 없는 값도 있다)
+    comma_decimals: list[str]  # 5,12 를 5.12 로 읽을 열
     as_number: list[str]  # 글자가 몇 건 섞였지만 숫자로 읽을 열
     missing_codes: dict[str, list[Any]]  # 열 → 빈 값으로 볼 값들. 날짜는 '1900-01-01' 처럼 적는다
     unit_scale: dict[str, dict[str, Any]]  # 열 → {"side": above|below, "at"} 쪽 값에 times 를 곱하고 plus 를 더한다
@@ -111,6 +112,7 @@ class Diagnosis(TypedDict, total=False):
 
     verdict: dict[str, Any]  # level(pass | caution | hold | reject), label, reasons
     stopped_by_answer: bool
+    stops: list[str]  # 고른 답 때문에 분석할 수 없게 된 까닭
     beyond: bool  # 자료는 파악했지만, 지금 기능으로는 예측할 수 없다
     waiting_table: bool
     table: dict[str, Any]
@@ -125,7 +127,7 @@ class Diagnosis(TypedDict, total=False):
     assumptions: list[str]
     facts: dict[str, Any]  # 기본 사실 (basic_facts.collect_facts)
     plan: Plan
-    step_log: list[dict[str, Any]]  # 고정 단계마다 한 줄 (diagnosis_steps.step_log)
+    step_log: list[dict[str, Any]]  # 고정 단계마다 한 줄 (diagnosis_steps.build_step_log)
     held_steps: list[str]  # 고른 답 때문에 멈춘 단계
     agent_done: bool  # AI 진단을 마쳤나 — 아니면 AI 가 판정하는 단계는 '판정 못 함'
     ledger: dict[str, Any]  # 점검 장부 (check_ledger.ledger)

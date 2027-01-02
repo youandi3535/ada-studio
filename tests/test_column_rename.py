@@ -11,11 +11,15 @@ import pytest
 
 from ada.security.pii_masking import Masker
 from agents.data_diagnosis.data_diagnosis_agent import DataDiagnosisAgent
-from agents.data_diagnosis.time_plan import Clock, seconds_for_names
-from agents.tool_use_loop import OutOfTimeError
+from agents.data_diagnosis.time_plan import Clock
 from pipelines.tabular_ml.diagnosis.apply_confirmed_plan import apply_plan
-from pipelines.tabular_ml.diagnosis.column_rename import ascii_name, build_rename, original, renamed
-from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose
+from pipelines.tabular_ml.diagnosis.column_rename import (
+    build_rename,
+    convert_to_new_name,
+    convert_to_original_name,
+    make_ascii_name,
+)
+from pipelines.tabular_ml.diagnosis.diagnose_table import diagnose_table
 from pipelines.tabular_ml.diagnosis.facts_from_diagnosis import facts_from_diagnosis
 
 
@@ -33,7 +37,7 @@ from pipelines.tabular_ml.diagnosis.facts_from_diagnosis import facts_from_diagn
     ],
 )
 def test_english_names_become_lower_case_with_underscores(name, new):
-    assert ascii_name(name) == new
+    assert make_ascii_name(name) == new
 
 
 def test_korean_names_take_the_ai_english_and_never_keep_spaces_or_capitals():
@@ -54,9 +58,13 @@ def test_names_that_end_up_the_same_get_numbers():
 
 def test_renamed_and_original_go_both_ways():
     plan = {"rename": {"외래환자수": "outpatient_count"}}
-    assert renamed(plan, "외래환자수") == "outpatient_count"
-    assert original(plan, "outpatient_count") == "외래환자수"
-    assert renamed(plan, "없는열") == "없는열" and renamed({}, "x") == "x" and renamed(plan, None) is None
+    assert convert_to_new_name(plan, "외래환자수") == "outpatient_count"
+    assert convert_to_original_name(plan, "outpatient_count") == "외래환자수"
+    assert (
+        convert_to_new_name(plan, "없는열") == "없는열"
+        and convert_to_new_name({}, "x") == "x"
+        and convert_to_new_name(plan, None) is None
+    )
 
 
 def test_the_analysis_table_has_the_new_names_and_the_target_follows():
@@ -65,19 +73,19 @@ def test_the_analysis_table_has_the_new_names_and_the_target_follows():
     df = pd.DataFrame(
         {"Pclass": g.integers(1, 4, n), "운임 금액": g.normal(30, 9, n).round(2), "Survived": g.integers(0, 2, n)}
     )
-    r = diagnose(df, {}, target="Survived")
+    r = diagnose_table(df, {}, target="Survived")
     plan = {**r["plan"], "rename": build_rename(df.columns, {"운임 금액": "fare_amount"})}
     out = apply_plan(df, {}, plan)
     assert list(out.columns) == ["pclass", "fare_amount", "survived"]
     assert out["fare_amount"].tolist() == df["운임 금액"].tolist()  # 값은 그대로, 이름만
-    assert renamed(plan, plan["target"]) == "survived"
+    assert convert_to_new_name(plan, plan["target"]) == "survived"
     state = SimpleNamespace(target_column="survived", category_extras={"tabular": {"diagnosis": {**r, "plan": plan}}})
     assert facts_from_diagnosis(out, state)["task"] == r["target"]["type"]  # 바뀐 이름으로도 1단계 판정을 이어 받는다
 
 
 def test_personal_columns_stay_hidden_after_renaming():
     plan = {"rename": {"전화번호": "phone_number", "나이": "age"}}
-    masker = Masker({renamed(plan, c): kind for c, kind in {"전화번호": "phone"}.items()})
+    masker = Masker({convert_to_new_name(plan, c): kind for c, kind in {"전화번호": "phone"}.items()})
     rows = masker.rows([{"phone_number": "010-1234-5678", "age": 31}])
     assert rows[0]["phone_number"] != "010-1234-5678" and rows[0]["age"] == 31
 
@@ -126,41 +134,11 @@ def test_names_are_translated_before_topics_and_not_asked_again():
     assert len(asked) == 2 and "진료과" in asked[1] and "외래환자수" not in asked[1]
 
 
-def test_no_time_left_for_names_is_written_in_the_step_record():
-    async def late(rules, question, max_tokens):
-        raise OutOfTimeError("늦음")
-
-    report = {"columns": [{"name": "나이"}], "plan": {}}
-    me = SimpleNamespace(_ask_model=late, logger=SimpleNamespace(warning=lambda *a, **k: None), _clock=Clock())
-    assert asyncio.run(DataDiagnosisAgent._english_names(me, report)) == {"나이": "nai"}
-    assert me._clock.shortcuts == {"S13": ["time_cut"]}
-
-
-def test_earlier_steps_leave_time_for_the_names():
-    assert seconds_for_names(0) == 0 and 10 < seconds_for_names(17) < seconds_for_names(100) == 35
-    clock = Clock(wall=245)
-    clock.step = "S10"
-    assert not clock.stopped()
-    clock.kept = seconds_for_names(17)
-    assert clock.stopped()  # 앞 단계는 일찍 멈추고
-    clock.step = "S13"
-    assert not clock.stopped()  # 열 이름은 아직 물을 수 있다
-    slow, steady = (Clock(wall=232, spent=x) for x in (130, 230))  # 어림 130초어치에 232초가 걸린 느린 기계
-    slow.kept = steady.kept = seconds_for_names(10)
-    assert slow.stopped() and not steady.stopped()  # 느릴수록 일찍 멈춰 열 이름 몫을 더 남긴다
-    late = Clock(wall=275)
-    late.step = "S13"
-    assert late.stopped()  # 주제를 고를 시간은 남긴다
-    late.finishing = True
-    assert not late.stopped()
-
-
-def test_names_translated_at_the_end_after_all_are_not_marked_as_cut():
+def test_names_answered_by_number_go_to_the_right_column_even_when_a_column_is_a_number():
     async def ask(rules, question, max_tokens):
-        return {"나이": "age"}
+        return {"1": "outpatient_count", "2": "department"}
 
-    report = {"columns": [{"name": "나이"}], "plan": {}}
+    report = {"columns": [{"name": "외래환자수"}, {"name": "진료과"}, {"name": "2"}], "plan": {"meanings": {}}}
     me = SimpleNamespace(_ask_model=ask, logger=SimpleNamespace(warning=lambda *a, **k: None), _clock=Clock())
-    me._clock.note("time_cut", "S13")
-    asyncio.run(DataDiagnosisAgent._english_names(me, report))
-    assert me._clock.shortcuts == {}
+    out = asyncio.run(DataDiagnosisAgent._english_names(me, report))
+    assert (out["외래환자수"], out["진료과"]) == ("outpatient_count", "department")

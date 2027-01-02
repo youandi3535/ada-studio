@@ -11,12 +11,12 @@ import numpy as np
 import pandas as pd
 
 from pipelines.tabular_ml.diagnosis.column_checks import ENTITY_NAME, has_decimals, is_date, is_number
-from pipelines.tabular_ml.diagnosis.column_names import named_like
+from pipelines.tabular_ml.diagnosis.column_names import is_named_like
 
-_YEAR_NAME = re.compile(
+YEAR_NAME = re.compile(
     r"(?i)^(?:기준|회계|조사|관측|측정)?[_\s]?(?:연도|년도|년|해|year|yr|yyyy)$|(?:_|\s)(?:year|연도|년도)$"
 )
-_PART_NAME = {
+PART_NAME = {
     12: re.compile(r"(?i)^(?:기준|관측|측정)?[_\s]?(?:월|month|mon|mm)$|_(?:month|월)$"),
     4: re.compile(r"(?i)^(?:분기|quarter|qtr|q)$"),
     53: re.compile(r"(?i)^(?:주차|주|week|wk)$"),
@@ -27,7 +27,7 @@ _PART_NAME = {
 _CLOCK = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?")  # 09:30, 09:30:15
 
 
-def _time_columns(
+def _list_time_columns(
     df: pd.DataFrame, columns: list[dict[str, Any]], target: str | None
 ) -> list[tuple[list[str], pd.Series]]:
     """시각으로 볼 수 있는 열(또는 연·월로 나뉜 열들)과, 순서를 매긴 값."""
@@ -39,13 +39,15 @@ def _time_columns(
         if name == target or c["n_unique"] < 3 and c["role"] != "date":
             continue
         if is_date(s):
-            out.append(([name], _days(s)))
+            out.append(([name], _convert_to_days(s)))
         elif is_number(s) and not has_decimals(s):
             low, high = s.min(), s.max()
-            if named_like(_YEAR_NAME, name) and 1900 <= low and high <= 2100:
+            if is_named_like(YEAR_NAME, name) and 1900 <= low and high <= 2100:
                 years.append(name)
             else:
-                size = next((k for k, p in _PART_NAME.items() if named_like(p, name) and 0 <= low and high <= k), None)
+                size = next(
+                    (k for k, p in PART_NAME.items() if is_named_like(p, name) and 0 <= low and high <= k), None
+                )
                 if size:
                     parts[size] = name
                 if size == 24:
@@ -54,7 +56,7 @@ def _time_columns(
             clock = (name, pd.to_timedelta(s.astype(str).str.replace(r"^(\d+:\d+)$", r"\1:00", regex=True),
                                            errors="coerce") / pd.Timedelta(days=1))  # fmt: skip
         elif c["kind"] == "category" and c["n_unique"] <= 2000:
-            order = _spoken_times([str(v) for v in s.dropna().unique()])
+            order = _read_spoken_times([str(v) for v in s.dropna().unique()])
             if order:
                 out.append(([name], s.map(lambda v, order=order: order.get(str(v)))))
     if clock and out and (out[0][1].dropna() % 1 == 0).all():
@@ -73,17 +75,17 @@ def _time_columns(
 
 def is_time_column(df: pd.DataFrame, column: dict[str, Any]) -> bool:
     """날짜·연도·월·시처럼 '언제'만 적은 열인지."""
-    return bool(_time_columns(df, [column], None)) or column["role"] == "date"
+    return bool(_list_time_columns(df, [column], None)) or column["role"] == "date"
 
 
-def _days(s: pd.Series) -> pd.Series:
+def _convert_to_days(s: pd.Series) -> pd.Series:
     """가장 이른 시각부터 센 날수. 시작한 날은 attrs 에 적어 둔다."""
     out = (s - s.min().normalize()) / pd.Timedelta(days=1)
     out.attrs["start"] = s.min().normalize()
     return out
 
 
-def _spoken_times(values: list[str]) -> dict[str, float] | None:
+def _read_spoken_times(values: list[str]) -> dict[str, float] | None:
     """'1월', '2024년 3월', '1분기', '1주차' 처럼 글자로 적은 시각이면 차례. 아니면 None."""
     found = {v: re.sub(r"\s+", "", v) for v in values}
     order: dict[str, float] = {}
@@ -109,7 +111,7 @@ def find_time_rows(df: pd.DataFrame, columns: list[dict[str, Any]], target: str 
     n = len(df)
     if n < 30:
         return None
-    for names, when in _time_columns(df, columns, target):
+    for names, when in _list_time_columns(df, columns, target):
         if when.isna().mean() > 0.01:
             continue
         keys = [
@@ -117,11 +119,11 @@ def find_time_rows(df: pd.DataFrame, columns: list[dict[str, Any]], target: str 
             if c["role"] == "input" and c["name"] not in (target, *names) and 2 <= c["n_unique"] <= n / 3
             and not c["missing"] and (c["kind"] == "category" or not has_decimals(df[c["name"]]))
         ]  # fmt: skip
-        keys.sort(key=lambda c: (not named_like(ENTITY_NAME, c["name"]), c["kind"] != "category", -c["n_unique"]))
+        keys.sort(key=lambda c: (not is_named_like(ENTITY_NAME, c["name"]), c["kind"] != "category", -c["n_unique"]))
         singles = [[c["name"]] for c in keys[:15]]
         pairs = [[a["name"], b["name"]] for a, b in combinations([c for c in keys if c["kind"] == "category"][:6], 2)]
         for owner in ([], *singles, *pairs):
-            found = _evenly_recorded(df, owner, when)
+            found = _find_even_recording(df, owner, when)
             if found:
                 return {"time": names, "owner": owner, **found}
     return None
@@ -138,9 +140,9 @@ def find_same_moment(
     owners: 이미 대상으로 본 열. {"columns": [대상 열, 시각 열], "twice": 되풀이된 행 수} 또는 None.
     """
     n = len(df)
-    times = _time_columns(df, columns, target)
+    times = _list_time_columns(df, columns, target)
     times += [
-        ([c["name"]], df[c["name"]]) for c in columns if named_like(_VISIT_NAME, c["name"]) and c["kind"] == "number"
+        ([c["name"]], df[c["name"]]) for c in columns if is_named_like(_VISIT_NAME, c["name"]) and c["kind"] == "number"
     ]
     likely = [
         c["name"] for c in columns
@@ -156,12 +158,42 @@ def find_same_moment(
             d = pd.DataFrame({"g": group, "t": when.to_numpy(dtype=float)})
             d = d[(d["g"] >= 0) & d["t"].notna()]
             twice = int(d.duplicated().sum())
-            if 3 <= twice <= 0.2 * len(d) and _too_often(d, twice, clock, bool(owner)):
+            # 넓이가 같은 다른 밭이다 — 이 열을 정하는 더 잘게 나눈 번호로 보면 같은 때가 한 번씩뿐이다
+            if twice and owner and owner not in owners and _is_unique_when_finer(df, owner, likely, when):
+                continue
+            if 3 <= twice <= 0.2 * len(d) and _is_repeated_too_often(d, twice, clock, bool(owner)):
+                # 대상을 모른 채 때만 같은 줄은, 나머지도 거의 같아야 같은 기록이다(두 창구에서 한꺼번에 받은 손님)
+                if not owner and not _is_mostly_alike(df, d["t"], [c for c in df.columns if c not in names]):
+                    continue
                 return {"columns": [*([owner] if owner else []), *names], "twice": twice}
     return None
 
 
-def _too_often(d: pd.DataFrame, twice: int, clock: bool, owned: bool) -> bool:
+def _is_mostly_alike(df: pd.DataFrame, when: pd.Series, columns: Sequence[str]) -> bool:
+    """같은 때에 적은 두 줄이, 아무 두 줄보다 훨씬 많은 열에서 같은가. when 의 번호는 몇째 줄인지다."""
+    codes = np.column_stack([pd.factorize(df[c])[0] for c in columns]) if columns else np.empty((len(df), 0))
+    if not codes.shape[1]:
+        return True
+    order = when.sort_values(kind="stable").index.to_numpy()
+    at = when.loc[order].to_numpy()
+    pair = np.flatnonzero(at[1:] == at[:-1])
+    alike = (codes[order[pair]] == codes[order[pair + 1]]).mean()
+    usual = (codes[1:] == codes[:-1]).mean()
+    return bool(alike >= 0.5 and alike >= usual + 0.2)
+
+
+def _is_unique_when_finer(df: pd.DataFrame, owner: str, likely: Sequence[str], when: pd.Series) -> bool:
+    kinds = df[owner].nunique()
+    for f in likely:
+        if f == owner or df[f].nunique() <= kinds or (df.groupby(f)[owner].nunique() > 1).any():
+            continue
+        some = df[f].notna() & when.notna()
+        if not pd.DataFrame({"f": df[f][some], "t": when[some]}).duplicated().any():
+            return True
+    return False
+
+
+def _is_repeated_too_often(d: pd.DataFrame, twice: int, clock: bool, owned: bool) -> bool:
     """같은 대상(g)·같은 시각(t)이 우연보다 자주 되풀이됐는지."""
     t = d["t"].to_numpy()
     if owned:
@@ -188,7 +220,7 @@ def _too_often(d: pd.DataFrame, twice: int, clock: bool, owned: bool) -> bool:
     return twice > 2 * chance + 3 * chance**0.5 + 2
 
 
-def _evenly_recorded(df: pd.DataFrame, owner: list[str], when: pd.Series) -> dict[str, Any] | None:
+def _find_even_recording(df: pd.DataFrame, owner: list[str], when: pd.Series) -> dict[str, Any] | None:
     """대상마다 시각이 겹치지 않고, 간격이 일정하거나 있어야 할 시각이 거의 채워져 있는지."""
     n, times = len(df), when.nunique()
     group = df.groupby(owner, sort=False).ngroup().to_numpy() if owner else np.zeros(n, dtype=int)
@@ -202,7 +234,7 @@ def _evenly_recorded(df: pd.DataFrame, owner: list[str], when: pd.Series) -> dic
         return None
     d, rows = d[~again], n - twice
     same = (d["g"].diff() == 0).to_numpy()
-    steps = _working_days(d["t"], when).diff()[same].round(6)
+    steps = _convert_to_working_days(d["t"], when).diff()[same].round(6)
     for low, high in ((28, 31), (89, 92), (365, 366)):  # 한 달·분기·해는 날수가 조금씩 다르다
         steps = steps.where(~steps.between(low, high), low)
     if not len(steps):
@@ -220,7 +252,7 @@ def _evenly_recorded(df: pd.DataFrame, owner: list[str], when: pd.Series) -> dic
     return {"twice": twice, "gaps": not grid and regular < 0.98}
 
 
-def _working_days(t: pd.Series, when: pd.Series) -> pd.Series:
+def _convert_to_working_days(t: pd.Series, when: pd.Series) -> pd.Series:
     """주말이 하루도 없는 일별 기록이면 평일만 센 번호로 바꾼다 — 금요일 다음이 월요일이어도 간격이 같다."""
     start = when.attrs.get("start")
     if start is None or (t % 1 != 0).any() or t.nunique() < 10:
@@ -232,7 +264,7 @@ def _working_days(t: pd.Series, when: pd.Series) -> pd.Series:
     return pd.Series(number.astype(float), index=t.index)
 
 
-def runs_along_rows(s: pd.Series) -> bool:
+def is_running_along_rows(s: pd.Series) -> bool:
     """행을 따라 커지기만 하는 열인지 — 시각을 0~1 로 바꿔 적었어도 기록한 순서를 알려 준다."""
     if not (is_number(s) or is_date(s)) or s.nunique() < 20 or s.isna().any():
         return False

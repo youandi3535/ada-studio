@@ -7,8 +7,8 @@ from typing import Any
 
 from ada.security.pii_masking import Masker
 from agents.data_diagnosis.saved_diagnosis import answer_label
-from pipelines.tabular_ml.diagnosis.basic_facts import fact_lines
-from pipelines.tabular_ml.diagnosis.column_names import family_name, find_places, group_alike
+from pipelines.tabular_ml.diagnosis.basic_facts import write_fact_lines
+from pipelines.tabular_ml.diagnosis.column_names import find_places, get_family_name, group_alike
 
 GOAL = """처음 보는 표를 진단해, 머신러닝으로 분석해도 되는 자료인지 판단할 근거를 모읍니다.
 무슨 자료이고 열마다 무슨 뜻인지는 이미 파악해 두었습니다.
@@ -35,7 +35,7 @@ ENGLISH_NAMES = """표의 열 이름을 머신러닝 도구가 읽기 쉬운 짧
 - 열 이름과 그 뜻을 보고, 뜻이 드러나는 영어 낱말 1~4개를 밑줄로 이어 씁니다(영어 소문자·숫자·밑줄만).
 - 단위가 이름에 있으면 살립니다. 예: 낙찰가_만원 → bid_price_10k_won, 외래환자수 → outpatient_count
 - 뜻을 모르면 소리 나는 대로 로마자로 씁니다. 지어내지 않습니다.
-- JSON 객체 하나로만 답합니다. 키는 받은 열 이름 그대로, 값은 영어 이름. 예: {"외래환자수": "outpatient_count"}"""
+- JSON 객체 하나로만 답합니다. 열쇠는 열의 번호, 값은 영어 이름. 예: {"1": "outpatient_count", "2": "…"}"""
 
 
 RANGE_RULES = """열의 뜻을 보고, 그 값이 현실에서 벗어날 수 없는 최솟값과 최댓값을 답합니다.
@@ -61,7 +61,7 @@ FINISH = {
 }
 
 
-def _wide_columns(report: dict[str, Any]) -> list[str]:
+def wide_columns(report: dict[str, Any]) -> list[str]:
     """0 이 섞였거나 한쪽 끝이 유난히 먼 숫자 열 — 있을 수 없는 값이 숨어 있다면 이 가운데 있다."""
     asked = {q["id"] for q in report["questions"]}
     far: dict[str, float] = {}
@@ -87,7 +87,7 @@ def write_range_question(report: dict[str, Any], guesses: dict[str, str], only: 
     stats = {c["name"]: c.get("stats") for c in report["columns"]}
     return "\n".join(
         f"- {c}: {meanings.get(c) or '이름으로 짐작'} (보통 값 {stats[c]['median']:.3g})"
-        for c in _wide_columns(report)
+        for c in wide_columns(report)
         if only is None or c in only
     )
 
@@ -112,10 +112,11 @@ def describe_table(report: dict[str, Any], masker: Masker, asked: str) -> str:
             bits.append(f"{min(x['min'] for x in ends):g}~{max(x['max'] for x in ends):g}")
         elif c.get("top"):
             bits.append("예: " + ", ".join(str(masker.value(c["name"], v, limit=20)) for v, _ in c["top"][:4]))
-        lines.append(f"- {c['name'] if len(item) == 1 else family_name(item)}: {' | '.join(bits)}")
+        lines.append(f"- {c['name'] if len(item) == 1 else get_family_name(item)}: {' | '.join(bits)}")
         told, k = (report["plan"].get("meanings") or {}).get(c["name"]), known.get(c["name"]) or {}
         if told or k.get("meaning"):
-            how = "사람이 알려 줌" if told else "" if k["state"] == "sure" else "짐작"
+            together = k.get("together")  # 여럿을 한 번에 '맞다'고 한 뜻은 틀린 것이 섞이기 쉽다
+            how = "짐작" if together else "사람이 알려 줌" if told else "" if k["state"] == "sure" else "짐작"
             meanings.append(f"- {c['name']} = {told or k['meaning']}{f' ({how})' if how else ''}")
     if len(items) > SHOWN:
         lines.append(f"- … 외 {sum(map(len, items[SHOWN:]))}개 열")
@@ -133,7 +134,7 @@ def describe_table(report: dict[str, Any], masker: Masker, asked: str) -> str:
     )
 
 
-def outcome_options(report: dict[str, Any], asked: str) -> list[str]:
+def list_outcome_options(report: dict[str, Any], asked: str) -> list[str]:
     """AI 가 고를 수 있는 예측할 열. 좌표는 뺀다 — 사람은 ``target_options`` 에서 무엇이든 고를 수 있다.
 
     asked: 사람이 적어 준 글. 좌표를 맞히고 싶다는 말일 수 있으므로, 글이 있으면 빼지 않는다.
@@ -144,16 +145,16 @@ def outcome_options(report: dict[str, Any], asked: str) -> list[str]:
     return [c for c in report["target_options"] if c not in places] or report["target_options"]
 
 
-def short_list(names: list[str], report: dict[str, Any]) -> str:
+def write_column_list(names: list[str], report: dict[str, Any]) -> str:
     """열 이름 목록. 많으면 이름이 번호만 다른 열을 모아 적어, 어느 열도 빠지지 않게 한다."""
     if len(names) <= LISTED:
         return str(names)
-    return ", ".join(family_name(item) for item in group_alike(names, {c["name"]: c for c in report["columns"]}))
+    return ", ".join(get_family_name(item) for item in group_alike(names, {c["name"]: c for c in report["columns"]}))
 
 
-def calculated(report: dict[str, Any]) -> str:
+def describe_calculated_facts(report: dict[str, Any]) -> str:
     """계산으로 알아낸 기본 사실 — 무슨 자료이고 무엇을 맞힐지 정할 때 함께 본다."""
-    lines = fact_lines(report.get("facts") or {})
+    lines = write_fact_lines(report.get("facts") or {})
     return "\n".join(["", "[계산으로 알아낸 것]", *(f"- {x}" for x in lines)]) if lines else ""
 
 
@@ -167,8 +168,8 @@ def write_briefing(report: dict[str, Any], asked: str = "") -> str:
             "자동 검진에서 찾은 것:",
             *(f"- [{f['level']}] {f['text']}" for f in report["findings"] if f["code"] not in ("label_variants",)),
             "이미 정한 것: " + (" / ".join(settled[:20]) or "없음"),
-            *(f"- {x}" for x in fact_lines(report.get("facts") or {})),
-            f"예측할 값으로 쓸 수 있는 열: {short_list(outcome_options(report, asked), report)}",
+            *(f"- {x}" for x in write_fact_lines(report.get("facts") or {})),
+            f"예측할 값으로 쓸 수 있는 열: {write_column_list(list_outcome_options(report, asked), report)}",
             f"이름으로 짐작한 예측 대상: {(report['target'] or {}).get('name') or '정하지 못함'}",
             f"그 대상을 혼자서 맞히는 정도(0~1): {dict(list(scores.items())[:8]) or '아직 계산하지 않음'}",
             *([f"적혀 있는지 비어 있는지만 봐도 맞히는 정도(0~1): {dict(list(blanks.items())[:8])}"] if blanks else []),
